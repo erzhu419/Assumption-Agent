@@ -49,6 +49,7 @@ import tempfile
 from time import monotonic, sleep
 from typing import Any
 
+from .cost_policy import score_single_call_usage
 from .hipporag_wormhole_index import HippoRAGWormholeIndex
 from .m5_live_gpt_and_provenance import (
     CodexSubscriptionClient,
@@ -1215,6 +1216,8 @@ class FrontierCodexClient(CodexSubscriptionClient):
         schema_name = f"schema_{call_seq:03d}.json"
         instr_name = f"sys_{call_seq:03d}.txt"
         attempts_fname = f"attempts_{call_seq:03d}_{call_uuid[:8]}.json"
+        mirror_dir = getattr(self, "immediate_archive_dir", None)
+        mirror_path = Path(mirror_dir) / f"{call_uuid}__{attempts_fname}" if mirror_dir is not None else None
 
         stdin_payload = json.dumps({"conversation_history": conversation_turns}, ensure_ascii=False)
         (ep_wsl / schema_name).write_text(json.dumps(output_schema, ensure_ascii=False), encoding="utf-8")
@@ -1331,14 +1334,11 @@ class FrontierCodexClient(CodexSubscriptionClient):
                     ensure_ascii=False,
                 )
                 (ep_wsl / attempts_fname).write_text(payload_txt, encoding="utf-8")
-                mirror_dir = getattr(self, "immediate_archive_dir", None)
-                if mirror_dir is not None:
-                    m_dir = Path(mirror_dir)
-                    m_dir.mkdir(parents=True, exist_ok=True)
-                    m_fp = m_dir / f"{call_uuid}__{attempts_fname}"
-                    tmp_fp = m_dir / f".tmp_{call_uuid}__{attempts_fname}"
+                if mirror_path is not None:
+                    mirror_path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp_fp = mirror_path.with_name(f".tmp_{mirror_path.name}")
                     tmp_fp.write_text(payload_txt + "\n", encoding="utf-8")
-                    tmp_fp.replace(m_fp)
+                    tmp_fp.replace(mirror_path)
             except OSError:
                 pass
 
@@ -1506,12 +1506,6 @@ class FrontierCodexClient(CodexSubscriptionClient):
             err_msg = f"rc={proc.returncode}; errs={errs}; stderr={last_full_stderr}"
             last_err_msg = err_msg
             _persist_attempts_ledger("failed_nonzero")
-            low_err = err_msg.lower()
-            if any(
-                q_kw in low_err
-                for q_kw in ("usage limit", "you've hit your", "you have hit your", "quota", "rate limit", "too many requests", "upgrade to pro")
-            ):
-                raise SubscriptionQuotaPausedError(f"[{self.model}] {err_msg}")
             fail_nz = {
                 "ok": False,
                 "call_uuid": call_uuid,
@@ -1520,9 +1514,18 @@ class FrontierCodexClient(CodexSubscriptionClient):
                 "request_sha256": req_sha256,
                 "attempts_ledger_filename": attempts_fname,
                 "attempts_ledger_path": str(ep_wsl / attempts_fname),
+                "mirrored_raw_path": str(mirror_path) if mirror_path is not None else None,
+                "cumulative_usage": {
+                    "prompt_tokens": in_tok,
+                    "cached_tokens": cached_tok,
+                    "completion_tokens": out_tok,
+                },
                 "prompt_tokens": in_tok,
                 "cached_tokens": cached_tok,
                 "completion_tokens": out_tok,
+                "proxy_v2_u_010c_4o": score_single_call_usage(
+                    prompt_tokens=in_tok, cached_tokens=cached_tok, completion_tokens=out_tok,
+                )["proxy_v2_u_010c_4o"],
                 "attempt_count": len(attempt_receipts),
                 "usage_unknown_attempt_count": usage_unknown_attempts,
                 "cost_accounting_status": cost_status,
@@ -1537,6 +1540,15 @@ class FrontierCodexClient(CodexSubscriptionClient):
                     dispatch_outcome=call_dispatch_outcome,
                     call_result=fail_nz,
                 )
+            low_err = err_msg.lower()
+            if any(
+                q_kw in low_err
+                for q_kw in ("usage limit", "you've hit your", "you have hit your", "quota", "rate limit", "too many requests", "upgrade to pro")
+            ):
+                quota_exc = SubscriptionQuotaPausedError(f"[{self.model}] {err_msg}")
+                # Keep the legacy exception type defined in M5 while carrying the same failure receipt.
+                setattr(quota_exc, "call_result", fail_nz)
+                raise quota_exc
             return fail_nz
 
         try:

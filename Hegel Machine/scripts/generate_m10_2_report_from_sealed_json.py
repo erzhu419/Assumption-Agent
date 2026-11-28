@@ -116,7 +116,10 @@ def _provenance_banner_md(
     ]
 
 
-def _arm_row_md(summary: dict[str, Any], arm: str, pre_health_extra: int | None = None) -> str:
+def _arm_row_md(
+    summary: dict[str, Any], arm: str, pre_health_extra: int | None = None, *,
+    actual_pre_probe_max: int | None = None,
+) -> str:
     o = summary["arm_outcome_totals"][arm]
     l_tot = summary["arm_cost_ledgers"][arm]["scope1_in_stream_total"]
     by_r = summary["arm_cost_ledgers"][arm]["by_role"]
@@ -124,11 +127,18 @@ def _arm_row_md(summary: dict[str, Any], arm: str, pre_health_extra: int | None 
     probe_s = (
         float(o["pre_llm_probe_wall_ms"]) + float(o["post_llm_probe_wall_ms"]) + float(o["official_verifier_wall_ms"])
     ) / 1000.0
-    extra_tag = f" (+{pre_health_extra} extra_health_cv)" if pre_health_extra else ""
+    counted_max = o["max_pre_llm_probes_observed"]
+    total = o["total_pre_llm_probes_used"]
+    if actual_pre_probe_max is None:
+        extra = f" (+{pre_health_extra} extra_health_cv)" if pre_health_extra else ""
+        probe_counts = f"{counted_max} ({total}{extra})"
+    else:
+        extra = f"+{pre_health_extra}" if pre_health_extra else ""
+        probe_counts = f"{counted_max}/{actual_pre_probe_max} ({total}{extra})"
     return (
         f"| `{arm}` | **{o['strict_passes']}/{o['episode_count']} ({pct_s})** | "
         f"{o['solver_free_successes']}/{o['episode_count']} | **{o['all_role_call_free_successes']}/{o['episode_count']}** | "
-        f"{o['compositional_reuse_passes']} | {o['max_pre_llm_probes_observed']} ({o['total_pre_llm_probes_used']}{extra_tag}) | "
+        f"{o['compositional_reuse_passes']} | {probe_counts} | "
         f"{l_tot['call_count']} | {o['total_turns_used']} | **{l_tot['proxy_v2_u_010c_4o']:,}** | "
         f"{by_r['stream_solve']['proxy_v2_u_010c_4o']:,} | {by_r['dag_structure_proposal']['proxy_v2_u_010c_4o']:,} | "
         f"{by_r['dag_compile_and_node_synthesis']['proxy_v2_u_010c_4o']:,} | {by_r['dag_failed_search']['proxy_v2_u_010c_4o']:,} | "
@@ -345,9 +355,20 @@ def main() -> None:
     km_pool = j03["v10_structured_k_star_decomposition"]["Hegel_Selective_minus_Flat_Monolithic"]["pooled_all_n8"]["legacy_summary_K_star"]
     ke_pool = j03["v10_structured_k_star_decomposition"]["Hegel_Selective_minus_Eager_BoundedDAG"]["pooled_all_n8"]["legacy_summary_K_star"]
 
-    m_h5 = int(j01["confirmation_pre_llm_health_probe_audit"]["Flat_MonolithicArchive_Online"]["episodes_with_5th_health_cv_after_4_preprobes_before_first_paid_call"])
-    e_h5 = int(j01["confirmation_pre_llm_health_probe_audit"]["Eager_BoundedDAG_Online"]["episodes_with_5th_health_cv_after_4_preprobes_before_first_paid_call"])
-    h_h5 = int(j01["confirmation_pre_llm_health_probe_audit"]["Hegel_SelectiveBoundedDAG_Online"]["episodes_with_5th_health_cv_after_4_preprobes_before_first_paid_call"])
+    conf_h5_by_arm = {
+        a: int(j01["confirmation_pre_llm_health_probe_audit"][a]["episodes_with_5th_health_cv_after_4_preprobes_before_first_paid_call"])
+        for a in ARMS
+    }
+    e_h5 = conf_h5_by_arm["Eager_BoundedDAG_Online"]
+    h_h5 = conf_h5_by_arm["Hegel_SelectiveBoundedDAG_Online"]
+    audited_cap = int(j01["referenced_original_artifacts"]["preregistered_max_pre_llm_probes_per_step"])
+    conf_actual_max_by_arm = {
+        a: max(
+            conf["arm_outcome_totals"][a]["max_pre_llm_probes_observed"],
+            audited_cap + 1 if conf_h5_by_arm[a] else 0,
+        )
+        for a in ARMS
+    }
     dev_h5_by_arm = {
         a: int(j01["dev_pre_llm_health_probe_audit"][a]["episodes_with_5th_health_cv_after_4_preprobes_before_first_paid_call"])
         for a in ARMS
@@ -396,11 +417,12 @@ def main() -> None:
             "",
             f"## 2. 确认集（`n = {n_conf_clusters}, H = {h_steps}`，`{selective_out['episode_count']}` 幕/臂）原始得分与分角色账本（原数完整保留）",
             "",
-            "| 实验臂 | 私判通过 | 零求解通过 | **整幕全角色零调用** | 组合免求解通过 | 计数探针峰值(累计+额外健康CV) | 总调用数 | 求解轮数 | Scope-1 总 v2 | stream_solve | dag_prop | dag_synth | dag_failed | dag_merge | guard_ind | 容器累计秒 | 最大 K/d/fo |",
+            "| 实验臂 | 私判通过 | 零求解通过 | **整幕全角色零调用** | 组合免求解通过 | 调前探针计数峰值/实际峰值（累计+额外健康CV） | 总调用数 | 求解轮数 | Scope-1 总 v2 | stream_solve | dag_prop | dag_synth | dag_failed | dag_merge | guard_ind | 容器累计秒 | 最大 K/d/fo |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
-            _arm_row_md(conf, "Flat_MonolithicArchive_Online", m_h5),
-            _arm_row_md(conf, "Eager_BoundedDAG_Online", e_h5),
-            _arm_row_md(conf, "Hegel_SelectiveBoundedDAG_Online", h_h5),
+            *[
+                _arm_row_md(conf, a, conf_h5_by_arm[a], actual_pre_probe_max=conf_actual_max_by_arm[a])
+                for a in ARMS
+            ],
             "",
             "## 3. 按实际计算活动对齐的二维成本分解（`V03`）",
             "",
@@ -471,11 +493,12 @@ def main() -> None:
             "",
             f"## 2. Confirmation (`n = {n_conf_clusters}, H = {h_steps}`, `{selective_out['episode_count']}` Episodes/Arm) Raw Master Table (Scores Preserved)",
             "",
-            "| Arm | Strict Pass | Solver-Free Pass | **All-Role Zero-Call Pass** | Comp. Reuse | Max(Tot+ExtraHealth) Pre-Probes | Total Calls | Solver Turns | Scope-1 v2 | stream_solve | dag_prop | dag_synth | dag_failed | dag_merge | guard_ind | Container Sec | Max K/d/fo |",
+            "| Arm | Strict Pass | Solver-Free Pass | **All-Role Zero-Call Pass** | Comp. Reuse | Pre-Probes CntMax/ActMax (Tot+ExtraHealth) | Total Calls | Solver Turns | Scope-1 v2 | stream_solve | dag_prop | dag_synth | dag_failed | dag_merge | guard_ind | Container Sec | Max K/d/fo |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
-            _arm_row_md(conf, "Flat_MonolithicArchive_Online", m_h5),
-            _arm_row_md(conf, "Eager_BoundedDAG_Online", e_h5),
-            _arm_row_md(conf, "Hegel_SelectiveBoundedDAG_Online", h_h5),
+            *[
+                _arm_row_md(conf, a, conf_h5_by_arm[a], actual_pre_probe_max=conf_actual_max_by_arm[a])
+                for a in ARMS
+            ],
             "",
             "## 3. Activity-Aligned 2D Cost Decomposition (`V03`)",
             "",

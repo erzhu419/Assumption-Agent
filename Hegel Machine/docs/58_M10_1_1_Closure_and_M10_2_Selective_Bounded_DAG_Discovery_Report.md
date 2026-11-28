@@ -18,11 +18,11 @@
 
 ## 2. Confirmation (`n = 8, H = 16`, `128` Episodes/Arm) Raw Master Table (Scores Preserved)
 
-| Arm | Strict Pass | Solver-Free Pass | **All-Role Zero-Call Pass** | Comp. Reuse | Max(Tot+ExtraHealth) Pre-Probes | Total Calls | Solver Turns | Scope-1 v2 | stream_solve | dag_prop | dag_synth | dag_failed | dag_merge | guard_ind | Container Sec | Max K/d/fo |
+| Arm | Strict Pass | Solver-Free Pass | **All-Role Zero-Call Pass** | Comp. Reuse | Pre-Probes CntMax/ActMax (Tot+ExtraHealth) | Total Calls | Solver Turns | Scope-1 v2 | stream_solve | dag_prop | dag_synth | dag_failed | dag_merge | guard_ind | Container Sec | Max K/d/fo |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `Flat_MonolithicArchive_Online` | **125/128 (97.7%)** | 43/128 | **38/128** | 0 | 4 (346) | 1020 | 943 | **23,536,248** | 20,624,120 | 0 | 0 | 0 | 0 | 2,912,128 | 1,376.68s | 1/1/0 |
-| `Eager_BoundedDAG_Online` | **114/128 (89.1%)** | 49/128 | **37/128** | 13 | 4 (367 (+68 extra_health_cv)) | 1119 | 953 | **25,931,315** | 0 | 1,319,768 | 13,191,856 | 3,756,943 | 4,965,954 | 2,696,794 | 1,697.80s | 4/3/2 |
-| `Hegel_SelectiveBoundedDAG_Online` | **120/128 (93.8%)** | 46/128 | **39/128** | 5 | 4 (366 (+54 extra_health_cv)) | 1080 | 928 | **24,653,331** | 4,660,314 | 1,276,275 | 10,908,073 | 2,162,214 | 2,400,950 | 3,245,505 | 1,752.35s | 4/3/2 |
+| `Flat_MonolithicArchive_Online` | **125/128 (97.7%)** | 43/128 | **38/128** | 0 | 4/4 (346) | 1020 | 943 | **23,536,248** | 20,624,120 | 0 | 0 | 0 | 0 | 2,912,128 | 1,376.68s | 1/1/0 |
+| `Eager_BoundedDAG_Online` | **114/128 (89.1%)** | 49/128 | **37/128** | 13 | 4/5 (367+68) | 1119 | 953 | **25,931,315** | 0 | 1,319,768 | 13,191,856 | 3,756,943 | 4,965,954 | 2,696,794 | 1,697.80s | 4/3/2 |
+| `Hegel_SelectiveBoundedDAG_Online` | **120/128 (93.8%)** | 46/128 | **39/128** | 5 | 4/5 (366+54) | 1080 | 928 | **24,653,331** | 4,660,314 | 1,276,275 | 10,908,073 | 2,162,214 | 2,400,950 | 3,245,505 | 1,752.35s | 4/3/2 |
 
 ## 3. Activity-Aligned 2D Cost Decomposition (`V03`)
 

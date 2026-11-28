@@ -13,7 +13,7 @@ Closes ALL `Hegel_M10_1_Audit` (`U01–U12`) & `01_Implementation_and_Experiment
        and borderline public CV (`0.026 < mae <= 0.038`) 2-candidate comparison rule.
   3. **Single-Factor Causal Attribution (`Eager_BoundedDAG_Online` vs `Hegel_SelectiveBoundedDAG_Online`, `E2`)**:
      - Both DAG arms share identical `1 <= K <= 4, depth <= 4, fan-out <= 2` bounds, de-scaffolded prompts, runtime
-       `_TrackedPayloadDict` causal edge consumption & novel-numeric anti-wrapper-shell checks, and strict v2 4-way
+       `_TrackedPayloadDict` runtime edge access tracking & novel-numeric anti-wrapper-shell checks, and strict v2 4-way
        semantic `CutWithdrawalMergeReceipt` verification; they differ ONLY in `evaluate_m102_selective_investment_gate`!
   4. **Zero-LLM Guard Satisfiability Pre-Check & Verified Feasible-Domain Routing (`U02`)**:
      - `build_feasible_domain_negative_witnesses` + `check_axis_aligned_all_of_guard_satisfiability` prevent impossible
@@ -69,6 +69,7 @@ from hegel_machine.cognition.cost_policy import (  # noqa: E402
     COST_POLICY_VERSION,
     aggregate_call_usages,
     assert_hierarchical_ledger_conservation,
+    deduplicate_calls_by_uuid,
     score_single_call_usage,
 )
 from hegel_machine.cognition.hipporag_wormhole_index import HippoRAGWormholeIndex  # noqa: E402
@@ -1557,12 +1558,20 @@ def _run_one_m102_world_arm_stream(
     resume_pause: dict[str, Any] = {}
     pause_path = stream_out_dir / "infra_pause_state.json"
 
-    if resume_from_checkpoint is not None:
-        graph = PersistentMechanismGraph.load_checkpoint(resume_from_checkpoint)
+    def _restore_stream_state(checkpoint: Path) -> int:
+        nonlocal graph, probe_store, node_library, dag_library, withdrawals
+        nonlocal dag_pos_obs, dag_neg_obs, node_pos_obs, dag_last_pos_probe, candidate_input_verdicts
+        nonlocal attempted_decomp_from_dag_ids, covered_dag_pairs, version_counter, dag_counter, event_seq
+        nonlocal consecutive_failed_dag_searches, failed_search_events, solver_free_dag_reuse_hits
+        nonlocal prior_archive_entries, mono_rows, mono_pos_obs, mono_neg_obs, verified_tasks_by_dag
+        nonlocal investment_gate_log, action_log, episode_results, incompatible_interface_fingerprints
+        nonlocal evaluated_compositional_cv_verdicts
+
+        graph = PersistentMechanismGraph.load_checkpoint(checkpoint)
         probe_store = ProbeReceiptStore(stream_out_dir / "probe_receipts", graph=graph)
         hyd = hydrate_m101_full_prefix_state(graph, probe_store, allowed_guard_features=M102_OBSERVABLE_NAMES)
         if not hyd["online_policy_state_complete"] or not isinstance(hyd["online_policy_state"], dict):
-            raise ValueError(f"Checkpoint `{resume_from_checkpoint}` lacks complete `online_policy_state` (`V07`)")
+            raise ValueError(f"Checkpoint `{checkpoint}` lacks complete `online_policy_state` (`V07`)")
         if hyd["world_id"] != wid or hyd["arm"] != arm:
             raise ValueError(f"Checkpoint world/arm mismatch: expected {wid}/{arm}, got {hyd['world_id']}/{hyd['arm']} (`V07`)")
         ops = hyd["online_policy_state"]
@@ -1601,7 +1610,10 @@ def _run_one_m102_world_arm_stream(
             if exp_setup_sha and hashlib.sha256(tk_obj.public_setup_py.encode("utf-8")).hexdigest() != exp_setup_sha:
                 raise ValueError(f"Tampered public_setup_sha256 for verified task `{tid}` on resume (`V07`)")
             verified_tasks_by_dag[str(d_id)] = tk_obj
-        completed_step = int(ops.get("completed_step", len(episode_results)))
+        return int(ops.get("completed_step", len(episode_results)))
+
+    if resume_from_checkpoint is not None:
+        completed_step = _restore_stream_state(resume_from_checkpoint)
         if len(episode_results) < completed_step:
             episode_results = []
             for prev_idx in range(1, completed_step + 1):
@@ -1992,7 +2004,38 @@ def _run_one_m102_world_arm_stream(
                 }
         return llm_g
 
-    if resume_from_checkpoint is None:
+    def _induce_for_adopted_candidate(
+        *, ep_sn: str, branch_id: str, dag_id: str | None,
+    ) -> dict[str, Any] | None:
+        if dag_id is None:
+            existing_ids = [row["id"] for row in mono_rows if row["id"] != branch_id]
+            receipt = _induce_guards_for_table(
+                ep_sn=ep_sn, new_id=branch_id, existing_ids=existing_ids,
+                pos_map=mono_pos_obs, neg_map=mono_neg_obs,
+            )
+            if receipt and receipt.get("accepted"):
+                existing_guards = receipt.get("existing_branch_guards") or {}
+                for row in mono_rows:
+                    if row["id"] == branch_id:
+                        row["guard"] = deepcopy(receipt["new_branch_guard"])
+                    elif row["id"] in existing_guards:
+                        row["guard"] = deepcopy(existing_guards[row["id"]])
+        else:
+            existing_ids = [dag.dag_id for dag in dag_library if dag.dag_id != dag_id]
+            receipt = _induce_guards_for_table(
+                ep_sn=ep_sn, new_id=dag_id, existing_ids=existing_ids,
+                pos_map=dag_pos_obs, neg_map=dag_neg_obs, covered_pairs=covered_dag_pairs,
+            )
+            if receipt and receipt.get("accepted"):
+                existing_guards = receipt.get("existing_branch_guards") or {}
+                for dag in dag_library:
+                    if dag.dag_id == dag_id:
+                        dag.applicability_guard = deepcopy(receipt["new_branch_guard"])
+                    elif dag.dag_id in existing_guards:
+                        dag.applicability_guard = deepcopy(existing_guards[dag.dag_id])
+        return receipt
+
+    def _save_stream_state(path: Path, completed_step: int) -> dict[str, Any]:
         _persist_m102_prefix_state(
             graph,
             world_id=wid,
@@ -2010,9 +2053,12 @@ def _run_one_m102_world_arm_stream(
             version_counter=version_counter,
             dag_counter=dag_counter,
             event_seq=event_seq,
-            online_policy_state=_build_online_policy_snapshot(0),
+            online_policy_state=_build_online_policy_snapshot(completed_step),
         )
-        graph.save_checkpoint(stream_out_dir / "graph_ckpt_after_step_00.json")
+        return graph.save_checkpoint(path)
+
+    if resume_from_checkpoint is None:
+        _save_stream_state(stream_out_dir / "graph_ckpt_after_step_00.json", 0)
 
     for step_i, (task, m_info) in enumerate(zip(stream_tasks, schedule_manifest), start=1):
         if step_i < start_step:
@@ -2088,12 +2134,106 @@ def _run_one_m102_world_arm_stream(
         keep_mono_decided = False
         suspended_by_maintenance_gate = False
         multi_dags: list[ExecutableComputationDAG] = []
+        completed_solve = paused_episode.get("completed_solve")
+        guard_checkpoint = stream_out_dir / f"guard_pending_step_{step_i:02d}.json"
+        episode_identity = {"world_id": wid, "arm": arm, "step": step_i, "public_input_sha256": host_pub_sha}
+
+        def _completed_call_uuids() -> list[str]:
+            with _RECEIPT_HOOK_LOCK:
+                return sorted({
+                    row["call_uuid"] for row in (_ALL_RECEIPTS_REF or [])[idx_receipts_ep_start:]
+                    if row.get("world_id") == wid and row.get("arm") == arm
+                    and row.get("episode_short_name") == ep_sn and row.get("call_uuid")
+                    and row.get("dispatch_outcome") == "completed"
+                    and (row.get("original_call_role") or row.get("call_role")) != "guard_induction"
+                })
+
+        def _guard_after_completed_solve(
+            *, branch_id: str, dag_id: str | None, code: str, probe_id: str, probe_sha: str,
+            action: str, mode: str, edit_action_event: dict[str, Any] | None = None,
+        ) -> dict[str, Any] | None:
+            nonlocal completed_solve, covered_dag_pairs
+            pending = {
+                **episode_identity,
+                "pending_stage": "guard_induction",
+                "branch_id": branch_id,
+                "dag_id": dag_id,
+                "candidate_sha256": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+                "probe_id": probe_id,
+                "probe_sha256": probe_sha,
+                "completed_call_uuids": _completed_call_uuids(),
+                "turns_used": turns_used_step,
+                "post_probes_wall_ms": post_probes_wall_ms,
+                "chosen_action": action,
+                "execution_mode": mode,
+                "withdrawal": withdrawal_this_step,
+                "investment_decisions": step_investment_decisions,
+                "edit_action_event": edit_action_event,
+            }
+            pairs_before_guard = covered_dag_pairs.copy()
+            try:
+                return _induce_for_adopted_candidate(ep_sn=ep_sn, branch_id=branch_id, dag_id=dag_id)
+            except m6f.SubscriptionQuotaPausedError:
+                covered_dag_pairs = pairs_before_guard
+                completed_solve = pending
+                raise
 
         try:
+            if completed_solve is not None:
+                if (
+                    completed_solve.get("pending_stage") != "guard_induction"
+                    or any(completed_solve.get(k) != v for k, v in episode_identity.items())
+                    or completed_solve["completed_call_uuids"] != _completed_call_uuids()
+                    or hashlib.sha256(guard_checkpoint.read_bytes()).hexdigest() != completed_solve["checkpoint_sha256"]
+                ):
+                    raise ValueError("Completed solve does not match the paused guard episode")
+                if _restore_stream_state(guard_checkpoint) != step_i - 1:
+                    raise ValueError("Pending guard checkpoint has a mismatched completed prefix")
+
+                branch_id = completed_solve["branch_id"]
+                dag_id = completed_solve["dag_id"]
+                final_probe_id, final_probe_sha = completed_solve["probe_id"], completed_solve["probe_sha256"]
+                probe_ref = (final_probe_id, final_probe_sha)
+                if arm == "Flat_MonolithicArchive_Online" and dag_id is None:
+                    row = next((r for r in mono_rows if r["id"] == branch_id), None)
+                    if row is None or (row["probe_id"], row["probe_sha256"]) != probe_ref:
+                        raise ValueError("Completed monolithic solve has a mismatched probe reference")
+                    final_code = row["code"]
+                else:
+                    dag = next((d for d in dag_library if d.dag_id == dag_id), None)
+                    if dag is None or branch_id != dag_id or dag_last_pos_probe.get(dag_id) != probe_ref:
+                        raise ValueError("Completed DAG solve has a mismatched probe reference")
+                    final_code, _ = compile_m101_dag_to_instrumented_solver_code(dag, node_library)
+
+                gate_envelope = probe_store.load_probe_receipt(final_probe_id, expected_content_sha256=final_probe_sha)
+                final_gate = gate_envelope["receipt"]
+                candidate_sha = hashlib.sha256(final_code.encode("utf-8")).hexdigest()
+                gate_identity = {k: episode_identity[k] for k in ("world_id", "arm", "step")}
+                gate_meta = gate_envelope["metadata"]
+                if (
+                    not final_gate.get("accepted") or candidate_sha != completed_solve["candidate_sha256"]
+                    or final_gate.get("candidate_raw_sha256") != candidate_sha
+                    or final_gate.get("public_input_sha256") != host_pub_sha
+                    or any(gate_meta.get(k) != v for k, v in gate_identity.items())
+                    or gate_meta.get("dag_id") != dag_id
+                ):
+                    raise ValueError("Completed solve does not match its public gate receipt")
+
+                turns_used_step = completed_solve["turns_used"]
+                post_probes_wall_ms = completed_solve["post_probes_wall_ms"]
+                chosen_action = completed_solve["chosen_action"]
+                execution_mode = completed_solve["execution_mode"]
+                active_dag_trace = final_gate.get("dag_runtime_trace")
+                withdrawal_this_step = completed_solve["withdrawal"]
+                step_investment_decisions = completed_solve["investment_decisions"]
+                guard_ind_receipt = _induce_for_adopted_candidate(ep_sn=ep_sn, branch_id=branch_id, dag_id=dag_id)
+                if completed_solve["edit_action_event"] is not None:
+                    action_log.append(completed_solve["edit_action_event"])
+
             # =================================================================
             # ARM 1: `Flat_MonolithicArchive_Online` (`MAX_PRE_LLM_PROBES_PER_STEP = 4`)
             # =================================================================
-            if arm == "Flat_MonolithicArchive_Online":
+            elif arm == "Flat_MonolithicArchive_Online":
                 ranked_rows = select_feasible_candidates_ranked_by_public_evidence(
                     mono_rows, obs_now, mono_pos_obs, mono_neg_obs
                 )
@@ -2193,28 +2333,11 @@ def _run_one_m102_world_arm_stream(
                     execution_mode = "llm_monolithic_solve" if cand.strip() else "failed_solve_no_candidate"
                     if g_post.get("accepted"):
                         new_rid = f"mono_r{step_i:02d}"
-                        ex_ids = [r["id"] for r in mono_rows]
                         mono_pos_obs[new_rid] = [obs_now]
-                        guard_ind_receipt = _induce_guards_for_table(
-                            ep_sn=ep_sn,
-                            new_id=new_rid,
-                            existing_ids=ex_ids,
-                            pos_map=mono_pos_obs,
-                            neg_map=mono_neg_obs,
-                        )
-                        new_g = (
-                            deepcopy(guard_ind_receipt["new_branch_guard"])
-                            if (guard_ind_receipt and guard_ind_receipt.get("accepted"))
-                            else {}
-                        )
-                        if guard_ind_receipt and guard_ind_receipt.get("accepted"):
-                            for r in mono_rows:
-                                if r["id"] in (guard_ind_receipt.get("existing_branch_guards") or {}):
-                                    r["guard"] = deepcopy(guard_ind_receipt["existing_branch_guards"][r["id"]])
                         mono_rows.append(
                             {
                                 "id": new_rid,
-                                "guard": new_g,
+                                "guard": {},
                                 "code": cand,
                                 "code_sha256": hashlib.sha256(cand.encode("utf-8")).hexdigest(),
                                 "priority": 10 + step_i,
@@ -2228,6 +2351,10 @@ def _run_one_m102_world_arm_stream(
                             task_id=task.task_id,
                             code_txt=cand,
                             obs_dict=obs_now,
+                        )
+                        guard_ind_receipt = _guard_after_completed_solve(
+                            branch_id=new_rid, dag_id=None, code=cand, probe_id=pp_id, probe_sha=pp_sha,
+                            action=chosen_action, mode=execution_mode,
                         )
 
             # =================================================================
@@ -2650,7 +2777,7 @@ def _run_one_m102_world_arm_stream(
                                                     "errors": g_src.get("errors"),
                                                 }
                                             )
-                                except m6f.InfraExecutionPausedError:
+                                except m6f.SubscriptionQuotaPausedError:
                                     raise
                                 except Exception as exc:
                                     _retag_failed_search_receipts(idx_before_prop, wid, arm, ep_sn)
@@ -2959,7 +3086,6 @@ def _run_one_m102_world_arm_stream(
                                                     "adopted_dag_id": cand_dag.dag_id,
                                                 }
 
-                                        ex_ids = [d.dag_id for d in dag_library]
                                         dag_pos_obs[cand_dag.dag_id] = [obs_now]
                                         dag_last_pos_probe[cand_dag.dag_id] = (pe_id, pe_sha)
                                         verified_tasks_by_dag[cand_dag.dag_id] = task
@@ -2971,19 +3097,21 @@ def _run_one_m102_world_arm_stream(
                                             obs_dict=obs_now,
                                             dag_id=cand_dag.dag_id,
                                         )
-                                        guard_ind_receipt = _induce_guards_for_table(
-                                            ep_sn=ep_sn,
-                                            new_id=cand_dag.dag_id,
-                                            existing_ids=ex_ids,
-                                            pos_map=dag_pos_obs,
-                                            neg_map=dag_neg_obs,
-                                            covered_pairs=covered_dag_pairs,
+                                        edit_action_event = {
+                                            "step": step_i,
+                                            "action": act,
+                                            "dag_id": cand_dag.dag_id,
+                                            "active_node_count": t_inf["active_node_count"],
+                                            "depth": t_inf["depth"],
+                                            "max_fanout": t_inf["max_fanout"],
+                                            "editable_nodes": edit_nids,
+                                            "reused_nodes": sorted(reused_map.keys()),
+                                        }
+                                        guard_ind_receipt = _guard_after_completed_solve(
+                                            branch_id=cand_dag.dag_id, dag_id=cand_dag.dag_id, code=comp_code,
+                                            probe_id=pe_id, probe_sha=pe_sha, action=act, mode=f"llm_dag_{act}",
+                                            edit_action_event=edit_action_event,
                                         )
-                                        if guard_ind_receipt and guard_ind_receipt.get("accepted"):
-                                            cand_dag.applicability_guard = deepcopy(guard_ind_receipt["new_branch_guard"])
-                                            for d in dag_library:
-                                                if d.dag_id in (guard_ind_receipt.get("existing_branch_guards") or {}):
-                                                    d.applicability_guard = deepcopy(guard_ind_receipt["existing_branch_guards"][d.dag_id])
                                         final_code = comp_code
                                         final_gate = g_edit
                                         final_probe_id, final_probe_sha = pe_id, pe_sha
@@ -2991,18 +3119,7 @@ def _run_one_m102_world_arm_stream(
                                         chosen_action = act
                                         execution_mode = f"llm_dag_{act}"
                                         solved_via_dag_edit = True
-                                        action_log.append(
-                                            {
-                                                "step": step_i,
-                                                "action": act,
-                                                "dag_id": cand_dag.dag_id,
-                                                "active_node_count": t_inf["active_node_count"],
-                                                "depth": t_inf["depth"],
-                                                "max_fanout": t_inf["max_fanout"],
-                                                "editable_nodes": edit_nids,
-                                                "reused_nodes": sorted(reused_map.keys()),
-                                            }
-                                        )
+                                        action_log.append(edit_action_event)
                                     else:
                                         _retag_failed_search_receipts(idx_before_edit, wid, arm, ep_sn)
                                         if m6f.classify_gate_or_runtime_outcome(g_edit) == "scientific_rejection":
@@ -3019,7 +3136,7 @@ def _run_one_m102_world_arm_stream(
                                                     "errors": g_edit.get("errors"),
                                                 }
                                             )
-                                except m6f.InfraExecutionPausedError:
+                                except m6f.SubscriptionQuotaPausedError:
                                     raise
                                 except Exception as exc:
                                     _retag_failed_search_receipts(idx_before_edit, wid, arm, ep_sn)
@@ -3115,30 +3232,20 @@ def _run_one_m102_world_arm_stream(
                                 new_mn.probe_receipt_sha256 = pp_sha
                                 node_library[new_vid] = new_mn
                                 node_pos_obs[new_vid] = [obs_now]
-                                ex_ids = [d.dag_id for d in dag_library]
                                 dag_pos_obs[new_d.dag_id] = [obs_now]
                                 dag_last_pos_probe[new_d.dag_id] = (pp_id, pp_sha)
                                 verified_tasks_by_dag[new_d.dag_id] = task
                                 dag_library.append(new_d)
-                                guard_ind_receipt = _induce_guards_for_table(
-                                    ep_sn=ep_sn,
-                                    new_id=new_d.dag_id,
-                                    existing_ids=ex_ids,
-                                    pos_map=dag_pos_obs,
-                                    neg_map=dag_neg_obs,
-                                    covered_pairs=covered_dag_pairs,
-                                )
-                                if guard_ind_receipt and guard_ind_receipt.get("accepted"):
-                                    new_d.applicability_guard = deepcopy(guard_ind_receipt["new_branch_guard"])
-                                    for d in dag_library:
-                                        if d.dag_id in (guard_ind_receipt.get("existing_branch_guards") or {}):
-                                            d.applicability_guard = deepcopy(guard_ind_receipt["existing_branch_guards"][d.dag_id])
                                 _append_verified_program_to_archive(
                                     short_name=ep_sn,
                                     task_id=task.task_id,
                                     code_txt=cand,
                                     obs_dict=obs_now,
                                     dag_id=new_d.dag_id,
+                                )
+                                guard_ind_receipt = _guard_after_completed_solve(
+                                    branch_id=new_d.dag_id, dag_id=new_d.dag_id, code=comp_m,
+                                    probe_id=pp_id, probe_sha=pp_sha, action=chosen_action, mode=execution_mode,
                                 )
                         else:
                             chosen_action = (
@@ -3152,7 +3259,11 @@ def _run_one_m102_world_arm_stream(
                                 else "failed_solve_no_candidate"
                             )
 
-        except m6f.InfraExecutionPausedError as infra_exc:
+        except m6f.SubscriptionQuotaPausedError as infra_exc:
+            if completed_solve is not None and "checkpoint_sha256" not in completed_solve:
+                # Keep the accepted candidate and pre-guard state in a separate in-episode checkpoint.
+                saved_guard = _save_stream_state(guard_checkpoint, step_i - 1)
+                completed_solve["checkpoint_sha256"] = saved_guard["checkpoint_sha256"]
             # Roll back ALL in-memory scientific & policy state to pre-step snapshot (`V02`)!
             node_library = _step_rollback_snapshot["node_library"]
             dag_library = _step_rollback_snapshot["dag_library"]
@@ -3181,27 +3292,11 @@ def _run_one_m102_world_arm_stream(
             evaluated_compositional_cv_verdicts = _step_rollback_snapshot["evaluated_compositional_cv_verdicts"]
 
             resume_ckpt_fp = stream_out_dir / f"graph_ckpt_after_step_{step_i - 1:02d}.json"
-            _persist_m102_prefix_state(
-                graph,
-                world_id=wid,
-                arm=arm,
-                node_library=node_library,
-                dag_library=dag_library,
-                withdrawals=withdrawals,
-                dag_pos_obs=dag_pos_obs,
-                dag_neg_obs=dag_neg_obs,
-                node_pos_obs=node_pos_obs,
-                dag_last_pos_probe=dag_last_pos_probe,
-                candidate_input_verdicts=candidate_input_verdicts,
-                attempted_decomp_from_dag_ids=attempted_decomp_from_dag_ids,
-                covered_dag_pairs=covered_dag_pairs,
-                version_counter=version_counter,
-                dag_counter=dag_counter,
-                event_seq=event_seq,
-                online_policy_state=_build_online_policy_snapshot(step_i - 1),
+            _save_stream_state(resume_ckpt_fp, step_i - 1)
+            call_result = getattr(infra_exc, "call_result", None) or {}
+            dispatch_outcome = call_result.get("dispatch_outcome") or getattr(
+                infra_exc, "dispatch_outcome", "post_dispatch_unknown",
             )
-            graph.save_checkpoint(resume_ckpt_fp)
-            dispatch_outcome = getattr(infra_exc, "dispatch_outcome", "post_dispatch_unknown")
             continued_attempts = int(active_ep_budget_ref["calls"])
             with _RECEIPT_HOOK_LOCK:
                 earlier_dispatch = any(
@@ -3219,10 +3314,12 @@ def _run_one_m102_world_arm_stream(
                 "infra_interrupted": True,
                 "paused_at_step": step_i,
                 "episode_short_name": ep_sn,
-                "execution_mode": "infra_interrupted_no_candidate",
+                "execution_mode": (
+                    "infra_interrupted_pending_guard" if completed_solve is not None else "infra_interrupted_no_candidate"
+                ),
                 "dispatch_outcome": dispatch_outcome,
                 "error": str(infra_exc),
-                "stderr": str((getattr(infra_exc, "call_result", None) or {}).get("stderr") or ""),
+                "stderr": str(call_result.get("stderr") or ""),
                 "resume_checkpoint_path": str(resume_ckpt_fp),
                 "completed_prefix_step": step_i - 1,
             }
@@ -3234,6 +3331,7 @@ def _run_one_m102_world_arm_stream(
                 "prop_res": prop_res,
                 "edit_res": edit_res,
                 "ep_plan": ep_plan,
+                "completed_solve": completed_solve,
                 "call_count": int(paused_episode.get("call_count", 0)) + continued_attempts,
                 "solve_or_proposal_call_count": int(paused_episode.get("solve_or_proposal_call_count", 0))
                 + int(active_ep_budget_ref["solve_or_proposal_calls"]),
@@ -3326,28 +3424,11 @@ def _run_one_m102_world_arm_stream(
             (ep_dir / "final_candidate_batch_solver.py").write_text(final_code, encoding="utf-8")
 
         episode_results.append(ep_rec)
-        _persist_m102_prefix_state(
-            graph,
-            world_id=wid,
-            arm=arm,
-            node_library=node_library,
-            dag_library=dag_library,
-            withdrawals=withdrawals,
-            dag_pos_obs=dag_pos_obs,
-            dag_neg_obs=dag_neg_obs,
-            node_pos_obs=node_pos_obs,
-            dag_last_pos_probe=dag_last_pos_probe,
-            candidate_input_verdicts=candidate_input_verdicts,
-            attempted_decomp_from_dag_ids=attempted_decomp_from_dag_ids,
-            covered_dag_pairs=covered_dag_pairs,
-            version_counter=version_counter,
-            dag_counter=dag_counter,
-            event_seq=event_seq,
-            online_policy_state=_build_online_policy_snapshot(step_i),
-        )
-        graph.save_checkpoint(stream_out_dir / f"graph_ckpt_after_step_{step_i:02d}.json")
+        _save_stream_state(stream_out_dir / f"graph_ckpt_after_step_{step_i:02d}.json", step_i)
         if paused_episode:
             pause_path.unlink()
+            if completed_solve is not None:
+                guard_checkpoint.unlink()
         print(
             f"  [M10.2 {wid} | {arm} | step {step_i:02d}/{total_horizon} ({m_info['causal_event']})] "
             f"{execution_mode} | act={chosen_action} | pass={ep_rec['strict_pass']} | probes={pre_probes_used} "
@@ -3953,8 +4034,10 @@ def _main() -> None:
 
     cli_sem = threading.BoundedSemaphore(max(1, int(args.max_codex_concurrency)))
     all_receipts: list[dict[str, Any]] = (
-        json.loads(aggregate_receipts_path.read_text(encoding="utf-8")) if resume_checkpoint else []
+        deduplicate_calls_by_uuid(json.loads(aggregate_receipts_path.read_text(encoding="utf-8")))
+        if resume_checkpoint else []
     )
+    seen_call_uuids = {row["call_uuid"] for row in all_receipts if row.get("call_uuid")}
     _ALL_RECEIPTS_REF = all_receipts
     active_counter = {"cur": 0, "peak": 0}
     orig_call_structured = m6f.FrontierCodexClient.call_structured
@@ -3997,6 +4080,7 @@ def _main() -> None:
             "monotonic_end_sec": round(mono_t1, 4),
             "monotonic_elapsed_sec": round(mono_t1 - mono_t0, 4),
             "dispatch_outcome": str(res.get("dispatch_outcome") or ("completed" if res.get("ok") else "post_dispatch_unknown")),
+            "attempt_count": int(res.get("attempt_count", 1) or 1),
             "usage_unknown_attempt_count": int(res.get("usage_unknown_attempt_count", 0) or 0),
             **sc,
         }
@@ -4004,6 +4088,10 @@ def _main() -> None:
             rec_row["error"] = str(res.get("error") or "")
             rec_row["stderr"] = str(res.get("stderr") or "")
         with _RECEIPT_HOOK_LOCK:
+            if cu_uuid:
+                if cu_uuid in seen_call_uuids:
+                    return
+                seen_call_uuids.add(cu_uuid)
             all_receipts.append(rec_row)
 
     def _wrapped_call_structured(self_cli: Any, **c_kwargs: Any) -> dict[str, Any]:
@@ -4028,12 +4116,13 @@ def _main() -> None:
                 finally:
                     with _RECEIPT_HOOK_LOCK:
                         active_counter["cur"] -= 1
-        except m6f.InfraExecutionPausedError as infra_exc:
+        except m6f.SubscriptionQuotaPausedError as infra_exc:
             mono_t1 = monotonic()
             utc_t1 = datetime.now(timezone.utc).isoformat()
-            if isinstance(infra_exc.call_result, dict):
+            call_result = getattr(infra_exc, "call_result", None)
+            if isinstance(call_result, dict):
                 _record_call_receipt_row(
-                    res=infra_exc.call_result,
+                    res=call_result,
                     role=role,
                     wid=wid,
                     cid=cid,

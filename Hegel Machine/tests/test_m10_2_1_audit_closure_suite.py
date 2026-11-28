@@ -2117,6 +2117,256 @@ def test_v02_campaign_cli_resume_flushes_attempts_and_reuses_stage_s(tmp_path: P
     assert len(source_invocations) == 1
 
 
+@pytest.mark.parametrize("known_usage", [True, False], ids=["known-usage", "unknown-usage-legacy"])
+def test_r2_v02_a_quota_failure_preserves_aggregate_usage_and_pauses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, known_usage: bool,
+) -> None:
+    spec = UNIT_TEST_M102_WORLD_SPECS[0]
+    arm = M102_ARMS[0]
+    source, tasks, schedule = build_m102_world_tasks(spec)
+    source_study, source_sha, _ = materialize_m101_public_study_and_sha(source)
+    source_code = "def solve_batch(study):\n    return {}\n"
+    out_dir = tmp_path / "campaign"
+    bundle = tmp_path / "bundle"
+    bundle.write_bytes(b"mock")
+    stage = tmp_path / "cli_stage"
+    cli_bin = tmp_path / "fake_quota_cli"
+    stderr = "provider quota exceeded after prior turn\n" + "trace " * 100 + "END\n"
+    usage_event = {
+        "type": "turn.completed",
+        "usage": {"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 4},
+    }
+    stdout = json.dumps(usage_event) + "\n" if known_usage else ""
+    cli_bin.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.stdin.read()\n"
+        f"sys.stdout.write({stdout!r})\nsys.stderr.write({stderr!r})\nsys.exit(2)\n",
+        encoding="utf-8",
+    )
+    cli_bin.chmod(cli_bin.stat().st_mode | stat.S_IEXEC)
+
+    def fake_frontier_episode(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        client = m6f.FrontierCodexClient(
+            codex_info=kwargs["codex_info"], model=kwargs["model"],
+            pause_on_infra_failure=kwargs["pause_on_infra_failure"],
+        )
+        return client.call_structured(
+            system_prompt="offline", conversation_turns=[], output_schema={"type": "object"},
+            stage_subdir="quota",
+        )
+
+    # The campaign, stream, client, raw mirror, and receipt hook are all production code.
+    monkeypatch.setattr(m102_runner, "DEV_M102_WORLD_SPECS", (spec,))
+    monkeypatch.setattr(m102_runner, "M102_ARMS", (arm,))
+    monkeypatch.setattr(m102_runner, "build_m102_world_tasks", lambda *_: (source, tasks[:2], schedule[:2]))
+    monkeypatch.setattr(m102_runner, "_git_and_source_tree_state", lambda: ("fake_commit", False, "frozen"))
+    monkeypatch.setattr(m102_runner, "ensure_clean_scipy_sandbox_image", lambda: None)
+    monkeypatch.setattr(m102_runner.m64, "ensure_runtime_qualification_context", lambda **kw: None)
+    monkeypatch.setattr(m102_runner, "_docker_image_digest", lambda *_: "mock_image")
+    monkeypatch.setattr(m102_runner.m7a, "load_autogenous_forest_bundle", lambda *_: (PhilosophicalForest(), {}, None, None))
+    monkeypatch.setattr(m102_runner, "_run_stage_s_shared_source", lambda **kw: {
+        "source_monolithic_code": source_code,
+        "source_pub_sha256": source_sha,
+        "source_obs": compute_m102_blind_observables(source_study),
+        "source_public_gate": {"accepted": True, "public_input_sha256": source_sha},
+    })
+    monkeypatch.setattr(m6f, "discover_chatgpt_subscription_codex_cli", lambda: {
+        "available": True, "auth_mode": "chatgpt", "executable": str(cli_bin),
+        "is_windows_exe_under_wsl": False, "stage_root_wsl": stage, "stage_root_cli_str": str(stage),
+    })
+    monkeypatch.setattr(m6f, "run_frontier_episode", fake_frontier_episode)
+    monkeypatch.setattr(m102_runner, "_run_one_m102_world_arm_stream", partial(
+        _run_one_m102_world_arm_stream,
+        pause_on_infra_failure=known_usage, gate_fn=_fast_in_process_public_gate,
+        grade_fn=lambda **_: pytest.fail("A paused episode must not reach grading"),
+    ))
+    monkeypatch.setattr(sys, "argv", ["runner", "--out-dir", str(out_dir), "--v7-bundle", str(bundle)])
+    expected_error = m6f.InfraExecutionPausedError if known_usage else m6f.SubscriptionQuotaPausedError
+    with pytest.raises(expected_error) as exc:
+        m102_runner.main()
+    assert type(exc.value) is expected_error
+    result = exc.value.call_result
+
+    mirrors = list((out_dir / "provider_raw_attempts_mirror").glob("*.json"))
+    receipts = json.loads((out_dir / "all_provider_call_receipts.json").read_text())
+    assert len(mirrors) == len(receipts) == 1
+    mirror = json.loads(mirrors[0].read_text())
+    receipt = receipts[0]
+    assert Path(result["mirrored_raw_path"]) == mirrors[0]
+    assert receipt["mirrored_raw_filename"] == mirrors[0].name
+    assert receipt["call_uuid"] == mirror["call_uuid"] == result["call_uuid"]
+    assert receipt["attempt_count"] == mirror["attempt_count"] == result["attempt_count"] == 1
+    assert receipt["proxy_v2_u_010c_4o"] == result["proxy_v2_u_010c_4o"] == (116 if known_usage else 0)
+    assert mirror["cumulative_usage"] == result["cumulative_usage"]
+    assert receipt["usage_unknown_attempt_count"] == mirror["usage_unknown_attempt_count"] == int(not known_usage)
+    assert receipt["stderr"] == mirror["stderr"] == result["stderr"] == stderr
+    assert receipt["dispatch_outcome"] == mirror["dispatch_outcome"] == "post_dispatch_unknown"
+
+    stream_dir = out_dir / "continual_streams" / spec.world_id / arm
+    pause = json.loads((stream_dir / "infra_pause_state.json").read_text())
+    assert pause["paused_at_step"] == 1 and pause["completed_prefix_step"] == 0
+    assert pause["stderr"] == stderr
+    assert pause["dispatch_outcome"] == result["dispatch_outcome"]
+    assert not (stream_dir / "graph_ckpt_after_step_01.json").exists()
+    assert not (stream_dir / tasks[1].task_id).exists()
+    checkpoint = PersistentMechanismGraph.load_checkpoint(stream_dir / "graph_ckpt_after_step_00.json")
+    prefix = hydrate_m101_full_prefix_state(checkpoint, ProbeReceiptStore(stream_dir / "probe_receipts", graph=checkpoint))
+    assert prefix["online_policy_state"]["episode_results"] == []
+    assert prefix["online_policy_state"]["mono_neg_obs"] == prefix["dag_neg_obs"] == {}
+    assert prefix["online_policy_state"]["failed_search_events"] == []
+    assert prefix["online_policy_state"]["consecutive_failed_dag_searches"] == 0
+
+
+@pytest.mark.parametrize(
+    "sub_tag,arm,mode",
+    [
+        ("mono_solve", M102_ARMS[0], "llm_monolithic_solve"),
+        ("mono_fallback_solve", M102_ARMS[1], "llm_keep_monolithic"),
+        ("dag_edit_reuse_subgraph", M102_ARMS[1], "llm_dag_reuse_subgraph"),
+    ],
+    ids=["mono", "mono-fallback", "dag-edit"],
+)
+def test_r2_v02_b_guard_pause_reuses_accepted_solve_and_public_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sub_tag: str, arm: str, mode: str,
+) -> None:
+    spec = UNIT_TEST_M102_WORLD_SPECS[1]
+    source, tasks, schedule = build_m102_world_tasks(spec)
+    source_study, source_sha, _ = materialize_m101_public_study_and_sha(source)
+    source_code = "def solve_batch(study):\n    return {}\n"
+    sink_code = REF_DEV_NODE_JOIN_READOUT_PY
+    edges = [["__input__", "node_00"], ["__input__", "node_01"], ["node_00", "node_01"]]
+    history: list[str] = []
+    graded_shas: list[str] = []
+    guard_inputs: list[dict[str, Any]] = []
+    completed_calls: list[dict[str, Any]] = []
+    guard_fails = True
+
+    def record_call(role: str, operation: str) -> None:
+        history.append(operation)
+        completed_calls.append({
+            "call_uuid": f"completed-{operation}", "dispatch_outcome": "completed",
+            "world_id": spec.world_id, "arm": arm, "episode_short_name": tasks[0].short_name, "call_role": role,
+        })
+
+    class Backend:
+        def make_client(self, *, role: str, **kwargs: Any) -> Any:
+            def plan(*, stage_subdir: str, conversation_turns: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
+                if "init_decomp_" in stage_subdir:
+                    record_call(role, "initial_plan")
+                    if sub_tag == "mono_fallback_solve":
+                        return {"ok": True, "parsed": {"action": "keep_monolithic"}}
+                    return {"ok": True, "parsed": {
+                        "action": "split_node", "rationale": "fixture",
+                        "nodes": ["node_00", "node_01"], "edges": edges, "sink_node_id": "node_01",
+                        "node_modules": [
+                            {"node_id": "node_00", "code": build_ref_dev_node_pa_code("A0")},
+                            {"node_id": "node_01", "code": sink_code},
+                        ],
+                    }}
+                assert "edit_plan_" in stage_subdir
+                record_call(role, "edit_plan")
+                payload = json.loads(conversation_turns[0]["content"])
+                base = next(d for d in payload["existing_verified_dags"] if len(d["nodes"]) == 2)
+                return {"ok": True, "parsed": {
+                    "action": "reuse_subgraph", "base_dag_id": base["dag_id"], "rationale": "fixture",
+                    "new_nodes": base["nodes"], "new_edges": base["edges"], "new_sink_node_id": "node_01",
+                    "reused_node_versions": [{"node_id": "node_00", "version_id": base["node_versions"]["node_00"]}],
+                    "editable_node_ids": ["node_01"],
+                }}
+
+            return SimpleNamespace(call_structured=plan)
+
+        def solve_in_sandbox(self, *, role: str, sub_tag: str, **kw: Any) -> tuple[dict[str, str], dict[str, Any]]:
+            record_call(role, sub_tag)
+            files = (
+                {"node_01.py": sink_code + "\n# ACCEPTED_SOLVE\n"}
+                if sub_tag.startswith("dag_edit_")
+                else {"batch_solver.py": source_code + "\n# ACCEPTED_SOLVE\n"}
+            )
+            return files, {"turns_used": 1}
+
+        def induce_guards(self, **kw: Any) -> dict[str, Any]:
+            history.append("guard_induction")
+            guard_inputs.append(deepcopy(kw))
+            if guard_fails:
+                raise m6f.InfraExecutionPausedError("fixture guard provider outage")
+            return {"accepted": True, "new_branch_guard": {}, "existing_branch_guards": {}}
+
+    def public_gate(*, task: Any, candidate_code: str, expect_dag_trace: bool = False) -> dict[str, Any]:
+        history.append("public_gate")
+        return _fast_in_process_public_gate(
+            task=task, candidate_code=candidate_code, expect_dag_trace=expect_dag_trace,
+            accept_predicate=lambda t, code, trace: t.task_id == source.task_id or "ACCEPTED_SOLVE" in code,
+        )
+
+    def grade(*, candidate_code: str, **kw: Any) -> dict[str, Any]:
+        graded_shas.append(hashlib.sha256(candidate_code.encode("utf-8")).hexdigest())
+        return {"strict_pass": True}
+
+    monkeypatch.setattr(m102_runner, "_ALL_RECEIPTS_REF", completed_calls)
+    monkeypatch.setattr(m102_runner, "check_axis_aligned_all_of_guard_satisfiability", lambda **_: {
+        "has_distinguishing_negatives": True, "satisfiable": True,
+    })
+    stream = partial(
+        _run_one_m102_world_arm_stream,
+        spec=spec, arm=arm, s_task=source, stream_tasks=tasks[:1], schedule_manifest=schedule[:1],
+        base_v7_forest=PhilosophicalForest(), base_v7_archive={},
+        source_monolithic_code=source_code, source_pub_sha256=source_sha,
+        source_obs=compute_m102_blind_observables(source_study),
+        source_public_gate={"accepted": True, "public_input_sha256": source_sha},
+        model="mock", codex_info={}, stream_out_dir=tmp_path, run_id="guard_resume",
+        max_turns=4, reasoning_effort="medium", mock_backend=Backend(), gate_fn=public_gate, grade_fn=grade,
+    )
+    with pytest.raises(m6f.InfraExecutionPausedError, match="fixture guard provider outage"):
+        stream()
+    assert history.count(sub_tag) == 1 and history[-1] == "guard_induction"
+    assert graded_shas == []
+    pause_path = tmp_path / "infra_pause_state.json"
+    original_pause = pause_path.read_bytes()
+    pause = json.loads(original_pause)
+    pending = pause["completed_solve"]
+    assert pause["completed_prefix_step"] == 0
+    assert pause["execution_mode"] == "infra_interrupted_pending_guard"
+    assert pending["pending_stage"] == "guard_induction"
+    assert pending["completed_call_uuids"] == sorted(row["call_uuid"] for row in completed_calls)
+    raw_probe = ProbeReceiptStore(tmp_path / "probe_receipts").load_probe_receipt(pending["probe_id"])
+    assert raw_probe["receipt"]["candidate_raw_sha256"] == pending["candidate_sha256"]
+    assert not (tmp_path / "graph_ckpt_after_step_01.json").exists()
+    prefix_path = tmp_path / "graph_ckpt_after_step_00.json"
+    prefix_graph = PersistentMechanismGraph.load_checkpoint(prefix_path)
+    prefix = hydrate_m101_full_prefix_state(prefix_graph, ProbeReceiptStore(tmp_path / "probe_receipts", graph=prefix_graph))
+    assert prefix["online_policy_state"]["completed_step"] == 0
+    assert len(prefix["dag_library"]) == len(prefix["online_policy_state"]["mono_rows"]) == 1
+
+    resume = partial(stream, resume_from_checkpoint=prefix_path)
+    before_resume = len(history)
+    pending["public_input_sha256"] = "wrong-public-input"
+    pause_path.write_text(json.dumps(pause))
+    with pytest.raises(ValueError, match="Completed solve does not match"):
+        resume()
+    assert len(history) == before_resume
+    pause_path.write_bytes(original_pause)
+
+    with pytest.raises(m6f.InfraExecutionPausedError, match="fixture guard provider outage"):
+        resume()
+    assert json.loads(pause_path.read_text())["completed_solve"] == json.loads(original_pause)["completed_solve"]
+    assert not (tmp_path / "graph_ckpt_after_step_01.json").exists()
+    guard_fails = False
+    summary = resume()
+    assert history.count(sub_tag) == 1
+    assert history[before_resume:] == ["guard_induction", "guard_induction"]
+    assert guard_inputs[0] == guard_inputs[1] == guard_inputs[2]
+    assert graded_shas == [pending["candidate_sha256"]]
+    assert summary["episode_count"] == summary["strict_passes"] == 1
+    episode = json.loads((tmp_path / tasks[0].task_id / "00_episode_summary.json").read_text())
+    assert episode["public_gate_probe_id"] == pending["probe_id"]
+    assert episode["public_gate_probe_sha256"] == pending["probe_sha256"]
+    assert episode["public_gate_accepted"] and episode["guard_induction_accepted"]
+    assert episode["execution_mode"] == mode and episode["turns_used"] == 1
+    assert not pause_path.exists()
+    assert not (tmp_path / "guard_pending_step_01.json").exists()
+    assert (tmp_path / "graph_ckpt_after_step_01.json").is_file()
+
+
 def test_v04_rejects_zero_dimensional_splice_and_accepts_matching_foreign_local_id() -> None:
     producer = "import numpy as np\ndef run_node(inputs):\n    return {'out': np.array([inputs['__input__']['x']])}\n"
     array_producer = "def run_node(inputs):\n    x = inputs['__input__']['x']\n    return {'out': [1.0, 2.0]}\n"
@@ -2204,13 +2454,25 @@ def test_v11_report_uses_sealed_confirmation_for_verdicts_scores_and_campaign_fa
         assert rendered.count("125/128") >= 2
         assert "| `H = 12` | `YES` | `NO (Eager b02 S10/S11)` |" in rendered
     assert "Pair Pre-Fault Clean? | Campaign Pre-Fault Clean?" in report_generator.OUT_58_EN.read_text()
+    assert "CntMax/ActMax (Tot+ExtraHealth)" in report_generator.OUT_58_EN.read_text()
+    assert "调前探针计数峰值/实际峰值" in report_generator.OUT_58_ZH.read_text()
+    for report in (report_generator.OUT_58_EN, report_generator.OUT_58_ZH):
+        confirmation_table = report.read_text().split("## 2.", 1)[1].split("## 3.", 1)[0]
+        assert "| 4/4 (346) |" in confirmation_table
+        assert "| 4/5 (367+68) |" in confirmation_table
+        assert "| 4/5 (366+54) |" in confirmation_table
+    hub = (REPO_ROOT / "docs/hegel_machine_reuse_hub_20261006.md").read_text()
+    assert "历史组合探针中 `95/142` 属于接口/不变量拒绝" in hub
+    assert "在 CV 前拒绝 `a03/S5` 的两个精确 SHA 无效组合 `dag_05_r00` 和 `dag_05_r02`" in hub
+    assert "保留合法 `K=1` 和 `18/18` 个历史有效组合" in hub
+    assert "`_TrackedPayloadDict` runtime edge access tracking" in m102_runner.__doc__
 
     row_renderer = report_generator._arm_row_md
 
-    def mutate_row(summary: dict[str, Any], arm: str, pre_health_extra: int | None = None) -> str:
+    def mutate_row(summary: dict[str, Any], arm: str, *args: Any, **kwargs: Any) -> str:
         if summary.get("split") == "confirmation":
             summary["arm_outcome_totals"][M102_ARMS[0]]["strict_passes"] = 1
-        return row_renderer(summary, arm, pre_health_extra)
+        return row_renderer(summary, arm, *args, **kwargs)
 
     prior_report = report_generator.OUT_58_EN.read_bytes()
     monkeypatch.setattr(report_generator, "_arm_row_md", mutate_row)
