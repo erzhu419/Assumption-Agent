@@ -30,11 +30,16 @@ import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from datetime import datetime, timezone
+from functools import partial
 import hashlib
+from inspect import signature
 import json
 import math
+import marshal
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -52,7 +57,6 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.run_m9_9_autonomous_decomposition_experiment import (  # noqa: E402
-    _bootstrap_mean_ci,
     _exact_two_sided_sign_flip_p,
 )
 from hegel_machine.cognition import (  # noqa: E402
@@ -60,6 +64,7 @@ from hegel_machine.cognition import (  # noqa: E402
     m6_frontier_real_benchmarks as m6f,
     m7_autogenous_forest_pretraining as m7a,
 )
+from hegel_machine.cognition.checkpoint_storage import write_json_checkpoint  # noqa: E402
 from hegel_machine.cognition.cost_policy import (  # noqa: E402
     COST_POLICY_VERSION,
     aggregate_call_usages,
@@ -95,11 +100,14 @@ from hegel_machine.cognition.m10_1_unknown_cut_dag_discovery_world import (  # n
     M10_1_1_VERIFIER_SCHEMA_VERSION,
     build_feasible_domain_negative_witnesses,
     check_axis_aligned_all_of_guard_satisfiability,
+    check_m101_node_version_interface_compatible,
     compile_m101_dag_to_instrumented_solver_code,
     execute_m101_public_gate_in_container,
     grade_m101_candidate_in_container,
     hydrate_m101_full_prefix_state,
+    infer_m101_node_interface_contract,
     m101_task_to_frontier_task,
+    materialize_m101_public_batch,
     materialize_m101_public_study_and_sha,
     persist_m101_full_prefix_state,
     select_feasible_candidates_ranked_by_public_evidence,
@@ -168,6 +176,112 @@ def _docker_image_digest(image_name: str) -> str:
     return r.stdout.strip()
 
 
+def _safe_file_sha256(fp: Path | None, max_bytes: int = 128 * 1024 * 1024) -> str | None:
+    if fp is None:
+        return None
+    try:
+        if not fp.is_file() or fp.stat().st_size > max_bytes:
+            return None
+        return hashlib.sha256(fp.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _collect_external_router_provenance(codex_info: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Capture redacted executable/router script provenance & SHA-256 digests (`V02`, zero secrets/account IDs)."""
+    c_info = codex_info or {}
+    exe_str = str(c_info.get("executable") or shutil.which("codex") or "")
+    exe_p = Path(exe_str) if exe_str else None
+    resolved_p: Path | None = None
+    if exe_p is not None:
+        try:
+            resolved_p = exe_p.resolve()
+        except OSError:
+            resolved_p = exe_p
+
+    router_entry_p: Path | None = None
+    router_mod_p: Path | None = None
+    real_bin_str = os.environ.get("CODEX_REAL_BIN", "")
+    if resolved_p is not None and resolved_p.is_file():
+        try:
+            if resolved_p.stat().st_size <= 256 * 1024:
+                head_txt = resolved_p.read_text(encoding="utf-8", errors="replace")
+                router_text = "\n".join(ln for ln in head_txt.splitlines() if "CODEX_REAL_BIN=" not in ln)
+                py_matches = re.findall(r'["\']?(/[^"\'\s]+\.py)["\']?', router_text)
+                if py_matches:
+                    cand_py = Path(py_matches[0])
+                    if cand_py.is_file():
+                        router_entry_p = cand_py.resolve()
+                        sib_router = router_entry_p.parent / "codex_account_router.py"
+                        if sib_router.is_file():
+                            router_mod_p = sib_router.resolve()
+                rb_matches = re.findall(r'CODEX_REAL_BIN=["\']?([^"\'\n]+)["\']?', head_txt)
+                if rb_matches and "CODEX_REAL_BIN" not in os.environ:
+                    real_bin_str = rb_matches[0].strip()
+        except OSError:
+            pass
+
+    router_disabled = os.environ.get("CODEX_ROUTER_DISABLED", "").strip().lower() in ("1", "true", "yes")
+    accts_root = Path(os.environ.get("CODEX_ACCOUNTS_ROOT") or str(Path.home() / ".codex-accounts")).expanduser()
+    pool_count = 0
+    if accts_root.is_dir():
+        try:
+            for d in sorted(accts_root.iterdir()):
+                if d.is_dir() and not d.name.startswith(("_", ".")) and (d / "auth.json").is_file():
+                    pool_count += 1
+        except OSError:
+            pass
+
+    real_bin_p = None
+    if real_bin_str and "\x00" not in real_bin_str:
+        try:
+            resolved_bin = shutil.which(real_bin_str) if not Path(real_bin_str).is_absolute() else real_bin_str
+            if resolved_bin:
+                real_bin_p = Path(resolved_bin).resolve()
+        except (OSError, RuntimeError):
+            pass
+    real_bin_sha = _safe_file_sha256(real_bin_p)
+    real_bin_basename = None
+    if real_bin_p and real_bin_sha and re.fullmatch(r"(?:codex|codex-real|codex-bin|codex-[a-z0-9_]+-linux-musl|true)(?:\.exe)?", real_bin_p.name):
+        real_bin_basename = real_bin_p.name
+    return {
+        "executable_path": exe_str or None,
+        "resolved_target_path": (str(resolved_p) if resolved_p is not None else None),
+        "resolved_target_sha256": _safe_file_sha256(resolved_p),
+        "router_entry_script_path": (str(router_entry_p) if router_entry_p is not None else None),
+        "router_entry_script_sha256": _safe_file_sha256(router_entry_p),
+        "router_module_path": (str(router_mod_p) if router_mod_p is not None else None),
+        "router_module_sha256": _safe_file_sha256(router_mod_p),
+        "real_binary_configured": bool(real_bin_str) or "CODEX_REAL_BIN" in os.environ,
+        "real_binary_basename": real_bin_basename,
+        "real_binary_sha256": real_bin_sha,
+        "redacted_config_mode": {
+            "router_enabled": bool((not router_disabled) and (router_entry_p is not None or pool_count > 0)),
+            "codex_router_disabled_env": router_disabled,
+            "accounts_pool_present": accts_root.is_dir(),
+            "pool_account_count": pool_count,
+            "auth_mode": str(c_info.get("auth_mode") or "chatgpt"),
+            "provider_backend": str(c_info.get("provider_backend") or "openai_chatgpt_subscription_codex_cli"),
+        },
+    }
+
+
+def _unrounded_bootstrap_mean_ci(
+    diffs: list[float],
+    *,
+    seed: int = 99099,
+    n_boot: int = 10000,
+) -> list[float] | None:
+    """Full-precision cluster bootstrap 95% CI (`seed=99099`, `10,000` resamples, ZERO pre-rounding, `V10`)."""
+    if not diffs:
+        return None
+    arr = np.asarray(diffs, dtype=float)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(arr), size=(n_boot, len(arr)))
+    means = np.mean(arr[idx], axis=1)
+    return [float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))]
+
+
 def _paired_t_95ci(diffs: list[float]) -> list[float] | None:
     if len(diffs) < 2:
         return None
@@ -175,10 +289,10 @@ def _paired_t_95ci(diffs: list[float]) -> list[float] | None:
     sd = float(np.std(arr, ddof=1))
     mean = float(np.mean(arr))
     if sd == 0.0:
-        return [round(mean, 6), round(mean, 6)]
+        return [mean, mean]
     t_crit = float(scipy_stats.t.ppf(0.975, df=len(arr) - 1))
     hw = t_crit * sd / math.sqrt(len(arr))
-    return [round(mean - hw, 6), round(mean + hw, 6)]
+    return [float(mean - hw), float(mean + hw)]
 
 
 def paired_cluster_inference_stats(diffs: list[float]) -> dict[str, Any]:
@@ -190,13 +304,15 @@ def paired_cluster_inference_stats(diffs: list[float]) -> dict[str, Any]:
             "bootstrap_95ci": None,
             "paired_t_95ci": None,
         }
+    boot_ci = _unrounded_bootstrap_mean_ci(diffs, seed=99099, n_boot=10000)
+    t_ci = _paired_t_95ci(diffs)
     return {
         "n_clusters": len(diffs),
-        "mean_diff": round(float(np.mean(diffs)), 6),
-        "cluster_diffs": [round(float(x), 6) for x in diffs],
+        "mean_diff": float(np.mean(diffs)),
+        "cluster_diffs": [float(x) for x in diffs],
         "two_sided_sign_flip_p": _exact_two_sided_sign_flip_p(diffs),
-        "bootstrap_95ci": _bootstrap_mean_ci(diffs),
-        "paired_t_95ci": _paired_t_95ci(diffs),
+        "bootstrap_95ci": boot_ci,
+        "paired_t_95ci": t_ci,
     }
 
 
@@ -270,6 +386,219 @@ def _gate_cv_score(gate: dict[str, Any]) -> tuple[float, float, float]:
     return ym + tm, ym, tm
 
 
+class PreLLMPublicCVBudget:
+    """Shared per-episode pre-LLM public CV budget controller (`MAX_PRE_LLM_PROBES_PER_STEP = 4`, `V01`).
+
+    Governs ALL current-episode public CV container evaluations executed before the first paid LLM call:
+      - initial monolithic/DAG probes,
+      - borderline-CV alternative probes,
+      - compositional subgraph replay probes,
+      - alternative verified DAG probes,
+      - AND `_probe_existing_dag_nodes_health_in_container`.
+
+    The cache binds compiled code and exact verified input bytes to the effective gate configuration.
+    """
+
+    def __init__(self, max_probes: int = M102_MAX_PRE_LLM_PROBES_PER_STEP) -> None:
+        self.max_probes = int(max_probes)
+        self.new_cv_executions = 0
+        self.cache_hits = 0
+        self.pre_llm_wall_ms = 0.0
+        self.first_paid_llm_started = False
+        self.dispatch_already_occurred = False
+        self._attempt_used = 0
+        self._restored_keys: set[tuple[str, str, str]] = set()
+        self._cache: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self._observed_summaries: list[dict[str, Any]] = []
+
+    @property
+    def remaining(self) -> int:
+        return self.max_probes - self.new_cv_executions
+
+    @property
+    def schedule_remaining(self) -> int:
+        # Replay the original candidate schedule before spending any remaining physical slots.
+        return self.max_probes - self._attempt_used
+
+    def pause_state(self) -> dict[str, Any]:
+        return {
+            "used": self.new_cv_executions,
+            "pre_llm_new_cv_executions": self.new_cv_executions,
+            "pre_llm_wall_ms": self.pre_llm_wall_ms,
+            "cache_hits": self.cache_hits,
+            "cache": [{"key": list(key), "result": result} for key, result in self._cache.items()],
+            "observed_summaries": self._observed_summaries,
+            "dispatch_already_occurred": self.dispatch_already_occurred,
+        }
+
+    def restore_pause_state(self, state: dict[str, Any], public_input_sha256: str) -> None:
+        used = state["used"]
+        if used != state["pre_llm_new_cv_executions"] or not 0 <= used <= self.max_probes:
+            raise ValueError("Invalid pre-LLM probe usage in pause checkpoint")
+        self.new_cv_executions = used
+        self.pre_llm_wall_ms = float(state["pre_llm_wall_ms"])
+        self.cache_hits = int(state["cache_hits"])
+        self.dispatch_already_occurred = bool(state["dispatch_already_occurred"])
+        self._observed_summaries = state["observed_summaries"]
+        for entry in state["cache"]:
+            compiled_sha, input_sha, config_sha = entry["key"]
+            result = entry["result"]
+            if (
+                input_sha != public_input_sha256
+                or result["gate"].get("public_input_sha256") != input_sha
+                or result["compiled_sha256"] != compiled_sha
+            ):
+                raise ValueError("Invalid cached probe identity in pause checkpoint")
+            self._cache[(compiled_sha, input_sha, config_sha)] = result
+        self._restored_keys = set(self._cache)
+
+    def mark_paid_llm_started(self) -> None:
+        assert self.new_cv_executions <= self.max_probes, (
+            f"Pre-LLM public CV budget violated before first paid LLM call: "
+            f"{self.new_cv_executions} > {self.max_probes} (`V01`)"
+        )
+        self.first_paid_llm_started = True
+
+    def get_observed_summaries(self) -> list[dict[str, Any]]:
+        return deepcopy(self._observed_summaries)
+
+    def evaluate_or_reuse(
+        self,
+        *,
+        task: HoldoutOODTask,
+        candidate_code: str,
+        public_input_sha256: str,
+        expect_dag_trace: bool,
+        probe_store: ProbeReceiptStore | None = None,
+        probe_kind: str = "pre_llm_dag_probe",
+        metadata: dict[str, Any] | None = None,
+        gate_fn: Any = execute_m101_public_gate_in_container,
+        verifier_version: str = SHARED_KERNEL_VERSION,
+        receipt_transform: Any = None,
+        gate_options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        assert not self.first_paid_llm_started, "PreLLMPublicCVBudget called after first paid LLM call started!"
+        comp_sha = hashlib.sha256(candidate_code.encode("utf-8")).hexdigest()
+        gate_args = {"task": task, "candidate_code": candidate_code, "expect_dag_trace": expect_dag_trace, **(gate_options or {})}
+        bound = signature(gate_fn).bind(**gate_args)
+        bound.apply_defaults()
+        config = {
+            name: val for name, val in bound.arguments.items()
+            if name not in {"task", "candidate_code", "public_batch_bytes"}
+        }
+        gate_impl = gate_fn.func if isinstance(gate_fn, partial) else gate_fn
+        fn_code = getattr(gate_impl, "__code__", None)
+        config_sha = _canonical_json_sha256({
+            "gate": f"{gate_impl.__module__}.{getattr(gate_impl, '__qualname__', type(gate_impl).__qualname__)}",
+            "gate_code_sha256": hashlib.sha256(marshal.dumps(fn_code)).hexdigest() if fn_code is not None else None,
+            "gate_options": config,
+            "verifier_version": verifier_version,
+            "verifier_schema_version": M10_1_1_VERIFIER_SCHEMA_VERSION,
+            "dag_bounds": [M101_MAX_ACTIVE_NODES, M101_MAX_DEPTH, M101_MAX_FANOUT],
+        })
+        key = (comp_sha, public_input_sha256, config_sha)
+        if key in self._cache:
+            if key in self._restored_keys:
+                self._restored_keys.remove(key)
+                self._attempt_used += 1
+            self.cache_hits += 1
+            cached = self._cache[key]
+            return {
+                "reused_cached_receipt": True,
+                "skipped_budget_exhausted": False,
+                "gate": deepcopy(cached["gate"]),
+                "persisted_receipt": deepcopy(cached["persisted_receipt"]),
+                "probe_id": str(cached["probe_id"]),
+                "probe_sha256": str(cached["probe_sha256"]),
+                "compiled_sha256": comp_sha,
+                "public_input_sha256": str(cached["public_input_sha256"]),
+                "verifier_version": str(verifier_version),
+                "wall_ms": 0.0,
+            }
+        if self.dispatch_already_occurred or self.remaining <= 0:
+            return {
+                "reused_cached_receipt": False,
+                "skipped_budget_exhausted": True,
+                "gate": None,
+                "persisted_receipt": None,
+                "probe_id": "",
+                "probe_sha256": "",
+                "compiled_sha256": comp_sha,
+                "public_input_sha256": str(public_input_sha256),
+                "verifier_version": str(verifier_version),
+                "wall_ms": 0.0,
+            }
+
+        self.new_cv_executions += 1
+        self._attempt_used += 1
+        assert self.new_cv_executions <= self.max_probes
+        gate = gate_fn(**gate_args)
+        w_ms = float(gate.get("wall_ms") or 0.0)
+        self.pre_llm_wall_ms += w_ms
+        eff_pub_sha = str(gate.get("public_input_sha256") or "")
+        if (eff_pub_sha or gate.get("accepted")) and eff_pub_sha != public_input_sha256:
+            raise ValueError("Public gate returned a mismatched public_input_sha256")
+        rec_to_persist = receipt_transform(gate, comp_sha, eff_pub_sha) if callable(receipt_transform) else gate
+        pid, psha = ("", "")
+        if probe_store is not None:
+            pid, psha = _persist_m102_probe(
+                probe_store,
+                probe_kind=probe_kind,
+                receipt=rec_to_persist,
+                metadata=metadata,
+            )
+        cache_val = {
+            "gate": deepcopy(gate),
+            "persisted_receipt": deepcopy(rec_to_persist),
+            "probe_id": pid,
+            "probe_sha256": psha,
+            "compiled_sha256": comp_sha,
+            "public_input_sha256": eff_pub_sha,
+            "verifier_version": str(verifier_version),
+        }
+        if eff_pub_sha and m6f.classify_gate_or_runtime_outcome(gate) != "container_runtime_error":
+            self._cache[key] = cache_val
+        self._observed_summaries.append(
+            {
+                "probe_id": pid,
+                "probe_kind": probe_kind,
+                "compiled_sha256": comp_sha,
+                "accepted": bool(gate.get("accepted")),
+                "schema_valid": bool(gate.get("schema_valid")),
+                "cv_metrics": deepcopy(gate.get("cv_metrics") or {}),
+                "errors": list(gate.get("errors") or []),
+            }
+        )
+        return {
+            "reused_cached_receipt": False,
+            "skipped_budget_exhausted": False,
+            "gate": gate,
+            "persisted_receipt": rec_to_persist,
+            "probe_id": pid,
+            "probe_sha256": psha,
+            "compiled_sha256": comp_sha,
+            "public_input_sha256": eff_pub_sha,
+            "verifier_version": str(verifier_version),
+            "wall_ms": w_ms,
+        }
+
+
+def _compute_dag_code_combination_fingerprint(
+    dag: ExecutableComputationDAG,
+    node_library: dict[str, ExecutableModuleNode],
+    verifier_version: str = SHARED_KERNEL_VERSION,
+) -> str:
+    return _canonical_json_sha256(
+        {
+            "nodes": sorted(dag.nodes),
+            "edges": sorted([list(e) for e in dag.edges]),
+            "sink_node_id": dag.sink_node_id,
+            "node_code_shas": {nid: node_library[vid].code_sha256 for nid, vid in sorted(dag.node_versions.items())},
+            "verifier_version": str(verifier_version),
+        }
+    )
+
+
 def _rank_compositional_node_version_combinations_m102(
     *,
     template_dag: ExecutableComputationDAG,
@@ -278,12 +607,41 @@ def _rank_compositional_node_version_combinations_m102(
     obs_now: dict[str, float | None],
     already_tried_fingerprints: set[str],
     max_candidates: int = 3,
+    incompatible_interface_fingerprints: set[str] | None = None,
+    evaluated_compositional_cv_verdicts: dict[str, dict[str, Any]] | None = None,
+    public_input_sha256: str = "",
+    verifier_version: str = SHARED_KERNEL_VERSION,
 ) -> list[ExecutableComputationDAG]:
-    """Data-driven `0`-LLM compositional subgraph replay over already-verified node versions using `stat_00..stat_17`."""
+    """Interface-checked `0`-LLM compositional subgraph replay over already-verified node versions (`stat_00..stat_17`, `V04`)."""
+    is_multi = len(template_dag.nodes) > 1
+    incoming_by_nid: dict[str, list[str]] = {
+        nid: sorted(u for u, v in template_dag.edges if v == nid)
+        for nid in template_dag.nodes
+    }
+
     versions_by_node: dict[str, list[str]] = {}
     for nid in template_dag.nodes:
-        vids = sorted(vid for vid, m in node_library.items() if m.node_id == nid)
-        versions_by_node[nid] = vids if vids else [template_dag.node_versions[nid]]
+        slot_vid = template_dag.node_versions.get(nid)
+        slot_node = node_library.get(slot_vid)
+        compat_vids = []
+        for vid, node in sorted(node_library.items()):
+            slot_contract = None
+            if node.node_id != nid and vid != slot_vid:
+                if not is_multi or slot_node is None or node.interface_contract.get("entrypoint_kind") != "run_node_modular":
+                    continue
+                slot_contract = slot_node.interface_contract
+            if check_m101_node_version_interface_compatible(
+                node,
+                target_node_id=nid,
+                incoming_sources=incoming_by_nid[nid],
+                is_multi_node_dag=is_multi,
+                is_sink=(nid == template_dag.sink_node_id),
+                target_slot_contract=slot_contract,
+            )["compatible"]:
+                compat_vids.append(vid)
+        if not compat_vids:
+            return []
+        versions_by_node[nid] = compat_vids
 
     if all(len(v) <= 1 for v in versions_by_node.values()):
         return []
@@ -365,6 +723,38 @@ def _rank_compositional_node_version_combinations_m102(
             origin_action="reuse_subgraph",
             origin_step=0,
         )
+        code_combo_fp = _compute_dag_code_combination_fingerprint(cand_dag, node_library, verifier_version=verifier_version)
+        if incompatible_interface_fingerprints is not None and code_combo_fp in incompatible_interface_fingerprints:
+            continue
+
+        # Cross-node producer/consumer subkey contract check (`V04`)
+        up_contracts = {
+            nid_u: (node_library[vid_u].interface_contract or infer_m101_node_interface_contract(node_library[vid_u].code, node_id=nid_u))
+            for nid_u, vid_u in nv_map.items()
+        }
+        combo_ok = True
+        for nid_c, vid_c in nv_map.items():
+            chk_c = check_m101_node_version_interface_compatible(
+                node_library[vid_c],
+                target_node_id=nid_c,
+                incoming_sources=incoming_by_nid[nid_c],
+                is_multi_node_dag=is_multi,
+                is_sink=(nid_c == template_dag.sink_node_id),
+                upstream_contracts=up_contracts,
+            )
+            if not chk_c["compatible"]:
+                combo_ok = False
+                break
+        if not combo_ok:
+            if incompatible_interface_fingerprints is not None:
+                incompatible_interface_fingerprints.add(code_combo_fp)
+            continue
+
+        if evaluated_compositional_cv_verdicts is not None and public_input_sha256:
+            cv_key = f"{code_combo_fp}::{public_input_sha256}::{verifier_version}"
+            if cv_key in evaluated_compositional_cv_verdicts:
+                continue
+
         fp = cand_dag.topology_fingerprint()
         if fp in already_tried_fingerprints:
             continue
@@ -394,15 +784,18 @@ def _inject_m102_equal_info_archive(
     for ent in prior_entries:
         tag = str(ent["short_name"])
         code_txt = str(ent["code"])
+        c_sha = str(ent.get("compiled_sha256") or ent.get("code_sha256") or hashlib.sha256(code_txt.encode("utf-8")).hexdigest())
         extra.append(f"open('/tmp/hegel_continual_archive/{tag}_solver.py', 'w').write({code_txt!r})")
-        manifest.append(
-            {
-                "short_name": tag,
-                "task_id": ent["task_id"],
-                "solver_path": f"/tmp/hegel_continual_archive/{tag}_solver.py",
-                "stat_summary": ent.get("obs"),
-            }
-        )
+        m_row: dict[str, Any] = {
+            "short_name": tag,
+            "task_id": ent["task_id"],
+            "solver_path": f"/tmp/hegel_continual_archive/{tag}_solver.py",
+            "compiled_sha256": c_sha,
+            "stat_summary": ent.get("obs"),
+        }
+        if ent.get("dag_id"):
+            m_row["dag_id"] = str(ent["dag_id"])
+        manifest.append(m_row)
     extra.append(f"open('/tmp/hegel_continual_archive/archive_manifest.json', 'w').write({json.dumps(manifest, indent=2)!r})")
     if pre_llm_diag is not None:
         extra.append(
@@ -840,28 +1233,93 @@ def _probe_existing_dag_nodes_health_in_container(
     task: HoldoutOODTask,
     dag: ExecutableComputationDAG,
     node_library: dict[str, ExecutableModuleNode],
+    pre_llm_budget: PreLLMPublicCVBudget | None = None,
+    probe_store: ProbeReceiptStore | None = None,
+    public_input_sha256: str = "",
+    metadata: dict[str, Any] | None = None,
+    gate_fn: Any = execute_m101_public_gate_in_container,
+    verifier_version: str = SHARED_KERNEL_VERSION,
 ) -> dict[str, Any]:
+    """Inspect runtime interface health of `dag` while strictly honoring `PreLLMPublicCVBudget` (`V01` + `V05`)."""
     code_txt, comp_meta = compile_m101_dag_to_instrumented_solver_code(dag, node_library)
-    gate = execute_m101_public_gate_in_container(task=task, candidate_code=code_txt, expect_dag_trace=True)
-    tr = gate.get("dag_runtime_trace") or {}
-    nodes_clean = bool(
-        gate.get("schema_valid")
-        and isinstance(tr, dict)
-        and tr.get("all_exec_count_eq_1")
-        and tr.get("all_declared_edges_consumed", True)
-    )
-    return {
-        "healthy": nodes_clean,
-        "dag_id": dag.dag_id,
-        "active_node_count": comp_meta["active_node_count"],
-        "compiled_sha256": comp_meta["compiled_sha256"],
-        "schema_valid": bool(gate.get("schema_valid")),
-        "accepted": bool(gate.get("accepted")),
-        "cv_metrics": gate.get("cv_metrics") or {},
-        "dag_runtime_trace": tr,
-        "errors": gate.get("errors") or [],
-        "wall_ms": float(gate.get("wall_ms") or 0.0),
-    }
+
+    def _build_health_receipt(gate_d: dict[str, Any], comp_sha: str, eff_in_sha: str) -> dict[str, Any]:
+        tr_d = gate_d.get("dag_runtime_trace") or {}
+        nodes_clean = bool(
+            gate_d.get("schema_valid")
+            and isinstance(tr_d, dict)
+            and tr_d.get("all_exec_count_eq_1")
+            and tr_d.get("all_declared_edges_consumed", True)
+        )
+        return {
+            "healthy": nodes_clean,
+            "dag_id": dag.dag_id,
+            "active_node_count": comp_meta["active_node_count"],
+            "compiled_sha256": comp_sha,
+            "public_input_sha256": eff_in_sha,
+            "kernel_version": str(gate_d.get("kernel_version") or verifier_version),
+            "schema_valid": bool(gate_d.get("schema_valid")),
+            "accepted": bool(gate_d.get("accepted")),
+            "cv_metrics": gate_d.get("cv_metrics") or {},
+            "dag_runtime_trace": tr_d,
+            "errors": gate_d.get("errors") or [],
+            "wall_ms": float(gate_d.get("wall_ms") or 0.0),
+        }
+
+    if pre_llm_budget is not None and not pre_llm_budget.first_paid_llm_started:
+        ev = pre_llm_budget.evaluate_or_reuse(
+            task=task,
+            candidate_code=code_txt,
+            public_input_sha256=public_input_sha256,
+            expect_dag_trace=True,
+            probe_store=probe_store,
+            probe_kind="dag_node_health_probe",
+            metadata=metadata,
+            gate_fn=gate_fn,
+            verifier_version=verifier_version,
+            receipt_transform=_build_health_receipt,
+        )
+        if ev["skipped_budget_exhausted"]:
+            return {
+                "healthy": False,
+                "dag_id": dag.dag_id,
+                "active_node_count": comp_meta["active_node_count"],
+                "compiled_sha256": comp_meta["compiled_sha256"],
+                "public_input_sha256": str(public_input_sha256),
+                "kernel_version": str(verifier_version),
+                "skipped_budget_exhausted": True,
+                "reused_cached_receipt": False,
+                "observed_pre_llm_probe_summaries": pre_llm_budget.get_observed_summaries(),
+                "probe_id": "",
+                "probe_sha256": "",
+                "wall_ms": 0.0,
+            }
+        gate = ev["gate"]
+        rec = _build_health_receipt(gate, comp_meta["compiled_sha256"], str(ev["public_input_sha256"]))
+        rec["reused_cached_receipt"] = bool(ev["reused_cached_receipt"])
+        rec["skipped_budget_exhausted"] = False
+        rec["probe_id"] = str(ev["probe_id"])
+        rec["probe_sha256"] = str(ev["probe_sha256"])
+        if ev["reused_cached_receipt"]:
+            rec["wall_ms"] = 0.0
+        return rec
+
+    gate = gate_fn(task=task, candidate_code=code_txt, expect_dag_trace=True)
+    eff_in_sha = str(gate.get("public_input_sha256") or public_input_sha256)
+    rec_post = _build_health_receipt(gate, comp_meta["compiled_sha256"], eff_in_sha)
+    pid, psha = ("", "")
+    if probe_store is not None:
+        pid, psha = _persist_m102_probe(
+            probe_store,
+            probe_kind="dag_node_health_probe",
+            receipt=rec_post,
+            metadata=metadata,
+        )
+    rec_post["reused_cached_receipt"] = False
+    rec_post["skipped_budget_exhausted"] = False
+    rec_post["probe_id"] = pid
+    rec_post["probe_sha256"] = psha
+    return rec_post
 
 
 # ============================================================================
@@ -988,6 +1446,26 @@ def _run_stage_s_shared_source(
     }
 
 
+def _load_stage_s_shared_source(s_dir: Path, task: HoldoutOODTask) -> dict[str, Any]:
+    summary = json.loads((s_dir / "00_stage_S_summary.json").read_text(encoding="utf-8"))
+    gate = json.loads((s_dir / "stage_s_public_gate.json").read_text(encoding="utf-8"))
+    candidates = [_extract_submitted_files(d).get("batch_solver.py", "") for d in (s_dir, s_dir / "retry_att_2")]
+    candidates.append("")
+    code = next((c for c in candidates if hashlib.sha256(c.encode("utf-8")).hexdigest() == summary["source_code_sha256"]), None)
+    if code is None:
+        raise ValueError(f"Missing submitted Stage S code matching the recorded SHA in {s_dir}")
+    public_study, _, numeric_sha = materialize_m101_public_study_and_sha(task)
+    if numeric_sha != summary["canonical_numeric_sha256"]:
+        raise ValueError(f"Stage S public task differs from the recorded input in {s_dir}")
+    return {
+        "summary": summary,
+        "source_monolithic_code": code,
+        "source_pub_sha256": summary["public_input_sha256"],
+        "source_obs": compute_m102_blind_observables(public_study),
+        "source_public_gate": gate,
+    }
+
+
 def _persist_m102_prefix_state(
     graph: PersistentMechanismGraph,
     *,
@@ -1006,6 +1484,7 @@ def _persist_m102_prefix_state(
     version_counter: int,
     dag_counter: int,
     event_seq: int,
+    online_policy_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     blob = persist_m101_full_prefix_state(
         graph,
@@ -1024,6 +1503,7 @@ def _persist_m102_prefix_state(
         version_counter=version_counter,
         dag_counter=dag_counter,
         event_seq=event_seq,
+        online_policy_state=online_policy_state,
     )
     graph.forest.questions[M102_DAG_LEDGER_FOREST_KEY] = blob
     graph.sync_authoritative_state_to_forest()
@@ -1050,89 +1530,227 @@ def _run_one_m102_world_arm_stream(
     max_turns: int,
     reasoning_effort: str,
     mock_backend: Any = None,
+    pause_on_infra_failure: bool = True,
+    resume_from_checkpoint: Path | None = None,
+    gate_fn: Any = execute_m101_public_gate_in_container,
+    grade_fn: Any = grade_m101_candidate_in_container,
 ) -> dict[str, Any]:
-    """Execute one `H = 16` continual stream for `(spec, arm)` under strict equal-probe-cap (`<= 4`) & de-scaffolded prompts."""
+    """Execute one `H = 16` continual stream for `(spec, arm)` under strict unified 4-probe cap (`V01`),
+    resumable infra pause (`V02`), interface-compatible compositional matching (`V04`), and full prefix resume (`V07`).
+    """
     wid = spec.world_id
     total_horizon = len(stream_tasks)
     stream_t0 = monotonic()
     stream_out_dir.mkdir(parents=True, exist_ok=True)
-
-    forest = deepcopy(base_v7_forest)
-    graph = PersistentMechanismGraph(forest=forest)
-    probe_store = ProbeReceiptStore(stream_out_dir / "probe_receipts", graph=graph)
-
-    s0_pid, s0_psha = _persist_m102_probe(
-        probe_store,
-        probe_kind="stage_s_initial_gate",
-        receipt=source_public_gate,
-        metadata={"world_id": wid, "arm": arm, "step": 0, "task_id": s_task.task_id},
-    )
-
-    prior_archive_entries: list[dict[str, Any]] = [
-        {
-            "short_name": s_task.short_name,
-            "task_id": s_task.task_id,
-            "code": source_monolithic_code,
-            "obs": source_obs,
-        }
-    ]
-    verified_tasks_by_dag: dict[str, HoldoutOODTask] = {"dag_00": s_task}
-
-    mono_rows: list[dict[str, Any]] = [
-        {
-            "id": "mono_r00",
-            "guard": {},
-            "code": source_monolithic_code,
-            "code_sha256": hashlib.sha256(source_monolithic_code.encode("utf-8")).hexdigest(),
-            "priority": 10,
-            "origin_step": 0,
-            "probe_id": s0_pid,
-            "probe_sha256": s0_psha,
-        }
-    ]
-    mono_pos_obs: dict[str, list[dict[str, float | None]]] = {"mono_r00": [source_obs]}
-    mono_neg_obs: dict[str, list[dict[str, float | None]]] = {}
-
-    node_library: dict[str, ExecutableModuleNode] = {
-        "nv_00_00": ExecutableModuleNode(
-            node_id="node_00",
-            version_id="nv_00_00",
-            code=source_monolithic_code,
-            priority=10,
-            origin_action="keep_monolithic",
-            origin_step=0,
-            probe_receipt_id=s0_pid,
-            probe_receipt_sha256=s0_psha,
-        )
+    all_tasks_by_id: dict[str, HoldoutOODTask] = {
+        s_task.task_id: s_task,
+        **{tk.task_id: tk for tk in stream_tasks},
     }
-    dag_library: list[ExecutableComputationDAG] = [
-        ExecutableComputationDAG(
-            dag_id="dag_00",
-            nodes=["node_00"],
-            edges=[("__input__", "node_00")],
-            sink_node_id="node_00",
-            node_versions={"node_00": "nv_00_00"},
-            applicability_guard={},
-            priority=10,
-            origin_action="keep_monolithic",
-            origin_step=0,
+
+    episode_results: list[dict[str, Any]] = []
+    action_log: list[dict[str, Any]] = []
+    failed_search_events: list[dict[str, Any]] = []
+    investment_gate_log: list[dict[str, Any]] = []
+    incompatible_interface_fingerprints: set[str] = set()
+    evaluated_compositional_cv_verdicts: dict[str, dict[str, Any]] = {}
+    start_step = 1
+    resume_pause: dict[str, Any] = {}
+    pause_path = stream_out_dir / "infra_pause_state.json"
+
+    if resume_from_checkpoint is not None:
+        graph = PersistentMechanismGraph.load_checkpoint(resume_from_checkpoint)
+        probe_store = ProbeReceiptStore(stream_out_dir / "probe_receipts", graph=graph)
+        hyd = hydrate_m101_full_prefix_state(graph, probe_store, allowed_guard_features=M102_OBSERVABLE_NAMES)
+        if not hyd["online_policy_state_complete"] or not isinstance(hyd["online_policy_state"], dict):
+            raise ValueError(f"Checkpoint `{resume_from_checkpoint}` lacks complete `online_policy_state` (`V07`)")
+        if hyd["world_id"] != wid or hyd["arm"] != arm:
+            raise ValueError(f"Checkpoint world/arm mismatch: expected {wid}/{arm}, got {hyd['world_id']}/{hyd['arm']} (`V07`)")
+        ops = hyd["online_policy_state"]
+        node_library = hyd["node_library"]
+        dag_library = hyd["dag_library"]
+        withdrawals = hyd["withdrawals"]
+        dag_pos_obs = hyd["dag_pos_obs"]
+        dag_neg_obs = hyd["dag_neg_obs"]
+        node_pos_obs = hyd["node_pos_obs"]
+        dag_last_pos_probe = hyd["dag_last_pos_probe"]
+        candidate_input_verdicts = hyd["candidate_input_verdicts"]
+        attempted_decomp_from_dag_ids = hyd["attempted_decomp_from_dag_ids"]
+        covered_dag_pairs = hyd["covered_dag_pairs"]
+        version_counter = int(hyd["version_counter"])
+        dag_counter = int(hyd["dag_counter"])
+        event_seq = int(hyd["event_seq"])
+        consecutive_failed_dag_searches = int(ops["consecutive_failed_dag_searches"])
+        failed_search_events = deepcopy(list(ops["failed_search_events"]))
+        solver_free_dag_reuse_hits = int(ops["solver_free_dag_reuse_hits"])
+        prior_archive_entries = deepcopy(list(ops["prior_archive_entries"]))
+        mono_rows = deepcopy(list(ops["mono_rows"]))
+        mono_pos_obs = deepcopy(dict(ops["mono_pos_obs"]))
+        mono_neg_obs = deepcopy(dict(ops["mono_neg_obs"]))
+        investment_gate_log = deepcopy(list(ops["investment_gate_log"]))
+        action_log = deepcopy(list(ops.get("action_log") or []))
+        episode_results = deepcopy(list(ops.get("episode_results") or []))
+        incompatible_interface_fingerprints = set(ops.get("incompatible_interface_fingerprints") or [])
+        evaluated_compositional_cv_verdicts = deepcopy(dict(ops.get("evaluated_compositional_cv_verdicts") or {}))
+        verified_tasks_by_dag = {}
+        for d_id, ref_d in (ops["verified_tasks_by_dag"] or {}).items():
+            tid = str(ref_d["task_id"])
+            if tid not in all_tasks_by_id:
+                raise ValueError(f"Unknown verified task_id `{tid}` in checkpoint (`V07`)")
+            tk_obj = all_tasks_by_id[tid]
+            exp_setup_sha = str(ref_d.get("public_setup_sha256") or "")
+            if exp_setup_sha and hashlib.sha256(tk_obj.public_setup_py.encode("utf-8")).hexdigest() != exp_setup_sha:
+                raise ValueError(f"Tampered public_setup_sha256 for verified task `{tid}` on resume (`V07`)")
+            verified_tasks_by_dag[str(d_id)] = tk_obj
+        completed_step = int(ops.get("completed_step", len(episode_results)))
+        if len(episode_results) < completed_step:
+            episode_results = []
+            for prev_idx in range(1, completed_step + 1):
+                prev_fp = stream_out_dir / stream_tasks[prev_idx - 1].task_id / "00_episode_summary.json"
+                if prev_fp.is_file():
+                    episode_results.append(json.loads(prev_fp.read_text(encoding="utf-8")))
+        start_step = completed_step + 1
+        if pause_path.is_file():
+            saved_pause = json.loads(pause_path.read_text(encoding="utf-8"))
+            if saved_pause["paused_at_step"] == start_step:
+                if any((
+                    saved_pause["world_id"] != wid,
+                    saved_pause["arm"] != arm,
+                    saved_pause["completed_prefix_step"] != completed_step,
+                    Path(saved_pause["resume_checkpoint_path"]).resolve() != resume_from_checkpoint.resolve(),
+                )):
+                    raise ValueError("Active pause does not match the requested stream checkpoint")
+                if "pre_llm_budget" not in saved_pause:
+                    raise ValueError("Active pause lacks the episode's pre-LLM probe budget")
+                resume_pause = saved_pause
+    else:
+        forest = deepcopy(base_v7_forest)
+        graph = PersistentMechanismGraph(forest=forest)
+        probe_store = ProbeReceiptStore(stream_out_dir / "probe_receipts", graph=graph)
+
+        s0_pid, s0_psha = _persist_m102_probe(
+            probe_store,
+            probe_kind="stage_s_initial_gate",
+            receipt=source_public_gate,
+            metadata={"world_id": wid, "arm": arm, "step": 0, "task_id": s_task.task_id},
         )
-    ]
-    dag_pos_obs: dict[str, list[dict[str, float | None]]] = {"dag_00": [source_obs]}
-    dag_neg_obs: dict[str, list[dict[str, float | None]]] = {}
-    dag_last_pos_probe: dict[str, tuple[str, str]] = {"dag_00": (s0_pid, s0_psha)}
-    node_pos_obs: dict[str, list[dict[str, float | None]]] = {"nv_00_00": [source_obs]}
-    candidate_input_verdicts: dict[str, dict[str, Any]] = {
-        f"dag_00::{source_pub_sha256}": {"accepted": bool(source_public_gate.get("accepted")), "probe_id": s0_pid}
-    }
-    covered_dag_pairs: set[tuple[str, str]] = set()
-    withdrawals: list[CutWithdrawalMergeReceipt] = []
-    attempted_decomp_from_dag_ids: set[str] = set()
-    version_counter = 1
-    dag_counter = 1
-    event_seq = 0
-    consecutive_failed_dag_searches = 0
-    solver_free_dag_reuse_hits = 0
+        s0_csha = hashlib.sha256(source_monolithic_code.encode("utf-8")).hexdigest()
+        prior_archive_entries = [
+            {
+                "short_name": s_task.short_name,
+                "task_id": s_task.task_id,
+                "code": source_monolithic_code,
+                "code_sha256": s0_csha,
+                "compiled_sha256": s0_csha,
+                "obs": source_obs,
+                "dag_id": "dag_00",
+            }
+        ]
+        verified_tasks_by_dag = {"dag_00": s_task}
+
+        mono_rows = [
+            {
+                "id": "mono_r00",
+                "guard": {},
+                "code": source_monolithic_code,
+                "code_sha256": s0_csha,
+                "priority": 10,
+                "origin_step": 0,
+                "probe_id": s0_pid,
+                "probe_sha256": s0_psha,
+            }
+        ]
+        mono_pos_obs = {"mono_r00": [source_obs]}
+        mono_neg_obs = {}
+
+        node_library = {
+            "nv_00_00": ExecutableModuleNode(
+                node_id="node_00",
+                version_id="nv_00_00",
+                code=source_monolithic_code,
+                priority=10,
+                origin_action="keep_monolithic",
+                origin_step=0,
+                probe_receipt_id=s0_pid,
+                probe_receipt_sha256=s0_psha,
+            )
+        }
+        dag_library = [
+            ExecutableComputationDAG(
+                dag_id="dag_00",
+                nodes=["node_00"],
+                edges=[("__input__", "node_00")],
+                sink_node_id="node_00",
+                node_versions={"node_00": "nv_00_00"},
+                applicability_guard={},
+                priority=10,
+                origin_action="keep_monolithic",
+                origin_step=0,
+            )
+        ]
+        dag_pos_obs = {"dag_00": [source_obs]}
+        dag_neg_obs = {}
+        dag_last_pos_probe = {"dag_00": (s0_pid, s0_psha)}
+        node_pos_obs = {"nv_00_00": [source_obs]}
+        candidate_input_verdicts = {
+            f"dag_00::{source_pub_sha256}": {"accepted": bool(source_public_gate.get("accepted")), "probe_id": s0_pid}
+        }
+        covered_dag_pairs = set()
+        withdrawals = []
+        attempted_decomp_from_dag_ids = set()
+        version_counter = 1
+        dag_counter = 1
+        event_seq = 0
+        consecutive_failed_dag_searches = 0
+        solver_free_dag_reuse_hits = 0
+
+    def _build_online_policy_snapshot(completed_step_num: int) -> dict[str, Any]:
+        return {
+            "completed_step": int(completed_step_num),
+            "consecutive_failed_dag_searches": int(consecutive_failed_dag_searches),
+            "failed_search_events": deepcopy(failed_search_events),
+            "solver_free_dag_reuse_hits": int(solver_free_dag_reuse_hits),
+            "verified_tasks_by_dag": verified_tasks_by_dag,
+            "prior_archive_entries": deepcopy(prior_archive_entries),
+            "mono_rows": deepcopy(mono_rows),
+            "mono_pos_obs": deepcopy(mono_pos_obs),
+            "mono_neg_obs": deepcopy(mono_neg_obs),
+            "investment_gate_log": deepcopy(investment_gate_log),
+            "action_log": deepcopy(action_log),
+            "episode_results": deepcopy(episode_results),
+            "incompatible_interface_fingerprints": sorted(incompatible_interface_fingerprints),
+            "evaluated_compositional_cv_verdicts": deepcopy(evaluated_compositional_cv_verdicts),
+        }
+
+    def _append_verified_program_to_archive(
+        *,
+        short_name: str,
+        task_id: str,
+        code_txt: str,
+        obs_dict: dict[str, float | None],
+        dag_id: str = "",
+    ) -> None:
+        if not code_txt or not code_txt.strip():
+            return
+        c_sha = hashlib.sha256(code_txt.encode("utf-8")).hexdigest()
+        for existing_e in prior_archive_entries:
+            ex_sha = str(
+                existing_e.get("compiled_sha256")
+                or existing_e.get("code_sha256")
+                or hashlib.sha256(str(existing_e.get("code") or "").encode("utf-8")).hexdigest()
+            )
+            if ex_sha == c_sha:
+                return
+        entry_new: dict[str, Any] = {
+            "short_name": str(short_name),
+            "task_id": str(task_id),
+            "code": code_txt,
+            "code_sha256": c_sha,
+            "compiled_sha256": c_sha,
+            "obs": deepcopy(obs_dict),
+        }
+        if dag_id:
+            entry_new["dag_id"] = str(dag_id)
+        prior_archive_entries.append(entry_new)
 
     def _next_vid(nid: str) -> str:
         nonlocal version_counter
@@ -1146,14 +1764,67 @@ def _run_one_m102_world_arm_stream(
         dag_counter += 1
         return d
 
+    active_ep_budget_ref: dict[str, Any] = {
+        "budget": None,
+        "calls": 0,
+        "solve_or_proposal_calls": 0,
+        "infra_failed": False,
+    }
+
+    def _note_paid_call_starting(call_role: str = "solve") -> None:
+        b_cur: PreLLMPublicCVBudget | None = active_ep_budget_ref.get("budget")
+        if b_cur is not None:
+            b_cur.mark_paid_llm_started()
+        active_ep_budget_ref["calls"] = int(active_ep_budget_ref.get("calls", 0)) + 1
+        if call_role != "guard_induction":
+            active_ep_budget_ref["solve_or_proposal_calls"] = int(active_ep_budget_ref.get("solve_or_proposal_calls", 0)) + 1
+
+    def _inspect_call_res_for_infra(res: Any) -> Any:
+        if not isinstance(res, dict) or res.get("ok") is True:
+            return res
+        d_out = str(res.get("dispatch_outcome") or "")
+        err_s = str(res.get("stderr") or res.get("error") or "")
+        is_infra = bool(
+            d_out in {"pre_dispatch_failure", "post_dispatch_unknown"}
+            or "[codex-router][error]" in err_s.lower()
+            or res.get("infra_failure") is True
+        )
+        if is_infra:
+            active_ep_budget_ref["infra_failed"] = True
+            eff_out = d_out or m6f.classify_provider_dispatch_outcome(
+                ok=False,
+                returncode=res.get("returncode"),
+                timed_out=bool(res.get("timed_out")),
+                usage_known=bool(res.get("usage_known") or res.get("prompt_tokens") or res.get("completion_tokens")),
+                response_sha256=res.get("response_sha256"),
+                stderr=err_s,
+                stdout=str(res.get("stdout") or ""),
+            )
+            if pause_on_infra_failure:
+                raise m6f.InfraExecutionPausedError(
+                    err_s or "LLM infrastructure call failure",
+                    dispatch_outcome=eff_out,
+                    call_result=res,
+                )
+        return res
+
     def _make_codex_client(role: str, ep_sn: str) -> Any:
         if mock_backend is not None:
-            return mock_backend.make_client(role=role, world_id=wid, arm=arm, ep_sn=ep_sn)
+            raw_cli = mock_backend.make_client(role=role, world_id=wid, arm=arm, ep_sn=ep_sn)
+
+            class _BudgetedMockClient:
+                def call_structured(self, **kw: Any) -> dict[str, Any]:
+                    _note_paid_call_starting(role)
+                    r = raw_cli.call_structured(**kw)
+                    return _inspect_call_res_for_infra(r)
+
+            return _BudgetedMockClient()
         cli = m6f.FrontierCodexClient(
             codex_info=codex_info,
             model=model,
             reasoning_effort=reasoning_effort,
             timeout_seconds=300,
+            pause_on_infra_failure=pause_on_infra_failure,
         )
         cli._hegel_call_meta = {
             "role": role,
@@ -1162,6 +1833,14 @@ def _run_one_m102_world_arm_stream(
             "arm": arm,
             "episode_short_name": ep_sn,
         }
+        orig_cs = cli.call_structured
+
+        def _budgeted_cs(**kw: Any) -> dict[str, Any]:
+            _note_paid_call_starting(role)
+            r = orig_cs(**kw)
+            return _inspect_call_res_for_infra(r)
+
+        cli.call_structured = _budgeted_cs  # type: ignore[method-assign]
         return cli
 
     def _run_sandbox_solve(
@@ -1174,8 +1853,9 @@ def _run_one_m102_world_arm_stream(
         continual_ctx: str = "",
         max_turns_override: int | None = None,
     ) -> tuple[dict[str, str], dict[str, Any]]:
+        _note_paid_call_starting(role)
         if mock_backend is not None:
-            return mock_backend.solve_in_sandbox(
+            sub_m, ep_m = mock_backend.solve_in_sandbox(
                 task=task_to_solve,
                 role=role,
                 world_id=wid,
@@ -1183,6 +1863,8 @@ def _run_one_m102_world_arm_stream(
                 ep_sn=ep_sn,
                 sub_tag=sub_tag,
             )
+            _inspect_call_res_for_infra(ep_m)
+            return sub_m, ep_m
         _CALL_CONTEXT.role = role
         _CALL_CONTEXT.world_id = wid
         _CALL_CONTEXT.cluster_id = spec.cluster_id
@@ -1209,7 +1891,11 @@ def _run_one_m102_world_arm_stream(
             allow_l1_primitives=False,
             disclosure_mode="on_demand_executable",
             staging_policy="net_value_gated",
+            pause_on_infra_failure=pause_on_infra_failure,
         )
+        prov_acc = ep_s.get("provider_attempt_accounting") or {}
+        if int(prov_acc.get("logical_llm_error_calls", 0) or 0) > 0:
+            active_ep_budget_ref["infra_failed"] = True
         return _extract_submitted_files(s_out), ep_s
 
     def _induce_guards_for_table(
@@ -1241,17 +1927,22 @@ def _run_one_m102_world_arm_stream(
             return {
                 "accepted": False,
                 "skipped_zero_llm": True,
+                "satisfiability_status": sat.get("satisfiability_status", "constructive_sat"),
                 "reason": "overlapping_valid_domains_no_distinguishing_negatives",
                 "verified_overlap_pairs": [list(p) for p in feas["verified_overlap_pairs"]],
             }
         if not sat["satisfiable"]:
-            return {
-                "accepted": False,
-                "skipped_zero_llm": True,
-                "reason": "unidentifiable_from_current_observables",
-                "inseparable_branches": sat["inseparable_branches"],
-            }
+            if sat.get("satisfiability_status") == "proved_unsat":
+                return {
+                    "accepted": False,
+                    "skipped_zero_llm": True,
+                    "satisfiability_status": "proved_unsat",
+                    "reason": "unidentifiable_from_current_observables",
+                    "inseparable_branches": sat["inseparable_branches"],
+                }
+            # `search_inconclusive` (`V06`): NEVER claim `unidentifiable_from_current_observables` without proof!
         if mock_backend is not None and hasattr(mock_backend, "induce_guards"):
+            _note_paid_call_starting("guard_induction")
             return mock_backend.induce_guards(
                 new_id=new_id,
                 existing_ids=existing_ids,
@@ -1283,984 +1974,25 @@ def _run_one_m102_world_arm_stream(
             return llm_g
         # Symmetrical verified max-margin fallback across ALL 3 arms when `sat["satisfiable"] == True` (`0` extra LLM retries!)
         cg = sat.get("constructive_guards") or {}
-        ver = verify_m101_feasible_domain_guards(
-            branch_guards=cg,
-            positive_witnesses_by_branch=pos_map,
-            effective_negatives_by_branch=feas["effective_negatives_by_branch"],
-            feature_spreads=sat["feature_spreads"],
-            min_clause_margin=0.035,
-        )
-        if ver["valid"] and new_id in cg:
-            return {
-                "accepted": True,
-                "used_constructive_verified_fallback": True,
-                "new_branch_guard": deepcopy(cg[new_id]),
-                "existing_branch_guards": {bid: deepcopy(cg[bid]) for bid in existing_ids if bid in cg},
-            }
+        if sat["satisfiable"] and cg:
+            ver = verify_m101_feasible_domain_guards(
+                branch_guards=cg,
+                positive_witnesses_by_branch=pos_map,
+                effective_negatives_by_branch=feas["effective_negatives_by_branch"],
+                feature_spreads=sat["feature_spreads"],
+                min_clause_margin=0.035,
+            )
+            if ver["valid"] and new_id in cg:
+                return {
+                    "accepted": True,
+                    "used_constructive_verified_fallback": True,
+                    "satisfiability_status": sat.get("satisfiability_status", "constructive_sat"),
+                    "new_branch_guard": deepcopy(cg[new_id]),
+                    "existing_branch_guards": {bid: deepcopy(cg[bid]) for bid in existing_ids if bid in cg},
+                }
         return llm_g
 
-    _persist_m102_prefix_state(
-        graph,
-        world_id=wid,
-        arm=arm,
-        node_library=node_library,
-        dag_library=dag_library,
-        withdrawals=withdrawals,
-        dag_pos_obs=dag_pos_obs,
-        dag_neg_obs=dag_neg_obs,
-        node_pos_obs=node_pos_obs,
-        dag_last_pos_probe=dag_last_pos_probe,
-        candidate_input_verdicts=candidate_input_verdicts,
-        attempted_decomp_from_dag_ids=attempted_decomp_from_dag_ids,
-        covered_dag_pairs=covered_dag_pairs,
-        version_counter=version_counter,
-        dag_counter=dag_counter,
-        event_seq=event_seq,
-    )
-    graph.save_checkpoint(stream_out_dir / "graph_ckpt_after_step_00.json")
-
-    episode_results: list[dict[str, Any]] = []
-    action_log: list[dict[str, Any]] = []
-    failed_search_events: list[dict[str, Any]] = []
-    investment_gate_log: list[dict[str, Any]] = []
-
-    for step_i, (task, m_info) in enumerate(zip(stream_tasks, schedule_manifest), start=1):
-        event_seq += 1
-        ep_dir = stream_out_dir / task.task_id
-        ep_dir.mkdir(parents=True, exist_ok=True)
-        ep_sn = task.short_name
-        pub_study, host_pub_sha, _ = materialize_m101_public_study_and_sha(task)
-        obs_now = compute_m102_blind_observables(pub_study)
-
-        pre_probes_wall_ms = 0.0
-        post_probes_wall_ms = 0.0
-        pre_probes_used = 0
-        turns_used_step = 0
-        final_code = ""
-        final_gate: dict[str, Any] = {"accepted": False}
-        final_probe_id = ""
-        final_probe_sha = ""
-        chosen_action = "zero_llm_replay"
-        execution_mode = "zero_llm_replay"
-        active_dag_trace: dict[str, Any] | None = None
-        guard_ind_receipt: dict[str, Any] | None = None
-        withdrawal_this_step: dict[str, Any] | None = None
-        step_investment_decisions: list[dict[str, Any]] = []
-
-        # =====================================================================
-        # ARM 1: `Flat_MonolithicArchive_Online` (`MAX_PRE_LLM_PROBES_PER_STEP = 4`)
-        # =====================================================================
-        if arm == "Flat_MonolithicArchive_Online":
-            ranked_rows = select_feasible_candidates_ranked_by_public_evidence(
-                mono_rows, obs_now, mono_pos_obs, mono_neg_obs
-            )
-            best_acc: tuple[float, dict[str, Any], dict[str, Any], str, str] | None = None
-            accepted_probe_count = 0
-            first_probe_gate: dict[str, Any] = {"accepted": False}
-
-            for r_idx, cand_row in enumerate(ranked_rows):
-                if pre_probes_used >= M102_MAX_PRE_LLM_PROBES_PER_STEP:
-                    break
-                gr = execute_m101_public_gate_in_container(task=task, candidate_code=cand_row["code"], expect_dag_trace=False)
-                pr_id, pr_sha = _persist_m102_probe(
-                    probe_store,
-                    probe_kind="pre_llm_monolithic_probe",
-                    receipt=gr,
-                    metadata={"world_id": wid, "arm": arm, "step": step_i, "row_id": cand_row["id"], "rank_idx": r_idx},
-                )
-                pre_probes_wall_ms += float(gr.get("wall_ms") or 0.0)
-                pre_probes_used += 1
-                if r_idx == 0:
-                    first_probe_gate = gr
-                c_in_sha = str(gr.get("public_input_sha256") or host_pub_sha)
-                candidate_input_verdicts[f"{cand_row['id']}::{c_in_sha}"] = {
-                    "accepted": bool(gr.get("accepted")),
-                    "probe_id": pr_id,
-                    "cv_metrics": gr.get("cv_metrics"),
-                }
-                if gr.get("accepted"):
-                    accepted_probe_count += 1
-                    sc_tot, ym, tm = _gate_cv_score(gr)
-                    if best_acc is None or sc_tot < best_acc[0]:
-                        best_acc = (sc_tot, cand_row, gr, pr_id, pr_sha)
-                    if max(ym, tm) <= M102_BORDERLINE_CV_COMPARE_THRESHOLD or accepted_probe_count >= 2:
-                        break
-                else:
-                    mono_neg_obs.setdefault(cand_row["id"], []).append(obs_now)
-                    if best_acc is not None:
-                        # Probed 1 alternative for borderline comparison and it failed -> keep `best_acc`!
-                        break
-
-            assert pre_probes_used <= M102_MAX_PRE_LLM_PROBES_PER_STEP
-            if best_acc is not None:
-                _, winning_row, winning_gate, winning_pid, winning_psha = best_acc
-                final_code = winning_row["code"]
-                final_gate = winning_gate
-                final_probe_id, final_probe_sha = winning_pid, winning_psha
-                mono_pos_obs.setdefault(winning_row["id"], []).append(obs_now)
-                chosen_action = "zero_llm_monolithic_hit"
-                execution_mode = "zero_llm_monolithic_hit"
-                if winning_row["id"] != ranked_rows[0]["id"] and len(mono_rows) >= 2:
-                    ex_ids = [r["id"] for r in mono_rows if r["id"] != winning_row["id"]]
-                    guard_ind_receipt = _induce_guards_for_table(
-                        ep_sn=ep_sn,
-                        new_id=winning_row["id"],
-                        existing_ids=ex_ids,
-                        pos_map=mono_pos_obs,
-                        neg_map=mono_neg_obs,
-                    )
-                    if guard_ind_receipt and guard_ind_receipt.get("accepted"):
-                        winning_row["guard"] = deepcopy(guard_ind_receipt["new_branch_guard"])
-                        for r in mono_rows:
-                            if r["id"] in (guard_ind_receipt.get("existing_branch_guards") or {}):
-                                r["guard"] = deepcopy(guard_ind_receipt["existing_branch_guards"][r["id"]])
-            else:
-                aug_t, ctx_hdr = _inject_m102_equal_info_archive(task, prior_archive_entries, first_probe_gate)
-                sub_files, ep_s = _run_sandbox_solve(
-                    task_to_solve=aug_t,
-                    ep_dir=ep_dir,
-                    sub_tag="mono_solve",
-                    role="stream_solve",
-                    ep_sn=ep_sn,
-                    continual_ctx=ctx_hdr,
-                )
-                turns_used_step += int(ep_s.get("turns_used", 0) or 0)
-                cand = sub_files.get("batch_solver.py", "")
-                g_post = (
-                    execute_m101_public_gate_in_container(task=task, candidate_code=cand, expect_dag_trace=False)
-                    if cand
-                    else {"accepted": False}
-                )
-                pp_id, pp_sha = _persist_m102_probe(
-                    probe_store,
-                    probe_kind="post_llm_monolithic_gate",
-                    receipt=g_post,
-                    metadata={"world_id": wid, "arm": arm, "step": step_i},
-                )
-                post_probes_wall_ms += float(g_post.get("wall_ms") or 0.0)
-                final_code = cand
-                final_gate = g_post
-                final_probe_id, final_probe_sha = pp_id, pp_sha
-                chosen_action = "keep_monolithic"
-                execution_mode = "llm_monolithic_solve"
-                if g_post.get("accepted"):
-                    new_rid = f"mono_r{step_i:02d}"
-                    ex_ids = [r["id"] for r in mono_rows]
-                    mono_pos_obs[new_rid] = [obs_now]
-                    guard_ind_receipt = _induce_guards_for_table(
-                        ep_sn=ep_sn,
-                        new_id=new_rid,
-                        existing_ids=ex_ids,
-                        pos_map=mono_pos_obs,
-                        neg_map=mono_neg_obs,
-                    )
-                    new_g = deepcopy(guard_ind_receipt["new_branch_guard"]) if (guard_ind_receipt and guard_ind_receipt.get("accepted")) else {}
-                    if guard_ind_receipt and guard_ind_receipt.get("accepted"):
-                        for r in mono_rows:
-                            if r["id"] in (guard_ind_receipt.get("existing_branch_guards") or {}):
-                                r["guard"] = deepcopy(guard_ind_receipt["existing_branch_guards"][r["id"]])
-                    mono_rows.append(
-                        {
-                            "id": new_rid,
-                            "guard": new_g,
-                            "code": cand,
-                            "code_sha256": hashlib.sha256(cand.encode("utf-8")).hexdigest(),
-                            "priority": 10 + step_i,
-                            "origin_step": step_i,
-                            "probe_id": pp_id,
-                            "probe_sha256": pp_sha,
-                        }
-                    )
-                    prior_archive_entries.append({"short_name": ep_sn, "task_id": task.task_id, "code": cand, "obs": obs_now})
-
-        # =====================================================================
-        # ARMS 2 & 3: `Eager_BoundedDAG_Online` vs `Hegel_SelectiveBoundedDAG_Online`
-        #             (100% Equal `MAX_PRE_LLM_PROBES_PER_STEP = 4`; Single-Factor Gate!)
-        # =====================================================================
-        else:
-            is_selective = (arm == "Hegel_SelectiveBoundedDAG_Online")
-            dag_items = [
-                {
-                    "id": d.dag_id,
-                    "guard": d.applicability_guard,
-                    "priority": d.priority,
-                    "dag": d,
-                }
-                for d in dag_library
-            ]
-            ranked_dag_its = select_feasible_candidates_ranked_by_public_evidence(
-                dag_items, obs_now, dag_pos_obs, dag_neg_obs
-            )
-            chosen_dag: ExecutableComputationDAG = ranked_dag_its[0]["dag"]
-            tried_fps: set[str] = {chosen_dag.topology_fingerprint()}
-
-            c1_code, _ = compile_m101_dag_to_instrumented_solver_code(chosen_dag, node_library)
-            g1 = execute_m101_public_gate_in_container(task=task, candidate_code=c1_code, expect_dag_trace=True)
-            p1_id, p1_sha = _persist_m102_probe(
-                probe_store,
-                probe_kind="pre_llm_dag_probe",
-                receipt=g1,
-                metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": chosen_dag.dag_id, "rank_idx": 0},
-            )
-            pre_probes_wall_ms += float(g1.get("wall_ms") or 0.0)
-            pre_probes_used += 1
-            c1_in_sha = str(g1.get("public_input_sha256") or host_pub_sha)
-            candidate_input_verdicts[f"{chosen_dag.dag_id}::{c1_in_sha}"] = {
-                "accepted": bool(g1.get("accepted")),
-                "probe_id": p1_id,
-                "cv_metrics": g1.get("cv_metrics"),
-            }
-
-            best_dag_acc: tuple[float, ExecutableComputationDAG, str, dict[str, Any], str, str] | None = None
-            pre_fail_errors: list[str] = list(g1.get("errors") or [])
-
-            if g1.get("accepted"):
-                sc1, ym1, tm1 = _gate_cv_score(g1)
-                best_dag_acc = (sc1, chosen_dag, c1_code, g1, p1_id, p1_sha)
-                # Borderline CV comparison (`0.026 < mae <= 0.038`) on overlapping DAGs (`U05 / E1`)!
-                if (
-                    max(ym1, tm1) > M102_BORDERLINE_CV_COMPARE_THRESHOLD
-                    and len(ranked_dag_its) >= 2
-                    and pre_probes_used < M102_MAX_PRE_LLM_PROBES_PER_STEP
-                ):
-                    alt_d0: ExecutableComputationDAG = ranked_dag_its[1]["dag"]
-                    fp_alt = alt_d0.topology_fingerprint()
-                    if fp_alt not in tried_fps:
-                        tried_fps.add(fp_alt)
-                        ca_code, _ = compile_m101_dag_to_instrumented_solver_code(alt_d0, node_library)
-                        ga = execute_m101_public_gate_in_container(task=task, candidate_code=ca_code, expect_dag_trace=True)
-                        pa_id, pa_sha = _persist_m102_probe(
-                            probe_store,
-                            probe_kind="pre_llm_borderline_alt_dag_probe",
-                            receipt=ga,
-                            metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": alt_d0.dag_id},
-                        )
-                        pre_probes_wall_ms += float(ga.get("wall_ms") or 0.0)
-                        pre_probes_used += 1
-                        if ga.get("accepted"):
-                            sca, _, _ = _gate_cv_score(ga)
-                            if sca < best_dag_acc[0]:
-                                best_dag_acc = (sca, alt_d0, ca_code, ga, pa_id, pa_sha)
-                        else:
-                            dag_neg_obs.setdefault(alt_d0.dag_id, []).append(obs_now)
-            else:
-                dag_neg_obs.setdefault(chosen_dag.dag_id, []).append(obs_now)
-                remaining_budget = M102_MAX_PRE_LLM_PROBES_PER_STEP - pre_probes_used  # exactly `3` remaining probes!
-
-                comp_queue: list[tuple[str, ExecutableComputationDAG]] = []
-                multi_dags = [d for d in dag_library if len(d.nodes) >= 2]
-                if multi_dags:
-                    multi_dags_sorted = sorted(multi_dags, key=lambda d: (-len(d.nodes), -d.priority, d.dag_id))
-                    for tmpl in multi_dags_sorted[:2]:
-                        cands_comp = _rank_compositional_node_version_combinations_m102(
-                            template_dag=tmpl,
-                            node_library=node_library,
-                            node_pos_obs=node_pos_obs,
-                            obs_now=obs_now,
-                            already_tried_fingerprints=tried_fps,
-                            max_candidates=2,
-                        )
-                        for cd in cands_comp:
-                            comp_queue.append(("compositional_replay", cd))
-
-                alt_queue: list[tuple[str, ExecutableComputationDAG]] = []
-                for it in ranked_dag_its[1:]:
-                    ad: ExecutableComputationDAG = it["dag"]
-                    fp = ad.topology_fingerprint()
-                    if fp not in tried_fps:
-                        tried_fps.add(fp)
-                        alt_queue.append(("alt_verified_dag", ad))
-
-                # Strictly <= `remaining_budget` (`3` extra probes -> `<= 4` total probes INCLUDING `chosen_dag`!)
-                n_comp = min(2, len(comp_queue)) if alt_queue else min(remaining_budget, len(comp_queue))
-                pre_queue = comp_queue[:n_comp] + alt_queue[: max(0, remaining_budget - n_comp)]
-
-                accepted_fb_count = 0
-                for q_kind, q_dag in pre_queue[:remaining_budget]:
-                    if pre_probes_used >= M102_MAX_PRE_LLM_PROBES_PER_STEP:
-                        break
-                    q_code, _ = compile_m101_dag_to_instrumented_solver_code(q_dag, node_library)
-                    gq = execute_m101_public_gate_in_container(task=task, candidate_code=q_code, expect_dag_trace=True)
-                    pq_id, pq_sha = _persist_m102_probe(
-                        probe_store,
-                        probe_kind=f"pre_llm_{q_kind}_probe",
-                        receipt=gq,
-                        metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": q_dag.dag_id, "q_kind": q_kind},
-                    )
-                    pre_probes_wall_ms += float(gq.get("wall_ms") or 0.0)
-                    pre_probes_used += 1
-                    if q_kind == "alt_verified_dag":
-                        qin_sha = str(gq.get("public_input_sha256") or host_pub_sha)
-                        candidate_input_verdicts[f"{q_dag.dag_id}::{qin_sha}"] = {
-                            "accepted": bool(gq.get("accepted")),
-                            "probe_id": pq_id,
-                            "cv_metrics": gq.get("cv_metrics"),
-                        }
-                    if gq.get("accepted"):
-                        accepted_fb_count += 1
-                        scq, ymq, tmq = _gate_cv_score(gq)
-                        if best_dag_acc is None or scq < best_dag_acc[0]:
-                            best_dag_acc = (scq, q_dag, q_code, gq, pq_id, pq_sha)
-                        if max(ymq, tmq) <= M102_BORDERLINE_CV_COMPARE_THRESHOLD or accepted_fb_count >= 2:
-                            break
-                    else:
-                        if q_kind == "alt_verified_dag":
-                            dag_neg_obs.setdefault(q_dag.dag_id, []).append(obs_now)
-                        if best_dag_acc is not None:
-                            break
-
-            assert pre_probes_used <= M102_MAX_PRE_LLM_PROBES_PER_STEP
-
-            if best_dag_acc is not None:
-                _, winning_dag, winning_code, winning_gate, winning_pid, winning_psha = best_dag_acc
-                final_code = winning_code
-                final_gate = winning_gate
-                final_probe_id, final_probe_sha = winning_pid, winning_psha
-                active_dag_trace = winning_gate.get("dag_runtime_trace")
-                is_existing = any(d.dag_id == winning_dag.dag_id for d in dag_library)
-                if not is_existing:
-                    winning_dag.dag_id = _next_dag_id()
-                    winning_dag.priority = 10 + step_i
-                    winning_dag.origin_step = step_i
-                    winning_dag.origin_action = "reuse_subgraph"
-                    dag_library.append(winning_dag)
-                    verified_tasks_by_dag[winning_dag.dag_id] = task
-                    chosen_action = "reuse_subgraph"
-                    execution_mode = "zero_llm_compositional_reuse"
-                    solver_free_dag_reuse_hits += 1
-                else:
-                    chosen_action = "zero_llm_dag_hit"
-                    execution_mode = "zero_llm_dag_hit"
-                    if len(winning_dag.nodes) >= 2:
-                        solver_free_dag_reuse_hits += 1
-
-                dag_pos_obs.setdefault(winning_dag.dag_id, []).append(obs_now)
-                dag_last_pos_probe[winning_dag.dag_id] = (winning_pid, winning_psha)
-                for _nid, _vid in winning_dag.node_versions.items():
-                    node_pos_obs.setdefault(_vid, []).append(obs_now)
-
-                if winning_dag.dag_id != chosen_dag.dag_id and len(dag_library) >= 2:
-                    ex_ids = [d.dag_id for d in dag_library if d.dag_id != winning_dag.dag_id]
-                    guard_ind_receipt = _induce_guards_for_table(
-                        ep_sn=ep_sn,
-                        new_id=winning_dag.dag_id,
-                        existing_ids=ex_ids,
-                        pos_map=dag_pos_obs,
-                        neg_map=dag_neg_obs,
-                        covered_pairs=covered_dag_pairs,
-                    )
-                    if guard_ind_receipt and guard_ind_receipt.get("accepted"):
-                        winning_dag.applicability_guard = deepcopy(guard_ind_receipt["new_branch_guard"])
-                        for d in dag_library:
-                            if d.dag_id in (guard_ind_receipt.get("existing_branch_guards") or {}):
-                                d.applicability_guard = deepcopy(guard_ind_receipt["existing_branch_guards"][d.dag_id])
-            else:
-                # --- Step B: De-Scaffolded DAG Structure Discovery / Edit Proposal ---
-                mono_dags = [d for d in dag_library if len(d.nodes) == 1]
-                multi_dags = [d for d in dag_library if len(d.nodes) >= 2]
-                nearest_mono = (
-                    min(
-                        mono_dags,
-                        key=lambda d: min(_obs_l1_distance(obs_now, w) for w in (dag_pos_obs.get(d.dag_id) or [source_obs])),
-                    )
-                    if mono_dags
-                    else None
-                )
-
-                should_check_decomp = False
-                if nearest_mono is not None and nearest_mono.dag_id not in attempted_decomp_from_dag_ids:
-                    if not multi_dags:
-                        should_check_decomp = True
-                    else:
-                        d_m = min(_obs_l1_distance(obs_now, w) for w in (dag_pos_obs.get(nearest_mono.dag_id) or [source_obs]))
-                        d_mul = min(_obs_l1_distance(obs_now, w) for d in multi_dags for w in (dag_pos_obs.get(d.dag_id) or [source_obs]))
-                        if d_m + 0.05 < d_mul:
-                            should_check_decomp = True
-
-                keep_mono_decided = False
-                if should_check_decomp and nearest_mono is not None:
-                    src_vid = nearest_mono.node_versions[nearest_mono.sink_node_id]
-                    src_code_m = node_library[src_vid].code
-                    src_obs_m = (dag_pos_obs.get(nearest_mono.dag_id) or [source_obs])[0]
-                    src_task_m = verified_tasks_by_dag.get(nearest_mono.dag_id, s_task)
-
-                    allow_init_decomp = True
-                    if is_selective:
-                        g_init = evaluate_m102_selective_investment_gate(
-                            phase="initial_decomposition",
-                            source_code=src_code_m,
-                            ref_obs=src_obs_m,
-                            target_obs=obs_now,
-                            step_index=step_i,
-                            total_horizon=total_horizon,
-                            consecutive_failed_dag_searches=consecutive_failed_dag_searches,
-                            total_failed_dag_searches=len(failed_search_events),
-                            solver_free_dag_reuse_hits=solver_free_dag_reuse_hits,
-                        )
-                        g_init_row = {"step": step_i, "phase": "initial_decomposition", "from_dag": nearest_mono.dag_id, **g_init}
-                        step_investment_decisions.append(g_init_row)
-                        investment_gate_log.append(g_init_row)
-                        allow_init_decomp = bool(g_init["invest_in_structure"])
-                        if not allow_init_decomp:
-                            if g_init.get("permanent_source_verdict"):
-                                attempted_decomp_from_dag_ids.add(nearest_mono.dag_id)
-                            if not multi_dags:
-                                keep_mono_decided = True
-                            action_log.append(
-                                {
-                                    "step": step_i,
-                                    "action": "keep_monolithic_zero_llm_gate",
-                                    "reason": g_init["reason"],
-                                    "from_dag": nearest_mono.dag_id,
-                                }
-                            )
-
-                    if allow_init_decomp:
-                        attempted_decomp_from_dag_ids.add(nearest_mono.dag_id)
-                        idx_before_prop = _current_receipts_len()
-                        cli_prop = _make_codex_client("dag_structure_proposal", ep_sn)
-                        prop_res = _propose_descaffolded_initial_dag_or_keep_monolithic(
-                            client=cli_prop,
-                            stage_subdir=f"{run_id}__{wid}__{arm}__init_decomp_{ep_sn}",
-                            source_code=src_code_m,
-                            source_obs=src_obs_m,
-                            target_obs=obs_now,
-                            max_nodes=M101_MAX_ACTIVE_NODES,
-                            max_fanout=M101_MAX_FANOUT,
-                        )
-                        parsed_p = prop_res.get("parsed") if isinstance(prop_res, dict) and prop_res.get("ok") else None
-                        if not isinstance(parsed_p, dict):
-                            _retag_failed_search_receipts(idx_before_prop, wid, arm, ep_sn)
-                            failed_search_events.append({"step": step_i, "phase": "init_decomp_call_failed"})
-                            consecutive_failed_dag_searches += 1
-                        elif parsed_p.get("action") == "keep_monolithic":
-                            keep_mono_decided = True
-                            action_log.append({"step": step_i, "action": "keep_monolithic", "from_dag": nearest_mono.dag_id})
-                        else:
-                            try:
-                                p_nodes = [str(x) for x in parsed_p["nodes"]]
-                                p_edges = [(str(e[0]), str(e[1])) for e in parsed_p["edges"]]
-                                p_sink = str(parsed_p["sink_node_id"])
-                                mod_by_nid = {str(m["node_id"]): str(m["code"]) for m in parsed_p["node_modules"]}
-                                if not (2 <= len(p_nodes) <= M101_MAX_ACTIVE_NODES):
-                                    raise ValueError(f"Proposed node count {len(p_nodes)} outside [2, {M101_MAX_ACTIVE_NODES}]")
-                                if set(mod_by_nid.keys()) != set(p_nodes):
-                                    raise ValueError("node_modules keys != nodes")
-                                tmp_nlib = dict(node_library)
-                                new_nv_map: dict[str, str] = {}
-                                created_nodes: dict[str, ExecutableModuleNode] = {}
-                                for nid in p_nodes:
-                                    vid = _next_vid(nid)
-                                    mn = ExecutableModuleNode(
-                                        node_id=nid,
-                                        version_id=vid,
-                                        code=mod_by_nid[nid],
-                                        priority=10 + step_i,
-                                        origin_action=str(parsed_p["action"]),
-                                        origin_step=step_i,
-                                    )
-                                    tmp_nlib[vid] = mn
-                                    created_nodes[vid] = mn
-                                    new_nv_map[nid] = vid
-                                cand_d0 = ExecutableComputationDAG(
-                                    dag_id=_next_dag_id(),
-                                    nodes=p_nodes,
-                                    edges=p_edges,
-                                    sink_node_id=p_sink,
-                                    node_versions=new_nv_map,
-                                    applicability_guard=deepcopy(nearest_mono.applicability_guard),
-                                    priority=nearest_mono.priority + 1,
-                                    origin_action=str(parsed_p["action"]),
-                                    origin_step=step_i,
-                                )
-                                t_info = cand_d0.validate_topology()
-                                if t_info["max_fanout"] > M101_MAX_FANOUT:
-                                    raise ValueError(f"Proposed fan-out {t_info['max_fanout']} > {M101_MAX_FANOUT}")
-                                comp_src_code, _ = compile_m101_dag_to_instrumented_solver_code(cand_d0, tmp_nlib)
-                                g_src = execute_m101_public_gate_in_container(
-                                    task=src_task_m, candidate_code=comp_src_code, expect_dag_trace=True
-                                )
-                                psrc_id, psrc_sha = _persist_m102_probe(
-                                    probe_store,
-                                    probe_kind="decomp_source_verification_probe",
-                                    receipt=g_src,
-                                    metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": cand_d0.dag_id, "action": parsed_p["action"]},
-                                )
-                                post_probes_wall_ms += float(g_src.get("wall_ms") or 0.0)
-                                if g_src.get("accepted"):
-                                    for vid, mn in created_nodes.items():
-                                        mn.probe_receipt_id = psrc_id
-                                        mn.probe_receipt_sha256 = psrc_sha
-                                        node_library[vid] = mn
-                                        node_pos_obs.setdefault(vid, []).append(src_obs_m)
-                                    dag_library.append(cand_d0)
-                                    verified_tasks_by_dag[cand_d0.dag_id] = src_task_m
-                                    dag_pos_obs[cand_d0.dag_id] = [src_obs_m]
-                                    dag_last_pos_probe[cand_d0.dag_id] = (psrc_id, psrc_sha)
-                                    covered_dag_pairs.add((nearest_mono.dag_id, cand_d0.dag_id))
-                                    covered_dag_pairs.add((cand_d0.dag_id, nearest_mono.dag_id))
-                                    multi_dags = [d for d in dag_library if len(d.nodes) >= 2]
-                                    action_log.append(
-                                        {
-                                            "step": step_i,
-                                            "action": str(parsed_p["action"]),
-                                            "adopted_dag_id": cand_d0.dag_id,
-                                            "active_node_count": t_info["active_node_count"],
-                                            "depth": t_info["depth"],
-                                            "max_fanout": t_info["max_fanout"],
-                                            "source_probe_id": psrc_id,
-                                        }
-                                    )
-                                else:
-                                    _retag_failed_search_receipts(idx_before_prop, wid, arm, ep_sn)
-                                    failed_search_events.append(
-                                        {"step": step_i, "phase": "init_decomp_docker_rejected", "errors": g_src.get("errors")}
-                                    )
-                                    consecutive_failed_dag_searches += 1
-                            except Exception as exc:
-                                _retag_failed_search_receipts(idx_before_prop, wid, arm, ep_sn)
-                                failed_search_events.append({"step": step_i, "phase": "init_decomp_invalid", "error": str(exc)})
-                                consecutive_failed_dag_searches += 1
-
-                # 2. Execute graph-maintenance edit action if approved!
-                solved_via_dag_edit = False
-                suspended_by_maintenance_gate = False
-                if not keep_mono_decided and multi_dags:
-                    ref_multi = sorted(multi_dags, key=lambda d: (-len(d.nodes), -d.priority, d.dag_id))[0]
-                    allow_edit = True
-                    if is_selective:
-                        ref_obs_m = (dag_pos_obs.get(ref_multi.dag_id) or [source_obs])[0]
-                        g_maint = evaluate_m102_selective_investment_gate(
-                            phase="graph_maintenance_edit",
-                            source_code="",
-                            ref_obs=ref_obs_m,
-                            target_obs=obs_now,
-                            step_index=step_i,
-                            total_horizon=total_horizon,
-                            consecutive_failed_dag_searches=consecutive_failed_dag_searches,
-                            total_failed_dag_searches=len(failed_search_events),
-                            solver_free_dag_reuse_hits=solver_free_dag_reuse_hits,
-                        )
-                        g_m_row = {"step": step_i, "phase": "graph_maintenance_edit", "ref_dag": ref_multi.dag_id, **g_maint}
-                        step_investment_decisions.append(g_m_row)
-                        investment_gate_log.append(g_m_row)
-                        allow_edit = bool(g_maint["invest_in_structure"])
-                        if not allow_edit:
-                            suspended_by_maintenance_gate = True
-                            action_log.append(
-                                {
-                                    "step": step_i,
-                                    "action": "suspend_surgery_keep_monolithic_step",
-                                    "reason": g_maint["reason"],
-                                }
-                            )
-
-                    if allow_edit:
-                        health_rec = _probe_existing_dag_nodes_health_in_container(
-                            task=task, dag=ref_multi, node_library=node_library
-                        )
-                        health_pid, health_psha = _persist_m102_probe(
-                            probe_store,
-                            probe_kind="dag_node_health_probe",
-                            receipt=health_rec,
-                            metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": ref_multi.dag_id},
-                        )
-                        post_probes_wall_ms += float(health_rec.get("wall_ms") or 0.0)
-
-                        dags_sum = [
-                            {
-                                "dag_id": d.dag_id,
-                                "nodes": d.nodes,
-                                "edges": [list(e) for e in d.edges],
-                                "sink_node_id": d.sink_node_id,
-                                "node_versions": d.node_versions,
-                                "origin_action": d.origin_action,
-                            }
-                            for d in dag_library
-                        ]
-                        nlib_sum = [
-                            {
-                                "node_id": m.node_id,
-                                "version_id": m.version_id,
-                                "origin_step": m.origin_step,
-                                "code": m.code,
-                            }
-                            for m in sorted(node_library.values(), key=lambda x: (x.node_id, x.version_id))
-                        ]
-                        ref_obs_map = {
-                            d.dag_id: (dag_pos_obs.get(d.dag_id) or [source_obs])[0] for d in dag_library
-                        }
-
-                        idx_before_edit = _current_receipts_len()
-                        cli_edit = _make_codex_client("dag_structure_proposal", ep_sn)
-                        edit_res = _propose_descaffolded_dag_edit_action(
-                            client=cli_edit,
-                            stage_subdir=f"{run_id}__{wid}__{arm}__edit_plan_{ep_sn}",
-                            active_dags_summary=dags_sum,
-                            node_library_summary=nlib_sum,
-                            obs_now=obs_now,
-                            ref_obs_by_dag=ref_obs_map,
-                            pre_llm_probe_errors=pre_fail_errors,
-                            node_health_summary=health_rec,
-                            max_nodes=M101_MAX_ACTIVE_NODES,
-                            max_fanout=M101_MAX_FANOUT,
-                        )
-                        ep_plan = edit_res.get("parsed") if isinstance(edit_res, dict) and edit_res.get("ok") else None
-                        if isinstance(ep_plan, dict) and ep_plan.get("action") != "keep_monolithic":
-                            act = str(ep_plan["action"])
-                            try:
-                                n_nodes = [str(x) for x in ep_plan["new_nodes"]]
-                                n_edges = [(str(e[0]), str(e[1])) for e in ep_plan["new_edges"]]
-                                n_sink = str(ep_plan["new_sink_node_id"])
-                                reused_map = {str(x["node_id"]): str(x["version_id"]) for x in ep_plan["reused_node_versions"]}
-                                edit_nids = [str(x) for x in ep_plan["editable_node_ids"]]
-                                if not (1 <= len(n_nodes) <= M101_MAX_ACTIVE_NODES):
-                                    raise ValueError(f"Edit node count {len(n_nodes)} outside [1, {M101_MAX_ACTIVE_NODES}]")
-                                if not edit_nids or set(reused_map.keys()) & set(edit_nids):
-                                    raise ValueError("editable_node_ids must be non-empty and disjoint from reused_node_versions")
-                                if set(reused_map.keys()) | set(edit_nids) != set(n_nodes):
-                                    raise ValueError("reused + editable != new_nodes")
-                                for nid, vid in reused_map.items():
-                                    if vid not in node_library:
-                                        raise ValueError(f"Unknown reused version `{vid}`")
-
-                                frozen_n = {nid: node_library[vid] for nid, vid in reused_map.items()}
-                                placeholder_v = {**reused_map, **{nid: f"__edit_{nid}__" for nid in edit_nids}}
-                                cand_dag = ExecutableComputationDAG(
-                                    dag_id=_next_dag_id(),
-                                    nodes=n_nodes,
-                                    edges=n_edges,
-                                    sink_node_id=n_sink,
-                                    node_versions=placeholder_v,
-                                    priority=10 + step_i,
-                                    origin_action=act,
-                                    origin_step=step_i,
-                                    is_cross_scoped=(act in {"merge_nodes", "rewire_edge"}),
-                                )
-                                t_inf = cand_dag.validate_topology()
-                                if t_inf["max_fanout"] > M101_MAX_FANOUT:
-                                    raise ValueError(f"Edit fan-out {t_inf['max_fanout']} > {M101_MAX_FANOUT}")
-
-                                synth_role = (
-                                    "dag_merge_withdrawal_repair"
-                                    if act in {"merge_nodes", "rewire_edge"}
-                                    else "dag_compile_and_node_synthesis"
-                                )
-                                t_node_task = _build_m102_targeted_node_synthesis_task(
-                                    base_task=task,
-                                    target_dag=cand_dag,
-                                    frozen_nodes=frozen_n,
-                                    editable_node_ids=edit_nids,
-                                    edit_action=act,
-                                    edit_rationale=str(ep_plan.get("rationale") or ""),
-                                    prior_entries=prior_archive_entries,
-                                    pre_llm_diag=g1,
-                                )
-                                sub_nodes, ep_s = _run_sandbox_solve(
-                                    task_to_solve=t_node_task,
-                                    ep_dir=ep_dir,
-                                    sub_tag=f"dag_edit_{act}",
-                                    role=synth_role,
-                                    ep_sn=ep_sn,
-                                    max_turns_override=max(8, max_turns - 2),
-                                )
-                                turns_used_step += int(ep_s.get("turns_used", 0) or 0)
-                                tmp_lib = dict(node_library)
-                                final_nv = dict(reused_map)
-                                created_n: dict[str, ExecutableModuleNode] = {}
-                                for nid in edit_nids:
-                                    fn = f"{nid}.py"
-                                    if fn not in sub_nodes or not sub_nodes[fn].strip():
-                                        raise ValueError(f"Agent did not submit `{fn}`")
-                                    vid = _next_vid(nid)
-                                    mn = ExecutableModuleNode(
-                                        node_id=nid,
-                                        version_id=vid,
-                                        code=sub_nodes[fn],
-                                        priority=10 + step_i,
-                                        origin_action=act,
-                                        origin_step=step_i,
-                                    )
-                                    tmp_lib[vid] = mn
-                                    created_n[vid] = mn
-                                    final_nv[nid] = vid
-                                cand_dag.node_versions = final_nv
-                                comp_code, _ = compile_m101_dag_to_instrumented_solver_code(cand_dag, tmp_lib)
-                                g_edit = execute_m101_public_gate_in_container(
-                                    task=task, candidate_code=comp_code, expect_dag_trace=True
-                                )
-                                pe_id, pe_sha = _persist_m102_probe(
-                                    probe_store,
-                                    probe_kind=f"post_llm_dag_{act}_gate",
-                                    receipt=g_edit,
-                                    metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": cand_dag.dag_id, "action": act},
-                                )
-                                post_probes_wall_ms += float(g_edit.get("wall_ms") or 0.0)
-                                if g_edit.get("accepted"):
-                                    consecutive_failed_dag_searches = 0
-                                    for vid, mn in created_n.items():
-                                        mn.probe_receipt_id = pe_id
-                                        mn.probe_receipt_sha256 = pe_sha
-                                        node_library[vid] = mn
-                                    for _nid, _vid in cand_dag.node_versions.items():
-                                        node_pos_obs.setdefault(_vid, []).append(obs_now)
-
-                                    # Strict v2 4-way semantic `CutWithdrawalMergeReceipt` decoupled from adoption (`U03 + U04`)!
-                                    if act in {"merge_nodes", "rewire_edge"}:
-                                        dag_by_id = {d.dag_id: d for d in dag_library}
-                                        old_d_id = str(ep_plan.get("base_dag_id") or chosen_dag.dag_id)
-                                        if old_d_id not in dag_by_id or old_d_id not in dag_last_pos_probe:
-                                            old_d_id = ref_multi.dag_id
-                                        old_d_obj = dag_by_id.get(old_d_id)
-                                        if old_d_obj is not None and int(old_d_obj.origin_step) < int(step_i):
-                                            pr_pid, pr_psha = dag_last_pos_probe[old_d_id]
-                                            old_shas = {nid: node_library[vid].code_sha256 for nid, vid in old_d_obj.node_versions.items()}
-                                            new_shas = {nid: node_library[vid].code_sha256 for nid, vid in cand_dag.node_versions.items()}
-                                            if chosen_dag.dag_id == old_d_id and (g1.get("dag_runtime_trace") or {}).get("node_code_shas") == old_shas:
-                                                fail_pid, fail_psha = p1_id, p1_sha
-                                            else:
-                                                old_c_code, _ = compile_m101_dag_to_instrumented_solver_code(old_d_obj, node_library)
-                                                g_old_fail = execute_m101_public_gate_in_container(
-                                                    task=task, candidate_code=old_c_code, expect_dag_trace=True
-                                                )
-                                                fail_pid, fail_psha = _persist_m102_probe(
-                                                    probe_store,
-                                                    probe_kind="withdrawal_old_dag_current_failure_probe",
-                                                    receipt=g_old_fail,
-                                                    metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": old_d_id},
-                                                )
-                                                post_probes_wall_ms += float(g_old_fail.get("wall_ms") or 0.0)
-                                            try:
-                                                tgt_in_sha = str(g_edit.get("public_input_sha256") or host_pub_sha)
-                                                wd_rec = CutWithdrawalMergeReceipt(
-                                                    receipt_id="",
-                                                    world_id=wid,
-                                                    arm=arm,
-                                                    old_dag_id=old_d_id,
-                                                    new_dag_id=cand_dag.dag_id,
-                                                    action=act,
-                                                    prior_positive_probe_id=pr_pid,
-                                                    prior_positive_receipt_sha256=pr_psha,
-                                                    preserved_node_probe_id=health_pid,
-                                                    preserved_node_receipt_sha256=health_psha,
-                                                    failing_joint_probe_id=fail_pid,
-                                                    failing_joint_receipt_sha256=fail_psha,
-                                                    new_passing_probe_id=pe_id,
-                                                    new_passing_receipt_sha256=pe_sha,
-                                                    preserved_old_dag_id=old_d_id,
-                                                    expanded_guard_features=list(M102_OBSERVABLE_NAMES),
-                                                    old_dag_node_code_shas=old_shas,
-                                                    new_dag_node_code_shas=new_shas,
-                                                    target_public_input_sha256=tgt_in_sha,
-                                                    preserved_evidence_level="runtime_interface_healthy",
-                                                )
-                                                wd_rec.receipt_id = wd_rec.compute_expected_receipt_id()
-                                                known_shas = {
-                                                    **{
-                                                        d.dag_id: {n: node_library[v].code_sha256 for n, v in d.node_versions.items()}
-                                                        for d in dag_library
-                                                    },
-                                                    cand_dag.dag_id: new_shas,
-                                                }
-                                                verify_m101_cut_withdrawal_external_fk(
-                                                    wd_rec,
-                                                    probe_store,
-                                                    allowed_guard_features=M102_OBSERVABLE_NAMES,
-                                                    known_dag_node_shas=known_shas,
-                                                )
-                                                withdrawals.append(wd_rec)
-                                                withdrawal_this_step = wd_rec.to_dict()
-                                            except ValueError as wd_exc:
-                                                withdrawal_this_step = {
-                                                    "withdrawal_status": "unproved_candidate_adopted",
-                                                    "reason": str(wd_exc),
-                                                    "adopted_dag_id": cand_dag.dag_id,
-                                                }
-                                        else:
-                                            withdrawal_this_step = {
-                                                "withdrawal_status": "first_decomposition_and_adaptation",
-                                                "adopted_dag_id": cand_dag.dag_id,
-                                            }
-
-                                    ex_ids = [d.dag_id for d in dag_library]
-                                    dag_pos_obs[cand_dag.dag_id] = [obs_now]
-                                    dag_last_pos_probe[cand_dag.dag_id] = (pe_id, pe_sha)
-                                    verified_tasks_by_dag[cand_dag.dag_id] = task
-                                    dag_library.append(cand_dag)
-                                    guard_ind_receipt = _induce_guards_for_table(
-                                        ep_sn=ep_sn,
-                                        new_id=cand_dag.dag_id,
-                                        existing_ids=ex_ids,
-                                        pos_map=dag_pos_obs,
-                                        neg_map=dag_neg_obs,
-                                        covered_pairs=covered_dag_pairs,
-                                    )
-                                    if guard_ind_receipt and guard_ind_receipt.get("accepted"):
-                                        cand_dag.applicability_guard = deepcopy(guard_ind_receipt["new_branch_guard"])
-                                        for d in dag_library:
-                                            if d.dag_id in (guard_ind_receipt.get("existing_branch_guards") or {}):
-                                                d.applicability_guard = deepcopy(guard_ind_receipt["existing_branch_guards"][d.dag_id])
-                                    final_code = comp_code
-                                    final_gate = g_edit
-                                    final_probe_id, final_probe_sha = pe_id, pe_sha
-                                    active_dag_trace = g_edit.get("dag_runtime_trace")
-                                    chosen_action = act
-                                    execution_mode = f"llm_dag_{act}"
-                                    solved_via_dag_edit = True
-                                    action_log.append(
-                                        {
-                                            "step": step_i,
-                                            "action": act,
-                                            "dag_id": cand_dag.dag_id,
-                                            "active_node_count": t_inf["active_node_count"],
-                                            "depth": t_inf["depth"],
-                                            "max_fanout": t_inf["max_fanout"],
-                                            "editable_nodes": edit_nids,
-                                            "reused_nodes": sorted(reused_map.keys()),
-                                        }
-                                    )
-                                else:
-                                    _retag_failed_search_receipts(idx_before_edit, wid, arm, ep_sn)
-                                    failed_search_events.append(
-                                        {"step": step_i, "phase": f"dag_edit_{act}_docker_rejected", "errors": g_edit.get("errors")}
-                                    )
-                                    consecutive_failed_dag_searches += 1
-                            except Exception as exc:
-                                _retag_failed_search_receipts(idx_before_edit, wid, arm, ep_sn)
-                                failed_search_events.append({"step": step_i, "phase": f"dag_edit_{act}_exception", "error": str(exc)})
-                                consecutive_failed_dag_searches += 1
-                        elif isinstance(ep_plan, dict) and ep_plan.get("action") == "keep_monolithic":
-                            keep_mono_decided = True
-                        else:
-                            _retag_failed_search_receipts(idx_before_edit, wid, arm, ep_sn)
-                            failed_search_events.append({"step": step_i, "phase": "edit_plan_call_failed"})
-                            consecutive_failed_dag_searches += 1
-
-                # 3. Clean `K = 1` monolithic solve (either intentionally chosen by gate / `keep_monolithic` OR fallback!)
-                if not solved_via_dag_edit:
-                    aug_t, ctx_hdr = _inject_m102_equal_info_archive(task, prior_archive_entries, g1)
-                    s_role = (
-                        "stream_solve"
-                        if (keep_mono_decided or suspended_by_maintenance_gate or not multi_dags)
-                        else "dag_merge_withdrawal_repair"
-                    )
-                    sub_files, ep_s = _run_sandbox_solve(
-                        task_to_solve=aug_t,
-                        ep_dir=ep_dir,
-                        sub_tag="mono_fallback_solve",
-                        role=s_role,
-                        ep_sn=ep_sn,
-                        continual_ctx=ctx_hdr,
-                    )
-                    turns_used_step += int(ep_s.get("turns_used", 0) or 0)
-                    if suspended_by_maintenance_gate:
-                        # Reset single-step cooldown after clean monolithic step
-                        consecutive_failed_dag_searches = 0
-                    cand = sub_files.get("batch_solver.py", "")
-                    if cand:
-                        new_vid = _next_vid("node_00")
-                        new_mn = ExecutableModuleNode(
-                            node_id="node_00",
-                            version_id=new_vid,
-                            code=cand,
-                            priority=10 + step_i,
-                            origin_action=("keep_monolithic" if not multi_dags else "merge_nodes"),
-                            origin_step=step_i,
-                        )
-                        new_d = ExecutableComputationDAG(
-                            dag_id=_next_dag_id(),
-                            nodes=["node_00"],
-                            edges=[("__input__", "node_00")],
-                            sink_node_id="node_00",
-                            node_versions={"node_00": new_vid},
-                            priority=10 + step_i,
-                            origin_action=("keep_monolithic" if not multi_dags else "merge_nodes"),
-                            origin_step=step_i,
-                            is_cross_scoped=bool(multi_dags),
-                        )
-                        tmp_lib = {**node_library, new_vid: new_mn}
-                        comp_m, _ = compile_m101_dag_to_instrumented_solver_code(new_d, tmp_lib)
-                        g_post = execute_m101_public_gate_in_container(task=task, candidate_code=comp_m, expect_dag_trace=True)
-                        pp_id, pp_sha = _persist_m102_probe(
-                            probe_store,
-                            probe_kind="post_llm_monolithic_dag_gate",
-                            receipt=g_post,
-                            metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": new_d.dag_id},
-                        )
-                        post_probes_wall_ms += float(g_post.get("wall_ms") or 0.0)
-                        final_code = comp_m
-                        final_gate = g_post
-                        final_probe_id, final_probe_sha = pp_id, pp_sha
-                        active_dag_trace = g_post.get("dag_runtime_trace")
-                        chosen_action = "keep_monolithic" if (keep_mono_decided or suspended_by_maintenance_gate or not multi_dags) else "merge_nodes"
-                        execution_mode = "llm_keep_monolithic" if (keep_mono_decided or suspended_by_maintenance_gate or not multi_dags) else "llm_merge_fallback"
-                        if g_post.get("accepted"):
-                            new_mn.probe_receipt_id = pp_id
-                            new_mn.probe_receipt_sha256 = pp_sha
-                            node_library[new_vid] = new_mn
-                            node_pos_obs[new_vid] = [obs_now]
-                            ex_ids = [d.dag_id for d in dag_library]
-                            dag_pos_obs[new_d.dag_id] = [obs_now]
-                            dag_last_pos_probe[new_d.dag_id] = (pp_id, pp_sha)
-                            verified_tasks_by_dag[new_d.dag_id] = task
-                            dag_library.append(new_d)
-                            guard_ind_receipt = _induce_guards_for_table(
-                                ep_sn=ep_sn,
-                                new_id=new_d.dag_id,
-                                existing_ids=ex_ids,
-                                pos_map=dag_pos_obs,
-                                neg_map=dag_neg_obs,
-                                covered_pairs=covered_dag_pairs,
-                            )
-                            if guard_ind_receipt and guard_ind_receipt.get("accepted"):
-                                new_d.applicability_guard = deepcopy(guard_ind_receipt["new_branch_guard"])
-                                for d in dag_library:
-                                    if d.dag_id in (guard_ind_receipt.get("existing_branch_guards") or {}):
-                                        d.applicability_guard = deepcopy(guard_ind_receipt["existing_branch_guards"][d.dag_id])
-                            prior_archive_entries.append({"short_name": ep_sn, "task_id": task.task_id, "code": cand, "obs": obs_now})
-
-        # Official private Docker grading (never visible to policy!)
-        priv_ver = grade_m101_candidate_in_container(task=task, candidate_code=final_code) if final_code else {"strict_pass": False, "reward": 0.0}
-        eff_pub_sha = str(final_gate.get("public_input_sha256") or host_pub_sha)
-
-        ep_rec = {
-            "world_id": wid,
-            "cluster_id": spec.cluster_id,
-            "stratum": spec.stratum,
-            "topology_class_hidden_analytics_only": spec.topology_class,
-            "arm": arm,
-            "stream_step": step_i,
-            "task_id": task.task_id,
-            "short_name": ep_sn,
-            "causal_event": m_info["causal_event"],
-            "topology_kind_hidden": m_info["topology_kind"],
-            "stage_cfg_hidden": m_info["stage_cfg"],
-            "execution_mode": execution_mode,
-            "chosen_action": chosen_action,
-            "turns_used": int(turns_used_step),
-            "solver_free_closure": bool(turns_used_step == 0 and final_gate.get("accepted")),
-            "public_gate_accepted": bool(final_gate.get("accepted")),
-            "public_gate_probe_id": final_probe_id,
-            "public_gate_probe_sha256": final_probe_sha,
-            "strict_pass": bool(priv_ver.get("strict_pass")),
-            "reward": 1.0 if priv_ver.get("strict_pass") else 0.0,
-            "pre_llm_probes_used": pre_probes_used,
-            "pre_llm_probe_wall_ms": round(pre_probes_wall_ms, 2),
-            "post_llm_probe_wall_ms": round(post_probes_wall_ms, 2),
-            "official_verifier_wall_ms": float(priv_ver.get("verifier_wall_ms") or float(priv_ver.get("student_elapsed_sec", 0.0) or 0.0) * 1000.0),
-            "dag_runtime_trace": active_dag_trace,
-            "cut_withdrawal_receipt": withdrawal_this_step,
-            "investment_gate_decisions": step_investment_decisions,
-            "guard_induction_accepted": (bool(guard_ind_receipt.get("accepted")) if guard_ind_receipt else None),
-            "guard_skipped_zero_llm": (bool(guard_ind_receipt.get("skipped_zero_llm")) if guard_ind_receipt else False),
-            "public_input_sha256": eff_pub_sha,
-            "verifier_report": priv_ver,
-        }
-        (ep_dir / "00_episode_summary.json").write_text(json.dumps(ep_rec, indent=2) + "\n", encoding="utf-8")
-        (ep_dir / "03_official_verifier_report.json").write_text(json.dumps(priv_ver, indent=2) + "\n", encoding="utf-8")
-        if final_code:
-            (ep_dir / "final_candidate_batch_solver.py").write_text(final_code, encoding="utf-8")
-
+    if resume_from_checkpoint is None:
         _persist_m102_prefix_state(
             graph,
             world_id=wid,
@@ -2278,9 +2010,1344 @@ def _run_one_m102_world_arm_stream(
             version_counter=version_counter,
             dag_counter=dag_counter,
             event_seq=event_seq,
+            online_policy_state=_build_online_policy_snapshot(0),
+        )
+        graph.save_checkpoint(stream_out_dir / "graph_ckpt_after_step_00.json")
+
+    for step_i, (task, m_info) in enumerate(zip(stream_tasks, schedule_manifest), start=1):
+        if step_i < start_step:
+            continue
+        _step_rollback_snapshot = {
+            "node_library": deepcopy(node_library),
+            "dag_library": deepcopy(dag_library),
+            "withdrawals": deepcopy(withdrawals),
+            "dag_pos_obs": deepcopy(dag_pos_obs),
+            "dag_neg_obs": deepcopy(dag_neg_obs),
+            "node_pos_obs": deepcopy(node_pos_obs),
+            "dag_last_pos_probe": deepcopy(dag_last_pos_probe),
+            "candidate_input_verdicts": deepcopy(candidate_input_verdicts),
+            "covered_dag_pairs": set(covered_dag_pairs),
+            "attempted_decomp_from_dag_ids": set(attempted_decomp_from_dag_ids),
+            "version_counter": int(version_counter),
+            "dag_counter": int(dag_counter),
+            "event_seq": int(event_seq),
+            "consecutive_failed_dag_searches": int(consecutive_failed_dag_searches),
+            "solver_free_dag_reuse_hits": int(solver_free_dag_reuse_hits),
+            "failed_search_events": deepcopy(failed_search_events),
+            "investment_gate_log": deepcopy(investment_gate_log),
+            "action_log": deepcopy(action_log),
+            "prior_archive_entries": deepcopy(prior_archive_entries),
+            "verified_tasks_by_dag": dict(verified_tasks_by_dag),
+            "mono_rows": deepcopy(mono_rows),
+            "mono_pos_obs": deepcopy(mono_pos_obs),
+            "mono_neg_obs": deepcopy(mono_neg_obs),
+            "incompatible_interface_fingerprints": set(incompatible_interface_fingerprints),
+            "evaluated_compositional_cv_verdicts": deepcopy(evaluated_compositional_cv_verdicts),
+        }
+
+        event_seq += 1
+        ep_dir = stream_out_dir / task.task_id
+        ep_dir.mkdir(parents=True, exist_ok=True)
+        ep_sn = task.short_name
+        public_batch_bytes = materialize_m101_public_batch(task)
+        pub_study, host_pub_sha, _ = materialize_m101_public_study_and_sha(task, public_batch_bytes=public_batch_bytes)
+        gate_impl = gate_fn.func if isinstance(gate_fn, partial) else gate_fn
+        episode_gate = (
+            partial(gate_fn, public_batch_bytes=public_batch_bytes)
+            if gate_impl is execute_m101_public_gate_in_container else gate_fn
+        )
+        obs_now = compute_m102_blind_observables(pub_study)
+
+        pre_llm_budget = PreLLMPublicCVBudget(max_probes=M102_MAX_PRE_LLM_PROBES_PER_STEP)
+        paused_episode = resume_pause if step_i == start_step else {}
+        if paused_episode:
+            if paused_episode["episode_short_name"] != ep_sn or paused_episode["public_input_sha256"] != host_pub_sha:
+                raise ValueError("Active pause does not match the current episode input")
+            pre_llm_budget.restore_pause_state(paused_episode["pre_llm_budget"], host_pub_sha)
+        prop_res = paused_episode.get("prop_res")
+        edit_res = paused_episode.get("edit_res")
+        ep_plan = paused_episode.get("ep_plan")
+        active_ep_budget_ref["budget"] = pre_llm_budget
+        active_ep_budget_ref["calls"] = 0
+        active_ep_budget_ref["solve_or_proposal_calls"] = 0
+        active_ep_budget_ref["infra_failed"] = False
+        idx_receipts_ep_start = 0 if paused_episode else _current_receipts_len()
+
+        post_probes_wall_ms = 0.0
+        turns_used_step = 0
+        final_code = ""
+        final_gate: dict[str, Any] = {"accepted": False}
+        final_probe_id = ""
+        final_probe_sha = ""
+        chosen_action = "zero_llm_replay"
+        execution_mode = "zero_llm_replay"
+        active_dag_trace: dict[str, Any] | None = None
+        guard_ind_receipt: dict[str, Any] | None = None
+        withdrawal_this_step: dict[str, Any] | None = None
+        step_investment_decisions: list[dict[str, Any]] = []
+        keep_mono_decided = False
+        suspended_by_maintenance_gate = False
+        multi_dags: list[ExecutableComputationDAG] = []
+
+        try:
+            # =================================================================
+            # ARM 1: `Flat_MonolithicArchive_Online` (`MAX_PRE_LLM_PROBES_PER_STEP = 4`)
+            # =================================================================
+            if arm == "Flat_MonolithicArchive_Online":
+                ranked_rows = select_feasible_candidates_ranked_by_public_evidence(
+                    mono_rows, obs_now, mono_pos_obs, mono_neg_obs
+                )
+                best_acc: tuple[float, dict[str, Any], dict[str, Any], str, str] | None = None
+                accepted_probe_count = 0
+                first_probe_gate: dict[str, Any] = {"accepted": False}
+
+                for r_idx, cand_row in enumerate(ranked_rows):
+                    if pre_llm_budget.schedule_remaining <= 0:
+                        break
+                    ev_m = pre_llm_budget.evaluate_or_reuse(
+                        task=task,
+                        candidate_code=cand_row["code"],
+                        public_input_sha256=host_pub_sha,
+                        expect_dag_trace=False,
+                        probe_store=probe_store,
+                        probe_kind="pre_llm_monolithic_probe",
+                        metadata={"world_id": wid, "arm": arm, "step": step_i, "row_id": cand_row["id"], "rank_idx": r_idx},
+                        gate_fn=episode_gate,
+                    )
+                    if ev_m["skipped_budget_exhausted"]:
+                        break
+                    gr = ev_m["gate"]
+                    pr_id, pr_sha = ev_m["probe_id"], ev_m["probe_sha256"]
+                    if r_idx == 0:
+                        first_probe_gate = gr
+                    c_in_sha = str(ev_m["public_input_sha256"] or host_pub_sha)
+                    candidate_input_verdicts[f"{cand_row['id']}::{c_in_sha}"] = {
+                        "accepted": bool(gr.get("accepted")),
+                        "probe_id": pr_id,
+                        "cv_metrics": gr.get("cv_metrics"),
+                    }
+                    if gr.get("accepted"):
+                        accepted_probe_count += 1
+                        sc_tot, ym, tm = _gate_cv_score(gr)
+                        if best_acc is None or sc_tot < best_acc[0]:
+                            best_acc = (sc_tot, cand_row, gr, pr_id, pr_sha)
+                        if max(ym, tm) <= M102_BORDERLINE_CV_COMPARE_THRESHOLD or accepted_probe_count >= 2:
+                            break
+                    else:
+                        if m6f.classify_gate_or_runtime_outcome(gr) == "scientific_rejection":
+                            mono_neg_obs.setdefault(cand_row["id"], []).append(obs_now)
+                        if best_acc is not None:
+                            break
+
+                assert pre_llm_budget.new_cv_executions <= M102_MAX_PRE_LLM_PROBES_PER_STEP
+                if best_acc is not None:
+                    _, winning_row, winning_gate, winning_pid, winning_psha = best_acc
+                    final_code = winning_row["code"]
+                    final_gate = winning_gate
+                    final_probe_id, final_probe_sha = winning_pid, winning_psha
+                    mono_pos_obs.setdefault(winning_row["id"], []).append(obs_now)
+                    chosen_action = "zero_llm_monolithic_hit"
+                    execution_mode = "zero_llm_monolithic_hit"
+                    if winning_row["id"] != ranked_rows[0]["id"] and len(mono_rows) >= 2:
+                        ex_ids = [r["id"] for r in mono_rows if r["id"] != winning_row["id"]]
+                        guard_ind_receipt = _induce_guards_for_table(
+                            ep_sn=ep_sn,
+                            new_id=winning_row["id"],
+                            existing_ids=ex_ids,
+                            pos_map=mono_pos_obs,
+                            neg_map=mono_neg_obs,
+                        )
+                        if guard_ind_receipt and guard_ind_receipt.get("accepted"):
+                            winning_row["guard"] = deepcopy(guard_ind_receipt["new_branch_guard"])
+                            for r in mono_rows:
+                                if r["id"] in (guard_ind_receipt.get("existing_branch_guards") or {}):
+                                    r["guard"] = deepcopy(guard_ind_receipt["existing_branch_guards"][r["id"]])
+                else:
+                    aug_t, ctx_hdr = _inject_m102_equal_info_archive(task, prior_archive_entries, first_probe_gate)
+                    sub_files, ep_s = _run_sandbox_solve(
+                        task_to_solve=aug_t,
+                        ep_dir=ep_dir,
+                        sub_tag="mono_solve",
+                        role="stream_solve",
+                        ep_sn=ep_sn,
+                        continual_ctx=ctx_hdr,
+                    )
+                    turns_used_step += int(ep_s.get("turns_used", 0) or 0)
+                    cand = sub_files.get("batch_solver.py", "")
+                    g_post = (
+                        episode_gate(task=task, candidate_code=cand, expect_dag_trace=False)
+                        if cand
+                        else {"accepted": False}
+                    )
+                    pp_id, pp_sha = _persist_m102_probe(
+                        probe_store,
+                        probe_kind="post_llm_monolithic_gate",
+                        receipt=g_post,
+                        metadata={"world_id": wid, "arm": arm, "step": step_i},
+                    )
+                    post_probes_wall_ms += float(g_post.get("wall_ms") or 0.0)
+                    final_code = cand
+                    final_gate = g_post
+                    final_probe_id, final_probe_sha = pp_id, pp_sha
+                    chosen_action = "keep_monolithic"
+                    execution_mode = "llm_monolithic_solve" if cand.strip() else "failed_solve_no_candidate"
+                    if g_post.get("accepted"):
+                        new_rid = f"mono_r{step_i:02d}"
+                        ex_ids = [r["id"] for r in mono_rows]
+                        mono_pos_obs[new_rid] = [obs_now]
+                        guard_ind_receipt = _induce_guards_for_table(
+                            ep_sn=ep_sn,
+                            new_id=new_rid,
+                            existing_ids=ex_ids,
+                            pos_map=mono_pos_obs,
+                            neg_map=mono_neg_obs,
+                        )
+                        new_g = (
+                            deepcopy(guard_ind_receipt["new_branch_guard"])
+                            if (guard_ind_receipt and guard_ind_receipt.get("accepted"))
+                            else {}
+                        )
+                        if guard_ind_receipt and guard_ind_receipt.get("accepted"):
+                            for r in mono_rows:
+                                if r["id"] in (guard_ind_receipt.get("existing_branch_guards") or {}):
+                                    r["guard"] = deepcopy(guard_ind_receipt["existing_branch_guards"][r["id"]])
+                        mono_rows.append(
+                            {
+                                "id": new_rid,
+                                "guard": new_g,
+                                "code": cand,
+                                "code_sha256": hashlib.sha256(cand.encode("utf-8")).hexdigest(),
+                                "priority": 10 + step_i,
+                                "origin_step": step_i,
+                                "probe_id": pp_id,
+                                "probe_sha256": pp_sha,
+                            }
+                        )
+                        _append_verified_program_to_archive(
+                            short_name=ep_sn,
+                            task_id=task.task_id,
+                            code_txt=cand,
+                            obs_dict=obs_now,
+                        )
+
+            # =================================================================
+            # ARMS 2 & 3: `Eager_BoundedDAG_Online` vs `Hegel_SelectiveBoundedDAG_Online`
+            # =================================================================
+            else:
+                is_selective = (arm == "Hegel_SelectiveBoundedDAG_Online")
+                dag_items = [
+                    {
+                        "id": d.dag_id,
+                        "guard": d.applicability_guard,
+                        "priority": d.priority,
+                        "dag": d,
+                    }
+                    for d in dag_library
+                ]
+                ranked_dag_its = select_feasible_candidates_ranked_by_public_evidence(
+                    dag_items, obs_now, dag_pos_obs, dag_neg_obs
+                )
+                chosen_dag: ExecutableComputationDAG = ranked_dag_its[0]["dag"]
+                tried_fps: set[str] = {chosen_dag.topology_fingerprint()}
+
+                c1_code, _ = compile_m101_dag_to_instrumented_solver_code(chosen_dag, node_library)
+                ev1 = pre_llm_budget.evaluate_or_reuse(
+                    task=task,
+                    candidate_code=c1_code,
+                    public_input_sha256=host_pub_sha,
+                    expect_dag_trace=True,
+                    probe_store=probe_store,
+                    probe_kind="pre_llm_dag_probe",
+                    metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": chosen_dag.dag_id, "rank_idx": 0},
+                    gate_fn=episode_gate,
+                )
+                g1 = ev1["gate"] or {"accepted": False, "execution_status": "infrastructure_error", "errors": ["pre_llm_probe_unavailable_on_resume"]}
+                p1_id, p1_sha = ev1["probe_id"], ev1["probe_sha256"]
+                c1_in_sha = str(ev1["public_input_sha256"] or host_pub_sha)
+                candidate_input_verdicts[f"{chosen_dag.dag_id}::{c1_in_sha}"] = {
+                    "accepted": bool(g1.get("accepted")),
+                    "probe_id": p1_id,
+                    "cv_metrics": g1.get("cv_metrics"),
+                }
+
+                best_dag_acc: tuple[float, ExecutableComputationDAG, str, dict[str, Any], str, str] | None = None
+                pre_fail_errors: list[str] = list(g1.get("errors") or [])
+
+                if g1.get("accepted"):
+                    sc1, ym1, tm1 = _gate_cv_score(g1)
+                    best_dag_acc = (sc1, chosen_dag, c1_code, g1, p1_id, p1_sha)
+                    if (
+                        max(ym1, tm1) > M102_BORDERLINE_CV_COMPARE_THRESHOLD
+                        and len(ranked_dag_its) >= 2
+                        and pre_llm_budget.schedule_remaining > 0
+                    ):
+                        alt_d0: ExecutableComputationDAG = ranked_dag_its[1]["dag"]
+                        fp_alt = alt_d0.topology_fingerprint()
+                        if fp_alt not in tried_fps:
+                            tried_fps.add(fp_alt)
+                            ca_code, _ = compile_m101_dag_to_instrumented_solver_code(alt_d0, node_library)
+                            eva = pre_llm_budget.evaluate_or_reuse(
+                                task=task,
+                                candidate_code=ca_code,
+                                public_input_sha256=host_pub_sha,
+                                expect_dag_trace=True,
+                                probe_store=probe_store,
+                                probe_kind="pre_llm_borderline_alt_dag_probe",
+                                metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": alt_d0.dag_id},
+                                gate_fn=episode_gate,
+                            )
+                            ga = eva["gate"] or {"accepted": False, "execution_status": "infrastructure_error"}
+                            pa_id, pa_sha = eva["probe_id"], eva["probe_sha256"]
+                            if ga.get("accepted"):
+                                sca, _, _ = _gate_cv_score(ga)
+                                if sca < best_dag_acc[0]:
+                                    best_dag_acc = (sca, alt_d0, ca_code, ga, pa_id, pa_sha)
+                            elif m6f.classify_gate_or_runtime_outcome(ga) == "scientific_rejection":
+                                dag_neg_obs.setdefault(alt_d0.dag_id, []).append(obs_now)
+                else:
+                    if m6f.classify_gate_or_runtime_outcome(g1) == "scientific_rejection":
+                        dag_neg_obs.setdefault(chosen_dag.dag_id, []).append(obs_now)
+                    remaining_budget = pre_llm_budget.schedule_remaining
+
+                    comp_queue: list[tuple[str, ExecutableComputationDAG]] = []
+                    multi_dags = [d for d in dag_library if len(d.nodes) >= 2]
+                    if multi_dags:
+                        multi_dags_sorted = sorted(multi_dags, key=lambda d: (-len(d.nodes), -d.priority, d.dag_id))
+                        for tmpl in multi_dags_sorted[:2]:
+                            cands_comp = _rank_compositional_node_version_combinations_m102(
+                                template_dag=tmpl,
+                                node_library=node_library,
+                                node_pos_obs=node_pos_obs,
+                                obs_now=obs_now,
+                                already_tried_fingerprints=tried_fps,
+                                max_candidates=2,
+                                incompatible_interface_fingerprints=incompatible_interface_fingerprints,
+                                evaluated_compositional_cv_verdicts=evaluated_compositional_cv_verdicts,
+                                public_input_sha256=host_pub_sha,
+                                verifier_version=SHARED_KERNEL_VERSION,
+                            )
+                            for cd in cands_comp:
+                                comp_queue.append(("compositional_replay", cd))
+
+                    alt_queue: list[tuple[str, ExecutableComputationDAG]] = []
+                    for it in ranked_dag_its[1:]:
+                        ad: ExecutableComputationDAG = it["dag"]
+                        fp = ad.topology_fingerprint()
+                        if fp not in tried_fps:
+                            tried_fps.add(fp)
+                            alt_queue.append(("alt_verified_dag", ad))
+
+                    n_comp = min(2, len(comp_queue)) if alt_queue else min(remaining_budget, len(comp_queue))
+                    pre_queue = comp_queue[:n_comp] + alt_queue[: max(0, remaining_budget - n_comp)]
+
+                    accepted_fb_count = 0
+                    for q_kind, q_dag in pre_queue[:remaining_budget]:
+                        if pre_llm_budget.schedule_remaining <= 0:
+                            break
+                        q_code, _ = compile_m101_dag_to_instrumented_solver_code(q_dag, node_library)
+                        evq = pre_llm_budget.evaluate_or_reuse(
+                            task=task,
+                            candidate_code=q_code,
+                            public_input_sha256=host_pub_sha,
+                            expect_dag_trace=True,
+                            probe_store=probe_store,
+                            probe_kind=f"pre_llm_{q_kind}_probe",
+                            metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": q_dag.dag_id, "q_kind": q_kind},
+                            gate_fn=episode_gate,
+                        )
+                        if evq["skipped_budget_exhausted"]:
+                            break
+                        gq = evq["gate"]
+                        pq_id, pq_sha = evq["probe_id"], evq["probe_sha256"]
+                        qin_sha = str(evq["public_input_sha256"] or host_pub_sha)
+                        if q_kind == "compositional_replay":
+                            q_combo_fp = _compute_dag_code_combination_fingerprint(
+                                q_dag, node_library, verifier_version=SHARED_KERNEL_VERSION
+                            )
+                            if gq.get("failure_kind") in {"schema_or_interface", "dag_invariant_violation"}:
+                                incompatible_interface_fingerprints.add(q_combo_fp)
+                            else:
+                                evaluated_compositional_cv_verdicts[
+                                    f"{q_combo_fp}::{qin_sha}::{SHARED_KERNEL_VERSION}"
+                                ] = {
+                                    "accepted": bool(gq.get("accepted")),
+                                    "probe_id": pq_id,
+                                    "failure_kind": gq.get("failure_kind"),
+                                }
+                        if q_kind == "alt_verified_dag":
+                            candidate_input_verdicts[f"{q_dag.dag_id}::{qin_sha}"] = {
+                                "accepted": bool(gq.get("accepted")),
+                                "probe_id": pq_id,
+                                "cv_metrics": gq.get("cv_metrics"),
+                            }
+                        if gq.get("accepted"):
+                            accepted_fb_count += 1
+                            scq, ymq, tmq = _gate_cv_score(gq)
+                            if best_dag_acc is None or scq < best_dag_acc[0]:
+                                best_dag_acc = (scq, q_dag, q_code, gq, pq_id, pq_sha)
+                            if max(ymq, tmq) <= M102_BORDERLINE_CV_COMPARE_THRESHOLD or accepted_fb_count >= 2:
+                                break
+                        else:
+                            if q_kind == "alt_verified_dag" and m6f.classify_gate_or_runtime_outcome(gq) == "scientific_rejection":
+                                dag_neg_obs.setdefault(q_dag.dag_id, []).append(obs_now)
+                            if best_dag_acc is not None:
+                                break
+
+                assert pre_llm_budget.new_cv_executions <= M102_MAX_PRE_LLM_PROBES_PER_STEP
+
+                if best_dag_acc is not None:
+                    _, winning_dag, winning_code, winning_gate, winning_pid, winning_psha = best_dag_acc
+                    final_code = winning_code
+                    final_gate = winning_gate
+                    final_probe_id, final_probe_sha = winning_pid, winning_psha
+                    active_dag_trace = winning_gate.get("dag_runtime_trace")
+                    is_existing = any(d.dag_id == winning_dag.dag_id for d in dag_library)
+                    if not is_existing:
+                        winning_dag.dag_id = _next_dag_id()
+                        winning_dag.priority = 10 + step_i
+                        winning_dag.origin_step = step_i
+                        winning_dag.origin_action = "reuse_subgraph"
+                        dag_library.append(winning_dag)
+                        verified_tasks_by_dag[winning_dag.dag_id] = task
+                        chosen_action = "reuse_subgraph"
+                        execution_mode = "zero_llm_compositional_reuse"
+                        solver_free_dag_reuse_hits += 1
+                    else:
+                        chosen_action = "zero_llm_dag_hit"
+                        execution_mode = "zero_llm_dag_hit"
+                        if len(winning_dag.nodes) >= 2:
+                            solver_free_dag_reuse_hits += 1
+
+                    if len(winning_dag.nodes) >= 2 or not is_existing:
+                        _append_verified_program_to_archive(
+                            short_name=ep_sn,
+                            task_id=task.task_id,
+                            code_txt=winning_code,
+                            obs_dict=obs_now,
+                            dag_id=winning_dag.dag_id,
+                        )
+
+                    dag_pos_obs.setdefault(winning_dag.dag_id, []).append(obs_now)
+                    dag_last_pos_probe[winning_dag.dag_id] = (winning_pid, winning_psha)
+                    for _nid, _vid in winning_dag.node_versions.items():
+                        node_pos_obs.setdefault(_vid, []).append(obs_now)
+
+                    if winning_dag.dag_id != chosen_dag.dag_id and len(dag_library) >= 2:
+                        ex_ids = [d.dag_id for d in dag_library if d.dag_id != winning_dag.dag_id]
+                        guard_ind_receipt = _induce_guards_for_table(
+                            ep_sn=ep_sn,
+                            new_id=winning_dag.dag_id,
+                            existing_ids=ex_ids,
+                            pos_map=dag_pos_obs,
+                            neg_map=dag_neg_obs,
+                            covered_pairs=covered_dag_pairs,
+                        )
+                        if guard_ind_receipt and guard_ind_receipt.get("accepted"):
+                            winning_dag.applicability_guard = deepcopy(guard_ind_receipt["new_branch_guard"])
+                            for d in dag_library:
+                                if d.dag_id in (guard_ind_receipt.get("existing_branch_guards") or {}):
+                                    d.applicability_guard = deepcopy(guard_ind_receipt["existing_branch_guards"][d.dag_id])
+                else:
+                    # --- Step B: De-Scaffolded DAG Structure Discovery / Edit Proposal ---
+                    mono_dags = [d for d in dag_library if len(d.nodes) == 1]
+                    multi_dags = [d for d in dag_library if len(d.nodes) >= 2]
+                    nearest_mono = (
+                        min(
+                            mono_dags,
+                            key=lambda d: min(_obs_l1_distance(obs_now, w) for w in (dag_pos_obs.get(d.dag_id) or [source_obs])),
+                        )
+                        if mono_dags
+                        else None
+                    )
+
+                    should_check_decomp = False
+                    if nearest_mono is not None and nearest_mono.dag_id not in attempted_decomp_from_dag_ids:
+                        if not multi_dags:
+                            should_check_decomp = True
+                        else:
+                            d_m = min(_obs_l1_distance(obs_now, w) for w in (dag_pos_obs.get(nearest_mono.dag_id) or [source_obs]))
+                            d_mul = min(
+                                _obs_l1_distance(obs_now, w)
+                                for d in multi_dags
+                                for w in (dag_pos_obs.get(d.dag_id) or [source_obs])
+                            )
+                            if d_m + 0.05 < d_mul:
+                                should_check_decomp = True
+
+                    if should_check_decomp and nearest_mono is not None:
+                        src_vid = nearest_mono.node_versions[nearest_mono.sink_node_id]
+                        src_code_m = node_library[src_vid].code
+                        src_obs_m = (dag_pos_obs.get(nearest_mono.dag_id) or [source_obs])[0]
+                        src_task_m = verified_tasks_by_dag.get(nearest_mono.dag_id, s_task)
+
+                        allow_init_decomp = True
+                        if is_selective:
+                            g_init = evaluate_m102_selective_investment_gate(
+                                phase="initial_decomposition",
+                                source_code=src_code_m,
+                                ref_obs=src_obs_m,
+                                target_obs=obs_now,
+                                step_index=step_i,
+                                total_horizon=total_horizon,
+                                consecutive_failed_dag_searches=consecutive_failed_dag_searches,
+                                total_failed_dag_searches=len(failed_search_events),
+                                solver_free_dag_reuse_hits=solver_free_dag_reuse_hits,
+                            )
+                            g_init_row = {"step": step_i, "phase": "initial_decomposition", "from_dag": nearest_mono.dag_id, **g_init}
+                            step_investment_decisions.append(g_init_row)
+                            investment_gate_log.append(g_init_row)
+                            allow_init_decomp = bool(g_init["invest_in_structure"])
+                            if not allow_init_decomp:
+                                if g_init.get("permanent_source_verdict"):
+                                    attempted_decomp_from_dag_ids.add(nearest_mono.dag_id)
+                                if not multi_dags:
+                                    keep_mono_decided = True
+                                action_log.append(
+                                    {
+                                        "step": step_i,
+                                        "action": "keep_monolithic_zero_llm_gate",
+                                        "reason": g_init["reason"],
+                                        "from_dag": nearest_mono.dag_id,
+                                    }
+                                )
+
+                        if allow_init_decomp:
+                            attempted_decomp_from_dag_ids.add(nearest_mono.dag_id)
+                            idx_before_prop = _current_receipts_len()
+                            if prop_res is None:
+                                cli_prop = _make_codex_client("dag_structure_proposal", ep_sn)
+                                prop_res = _propose_descaffolded_initial_dag_or_keep_monolithic(
+                                    client=cli_prop,
+                                    stage_subdir=f"{run_id}__{wid}__{arm}__init_decomp_{ep_sn}",
+                                    source_code=src_code_m,
+                                    source_obs=src_obs_m,
+                                    target_obs=obs_now,
+                                    max_nodes=M101_MAX_ACTIVE_NODES,
+                                    max_fanout=M101_MAX_FANOUT,
+                                )
+                            else:
+                                pre_llm_budget.mark_paid_llm_started()
+                            parsed_p = prop_res.get("parsed") if isinstance(prop_res, dict) and prop_res.get("ok") else None
+                            if not isinstance(parsed_p, dict):
+                                _retag_failed_search_receipts(idx_before_prop, wid, arm, ep_sn)
+                                fail_prop_rec = {
+                                    "step": step_i,
+                                    "phase": "init_decomp_call_failed",
+                                    "call_uuid": str((prop_res or {}).get("call_uuid") or ""),
+                                    "dispatch_outcome": str((prop_res or {}).get("dispatch_outcome") or ""),
+                                    "error": str((prop_res or {}).get("error") or ""),
+                                    "stderr": str((prop_res or {}).get("stderr") or ""),
+                                }
+                                (ep_dir / "init_decomp_call_failure_diagnostic.json").write_text(
+                                    json.dumps(fail_prop_rec, indent=2) + "\n", encoding="utf-8"
+                                )
+                                failed_search_events.append(fail_prop_rec)
+                                consecutive_failed_dag_searches += 1
+                            elif parsed_p.get("action") == "keep_monolithic":
+                                keep_mono_decided = True
+                                action_log.append({"step": step_i, "action": "keep_monolithic", "from_dag": nearest_mono.dag_id})
+                            else:
+                                try:
+                                    p_nodes = [str(x) for x in parsed_p["nodes"]]
+                                    p_edges = [(str(e[0]), str(e[1])) for e in parsed_p["edges"]]
+                                    p_sink = str(parsed_p["sink_node_id"])
+                                    mod_by_nid = {str(m["node_id"]): str(m["code"]) for m in parsed_p["node_modules"]}
+                                    if not (2 <= len(p_nodes) <= M101_MAX_ACTIVE_NODES):
+                                        raise ValueError(f"Proposed node count {len(p_nodes)} outside [2, {M101_MAX_ACTIVE_NODES}]")
+                                    if set(mod_by_nid.keys()) != set(p_nodes):
+                                        raise ValueError("node_modules keys != nodes")
+                                    tmp_nlib = dict(node_library)
+                                    new_nv_map: dict[str, str] = {}
+                                    created_nodes: dict[str, ExecutableModuleNode] = {}
+                                    for nid in p_nodes:
+                                        vid = _next_vid(nid)
+                                        mn = ExecutableModuleNode(
+                                            node_id=nid,
+                                            version_id=vid,
+                                            code=mod_by_nid[nid],
+                                            priority=10 + step_i,
+                                            origin_action=str(parsed_p["action"]),
+                                            origin_step=step_i,
+                                        )
+                                        tmp_nlib[vid] = mn
+                                        created_nodes[vid] = mn
+                                        new_nv_map[nid] = vid
+                                    cand_d0 = ExecutableComputationDAG(
+                                        dag_id=_next_dag_id(),
+                                        nodes=p_nodes,
+                                        edges=p_edges,
+                                        sink_node_id=p_sink,
+                                        node_versions=new_nv_map,
+                                        applicability_guard=deepcopy(nearest_mono.applicability_guard),
+                                        priority=nearest_mono.priority + 1,
+                                        origin_action=str(parsed_p["action"]),
+                                        origin_step=step_i,
+                                    )
+                                    t_info = cand_d0.validate_topology()
+                                    if t_info["max_fanout"] > M101_MAX_FANOUT:
+                                        raise ValueError(f"Proposed fan-out {t_info['max_fanout']} > {M101_MAX_FANOUT}")
+                                    comp_src_code, _ = compile_m101_dag_to_instrumented_solver_code(cand_d0, tmp_nlib)
+                                    g_src = gate_fn(
+                                        task=src_task_m, candidate_code=comp_src_code, expect_dag_trace=True
+                                    )
+                                    psrc_id, psrc_sha = _persist_m102_probe(
+                                        probe_store,
+                                        probe_kind="decomp_source_verification_probe",
+                                        receipt=g_src,
+                                        metadata={
+                                            "world_id": wid,
+                                            "arm": arm,
+                                            "step": step_i,
+                                            "dag_id": cand_d0.dag_id,
+                                            "action": parsed_p["action"],
+                                        },
+                                    )
+                                    post_probes_wall_ms += float(g_src.get("wall_ms") or 0.0)
+                                    if g_src.get("accepted"):
+                                        for vid, mn in created_nodes.items():
+                                            mn.probe_receipt_id = psrc_id
+                                            mn.probe_receipt_sha256 = psrc_sha
+                                            node_library[vid] = mn
+                                            node_pos_obs.setdefault(vid, []).append(src_obs_m)
+                                        dag_library.append(cand_d0)
+                                        verified_tasks_by_dag[cand_d0.dag_id] = src_task_m
+                                        dag_pos_obs[cand_d0.dag_id] = [src_obs_m]
+                                        dag_last_pos_probe[cand_d0.dag_id] = (psrc_id, psrc_sha)
+                                        covered_dag_pairs.add((nearest_mono.dag_id, cand_d0.dag_id))
+                                        covered_dag_pairs.add((cand_d0.dag_id, nearest_mono.dag_id))
+                                        _append_verified_program_to_archive(
+                                            short_name=f"{src_task_m.short_name}__{cand_d0.dag_id}",
+                                            task_id=src_task_m.task_id,
+                                            code_txt=comp_src_code,
+                                            obs_dict=src_obs_m,
+                                            dag_id=cand_d0.dag_id,
+                                        )
+                                        multi_dags = [d for d in dag_library if len(d.nodes) >= 2]
+                                        action_log.append(
+                                            {
+                                                "step": step_i,
+                                                "action": str(parsed_p["action"]),
+                                                "adopted_dag_id": cand_d0.dag_id,
+                                                "active_node_count": t_info["active_node_count"],
+                                                "depth": t_info["depth"],
+                                                "max_fanout": t_info["max_fanout"],
+                                                "source_probe_id": psrc_id,
+                                            }
+                                        )
+                                    else:
+                                        _retag_failed_search_receipts(idx_before_prop, wid, arm, ep_sn)
+                                        if m6f.classify_gate_or_runtime_outcome(g_src) == "scientific_rejection":
+                                            failed_search_events.append(
+                                                {"step": step_i, "phase": "init_decomp_docker_rejected", "errors": g_src.get("errors")}
+                                            )
+                                            consecutive_failed_dag_searches += 1
+                                        else:
+                                            failed_search_events.append(
+                                                {
+                                                    "step": step_i,
+                                                    "phase": "init_decomp_container_runtime_error",
+                                                    "dispatch_outcome": "container_runtime_error",
+                                                    "errors": g_src.get("errors"),
+                                                }
+                                            )
+                                except m6f.InfraExecutionPausedError:
+                                    raise
+                                except Exception as exc:
+                                    _retag_failed_search_receipts(idx_before_prop, wid, arm, ep_sn)
+                                    failed_search_events.append({"step": step_i, "phase": "init_decomp_invalid", "error": str(exc)})
+                                    consecutive_failed_dag_searches += 1
+
+                    # 2. Execute graph-maintenance edit action if approved!
+                    solved_via_dag_edit = False
+                    if not keep_mono_decided and multi_dags:
+                        ref_multi = sorted(multi_dags, key=lambda d: (-len(d.nodes), -d.priority, d.dag_id))[0]
+                        allow_edit = True
+                        if is_selective:
+                            ref_obs_m = (dag_pos_obs.get(ref_multi.dag_id) or [source_obs])[0]
+                            g_maint = evaluate_m102_selective_investment_gate(
+                                phase="graph_maintenance_edit",
+                                source_code="",
+                                ref_obs=ref_obs_m,
+                                target_obs=obs_now,
+                                step_index=step_i,
+                                total_horizon=total_horizon,
+                                consecutive_failed_dag_searches=consecutive_failed_dag_searches,
+                                total_failed_dag_searches=len(failed_search_events),
+                                solver_free_dag_reuse_hits=solver_free_dag_reuse_hits,
+                            )
+                            g_m_row = {"step": step_i, "phase": "graph_maintenance_edit", "ref_dag": ref_multi.dag_id, **g_maint}
+                            step_investment_decisions.append(g_m_row)
+                            investment_gate_log.append(g_m_row)
+                            allow_edit = bool(g_maint["invest_in_structure"])
+                            if not allow_edit:
+                                suspended_by_maintenance_gate = True
+                                action_log.append(
+                                    {
+                                        "step": step_i,
+                                        "action": "suspend_surgery_keep_monolithic_step",
+                                        "reason": g_maint["reason"],
+                                    }
+                                )
+
+                        if allow_edit:
+                            was_pre_llm = not pre_llm_budget.first_paid_llm_started
+                            health_rec = _probe_existing_dag_nodes_health_in_container(
+                                task=task,
+                                dag=ref_multi,
+                                node_library=node_library,
+                                pre_llm_budget=pre_llm_budget,
+                                probe_store=probe_store,
+                                public_input_sha256=host_pub_sha,
+                                metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": ref_multi.dag_id},
+                                gate_fn=episode_gate,
+                            )
+                            health_pid = str(health_rec.get("probe_id") or "")
+                            health_psha = str(health_rec.get("probe_sha256") or "")
+                            if not was_pre_llm:
+                                post_probes_wall_ms += float(health_rec.get("wall_ms") or 0.0)
+                            else:
+                                assert pre_llm_budget.new_cv_executions <= M102_MAX_PRE_LLM_PROBES_PER_STEP
+
+                            dags_sum = [
+                                {
+                                    "dag_id": d.dag_id,
+                                    "nodes": d.nodes,
+                                    "edges": [list(e) for e in d.edges],
+                                    "sink_node_id": d.sink_node_id,
+                                    "node_versions": d.node_versions,
+                                    "origin_action": d.origin_action,
+                                }
+                                for d in dag_library
+                            ]
+                            nlib_sum = [
+                                {
+                                    "node_id": m.node_id,
+                                    "version_id": m.version_id,
+                                    "origin_step": m.origin_step,
+                                    "code": m.code,
+                                }
+                                for m in sorted(node_library.values(), key=lambda x: (x.node_id, x.version_id))
+                            ]
+                            ref_obs_map = {
+                                d.dag_id: (dag_pos_obs.get(d.dag_id) or [source_obs])[0] for d in dag_library
+                            }
+                            planner_health_view = {
+                                k: v for k, v in health_rec.items() if k not in {"probe_id", "probe_sha256"}
+                            }
+
+                            idx_before_edit = _current_receipts_len()
+                            if edit_res is None:
+                                cli_edit = _make_codex_client("dag_structure_proposal", ep_sn)
+                                edit_res = _propose_descaffolded_dag_edit_action(
+                                    client=cli_edit,
+                                    stage_subdir=f"{run_id}__{wid}__{arm}__edit_plan_{ep_sn}",
+                                    active_dags_summary=dags_sum,
+                                    node_library_summary=nlib_sum,
+                                    obs_now=obs_now,
+                                    ref_obs_by_dag=ref_obs_map,
+                                    pre_llm_probe_errors=pre_fail_errors,
+                                    node_health_summary=planner_health_view,
+                                    max_nodes=M101_MAX_ACTIVE_NODES,
+                                    max_fanout=M101_MAX_FANOUT,
+                                )
+                                ep_plan = edit_res.get("parsed") if isinstance(edit_res, dict) and edit_res.get("ok") else None
+                            else:
+                                # Replaying the paid planner's result still crosses the dispatch boundary.
+                                pre_llm_budget.mark_paid_llm_started()
+                                with _RECEIPT_HOOK_LOCK:
+                                    idx_before_edit = next(
+                                        (idx for idx, row in enumerate(_ALL_RECEIPTS_REF or [])
+                                         if row["call_uuid"] == edit_res.get("call_uuid")),
+                                        idx_before_edit,
+                                    )
+                            if isinstance(ep_plan, dict) and ep_plan.get("action") != "keep_monolithic":
+                                act = str(ep_plan["action"])
+                                try:
+                                    n_nodes = [str(x) for x in ep_plan["new_nodes"]]
+                                    n_edges = [(str(e[0]), str(e[1])) for e in ep_plan["new_edges"]]
+                                    n_sink = str(ep_plan["new_sink_node_id"])
+                                    reused_map = {str(x["node_id"]): str(x["version_id"]) for x in ep_plan["reused_node_versions"]}
+                                    edit_nids = [str(x) for x in ep_plan["editable_node_ids"]]
+                                    if not (1 <= len(n_nodes) <= M101_MAX_ACTIVE_NODES):
+                                        raise ValueError(f"Edit node count {len(n_nodes)} outside [1, {M101_MAX_ACTIVE_NODES}]")
+                                    if not edit_nids or set(reused_map.keys()) & set(edit_nids):
+                                        raise ValueError("editable_node_ids must be non-empty and disjoint from reused_node_versions")
+                                    if set(reused_map.keys()) | set(edit_nids) != set(n_nodes):
+                                        raise ValueError("reused + editable != new_nodes")
+                                    for nid, vid in reused_map.items():
+                                        if vid not in node_library:
+                                            raise ValueError(f"Unknown reused version `{vid}`")
+
+                                    frozen_n = {nid: node_library[vid] for nid, vid in reused_map.items()}
+                                    placeholder_v = {**reused_map, **{nid: f"__edit_{nid}__" for nid in edit_nids}}
+                                    cand_dag = ExecutableComputationDAG(
+                                        dag_id=_next_dag_id(),
+                                        nodes=n_nodes,
+                                        edges=n_edges,
+                                        sink_node_id=n_sink,
+                                        node_versions=placeholder_v,
+                                        priority=10 + step_i,
+                                        origin_action=act,
+                                        origin_step=step_i,
+                                        is_cross_scoped=(act in {"merge_nodes", "rewire_edge"}),
+                                    )
+                                    t_inf = cand_dag.validate_topology()
+                                    if t_inf["max_fanout"] > M101_MAX_FANOUT:
+                                        raise ValueError(f"Edit fan-out {t_inf['max_fanout']} > {M101_MAX_FANOUT}")
+
+                                    synth_role = (
+                                        "dag_merge_withdrawal_repair"
+                                        if act in {"merge_nodes", "rewire_edge"}
+                                        else "dag_compile_and_node_synthesis"
+                                    )
+                                    t_node_task = _build_m102_targeted_node_synthesis_task(
+                                        base_task=task,
+                                        target_dag=cand_dag,
+                                        frozen_nodes=frozen_n,
+                                        editable_node_ids=edit_nids,
+                                        edit_action=act,
+                                        edit_rationale=str(ep_plan.get("rationale") or ""),
+                                        prior_entries=prior_archive_entries,
+                                        pre_llm_diag=g1,
+                                    )
+                                    sub_nodes, ep_s = _run_sandbox_solve(
+                                        task_to_solve=t_node_task,
+                                        ep_dir=ep_dir,
+                                        sub_tag=f"dag_edit_{act}",
+                                        role=synth_role,
+                                        ep_sn=ep_sn,
+                                        max_turns_override=max(8, max_turns - 2),
+                                    )
+                                    turns_used_step += int(ep_s.get("turns_used", 0) or 0)
+                                    tmp_lib = dict(node_library)
+                                    final_nv = dict(reused_map)
+                                    created_n: dict[str, ExecutableModuleNode] = {}
+                                    for nid in edit_nids:
+                                        fn = f"{nid}.py"
+                                        if fn not in sub_nodes or not sub_nodes[fn].strip():
+                                            raise ValueError(f"Agent did not submit `{fn}`")
+                                        vid = _next_vid(nid)
+                                        mn = ExecutableModuleNode(
+                                            node_id=nid,
+                                            version_id=vid,
+                                            code=sub_nodes[fn],
+                                            priority=10 + step_i,
+                                            origin_action=act,
+                                            origin_step=step_i,
+                                        )
+                                        tmp_lib[vid] = mn
+                                        created_n[vid] = mn
+                                        final_nv[nid] = vid
+                                    cand_dag.node_versions = final_nv
+                                    comp_code, _ = compile_m101_dag_to_instrumented_solver_code(cand_dag, tmp_lib)
+                                    g_edit = episode_gate(
+                                        task=task, candidate_code=comp_code, expect_dag_trace=True
+                                    )
+                                    pe_id, pe_sha = _persist_m102_probe(
+                                        probe_store,
+                                        probe_kind=f"post_llm_dag_{act}_gate",
+                                        receipt=g_edit,
+                                        metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": cand_dag.dag_id, "action": act},
+                                    )
+                                    post_probes_wall_ms += float(g_edit.get("wall_ms") or 0.0)
+                                    if g_edit.get("accepted"):
+                                        consecutive_failed_dag_searches = 0
+                                        for vid, mn in created_n.items():
+                                            mn.probe_receipt_id = pe_id
+                                            mn.probe_receipt_sha256 = pe_sha
+                                            node_library[vid] = mn
+                                        for _nid, _vid in cand_dag.node_versions.items():
+                                            node_pos_obs.setdefault(_vid, []).append(obs_now)
+
+                                        # Strict v2 4-way semantic `CutWithdrawalMergeReceipt` decoupled from adoption (`U03 + U04 + V05`)!
+                                        if act in {"merge_nodes", "rewire_edge"}:
+                                            dag_by_id = {d.dag_id: d for d in dag_library}
+                                            old_d_id = str(ep_plan.get("base_dag_id") or chosen_dag.dag_id)
+                                            if old_d_id not in dag_by_id or old_d_id not in dag_last_pos_probe:
+                                                old_d_id = ref_multi.dag_id
+                                            old_d_obj = dag_by_id.get(old_d_id)
+                                            if old_d_obj is not None and int(old_d_obj.origin_step) < int(step_i):
+                                                pr_pid, pr_psha = dag_last_pos_probe[old_d_id]
+                                                old_shas = {nid: node_library[vid].code_sha256 for nid, vid in old_d_obj.node_versions.items()}
+                                                new_shas = {nid: node_library[vid].code_sha256 for nid, vid in cand_dag.node_versions.items()}
+                                                if chosen_dag.dag_id == old_d_id and (g1.get("dag_runtime_trace") or {}).get("node_code_shas") == old_shas:
+                                                    fail_pid, fail_psha = p1_id, p1_sha
+                                                else:
+                                                    old_c_code, _ = compile_m101_dag_to_instrumented_solver_code(old_d_obj, node_library)
+                                                    g_old_fail = episode_gate(
+                                                        task=task, candidate_code=old_c_code, expect_dag_trace=True
+                                                    )
+                                                    fail_pid, fail_psha = _persist_m102_probe(
+                                                        probe_store,
+                                                        probe_kind="withdrawal_old_dag_current_failure_probe",
+                                                        receipt=g_old_fail,
+                                                        metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": old_d_id},
+                                                    )
+                                                    post_probes_wall_ms += float(g_old_fail.get("wall_ms") or 0.0)
+
+                                                eff_pres_pid, eff_pres_psha = health_pid, health_psha
+                                                if not eff_pres_pid or eff_pres_pid == fail_pid or ref_multi.dag_id != old_d_id:
+                                                    post_h = _probe_existing_dag_nodes_health_in_container(
+                                                        task=task,
+                                                        dag=old_d_obj,
+                                                        node_library=node_library,
+                                                        probe_store=probe_store,
+                                                        public_input_sha256=host_pub_sha,
+                                                        metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": old_d_id},
+                                                        gate_fn=episode_gate,
+                                                    )
+                                                    post_probes_wall_ms += float(post_h.get("wall_ms") or 0.0)
+                                                    eff_pres_pid = str(post_h.get("probe_id") or "")
+                                                    eff_pres_psha = str(post_h.get("probe_sha256") or "")
+
+                                                if not eff_pres_pid or eff_pres_pid == fail_pid:
+                                                    withdrawal_this_step = {
+                                                        "withdrawal_status": "unproved_candidate_adopted",
+                                                        "reason": "preserved_health_probe_unavailable_under_pre_llm_budget",
+                                                        "adopted_dag_id": cand_dag.dag_id,
+                                                    }
+                                                else:
+                                                    try:
+                                                        tgt_in_sha = str(g_edit.get("public_input_sha256") or host_pub_sha)
+                                                        wd_rec = CutWithdrawalMergeReceipt(
+                                                            receipt_id="",
+                                                            world_id=wid,
+                                                            arm=arm,
+                                                            old_dag_id=old_d_id,
+                                                            new_dag_id=cand_dag.dag_id,
+                                                            action=act,
+                                                            prior_positive_probe_id=pr_pid,
+                                                            prior_positive_receipt_sha256=pr_psha,
+                                                            preserved_node_probe_id=eff_pres_pid,
+                                                            preserved_node_receipt_sha256=eff_pres_psha,
+                                                            failing_joint_probe_id=fail_pid,
+                                                            failing_joint_receipt_sha256=fail_psha,
+                                                            new_passing_probe_id=pe_id,
+                                                            new_passing_receipt_sha256=pe_sha,
+                                                            preserved_old_dag_id=old_d_id,
+                                                            expanded_guard_features=list(M102_OBSERVABLE_NAMES),
+                                                            old_dag_node_code_shas=old_shas,
+                                                            new_dag_node_code_shas=new_shas,
+                                                            target_public_input_sha256=tgt_in_sha,
+                                                            preserved_evidence_level="runtime_interface_healthy",
+                                                        )
+                                                        wd_rec.receipt_id = wd_rec.compute_expected_receipt_id()
+                                                        known_shas = {
+                                                            **{
+                                                                d.dag_id: {n: node_library[v].code_sha256 for n, v in d.node_versions.items()}
+                                                                for d in dag_library
+                                                            },
+                                                            cand_dag.dag_id: new_shas,
+                                                        }
+                                                        verify_m101_cut_withdrawal_external_fk(
+                                                            wd_rec,
+                                                            probe_store,
+                                                            allowed_guard_features=M102_OBSERVABLE_NAMES,
+                                                            known_dag_node_shas=known_shas,
+                                                        )
+                                                        withdrawals.append(wd_rec)
+                                                        withdrawal_this_step = wd_rec.to_dict()
+                                                    except ValueError as wd_exc:
+                                                        withdrawal_this_step = {
+                                                            "withdrawal_status": "unproved_candidate_adopted",
+                                                            "reason": str(wd_exc),
+                                                            "adopted_dag_id": cand_dag.dag_id,
+                                                        }
+                                            else:
+                                                withdrawal_this_step = {
+                                                    "withdrawal_status": "first_decomposition_and_adaptation",
+                                                    "adopted_dag_id": cand_dag.dag_id,
+                                                }
+
+                                        ex_ids = [d.dag_id for d in dag_library]
+                                        dag_pos_obs[cand_dag.dag_id] = [obs_now]
+                                        dag_last_pos_probe[cand_dag.dag_id] = (pe_id, pe_sha)
+                                        verified_tasks_by_dag[cand_dag.dag_id] = task
+                                        dag_library.append(cand_dag)
+                                        _append_verified_program_to_archive(
+                                            short_name=ep_sn,
+                                            task_id=task.task_id,
+                                            code_txt=comp_code,
+                                            obs_dict=obs_now,
+                                            dag_id=cand_dag.dag_id,
+                                        )
+                                        guard_ind_receipt = _induce_guards_for_table(
+                                            ep_sn=ep_sn,
+                                            new_id=cand_dag.dag_id,
+                                            existing_ids=ex_ids,
+                                            pos_map=dag_pos_obs,
+                                            neg_map=dag_neg_obs,
+                                            covered_pairs=covered_dag_pairs,
+                                        )
+                                        if guard_ind_receipt and guard_ind_receipt.get("accepted"):
+                                            cand_dag.applicability_guard = deepcopy(guard_ind_receipt["new_branch_guard"])
+                                            for d in dag_library:
+                                                if d.dag_id in (guard_ind_receipt.get("existing_branch_guards") or {}):
+                                                    d.applicability_guard = deepcopy(guard_ind_receipt["existing_branch_guards"][d.dag_id])
+                                        final_code = comp_code
+                                        final_gate = g_edit
+                                        final_probe_id, final_probe_sha = pe_id, pe_sha
+                                        active_dag_trace = g_edit.get("dag_runtime_trace")
+                                        chosen_action = act
+                                        execution_mode = f"llm_dag_{act}"
+                                        solved_via_dag_edit = True
+                                        action_log.append(
+                                            {
+                                                "step": step_i,
+                                                "action": act,
+                                                "dag_id": cand_dag.dag_id,
+                                                "active_node_count": t_inf["active_node_count"],
+                                                "depth": t_inf["depth"],
+                                                "max_fanout": t_inf["max_fanout"],
+                                                "editable_nodes": edit_nids,
+                                                "reused_nodes": sorted(reused_map.keys()),
+                                            }
+                                        )
+                                    else:
+                                        _retag_failed_search_receipts(idx_before_edit, wid, arm, ep_sn)
+                                        if m6f.classify_gate_or_runtime_outcome(g_edit) == "scientific_rejection":
+                                            failed_search_events.append(
+                                                {"step": step_i, "phase": f"dag_edit_{act}_docker_rejected", "errors": g_edit.get("errors")}
+                                            )
+                                            consecutive_failed_dag_searches += 1
+                                        else:
+                                            failed_search_events.append(
+                                                {
+                                                    "step": step_i,
+                                                    "phase": f"dag_edit_{act}_container_runtime_error",
+                                                    "dispatch_outcome": "container_runtime_error",
+                                                    "errors": g_edit.get("errors"),
+                                                }
+                                            )
+                                except m6f.InfraExecutionPausedError:
+                                    raise
+                                except Exception as exc:
+                                    _retag_failed_search_receipts(idx_before_edit, wid, arm, ep_sn)
+                                    failed_search_events.append({"step": step_i, "phase": f"dag_edit_{act}_exception", "error": str(exc)})
+                                    consecutive_failed_dag_searches += 1
+                            elif isinstance(ep_plan, dict) and ep_plan.get("action") == "keep_monolithic":
+                                keep_mono_decided = True
+                            else:
+                                _retag_failed_search_receipts(idx_before_edit, wid, arm, ep_sn)
+                                fail_edit_rec = {
+                                    "step": step_i,
+                                    "phase": "edit_plan_call_failed",
+                                    "call_uuid": str((edit_res or {}).get("call_uuid") or ""),
+                                    "dispatch_outcome": str((edit_res or {}).get("dispatch_outcome") or ""),
+                                    "error": str((edit_res or {}).get("error") or ""),
+                                    "stderr": str((edit_res or {}).get("stderr") or ""),
+                                }
+                                (ep_dir / "planner_call_failure_diagnostic.json").write_text(
+                                    json.dumps(fail_edit_rec, indent=2) + "\n", encoding="utf-8"
+                                )
+                                failed_search_events.append(fail_edit_rec)
+                                if fail_edit_rec["dispatch_outcome"] not in {"pre_dispatch_failure", "post_dispatch_unknown"}:
+                                    consecutive_failed_dag_searches += 1
+
+                    # 3. Clean `K = 1` monolithic solve (either intentionally chosen by gate / `keep_monolithic` OR fallback!)
+                    if not solved_via_dag_edit:
+                        aug_t, ctx_hdr = _inject_m102_equal_info_archive(task, prior_archive_entries, g1)
+                        s_role = (
+                            "stream_solve"
+                            if (keep_mono_decided or suspended_by_maintenance_gate or not multi_dags)
+                            else "dag_merge_withdrawal_repair"
+                        )
+                        sub_files, ep_s = _run_sandbox_solve(
+                            task_to_solve=aug_t,
+                            ep_dir=ep_dir,
+                            sub_tag="mono_fallback_solve",
+                            role=s_role,
+                            ep_sn=ep_sn,
+                            continual_ctx=ctx_hdr,
+                        )
+                        turns_used_step += int(ep_s.get("turns_used", 0) or 0)
+                        cand = sub_files.get("batch_solver.py", "")
+                        if suspended_by_maintenance_gate and not active_ep_budget_ref.get("infra_failed"):
+                            # Reset single-step cooldown after clean monolithic step
+                            consecutive_failed_dag_searches = 0
+                        if cand:
+                            new_vid = _next_vid("node_00")
+                            new_mn = ExecutableModuleNode(
+                                node_id="node_00",
+                                version_id=new_vid,
+                                code=cand,
+                                priority=10 + step_i,
+                                origin_action=("keep_monolithic" if not multi_dags else "merge_nodes"),
+                                origin_step=step_i,
+                            )
+                            new_d = ExecutableComputationDAG(
+                                dag_id=_next_dag_id(),
+                                nodes=["node_00"],
+                                edges=[("__input__", "node_00")],
+                                sink_node_id="node_00",
+                                node_versions={"node_00": new_vid},
+                                priority=10 + step_i,
+                                origin_action=("keep_monolithic" if not multi_dags else "merge_nodes"),
+                                origin_step=step_i,
+                                is_cross_scoped=bool(multi_dags),
+                            )
+                            tmp_lib = {**node_library, new_vid: new_mn}
+                            comp_m, _ = compile_m101_dag_to_instrumented_solver_code(new_d, tmp_lib)
+                            g_post = episode_gate(task=task, candidate_code=comp_m, expect_dag_trace=True)
+                            pp_id, pp_sha = _persist_m102_probe(
+                                probe_store,
+                                probe_kind="post_llm_monolithic_dag_gate",
+                                receipt=g_post,
+                                metadata={"world_id": wid, "arm": arm, "step": step_i, "dag_id": new_d.dag_id},
+                            )
+                            post_probes_wall_ms += float(g_post.get("wall_ms") or 0.0)
+                            final_code = comp_m
+                            final_gate = g_post
+                            final_probe_id, final_probe_sha = pp_id, pp_sha
+                            active_dag_trace = g_post.get("dag_runtime_trace")
+                            chosen_action = (
+                                "keep_monolithic"
+                                if (keep_mono_decided or suspended_by_maintenance_gate or not multi_dags)
+                                else "merge_nodes"
+                            )
+                            execution_mode = (
+                                "llm_keep_monolithic"
+                                if (keep_mono_decided or suspended_by_maintenance_gate or not multi_dags)
+                                else "llm_merge_fallback"
+                            )
+                            if g_post.get("accepted"):
+                                new_mn.probe_receipt_id = pp_id
+                                new_mn.probe_receipt_sha256 = pp_sha
+                                node_library[new_vid] = new_mn
+                                node_pos_obs[new_vid] = [obs_now]
+                                ex_ids = [d.dag_id for d in dag_library]
+                                dag_pos_obs[new_d.dag_id] = [obs_now]
+                                dag_last_pos_probe[new_d.dag_id] = (pp_id, pp_sha)
+                                verified_tasks_by_dag[new_d.dag_id] = task
+                                dag_library.append(new_d)
+                                guard_ind_receipt = _induce_guards_for_table(
+                                    ep_sn=ep_sn,
+                                    new_id=new_d.dag_id,
+                                    existing_ids=ex_ids,
+                                    pos_map=dag_pos_obs,
+                                    neg_map=dag_neg_obs,
+                                    covered_pairs=covered_dag_pairs,
+                                )
+                                if guard_ind_receipt and guard_ind_receipt.get("accepted"):
+                                    new_d.applicability_guard = deepcopy(guard_ind_receipt["new_branch_guard"])
+                                    for d in dag_library:
+                                        if d.dag_id in (guard_ind_receipt.get("existing_branch_guards") or {}):
+                                            d.applicability_guard = deepcopy(guard_ind_receipt["existing_branch_guards"][d.dag_id])
+                                _append_verified_program_to_archive(
+                                    short_name=ep_sn,
+                                    task_id=task.task_id,
+                                    code_txt=cand,
+                                    obs_dict=obs_now,
+                                    dag_id=new_d.dag_id,
+                                )
+                        else:
+                            chosen_action = (
+                                "keep_monolithic"
+                                if (keep_mono_decided or suspended_by_maintenance_gate or not multi_dags)
+                                else "merge_nodes"
+                            )
+                            execution_mode = (
+                                "infra_interrupted_no_candidate"
+                                if active_ep_budget_ref.get("infra_failed")
+                                else "failed_solve_no_candidate"
+                            )
+
+        except m6f.InfraExecutionPausedError as infra_exc:
+            # Roll back ALL in-memory scientific & policy state to pre-step snapshot (`V02`)!
+            node_library = _step_rollback_snapshot["node_library"]
+            dag_library = _step_rollback_snapshot["dag_library"]
+            withdrawals = _step_rollback_snapshot["withdrawals"]
+            dag_pos_obs = _step_rollback_snapshot["dag_pos_obs"]
+            dag_neg_obs = _step_rollback_snapshot["dag_neg_obs"]
+            node_pos_obs = _step_rollback_snapshot["node_pos_obs"]
+            dag_last_pos_probe = _step_rollback_snapshot["dag_last_pos_probe"]
+            candidate_input_verdicts = _step_rollback_snapshot["candidate_input_verdicts"]
+            covered_dag_pairs = _step_rollback_snapshot["covered_dag_pairs"]
+            attempted_decomp_from_dag_ids = _step_rollback_snapshot["attempted_decomp_from_dag_ids"]
+            version_counter = _step_rollback_snapshot["version_counter"]
+            dag_counter = _step_rollback_snapshot["dag_counter"]
+            event_seq = _step_rollback_snapshot["event_seq"]
+            consecutive_failed_dag_searches = _step_rollback_snapshot["consecutive_failed_dag_searches"]
+            solver_free_dag_reuse_hits = _step_rollback_snapshot["solver_free_dag_reuse_hits"]
+            failed_search_events = _step_rollback_snapshot["failed_search_events"]
+            investment_gate_log = _step_rollback_snapshot["investment_gate_log"]
+            action_log = _step_rollback_snapshot["action_log"]
+            prior_archive_entries = _step_rollback_snapshot["prior_archive_entries"]
+            verified_tasks_by_dag = _step_rollback_snapshot["verified_tasks_by_dag"]
+            mono_rows = _step_rollback_snapshot["mono_rows"]
+            mono_pos_obs = _step_rollback_snapshot["mono_pos_obs"]
+            mono_neg_obs = _step_rollback_snapshot["mono_neg_obs"]
+            incompatible_interface_fingerprints = _step_rollback_snapshot["incompatible_interface_fingerprints"]
+            evaluated_compositional_cv_verdicts = _step_rollback_snapshot["evaluated_compositional_cv_verdicts"]
+
+            resume_ckpt_fp = stream_out_dir / f"graph_ckpt_after_step_{step_i - 1:02d}.json"
+            _persist_m102_prefix_state(
+                graph,
+                world_id=wid,
+                arm=arm,
+                node_library=node_library,
+                dag_library=dag_library,
+                withdrawals=withdrawals,
+                dag_pos_obs=dag_pos_obs,
+                dag_neg_obs=dag_neg_obs,
+                node_pos_obs=node_pos_obs,
+                dag_last_pos_probe=dag_last_pos_probe,
+                candidate_input_verdicts=candidate_input_verdicts,
+                attempted_decomp_from_dag_ids=attempted_decomp_from_dag_ids,
+                covered_dag_pairs=covered_dag_pairs,
+                version_counter=version_counter,
+                dag_counter=dag_counter,
+                event_seq=event_seq,
+                online_policy_state=_build_online_policy_snapshot(step_i - 1),
+            )
+            graph.save_checkpoint(resume_ckpt_fp)
+            dispatch_outcome = getattr(infra_exc, "dispatch_outcome", "post_dispatch_unknown")
+            continued_attempts = int(active_ep_budget_ref["calls"])
+            with _RECEIPT_HOOK_LOCK:
+                earlier_dispatch = any(
+                    row.get("world_id") == wid and row.get("arm") == arm
+                    and row.get("episode_short_name") == ep_sn
+                    and row.get("dispatch_outcome") != "pre_dispatch_failure"
+                    for row in (_ALL_RECEIPTS_REF or [])[idx_receipts_ep_start:]
+                )
+            pre_llm_budget.dispatch_already_occurred |= (
+                earlier_dispatch or continued_attempts > 1 or dispatch_outcome != "pre_dispatch_failure"
+            )
+            pause_manifest = {
+                "world_id": wid,
+                "arm": arm,
+                "infra_interrupted": True,
+                "paused_at_step": step_i,
+                "episode_short_name": ep_sn,
+                "execution_mode": "infra_interrupted_no_candidate",
+                "dispatch_outcome": dispatch_outcome,
+                "error": str(infra_exc),
+                "stderr": str((getattr(infra_exc, "call_result", None) or {}).get("stderr") or ""),
+                "resume_checkpoint_path": str(resume_ckpt_fp),
+                "completed_prefix_step": step_i - 1,
+            }
+            (ep_dir / "00_episode_summary.json").write_text(json.dumps(pause_manifest, indent=2) + "\n", encoding="utf-8")
+            write_json_checkpoint(pause_path, {
+                **pause_manifest,
+                "public_input_sha256": host_pub_sha,
+                "pre_llm_budget": pre_llm_budget.pause_state(),
+                "prop_res": prop_res,
+                "edit_res": edit_res,
+                "ep_plan": ep_plan,
+                "call_count": int(paused_episode.get("call_count", 0)) + continued_attempts,
+                "solve_or_proposal_call_count": int(paused_episode.get("solve_or_proposal_call_count", 0))
+                + int(active_ep_budget_ref["solve_or_proposal_calls"]),
+            })
+            raise
+
+        pre_probes_used = pre_llm_budget.new_cv_executions
+        pre_probes_wall_ms = pre_llm_budget.pre_llm_wall_ms
+        assert pre_probes_used <= M102_MAX_PRE_LLM_PROBES_PER_STEP
+
+        # Count episode LLM calls (both real hook ledger & mock call counter) to prevent `zero_llm_replay` mislabeling (`V02/V10`)!
+        hook_ep_calls = 0
+        hook_solve_or_prop_calls = 0
+        hook_ep_infra = False
+        if _ALL_RECEIPTS_REF is not None:
+            with _RECEIPT_HOOK_LOCK:
+                for rr in _ALL_RECEIPTS_REF[idx_receipts_ep_start:]:
+                    if rr.get("world_id") == wid and rr.get("arm") == arm and rr.get("episode_short_name") == ep_sn:
+                        hook_ep_calls += 1
+                        if (rr.get("original_call_role") or rr.get("call_role")) != "guard_induction":
+                            hook_solve_or_prop_calls += 1
+                        if rr.get("dispatch_outcome") in {"pre_dispatch_failure", "post_dispatch_unknown"}:
+                            hook_ep_infra = True
+        episode_call_count = max(int(paused_episode.get("call_count", 0)) + active_ep_budget_ref["calls"], hook_ep_calls)
+        solve_or_prop_calls = max(
+            int(paused_episode.get("solve_or_proposal_call_count", 0)) + active_ep_budget_ref["solve_or_proposal_calls"],
+            hook_solve_or_prop_calls,
+        )
+        had_infra = bool(active_ep_budget_ref.get("infra_failed") or hook_ep_infra)
+        if (episode_call_count > 0 or turns_used_step > 0) and not final_gate.get("accepted"):
+            if not final_code.strip() or execution_mode.startswith("zero_llm_"):
+                execution_mode = "infra_interrupted_no_candidate" if had_infra else "failed_solve_no_candidate"
+                if chosen_action == "zero_llm_replay":
+                    chosen_action = "infra_interrupted" if had_infra else "keep_monolithic"
+        if not final_gate.get("accepted") and (episode_call_count > 0 or turns_used_step > 0):
+            assert not execution_mode.startswith("zero_llm_"), (
+                f"Failed episode `{ep_sn}` had {episode_call_count} calls / {turns_used_step} turns yet execution_mode={execution_mode}!"
+            )
+        if solve_or_prop_calls > 0 or turns_used_step > 0:
+            assert not execution_mode.startswith("zero_llm_"), (
+                f"Episode `{ep_sn}` had {solve_or_prop_calls} solve/proposal calls / {turns_used_step} turns yet execution_mode={execution_mode}!"
+            )
+
+        # Official private Docker grading (never visible to policy!)
+        priv_ver = grade_fn(task=task, candidate_code=final_code) if final_code else {"strict_pass": False, "reward": 0.0}
+        eff_pub_sha = str(final_gate.get("public_input_sha256") or host_pub_sha)
+
+        ep_rec = {
+            "world_id": wid,
+            "cluster_id": spec.cluster_id,
+            "stratum": spec.stratum,
+            "topology_class_hidden_analytics_only": spec.topology_class,
+            "arm": arm,
+            "stream_step": step_i,
+            "task_id": task.task_id,
+            "short_name": ep_sn,
+            "causal_event": m_info["causal_event"],
+            "topology_kind_hidden": m_info["topology_kind"],
+            "stage_cfg_hidden": m_info["stage_cfg"],
+            "execution_mode": execution_mode,
+            "chosen_action": chosen_action,
+            "turns_used": int(turns_used_step),
+            "episode_call_count": int(episode_call_count),
+            "episode_solve_or_proposal_calls": int(solve_or_prop_calls),
+            "infra_interrupted": bool(had_infra and not final_gate.get("accepted")),
+            "solver_free_closure": bool(turns_used_step == 0 and solve_or_prop_calls == 0 and final_gate.get("accepted")),
+            "all_role_zero_llm_closure": bool(episode_call_count == 0 and turns_used_step == 0 and final_gate.get("accepted")),
+            "public_gate_accepted": bool(final_gate.get("accepted")),
+            "public_gate_probe_id": final_probe_id,
+            "public_gate_probe_sha256": final_probe_sha,
+            "strict_pass": bool(priv_ver.get("strict_pass")),
+            "reward": 1.0 if priv_ver.get("strict_pass") else 0.0,
+            "pre_llm_probes_used": pre_probes_used,
+            "pre_llm_new_cv_executions": pre_llm_budget.new_cv_executions,
+            "pre_llm_cache_hits": pre_llm_budget.cache_hits,
+            "pre_llm_probe_wall_ms": round(pre_probes_wall_ms, 2),
+            "post_llm_probe_wall_ms": round(post_probes_wall_ms, 2),
+            "official_verifier_wall_ms": float(priv_ver.get("verifier_wall_ms") or float(priv_ver.get("student_elapsed_sec", 0.0) or 0.0) * 1000.0),
+            "dag_runtime_trace": active_dag_trace,
+            "cut_withdrawal_receipt": withdrawal_this_step,
+            "investment_gate_decisions": step_investment_decisions,
+            "guard_induction_accepted": (bool(guard_ind_receipt.get("accepted")) if guard_ind_receipt else None),
+            "guard_skipped_zero_llm": (bool(guard_ind_receipt.get("skipped_zero_llm")) if guard_ind_receipt else False),
+            "public_input_sha256": eff_pub_sha,
+            "verifier_report": priv_ver,
+        }
+        (ep_dir / "00_episode_summary.json").write_text(json.dumps(ep_rec, indent=2) + "\n", encoding="utf-8")
+        (ep_dir / "03_official_verifier_report.json").write_text(json.dumps(priv_ver, indent=2) + "\n", encoding="utf-8")
+        if final_code:
+            (ep_dir / "final_candidate_batch_solver.py").write_text(final_code, encoding="utf-8")
+
+        episode_results.append(ep_rec)
+        _persist_m102_prefix_state(
+            graph,
+            world_id=wid,
+            arm=arm,
+            node_library=node_library,
+            dag_library=dag_library,
+            withdrawals=withdrawals,
+            dag_pos_obs=dag_pos_obs,
+            dag_neg_obs=dag_neg_obs,
+            node_pos_obs=node_pos_obs,
+            dag_last_pos_probe=dag_last_pos_probe,
+            candidate_input_verdicts=candidate_input_verdicts,
+            attempted_decomp_from_dag_ids=attempted_decomp_from_dag_ids,
+            covered_dag_pairs=covered_dag_pairs,
+            version_counter=version_counter,
+            dag_counter=dag_counter,
+            event_seq=event_seq,
+            online_policy_state=_build_online_policy_snapshot(step_i),
         )
         graph.save_checkpoint(stream_out_dir / f"graph_ckpt_after_step_{step_i:02d}.json")
-        episode_results.append(ep_rec)
+        if paused_episode:
+            pause_path.unlink()
         print(
             f"  [M10.2 {wid} | {arm} | step {step_i:02d}/{total_horizon} ({m_info['causal_event']})] "
             f"{execution_mode} | act={chosen_action} | pass={ep_rec['strict_pass']} | probes={pre_probes_used} "
@@ -2419,6 +3486,7 @@ def run_m102_step14_cold_hydration_and_plain_dict_parity_ablation(
                 "world_id": wid,
                 "checkpoint_step": eff_ckpt,
                 "cold_hydration_verified": True,
+                "online_policy_state_complete": bool(hyd.get("online_policy_state_complete")),
                 "state_sha256": hyd["state_sha256"],
                 "dag_count": len(hyd["dag_library"]),
                 "node_version_count": len(hyd["node_library"]),
@@ -2607,22 +3675,26 @@ def compute_m102_nested_horizons_and_k_star(
                 },
             }
 
-        k_star: int | str = "not_reached"
-        prim_ni = nested_H[f"H_{n_steps:02d}"]["verdicts"]["quality_noninferiority_bootstrap_supported"]
-        if prim_ni:
-            for idx_k in range(len(step_rows)):
-                if all(r["total_delta_v2"] < 0 for r in step_rows[idx_k:]):
-                    k_star = step_rows[idx_k]["step_K"]
-                    break
+        prim_ni = bool(nested_H[f"H_{n_steps:02d}"]["verdicts"]["quality_noninferiority_bootstrap_supported"])
+        cost_crossover_step: int | None = None
+        for idx_k in range(len(step_rows)):
+            if all(r["total_delta_v2"] < 0 for r in step_rows[idx_k:]):
+                cost_crossover_step = int(step_rows[idx_k]["step_K"])
+                break
         missing_u = sum(
             int(r.get("usage_unknown_attempt_count", 0))
             for r in all_receipts
             if r["arm"] in {arm_a, arm_b}
         )
+        comp_usage_status = "complete" if missing_u == 0 else "partial_unknown_usage"
+        k_star: int | str = "not_reached"
+        if prim_ni and cost_crossover_step is not None:
+            k_star = cost_crossover_step
         if missing_u:
             k_star = "unknown_partial_usage"
+        finite_window_ok = isinstance(k_star, int)
 
-        nested_H[f"H_{n_steps:02d}"]["verdicts"]["finite_observed_break_even_reached"] = isinstance(k_star, int)
+        nested_H[f"H_{n_steps:02d}"]["verdicts"]["finite_observed_break_even_reached"] = finite_window_ok
 
         per_cluster_k_star: dict[str, Any] = {}
         for sp in world_specs:
@@ -2633,16 +3705,37 @@ def compute_m102_nested_horizons_and_k_star(
             ]
             a_pw = st_by_key[(w, arm_a)]["strict_passes"]
             b_pw = st_by_key[(w, arm_b)]["strict_passes"]
+            qual_ok_w = bool((a_pw - b_pw) / float(n_steps) >= PREREGISTERED_QUALITY_NONINFERIORITY_MARGIN_PER_EPISODE)
+            crossover_w: int | None = None
+            for idx_k in range(n_steps):
+                if all(d < 0 for d in deltas_w[idx_k:]):
+                    crossover_w = idx_k + 1
+                    break
+            unk_a_w = sum(
+                int(r.get("usage_unknown_attempt_count", 0))
+                for r in all_receipts
+                if r["world_id"] == w and r["arm"] == arm_a
+            )
+            unk_b_w = sum(
+                int(r.get("usage_unknown_attempt_count", 0))
+                for r in all_receipts
+                if r["world_id"] == w and r["arm"] == arm_b
+            )
+            unk_tot_w = unk_a_w + unk_b_w
             kw: int | str = "not_reached"
-            if (a_pw - b_pw) / float(n_steps) >= PREREGISTERED_QUALITY_NONINFERIORITY_MARGIN_PER_EPISODE:
-                for idx_k in range(n_steps):
-                    if all(d < 0 for d in deltas_w[idx_k:]):
-                        kw = idx_k + 1
-                        break
+            if qual_ok_w and crossover_w is not None:
+                # Note (`V10`): missing non-negative cost on `arm_a` (`unk_a_w > 0`) makes `arm_a - arm_b < 0` indeterminate,
+                # whereas missing non-negative cost ONLY on `arm_b` (`unk_a_w == 0, unk_b_w > 0`, e.g. `b02` Eager post-S10)
+                # only pushes `arm_a - arm_b` even more negative!
+                kw = "unknown_partial_usage" if unk_a_w > 0 else crossover_w
             per_cluster_k_star[w] = {
                 "stratum": sp.stratum,
                 "topology_class_hidden_analytics_only": sp.topology_class,
                 "K_star": kw,
+                "quality_condition_met": qual_ok_w,
+                "cost_crossover_step": crossover_w,
+                "finite_window_reached": isinstance(kw, int),
+                "usage_completeness": ("complete" if unk_tot_w == 0 else "partial_unknown_usage"),
                 "final_delta_v2": int(deltas_w[-1]),
                 "arm_a_passes": a_pw,
                 "arm_b_passes": b_pw,
@@ -2652,7 +3745,12 @@ def compute_m102_nested_horizons_and_k_star(
             "arm_a": arm_a,
             "arm_b": arm_b,
             "empirical_quality_constrained_K_star": k_star,
-            "finite_observed_break_even_reached": isinstance(k_star, int),
+            "K_star": k_star,
+            "quality_condition_met": prim_ni,
+            "cost_crossover_step": cost_crossover_step,
+            "finite_window_reached": finite_window_ok,
+            "usage_completeness": comp_usage_status,
+            "finite_observed_break_even_reached": finite_window_ok,
             "preregistered_quality_noninferiority_margin_per_episode": PREREGISTERED_QUALITY_NONINFERIORITY_MARGIN_PER_EPISODE,
             "nested_checkpoints": nested_H,
             "per_cluster_K_star": per_cluster_k_star,
@@ -2743,18 +3841,33 @@ def _main() -> None:
     ap.add_argument("--max-turns", type=int, default=14)
     ap.add_argument("--max-codex-concurrency", "--max-concurrency", dest="max_codex_concurrency", type=int, default=32)
     ap.add_argument("--max-stream-workers", type=int, default=24)
-    ap.add_argument("--finalize-existing", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--finalize-existing", action="store_true")
+    mode.add_argument("--resume-from-checkpoint", type=Path, metavar="PATH", help="Resume an interrupted campaign from a stream checkpoint")
     args = ap.parse_args()
 
     selected_specs = DEV_M102_WORLD_SPECS if args.split == "dev" else CONFIRMATION_M102_WORLD_SPECS
     default_dir = DEFAULT_DEV_OUT_DIR if args.split == "dev" else DEFAULT_CONF_OUT_DIR
-    out_dir: Path = (args.out_dir or default_dir).resolve()
+    resume_checkpoint = args.resume_from_checkpoint.resolve() if args.resume_from_checkpoint else None
+    out_dir: Path = (args.out_dir or (resume_checkpoint.parents[3] if resume_checkpoint else default_dir)).resolve()
     exec_manifest_path = out_dir / "execution_manifest.json"
     exec_done_path = out_dir / "execution_completion.json"
 
     os.environ["HEGEL_MAX_CODEX_CONCURRENCY"] = str(args.max_codex_concurrency)
 
-    if not args.finalize_existing and out_dir.exists() and any(out_dir.iterdir()):
+    if resume_checkpoint:
+        streams_root = out_dir / "continual_streams"
+        resume_streams = {streams_root / sp.world_id / arm for sp in selected_specs for arm in M102_ARMS}
+        if (
+            resume_checkpoint.parent not in resume_streams or not resume_checkpoint.is_file()
+            or not re.fullmatch(r"graph_ckpt_after_step_[0-9]{2}\.json", resume_checkpoint.name)
+        ):
+            ap.error("--resume-from-checkpoint must identify a stream checkpoint from the selected campaign")
+        if exec_done_path.exists():
+            ap.error("Campaign execution is complete. Use --finalize-existing to regenerate summaries.")
+        if resume_checkpoint != max(resume_checkpoint.parent.glob("graph_ckpt_after_step_[0-9][0-9].json")):
+            ap.error("--resume-from-checkpoint must identify the newest checkpoint in its stream")
+    elif not args.finalize_existing and out_dir.exists() and any(out_dir.iterdir()):
         raise FileExistsError(f"Refusing to overwrite non-empty output directory `{out_dir}`!")
 
     git_sha_start, is_dirty_start, src_tree_sha_start = _git_and_source_tree_state()
@@ -2780,7 +3893,7 @@ def _main() -> None:
     raw_mirror_dir.mkdir(parents=True, exist_ok=True)
     run_id = f"m102_{args.split}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
 
-    if not args.finalize_existing:
+    if not args.finalize_existing and not resume_checkpoint:
         exec_manifest = {
             "schema": "hegel_m10_2_execution_provenance_manifest_v1",
             "execution_run_id": run_id,
@@ -2812,6 +3925,7 @@ def _main() -> None:
                 "protocol_amended_after_source_results": False,
                 "downstream_streams_previously_exposed": False,
             },
+            "external_router_provenance": _collect_external_router_provenance(codex_info),
             "clock_domain": "monotonic_elapsed_plus_utc_iso8601",
             "utc_started_at": datetime.now(timezone.utc).isoformat(),
         }
@@ -2819,11 +3933,78 @@ def _main() -> None:
             json.dump(exec_manifest, fh, indent=2)
             fh.write("\n")
 
+    aggregate_receipts_path = out_dir / "all_provider_call_receipts.json"
+    if resume_checkpoint:
+        original = json.loads(exec_manifest_path.read_text(encoding="utf-8"))
+        run_id = original["execution_run_id"]
+        expected = {
+            "split": args.split,
+            "preregistered_protocol_sha256": prereg_sha,
+            "source_tree_sha256_at_start": src_tree_sha_start,
+            "sandbox_image_digest": env_img_digest,
+            "v7_bundle_sha256": hashlib.sha256(args.v7_bundle.read_bytes()).hexdigest(),
+            "model": args.model,
+            "reasoning_effort": args.reasoning_effort,
+            "max_turns": args.max_turns,
+        }
+        mismatches = [key for key, value in expected.items() if original.get(key) != value]
+        if mismatches:
+            raise ValueError(f"Resume campaign configuration differs in {', '.join(mismatches)}")
+
     cli_sem = threading.BoundedSemaphore(max(1, int(args.max_codex_concurrency)))
-    all_receipts: list[dict[str, Any]] = []
+    all_receipts: list[dict[str, Any]] = (
+        json.loads(aggregate_receipts_path.read_text(encoding="utf-8")) if resume_checkpoint else []
+    )
     _ALL_RECEIPTS_REF = all_receipts
     active_counter = {"cur": 0, "peak": 0}
     orig_call_structured = m6f.FrontierCodexClient.call_structured
+
+    def _record_call_receipt_row(
+        *,
+        res: dict[str, Any],
+        role: str,
+        wid: str,
+        cid: str,
+        arm: str,
+        ep_sn: str,
+        stage_subdir: str,
+        utc_t0: str,
+        utc_t1: str,
+        mono_t0: float,
+        mono_t1: float,
+    ) -> None:
+        sc = score_single_call_usage(
+            prompt_tokens=int(res.get("prompt_tokens", 0) or 0),
+            cached_tokens=int(res.get("cached_tokens", 0) or 0),
+            completion_tokens=int(res.get("completion_tokens", 0) or 0),
+            wall_ms=float(res.get("wall_ms", 0) or 0.0),
+        )
+        cu_uuid = str(res.get("call_uuid") or "")
+        att_fn = str(res.get("attempts_ledger_filename") or "")
+        rec_row: dict[str, Any] = {
+            "call_uuid": cu_uuid,
+            "world_id": wid,
+            "cluster_id": cid,
+            "arm": arm,
+            "episode_short_name": ep_sn,
+            "call_role": role,
+            "stage_subdir": stage_subdir,
+            "attempts_ledger_filename": att_fn,
+            "mirrored_raw_filename": f"{cu_uuid}__{att_fn}",
+            "utc_started_at": utc_t0,
+            "utc_ended_at": utc_t1,
+            "monotonic_start_sec": round(mono_t0, 4),
+            "monotonic_end_sec": round(mono_t1, 4),
+            "monotonic_elapsed_sec": round(mono_t1 - mono_t0, 4),
+            "dispatch_outcome": str(res.get("dispatch_outcome") or ("completed" if res.get("ok") else "post_dispatch_unknown")),
+            "usage_unknown_attempt_count": int(res.get("usage_unknown_attempt_count", 0) or 0),
+            **sc,
+        }
+        if not res.get("ok"):
+            rec_row["error"] = str(res.get("error") or "")
+            rec_row["stderr"] = str(res.get("stderr") or "")
+        with _RECEIPT_HOOK_LOCK:
+            all_receipts.append(rec_row)
 
     def _wrapped_call_structured(self_cli: Any, **c_kwargs: Any) -> dict[str, Any]:
         self_cli.immediate_archive_dir = raw_mirror_dir
@@ -2833,48 +4014,53 @@ def _main() -> None:
         cid = str(meta.get("cluster_id") or getattr(_CALL_CONTEXT, "cluster_id", "unknown"))
         arm = str(meta.get("arm") or getattr(_CALL_CONTEXT, "arm", "Stage_S_Shared_Source"))
         ep_sn = str(meta.get("episode_short_name") or getattr(_CALL_CONTEXT, "episode_short_name", "unknown"))
+        stg_sub = str(c_kwargs.get("stage_subdir") or "")
         mono_t0 = monotonic()
         utc_t0 = datetime.now(timezone.utc).isoformat()
-        with cli_sem:
-            with _RECEIPT_HOOK_LOCK:
-                active_counter["cur"] += 1
-                if active_counter["cur"] > active_counter["peak"]:
-                    active_counter["peak"] = active_counter["cur"]
-            try:
-                res = orig_call_structured(self_cli, **c_kwargs)
-            finally:
+        try:
+            with cli_sem:
                 with _RECEIPT_HOOK_LOCK:
-                    active_counter["cur"] -= 1
+                    active_counter["cur"] += 1
+                    if active_counter["cur"] > active_counter["peak"]:
+                        active_counter["peak"] = active_counter["cur"]
+                try:
+                    res = orig_call_structured(self_cli, **c_kwargs)
+                finally:
+                    with _RECEIPT_HOOK_LOCK:
+                        active_counter["cur"] -= 1
+        except m6f.InfraExecutionPausedError as infra_exc:
+            mono_t1 = monotonic()
+            utc_t1 = datetime.now(timezone.utc).isoformat()
+            if isinstance(infra_exc.call_result, dict):
+                _record_call_receipt_row(
+                    res=infra_exc.call_result,
+                    role=role,
+                    wid=wid,
+                    cid=cid,
+                    arm=arm,
+                    ep_sn=ep_sn,
+                    stage_subdir=stg_sub,
+                    utc_t0=utc_t0,
+                    utc_t1=utc_t1,
+                    mono_t0=mono_t0,
+                    mono_t1=mono_t1,
+                )
+            raise
         mono_t1 = monotonic()
         utc_t1 = datetime.now(timezone.utc).isoformat()
-        sc = score_single_call_usage(
-            prompt_tokens=int(res.get("prompt_tokens", 0) or 0),
-            cached_tokens=int(res.get("cached_tokens", 0) or 0),
-            completion_tokens=int(res.get("completion_tokens", 0) or 0),
-            wall_ms=float(res.get("wall_ms", 0) or 0.0),
+        _record_call_receipt_row(
+            res=res,
+            role=role,
+            wid=wid,
+            cid=cid,
+            arm=arm,
+            ep_sn=ep_sn,
+            stage_subdir=stg_sub,
+            utc_t0=utc_t0,
+            utc_t1=utc_t1,
+            mono_t0=mono_t0,
+            mono_t1=mono_t1,
         )
-        cu_uuid = str(res.get("call_uuid") or "")
-        att_fn = str(res.get("attempts_ledger_filename") or "")
-        rec_row = {
-            "call_uuid": cu_uuid,
-            "world_id": wid,
-            "cluster_id": cid,
-            "arm": arm,
-            "episode_short_name": ep_sn,
-            "call_role": role,
-            "stage_subdir": str(c_kwargs.get("stage_subdir") or ""),
-            "attempts_ledger_filename": att_fn,
-            "mirrored_raw_filename": f"{cu_uuid}__{att_fn}",
-            "utc_started_at": utc_t0,
-            "utc_ended_at": utc_t1,
-            "monotonic_start_sec": round(mono_t0, 4),
-            "monotonic_end_sec": round(mono_t1, 4),
-            "monotonic_elapsed_sec": round(mono_t1 - mono_t0, 4),
-            "usage_unknown_attempt_count": int(res.get("usage_unknown_attempt_count", 0) or 0),
-            **sc,
-        }
-        with _RECEIPT_HOOK_LOCK:
-            all_receipts.append(rec_row)
         return res
 
     if not args.finalize_existing:
@@ -2884,65 +4070,81 @@ def _main() -> None:
     built_worlds = {sp.world_id: build_m102_world_tasks(sp) for sp in selected_specs}
 
     if not args.finalize_existing:
-        v7_forest, v7_archive, _, _ = m7a.load_autogenous_forest_bundle(args.v7_bundle.resolve())
-        stage_s_results: dict[str, dict[str, Any]] = {}
-        with ThreadPoolExecutor(max_workers=len(selected_specs)) as pool:
-            futs = {
-                pool.submit(
-                    _run_stage_s_shared_source,
-                    spec=sp,
-                    s_task=built_worlds[sp.world_id][0],
-                    base_v7_forest=v7_forest,
-                    base_v7_archive=v7_archive,
-                    codex_info=codex_info,
-                    model=args.model,
-                    reasoning_effort=args.reasoning_effort,
-                    out_dir=out_dir,
-                    run_id=run_id,
-                    max_turns=args.max_turns,
-                ): sp.world_id
-                for sp in selected_specs
-            }
-            for fut in as_completed(futs):
-                stage_s_results[futs[fut]] = fut.result()
-
-        stream_jobs = [(sp, arm_nm) for sp in selected_specs for arm_nm in M102_ARMS]
-        stream_summaries: list[dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=min(int(args.max_stream_workers), len(stream_jobs))) as pool:
-            s_futs = []
-            for sp, arm_nm in stream_jobs:
-                wid = sp.world_id
-                s_tk, st_tks, s_man = built_worlds[wid]
-                st_dir = out_dir / "continual_streams" / wid / arm_nm
-                s_res = stage_s_results[wid]
-                s_futs.append(
-                    pool.submit(
-                        _run_one_m102_world_arm_stream,
+        try:
+            v7_forest, v7_archive, _, _ = m7a.load_autogenous_forest_bundle(args.v7_bundle.resolve())
+            stage_s_results: dict[str, dict[str, Any]] = {}
+            with ThreadPoolExecutor(max_workers=len(selected_specs)) as pool:
+                futs = {}
+                for sp in selected_specs:
+                    wid = sp.world_id
+                    s_dir = out_dir / "stage_S_shared_sources" / wid
+                    if resume_checkpoint and (s_dir / "00_stage_S_summary.json").is_file():
+                        stage_s_results[wid] = _load_stage_s_shared_source(s_dir, built_worlds[wid][0])
+                        continue
+                    futs[pool.submit(
+                        _run_stage_s_shared_source,
                         spec=sp,
-                        arm=arm_nm,
-                        s_task=s_tk,
-                        stream_tasks=st_tks,
-                        schedule_manifest=s_man,
+                        s_task=built_worlds[wid][0],
                         base_v7_forest=v7_forest,
                         base_v7_archive=v7_archive,
-                        source_monolithic_code=s_res["source_monolithic_code"],
-                        source_pub_sha256=s_res["source_pub_sha256"],
-                        source_obs=s_res["source_obs"],
-                        source_public_gate=s_res["source_public_gate"],
-                        model=args.model,
                         codex_info=codex_info,
-                        stream_out_dir=st_dir,
+                        model=args.model,
+                        reasoning_effort=args.reasoning_effort,
+                        out_dir=out_dir,
                         run_id=run_id,
                         max_turns=args.max_turns,
-                        reasoning_effort=args.reasoning_effort,
-                    )
-                )
-            for fut in as_completed(s_futs):
-                stream_summaries.append(fut.result())
+                    )] = wid
+                for fut in as_completed(futs):
+                    stage_s_results[futs[fut]] = fut.result()
 
-        stream_summaries.sort(key=lambda s: (s["world_id"], M102_ARMS.index(s["arm"])))
-        all_receipts.sort(key=lambda x: (x["monotonic_start_sec"], x["call_uuid"]))
-        (out_dir / "all_provider_call_receipts.json").write_text(json.dumps(all_receipts, indent=2) + "\n", encoding="utf-8")
+            stream_jobs = [(sp, arm_nm) for sp in selected_specs for arm_nm in M102_ARMS]
+            stream_summaries: list[dict[str, Any]] = []
+            with ThreadPoolExecutor(max_workers=min(int(args.max_stream_workers), len(stream_jobs))) as pool:
+                s_futs = []
+                for sp, arm_nm in stream_jobs:
+                    wid = sp.world_id
+                    s_tk, st_tks, s_man = built_worlds[wid]
+                    st_dir = out_dir / "continual_streams" / wid / arm_nm
+                    stream_checkpoint = None
+                    if resume_checkpoint:
+                        summary_path = st_dir / "00_stream_summary.json"
+                        if summary_path.is_file() and st_dir != resume_checkpoint.parent:
+                            stream_summaries.append(json.loads(summary_path.read_text(encoding="utf-8")))
+                            continue
+                        stream_checkpoint = (
+                            resume_checkpoint if st_dir == resume_checkpoint.parent
+                            else max(st_dir.glob("graph_ckpt_after_step_[0-9][0-9].json"), default=None)
+                        )
+                    s_res = stage_s_results[wid]
+                    s_futs.append(
+                        pool.submit(
+                            _run_one_m102_world_arm_stream,
+                            spec=sp,
+                            arm=arm_nm,
+                            s_task=s_tk,
+                            stream_tasks=st_tks,
+                            schedule_manifest=s_man,
+                            base_v7_forest=v7_forest,
+                            base_v7_archive=v7_archive,
+                            source_monolithic_code=s_res["source_monolithic_code"],
+                            source_pub_sha256=s_res["source_pub_sha256"],
+                            source_obs=s_res["source_obs"],
+                            source_public_gate=s_res["source_public_gate"],
+                            model=args.model,
+                            codex_info=codex_info,
+                            stream_out_dir=st_dir,
+                            run_id=run_id,
+                            max_turns=args.max_turns,
+                            reasoning_effort=args.reasoning_effort,
+                            resume_from_checkpoint=stream_checkpoint,
+                        )
+                    )
+                for fut in as_completed(s_futs):
+                    stream_summaries.append(fut.result())
+            stream_summaries.sort(key=lambda row: (row["world_id"], M102_ARMS.index(row["arm"])))
+        finally:
+            all_receipts.sort(key=lambda row: (row["monotonic_start_sec"], row["call_uuid"]))
+            write_json_checkpoint(aggregate_receipts_path, all_receipts)
 
         git_sha_end, is_dirty_end, src_tree_sha_end = _git_and_source_tree_state()
         exec_done = {
@@ -3221,11 +4423,13 @@ def _main() -> None:
 
 
 def main() -> None:
+    global _ALL_RECEIPTS_REF
     original_call = m6f.FrontierCodexClient.call_structured
     try:
         _main()
     finally:
         m6f.FrontierCodexClient.call_structured = original_call
+        _ALL_RECEIPTS_REF = None
 
 
 if __name__ == "__main__":

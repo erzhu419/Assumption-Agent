@@ -11,9 +11,11 @@ scientifically identifiable and falsifiable:
      - Bounds: `1 <= active_nodes <= 4`, acyclic (Kahn topological sort), `depth <= 4`, `max_fanout <= 2`.
      - 6 legal actions: `keep_monolithic`, `extract_module`, `split_node`, `merge_nodes`, `reuse_subgraph`, `rewire_edge`.
      - Runtime instrumentation in air-gapped Docker enforces `exec_count[nid] == 1` on every active node (proving
-       shared diamond/skip prefixes execute ONCE and fan out deep-copied intermediate dicts without aliasing) and
-       rejects trivial identity-shell nodes (`output_numeric_sha == input_numeric_sha`).
-     - Full `ProbeReceiptStore` atomic persistence + 3-way external receipt FK on `CutWithdrawalMergeReceipt` (`T01`).
+       shared diamond/skip prefixes execute ONCE and fan out deep-copied intermediate dicts without aliasing),
+       tracks runtime incoming-edge dictionary access (`runtime_edge_access_tracking` — verifying declared incoming
+       keys are read at runtime, whereas downstream causal functional contribution requires separate intervention
+       ablation, `V08`), and rejects trivial identity/wrapper-shell intermediate nodes.
+     - Full `ProbeReceiptStore` atomic persistence + strict 4-way external receipt FK on `CutWithdrawalMergeReceipt` (`T01/V05`).
   3. **Four Blind Scientific Structural Contracts & Two-Stratum Confirmation Design (`n = 4` Dev + `n = 8` Confirmation)**:
      - Contract 1 (`monolithic_coupled`): Non-separable implicit nonlinear core (`K = 1` optimal; tests `keep_monolithic`).
      - Contract 2 (`chain_k3_variable_cut`, plus Stratum B held-out `chain_k4_deep_cascade`): Multi-stage cascades
@@ -27,7 +29,8 @@ scientifically identifiable and falsifiable:
 
 from __future__ import annotations
 
-from collections import deque
+import ast
+from collections import Counter, deque
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -36,6 +39,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import tempfile
@@ -110,9 +114,477 @@ M101_DAG_LEDGER_FOREST_KEY = "__m10_1_unknown_cut_dag_state__"
 # ============================================================================
 
 
+_RAW_STUDY_SCHEMA_KEYS: frozenset[str] = frozenset(
+    {
+        "train",
+        "test",
+        "eval_times",
+        "panel_a",
+        "panel_b",
+        "panel_c",
+        "telemetry_vec",
+        "telemetry_log",
+    }
+)
+
+
+def _m101_static_unindexable_scalar(value: ast.expr) -> bool:
+    if isinstance(value, ast.UnaryOp) and isinstance(value.op, (ast.UAdd, ast.USub)):
+        return _m101_static_unindexable_scalar(value.operand)
+    return (
+        isinstance(value, ast.Constant) and isinstance(value.value, (bool, int, float, complex))
+    ) or (
+        isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+        and value.func.id in {"bool", "int", "float", "complex"}
+    )
+
+
+def _m101_static_value_shape(value: ast.expr) -> tuple[int, ...] | None:
+    if _m101_static_unindexable_scalar(value):
+        return ()
+    if isinstance(value, (ast.List, ast.Tuple)):
+        if not value.elts:
+            return (0,)
+        shapes = [_m101_static_value_shape(elt) for elt in value.elts]
+        if shapes[0] is not None and all(shape == shapes[0] for shape in shapes):
+            return (len(shapes), *shapes[0])
+    if isinstance(value, ast.Call) and value.args:
+        fn = value.func
+        if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id in {"np", "numpy"}:
+            arg = value.args[0]
+            if fn.attr in {"array", "asarray"}:
+                shape = _m101_static_value_shape(arg)
+                ndmin = next((k.value for k in value.keywords if k.arg == "ndmin"), None)
+                if ndmin is None:
+                    return shape
+                if shape is not None and isinstance(ndmin, ast.Constant) and type(ndmin.value) is int and 0 <= ndmin.value <= 64:
+                    return (1,) * max(0, ndmin.value - len(shape)) + shape
+            if fn.attr in {"zeros", "ones", "empty", "full"}:
+                dims = arg.elts if isinstance(arg, (ast.Tuple, ast.List)) else [arg]
+                if all(isinstance(d, ast.Constant) and type(d.value) is int and d.value >= 0 for d in dims):
+                    return tuple(d.value for d in dims)
+    return None
+
+
+def infer_m101_node_interface_contract(
+    code: str,
+    node_id: str = "",
+    incoming_edges: tuple[str, ...] | list[str] = (),
+) -> dict[str, Any]:
+    """Statically infer backward-compatible callable & dictionary-ABI metadata for an `ExecutableModuleNode` (`V04`).
+
+    Distinguishes:
+      - `entrypoint_kind`: `'run_node_modular'` | `'solve_batch_monolithic'` | `'dual'` | `'missing_entrypoint'` | `'invalid_syntax'`
+      - top-level `inputs` keys read (`'__input__'`, explicit `'node_XX'` predecessors, or raw study keys `'train'`/`'panel_a'`/...)
+      - whether `inputs` is iterated dynamically (`inputs.items()` / `inputs.keys()` / `inputs.values()`)
+      - unconditionally required top-level input keys and predecessor subkeys
+      - exact literal returned output dictionary keys when statically determinable.
+    """
+    decl_incoming = sorted({str(x) for x in incoming_edges if str(x)})
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return {
+            "parse_ok": False,
+            "node_id": str(node_id),
+            "declared_incoming_edges": decl_incoming,
+            "entrypoint_kind": "invalid_syntax",
+            "has_run_node": False,
+            "has_solve_batch": False,
+            "input_param_name": "",
+            "top_level_input_keys_read": [],
+            "required_top_level_input_keys": [],
+            "explicit_predecessor_keys": [],
+            "raw_study_keys_indexed_directly": [],
+            "dynamic_predecessor_iteration": False,
+            "requires_at_least_one_predecessor": False,
+            "expected_predecessor_count": None,
+            "unconditional_predecessor_subkeys": {},
+            "returned_output_keys": [],
+            "returned_output_keys_exact": False,
+        }
+
+    top_fns = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    has_run = "run_node" in top_fns
+    has_solve = "solve_batch" in top_fns
+    if has_run and has_solve:
+        ep_kind = "dual"
+    elif has_run:
+        ep_kind = "run_node_modular"
+    elif has_solve:
+        ep_kind = "solve_batch_monolithic"
+    else:
+        ep_kind = "missing_entrypoint"
+
+    active_fn = top_fns.get("run_node") or top_fns.get("solve_batch")
+    if active_fn is None:
+        return {
+            "parse_ok": True,
+            "node_id": str(node_id),
+            "declared_incoming_edges": decl_incoming,
+            "entrypoint_kind": ep_kind,
+            "has_run_node": has_run,
+            "has_solve_batch": has_solve,
+            "input_param_name": "",
+            "top_level_input_keys_read": [],
+            "required_top_level_input_keys": [],
+            "explicit_predecessor_keys": [],
+            "raw_study_keys_indexed_directly": [],
+            "dynamic_predecessor_iteration": False,
+            "requires_at_least_one_predecessor": False,
+            "expected_predecessor_count": None,
+            "unconditional_predecessor_subkeys": {},
+            "returned_output_keys": [],
+            "returned_output_keys_exact": False,
+        }
+
+    param_name = active_fn.args.args[0].arg if active_fn.args.args else ""
+    all_input_keys: set[str] = set()
+    req_input_keys: set[str] = set()
+    dynamic_iter = False
+    passed_opaque = False
+    pred_var_aliases: dict[str, str] = {}
+    any_pred_vars: set[str] = set()
+    tested_membership_keys: set[str] = set()
+
+    for node in ast.walk(active_fn):
+        if isinstance(node, ast.Compare):
+            for op, comp in zip(node.ops, node.comparators):
+                if isinstance(op, (ast.In, ast.NotIn)) and isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
+                    tested_membership_keys.add(node.left.value)
+        if param_name and isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == param_name:
+            if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+                all_input_keys.add(node.slice.value)
+            else:
+                dynamic_iter = True
+        elif param_name and isinstance(node, ast.Call):
+            if (
+                isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == param_name
+            ):
+                if node.func.attr == "get" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    all_input_keys.add(node.args[0].value)
+                elif node.func.attr in {"keys", "items", "values"}:
+                    dynamic_iter = True
+            else:
+                for arg in node.args:
+                    if isinstance(arg, ast.Name) and arg.id == param_name:
+                        passed_opaque = True
+                for kw in node.keywords:
+                    if isinstance(kw.value, ast.Name) and kw.value.id == param_name:
+                        passed_opaque = True
+        elif param_name and isinstance(node, (ast.For, ast.comprehension)):
+            iter_expr = node.iter
+            if isinstance(iter_expr, ast.Name) and iter_expr.id == param_name:
+                dynamic_iter = True
+
+    # Inspect top-level statements of `active_fn` (outside conditional/try blocks) for unconditional requirements & aliases
+    for stmt in active_fn.body:
+        if isinstance(stmt, (ast.If, ast.Try, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            tgt = stmt.targets[0]
+            val = stmt.value
+            if (
+                param_name
+                and isinstance(tgt, ast.Name)
+                and isinstance(val, ast.Subscript)
+                and isinstance(val.value, ast.Name)
+                and val.value.id == param_name
+                and isinstance(val.slice, ast.Constant)
+                and isinstance(val.slice.value, str)
+            ):
+                k_str = val.slice.value
+                if k_str not in tested_membership_keys:
+                    req_input_keys.add(k_str)
+                if k_str.startswith("node_"):
+                    pred_var_aliases[tgt.id] = k_str
+            elif (
+                param_name
+                and isinstance(tgt, ast.Tuple)
+                and isinstance(val, ast.Tuple)
+                and len(tgt.elts) == len(val.elts)
+            ):
+                for t_el, v_el in zip(tgt.elts, val.elts):
+                    if (
+                        isinstance(t_el, ast.Name)
+                        and isinstance(v_el, ast.Subscript)
+                        and isinstance(v_el.value, ast.Name)
+                        and v_el.value.id == param_name
+                        and isinstance(v_el.slice, ast.Constant)
+                        and isinstance(v_el.slice.value, str)
+                    ):
+                        k_str = v_el.slice.value
+                        if k_str not in tested_membership_keys:
+                            req_input_keys.add(k_str)
+                        if k_str.startswith("node_"):
+                            pred_var_aliases[t_el.id] = k_str
+            elif (
+                param_name
+                and isinstance(tgt, ast.Name)
+                and isinstance(val, ast.Subscript)
+                and isinstance(val.value, ast.ListComp)
+            ):
+                # Pattern `prev = [v for k, v in inputs.items() if k != "__input__"][0]`
+                for sub_n in ast.walk(val.value):
+                    if isinstance(sub_n, ast.Name) and sub_n.id == param_name:
+                        any_pred_vars.add(tgt.id)
+        for sub in ast.walk(stmt):
+            if isinstance(sub, (ast.IfExp, ast.FunctionDef, ast.Lambda)):
+                continue
+            if (
+                param_name
+                and isinstance(sub, ast.Subscript)
+                and isinstance(sub.value, ast.Name)
+                and sub.value.id == param_name
+                and isinstance(sub.slice, ast.Constant)
+                and isinstance(sub.slice.value, str)
+                and sub.slice.value not in tested_membership_keys
+            ):
+                req_input_keys.add(sub.slice.value)
+
+    def _predecessor_subkey(expr: ast.expr) -> tuple[str, str] | None:
+        if not (
+            isinstance(expr, ast.Subscript)
+            and isinstance(expr.slice, ast.Constant)
+            and isinstance(expr.slice.value, str)
+        ):
+            return None
+        parent = expr.value
+        if isinstance(parent, ast.Name) and parent.id in pred_var_aliases:
+            return pred_var_aliases[parent.id], expr.slice.value
+        if (
+            isinstance(parent, ast.Subscript)
+            and isinstance(parent.value, ast.Name)
+            and parent.value.id == param_name
+            and isinstance(parent.slice, ast.Constant)
+            and isinstance(parent.slice.value, str)
+            and parent.slice.value.startswith("node_")
+        ):
+            return parent.slice.value, expr.slice.value
+        return None
+
+    uncond_pred_subkeys: dict[str, set[str]] = {}
+    min_input_ndim: dict[str, dict[str, int]] = {}
+    indexed_pred_subkeys: dict[str, set[str]] = {}
+    direct_assignments = {
+        stmt.targets[0].id: stmt.value
+        for stmt in active_fn.body
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)
+    }
+    store_counts = Counter(n.id for n in ast.walk(active_fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+    direct_assignments = {name: val for name, val in direct_assignments.items() if store_counts[name] == 1}
+    for stmt in active_fn.body:
+        if isinstance(stmt, (ast.If, ast.Try, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for sub in ast.walk(stmt):
+            if not isinstance(sub, ast.Subscript):
+                continue
+            key = _predecessor_subkey(sub)
+            if key is not None and key[1] not in tested_membership_keys:
+                uncond_pred_subkeys.setdefault(key[0], set()).add(key[1])
+            indexed = direct_assignments.get(sub.value.id, sub.value) if isinstance(sub.value, ast.Name) else sub.value
+            indexed_key = _predecessor_subkey(indexed)
+            if indexed_key is None or indexed_key[1] in tested_membership_keys:
+                continue
+            pred, subkey = indexed_key
+            indexed_pred_subkeys.setdefault(pred, set()).add(subkey)
+            indices = sub.slice.elts if isinstance(sub.slice, ast.Tuple) else [sub.slice]
+            required_ndim = sum(
+                isinstance(idx, ast.Slice) or not (isinstance(idx, ast.Constant) and idx.value in (None, Ellipsis))
+                for idx in indices
+            )
+            if required_ndim:
+                needed = min_input_ndim.setdefault(pred, {})
+                needed[subkey] = max(required_ndim, needed.get(subkey, 0))
+
+    # Inspect top-level `return {...}` statements inside `active_fn` (excluding nested defs)
+    ret_nodes: list[ast.Return] = []
+
+    def _collect_returns(stmts: list[ast.stmt]) -> None:
+        for s in stmts:
+            if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(s, ast.Return):
+                ret_nodes.append(s)
+            for child_attr in ("body", "orelse", "finalbody"):
+                ch = getattr(s, child_attr, None)
+                if isinstance(ch, list):
+                    _collect_returns(ch)
+            if isinstance(s, ast.Try):
+                for h in s.handlers:
+                    _collect_returns(h.body)
+
+    _collect_returns(active_fn.body)
+    ret_key_sets: list[set[str]] = []
+    ret_shapes: list[dict[str, tuple[int, ...] | None]] = []
+    ret_scalar_keys: list[set[str]] = []
+    ret_exact = bool(ret_nodes)
+    for rn in ret_nodes:
+        if isinstance(rn.value, ast.Dict) and all(isinstance(k, ast.Constant) and isinstance(k.value, str) for k in rn.value.keys):
+            values = {
+                k.value: direct_assignments.get(v.id, v) if isinstance(v, ast.Name) else v
+                for k, v in zip(rn.value.keys, rn.value.values)
+            }
+            ret_key_sets.append(set(values))
+            ret_shapes.append({key: _m101_static_value_shape(val) for key, val in values.items()})
+            ret_scalar_keys.append({key for key, val in values.items() if _m101_static_unindexable_scalar(val)})
+        else:
+            ret_exact = False
+            break
+    common_ret_keys = sorted(set.intersection(*ret_key_sets)) if (ret_exact and ret_key_sets) else []
+    if ret_exact and len({frozenset(s) for s in ret_key_sets}) != 1:
+        ret_exact = False
+
+    explicit_preds = sorted(k for k in all_input_keys if k.startswith("node_"))
+    raw_study_direct = sorted(k for k in all_input_keys if k in _RAW_STUDY_SCHEMA_KEYS)
+    req_at_least_one_pred = bool(explicit_preds or any_pred_vars)
+    exp_pred_count: int | None = None
+    if ep_kind == "solve_batch_monolithic":
+        exp_pred_count = 0
+    elif not (dynamic_iter or passed_opaque):
+        exp_pred_count = len(explicit_preds)
+
+    return {
+        "parse_ok": True,
+        "node_id": str(node_id),
+        "declared_incoming_edges": decl_incoming,
+        "entrypoint_kind": ep_kind,
+        "has_run_node": has_run,
+        "has_solve_batch": has_solve,
+        "input_param_name": param_name,
+        "top_level_input_keys_read": sorted(all_input_keys),
+        "required_top_level_input_keys": sorted(req_input_keys),
+        "explicit_predecessor_keys": explicit_preds,
+        "raw_study_keys_indexed_directly": raw_study_direct,
+        "dynamic_predecessor_iteration": bool(dynamic_iter or passed_opaque),
+        "requires_at_least_one_predecessor": req_at_least_one_pred,
+        "expected_predecessor_count": exp_pred_count,
+        "unconditional_predecessor_subkeys": {k: sorted(v) for k, v in sorted(uncond_pred_subkeys.items())},
+        "predecessor_subkey_min_ndim": min_input_ndim,
+        "predecessor_subkeys_indexed": {pred: sorted(keys) for pred, keys in indexed_pred_subkeys.items()},
+        "returned_unindexable_scalar_keys": [key for key in common_ret_keys if all(key in keys for keys in ret_scalar_keys)],
+        "returned_output_shapes": {
+            k: list(ret_shapes[0][k])
+            for k in common_ret_keys
+            if ret_shapes[0][k] is not None and all(r[k] == ret_shapes[0][k] for r in ret_shapes)
+        },
+        "returned_output_keys": common_ret_keys,
+        "returned_output_keys_exact": ret_exact,
+    }
+
+
+def check_m101_node_version_interface_compatible(
+    node: ExecutableModuleNode | dict[str, Any],
+    *,
+    target_node_id: str,
+    incoming_sources: list[str] | tuple[str, ...],
+    is_multi_node_dag: bool,
+    is_sink: bool,
+    upstream_contracts: dict[str, dict[str, Any]] | None = None,
+    target_slot_contract: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Check a DAG slot's callable, input keys, output keys and known dimensionality (V04)."""
+    if isinstance(node, ExecutableModuleNode):
+        ic = node.interface_contract or infer_m101_node_interface_contract(node.code, node_id=node.node_id)
+    else:
+        ic = dict(node)
+    srcs = sorted({str(s) for s in incoming_sources})
+    pred_srcs = [s for s in srcs if s != "__input__"]
+    reasons: list[str] = []
+
+    if not ic.get("parse_ok", True):
+        return {"compatible": False, "reasons": ["syntax_error"], "interface_contract": ic}
+    ep_kind = str(ic.get("entrypoint_kind") or "")
+    if ep_kind in {"missing_entrypoint", "invalid_syntax", ""}:
+        return {"compatible": False, "reasons": [f"bad_entrypoint:{ep_kind}"], "interface_contract": ic}
+
+    req_top = set(ic.get("required_top_level_input_keys") or [])
+    read_top = set(ic.get("top_level_input_keys_read") or [])
+    raw_direct = list(ic.get("raw_study_keys_indexed_directly") or [])
+    explicit_preds = set(ic.get("explicit_predecessor_keys") or [])
+    dyn_iter = bool(ic.get("dynamic_predecessor_iteration", False))
+    req_one_pred = bool(ic.get("requires_at_least_one_predecessor", False))
+    ret_exact = bool(ic.get("returned_output_keys_exact", False))
+    ret_keys = set(ic.get("returned_output_keys") or [])
+
+    if target_slot_contract is not None:
+        contract_fields = (
+            "top_level_input_keys_read", "required_top_level_input_keys", "dynamic_predecessor_iteration",
+            "requires_at_least_one_predecessor", "expected_predecessor_count",
+            "unconditional_predecessor_subkeys", "predecessor_subkey_min_ndim", "predecessor_subkeys_indexed",
+            "returned_output_keys", "returned_output_shapes", "returned_unindexable_scalar_keys",
+        )
+        if (
+            ep_kind != "run_node_modular"
+            or target_slot_contract.get("entrypoint_kind") != "run_node_modular"
+            or not ret_exact or not target_slot_contract.get("returned_output_keys_exact")
+            or any(ic.get(k) != target_slot_contract.get(k) for k in contract_fields)
+        ):
+            reasons.append(f"modular_interface_does_not_match_target_slot:{target_node_id}")
+
+    if not is_multi_node_dag:
+        # Legal K = 1 DAG: compiler passes raw `study` dict directly when `srcs == ['__input__']`
+        if srcs != ["__input__"]:
+            reasons.append(f"k1_invalid_incoming_sources:{srcs}")
+        if ep_kind == "run_node_modular" and ("__input__" in req_top or explicit_preds):
+            reasons.append("modular_node_expects_wrapped_inputs_in_k1_slot")
+        if ret_exact and is_sink and not (set(M101_OUTPUT_KEYS) <= ret_keys):
+            reasons.append(f"k1_sink_missing_output_keys:{sorted(set(M101_OUTPUT_KEYS) - ret_keys)}")
+        return {"compatible": len(reasons) == 0, "reasons": reasons, "interface_contract": ic}
+
+    # Multi-node (`K >= 2`) DAG: compiler ALWAYS passes `{src_id: payload_dict}` to `run_node(inputs)`
+    if ep_kind == "solve_batch_monolithic":
+        reasons.append("monolithic_solve_batch_incompatible_with_multi_node_dag")
+    if raw_direct and ep_kind != "dual":
+        reasons.append(f"direct_raw_study_key_access_on_multi_node_inputs:{raw_direct}")
+    missing_req = sorted(req_top - set(srcs))
+    if missing_req:
+        reasons.append(f"missing_required_incoming_edges:{missing_req}")
+    missing_explicit_preds = sorted(explicit_preds - set(pred_srcs))
+    if missing_explicit_preds:
+        reasons.append(f"missing_explicit_predecessor_edges:{missing_explicit_preds}")
+    if req_one_pred and len(pred_srcs) == 0:
+        reasons.append("requires_predecessor_edge_but_none_declared")
+    if not dyn_iter:
+        unconsumed_decl = sorted(set(srcs) - read_top)
+        if unconsumed_decl:
+            reasons.append(f"declared_incoming_edges_never_read_statically:{unconsumed_decl}")
+    if ret_exact:
+        if is_sink:
+            missing_out = sorted(set(M101_OUTPUT_KEYS) - ret_keys)
+            if missing_out:
+                reasons.append(f"sink_missing_required_output_keys:{missing_out}")
+        else:
+            if not ret_keys:
+                reasons.append("intermediate_node_empty_output_dict")
+
+    if upstream_contracts:
+        uncond_sub = ic.get("unconditional_predecessor_subkeys") or {}
+        for pred_id, needed_subkeys in sorted(uncond_sub.items()):
+            up_ic = upstream_contracts.get(pred_id)
+            if isinstance(up_ic, dict) and up_ic.get("returned_output_keys_exact"):
+                up_out = set(up_ic.get("returned_output_keys") or [])
+                miss_sub = sorted(set(needed_subkeys) - up_out)
+                if miss_sub:
+                    reasons.append(f"predecessor_{pred_id}_missing_subkeys:{miss_sub}")
+        for pred, subkeys in (ic.get("predecessor_subkeys_indexed") or {}).items():
+            scalars = (upstream_contracts.get(pred) or {}).get("returned_unindexable_scalar_keys") or []
+            for subkey in sorted(set(subkeys) & set(scalars)):
+                reasons.append(f"predecessor_{pred}_output_is_unindexable_scalar:{subkey}")
+        for pred, subkeys in (ic.get("predecessor_subkey_min_ndim") or {}).items():
+            shapes = (upstream_contracts.get(pred) or {}).get("returned_output_shapes") or {}
+            for subkey, min_ndim in subkeys.items():
+                if subkey in shapes and len(shapes[subkey]) < min_ndim:
+                    reasons.append(f"predecessor_{pred}_output_ndim:{subkey}:{len(shapes[subkey])}<{min_ndim}")
+
+    return {"compatible": len(reasons) == 0, "reasons": reasons, "interface_contract": ic}
+
+
 @dataclass
 class ExecutableModuleNode:
-    """Self-contained executable Python computation node (`run_node(inputs: dict) -> dict`) with neutral IDs (`T09`)."""
+    """Self-contained executable Python computation node (`run_node(inputs: dict) -> dict`) with neutral IDs (`T09/V04`)."""
 
     node_id: str
     version_id: str
@@ -124,10 +596,14 @@ class ExecutableModuleNode:
     origin_step: int = 0
     probe_receipt_id: str = ""
     probe_receipt_sha256: str = ""
+    interface_contract: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.code_sha256:
             self.code_sha256 = hashlib.sha256(self.code.encode("utf-8")).hexdigest()
+        if self.code and "returned_unindexable_scalar_keys" not in self.interface_contract:
+            inferred = infer_m101_node_interface_contract(self.code, node_id=self.node_id)
+            self.interface_contract = {**self.interface_contract, **inferred}
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -141,6 +617,7 @@ class ExecutableModuleNode:
             "origin_step": int(self.origin_step),
             "probe_receipt_id": self.probe_receipt_id,
             "probe_receipt_sha256": self.probe_receipt_sha256,
+            "interface_contract": deepcopy(self.interface_contract),
         }
 
     @classmethod
@@ -156,6 +633,7 @@ class ExecutableModuleNode:
             origin_step=int(d.get("origin_step", 0)),
             probe_receipt_id=str(d.get("probe_receipt_id") or ""),
             probe_receipt_sha256=str(d.get("probe_receipt_sha256") or ""),
+            interface_contract=deepcopy(d.get("interface_contract") or {}),
         )
 
 
@@ -370,10 +848,9 @@ class CutWithdrawalMergeReceipt:
             "expanded_guard_features": sorted(self.expanded_guard_features),
             "verifier_version": self.verifier_version,
         }
-        # Preserve exact v1 digest compatibility ONLY when legacy v1 ticket has no v2 semantic fields populated
-        if self.schema_version == "hegel_m10_1_1_cut_withdrawal_v2" and (
-            self.arm or self.old_dag_node_code_shas or self.new_dag_node_code_shas or self.target_public_input_sha256
-        ):
+        # Preserve exact legacy_v1 digest compatibility ONLY for historical `legacy_v1` receipts;
+        # v2 receipts NEVER silently strip `schema_version` or degrade to v1 when required fields are empty (`V05`)!
+        if self.schema_version != "legacy_v1":
             d.update(
                 {
                     "schema_version": self.schema_version,
@@ -393,7 +870,14 @@ class CutWithdrawalMergeReceipt:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> CutWithdrawalMergeReceipt:
-        has_v2 = "schema_version" in d or "old_dag_node_code_shas" in d or "target_public_input_sha256" in d
+        has_v2 = (
+            "schema_version" in d
+            or "arm" in d
+            or "old_dag_node_code_shas" in d
+            or "new_dag_node_code_shas" in d
+            or "target_public_input_sha256" in d
+            or "preserved_evidence_level" in d
+        )
         return cls(
             receipt_id=str(d["receipt_id"]),
             world_id=str(d["world_id"]),
@@ -450,12 +934,16 @@ def verify_m101_cut_withdrawal_external_fk(
     allowed_guard_features: tuple[str, ...] | None = None,
     known_dag_node_shas: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Strictly verify ALL 4 external `ProbeReceiptStore` links AND cross-receipt semantic identity (`T01` + `M10.1.1` `U03/U04`).
+    """Strictly verify ALL 4 external `ProbeReceiptStore` links AND cross-receipt semantic identity (`T01` + `M10.1.1` `U03/U04` + `M10.2.1` `V05`).
 
+    Explicitly separates historical `legacy_v1` decode from fail-closed `v2` (`schema_version != 'legacy_v1'`) verification.
     Rejects:
       - forged/swapped `world_id`, `arm`, `old_dag_id`, `new_dag_id`, `preserved_old_dag_id`, or `verifier_version`;
+      - omitted/empty `arm`, `old_dag_node_code_shas`, `new_dag_node_code_shas`, or `target_public_input_sha256` on `v2` (or downgrading an M10.2 receipt to `legacy_v1`);
       - illegal `expanded_guard_features` outside `allowed_guard_features`;
-      - reusing `prior_positive` as `new_passing` or `preserved_node`;
+      - reusing `prior_positive` as `new_passing`/`preserved_node` OR reusing `new_passing` as `preserved_node`;
+      - preserved receipts whose `dag_id`, preserved node code SHAs, or `public_input_sha256`/step disagree with `old_dag` on the target step;
+      - claiming `preserved_evidence_level == 'functional_contract_verified'` without actual functional contract verification evidence in the preserved receipt;
       - code-version mismatches where `prior_positive` and `failing_joint` did NOT execute the exact same `old_dag` node code SHAs;
       - non-scientific failures (`timeout`/`infra`/`schema_or_runtime`) treated as `failing_joint` counterexamples;
       - input mismatches where `failing_joint` and `new_passing` did NOT run on the exact same `public_input_sha256`.
@@ -477,20 +965,32 @@ def verify_m101_cut_withdrawal_external_fk(
     if receipt.preserved_evidence_level not in {"runtime_interface_healthy", "functional_contract_verified"}:
         raise ValueError(f"Invalid preserved_evidence_level `{receipt.preserved_evidence_level}` (`U03`)")
 
+    is_legacy_v1 = (receipt.schema_version == "legacy_v1")
+    is_m102_ticket = (
+        "m102" in receipt.world_id
+        or receipt.prior_positive_probe_id.startswith("m102p_")
+        or receipt.preserved_node_probe_id.startswith("m102p_")
+        or receipt.failing_joint_probe_id.startswith("m102p_")
+        or receipt.new_passing_probe_id.startswith("m102p_")
+    )
+    if is_legacy_v1 and is_m102_ticket:
+        raise ValueError("M10.2 CutWithdrawalMergeReceipt cannot downgrade to `legacy_v1` (`V05`)")
+    if (not is_legacy_v1) and receipt.schema_version not in {"hegel_m10_1_1_cut_withdrawal_v2", "hegel_m10_2_1_cut_withdrawal_v2"}:
+        raise ValueError(f"Unsupported CutWithdrawal schema_version `{receipt.schema_version}` (`V05`)")
+
     valid_feats = set(allowed_guard_features) if allowed_guard_features is not None else set(M101_OBSERVABLE_NAMES)
     if not receipt.expanded_guard_features or not (set(receipt.expanded_guard_features) <= valid_feats):
         raise ValueError(
             f"Illegal expanded_guard_features `{sorted(set(receipt.expanded_guard_features) - valid_feats)}` (`U03`)"
         )
 
-    if len(
-        {
-            receipt.prior_positive_probe_id,
-            receipt.failing_joint_probe_id,
-            receipt.new_passing_probe_id,
-        }
-    ) != 3 or receipt.prior_positive_probe_id == receipt.preserved_node_probe_id:
-        raise ValueError("CutWithdrawal probe IDs must be distinct across prior_positive, failing_joint, and new_passing (`U03`)")
+    if len({
+        receipt.prior_positive_probe_id,
+        receipt.preserved_node_probe_id,
+        receipt.failing_joint_probe_id,
+        receipt.new_passing_probe_id,
+    }) != 4:
+        raise ValueError("CutWithdrawal witness probe IDs must be pairwise distinct (`U03/V05`)")
 
     e_prior = probe_store.load_probe_receipt(
         receipt.prior_positive_probe_id,
@@ -513,10 +1013,28 @@ def verify_m101_cut_withdrawal_external_fk(
         verify_graph_index=True,
     )
 
+    pres_rec = e_pres["receipt"]
+    pres_tr = pres_rec.get("dag_runtime_trace") or {}
+    pres_runtime_healthy = bool(
+        pres_rec.get("healthy") is True
+        or pres_rec.get("accepted") is True
+        or (
+            pres_rec.get("schema_valid") is True
+            and isinstance(pres_tr, dict)
+            and pres_tr.get("all_exec_count_eq_1") is True
+            and pres_tr.get("all_declared_edges_consumed", True) is True
+        )
+    )
     if e_prior["receipt"].get("accepted") is not True:
         raise ValueError("CutWithdrawal prior_positive probe did not pass (`T01/U03`)")
-    if e_pres["receipt"].get("healthy") is not True and e_pres["receipt"].get("accepted") is not True:
+    if not pres_runtime_healthy:
         raise ValueError("CutWithdrawal preserved_node probe not verified healthy (`T01/U03`)")
+    if receipt.preserved_evidence_level == "functional_contract_verified":
+        func_checks = pres_rec.get("functional_contract_checks")
+        if pres_rec.get("functional_contract_verified") is not True or not func_checks:
+            raise ValueError(
+                "CutWithdrawal `functional_contract_verified` claimed without verified functional contract evidence in preserved receipt (`V05`)"
+            )
     if e_fail["receipt"].get("accepted") is not False:
         raise ValueError("CutWithdrawal failing_joint probe did not fail (`T01/U03`)")
     if e_new["receipt"].get("accepted") is not True:
@@ -552,6 +1070,72 @@ def verify_m101_cut_withdrawal_external_fk(
             raise ValueError("CutWithdrawal candidate_sha256 mismatch between prior_positive and failing_joint (`U03`)")
     else:
         raise ValueError("CutWithdrawal prior_positive / failing_joint missing verifiable candidate/node code SHAs (`U03`)")
+
+    # Strict fail-closed v2 required fields & 4th-chain (`preserved`) semantic binding (`V05`)!
+    if not is_legacy_v1:
+        if (
+            not receipt.arm
+            or not receipt.old_dag_node_code_shas
+            or not receipt.new_dag_node_code_shas
+            or not receipt.target_public_input_sha256
+        ):
+            raise ValueError(
+                "CutWithdrawal v2 missing required non-empty `arm`, `old_dag_node_code_shas`, `new_dag_node_code_shas`, or `target_public_input_sha256` (`V05`)"
+            )
+        for lbl, inf in (("prior", id_prior), ("preserved", id_pres), ("failing", id_fail), ("new_passing", id_new)):
+            if is_m102_ticket and not inf["arm"]:
+                raise ValueError(f"CutWithdrawal v2 `{lbl}` probe missing `arm` metadata (`V05`)")
+        preserved_subset = {
+            nid: sha
+            for nid, sha in receipt.old_dag_node_code_shas.items()
+            if receipt.new_dag_node_code_shas.get(nid) == sha
+        }
+        pres_shas = id_pres["node_code_shas"]
+        if is_m102_ticket or not id_pres["dag_id"] or id_pres["dag_id"] == receipt.old_dag_id:
+            if id_pres["dag_id"] and id_pres["dag_id"] != receipt.old_dag_id:
+                raise ValueError(
+                    f"CutWithdrawal preserved probe dag_id `{id_pres['dag_id']}` != old_dag_id `{receipt.old_dag_id}` (`V05`)"
+                )
+            if is_m102_ticket and not pres_shas:
+                raise ValueError("CutWithdrawal v2 preserved probe missing verifiable `node_code_shas` (`V05`)")
+            if pres_shas:
+                for nid, p_sha in pres_shas.items():
+                    if receipt.old_dag_node_code_shas.get(nid) != p_sha:
+                        raise ValueError(
+                            f"CutWithdrawal preserved probe node `{nid}` SHA `{p_sha[:16]}` disagrees with old_dag_node_code_shas (`V05`)"
+                        )
+                if preserved_subset and not (set(preserved_subset.keys()) <= set(pres_shas.keys())):
+                    raise ValueError(
+                        f"CutWithdrawal preserved probe missing preserved old_dag nodes `{sorted(set(preserved_subset.keys()) - set(pres_shas.keys()))}` (`V05`)"
+                    )
+        else:
+            # M10.1 legacy stream runner probes highest-priority `ref_multi` via `dag_node_health_probe`;
+            # require genuine health probe receipt executing at least one preserved node version from `preserved_subset`.
+            if str(e_pres.get("probe_kind") or "") != "dag_node_health_probe" or not pres_shas:
+                raise ValueError(
+                    f"CutWithdrawal preserved probe dag_id `{id_pres['dag_id']}` != old_dag_id `{receipt.old_dag_id}` (`V05`)"
+                )
+            if preserved_subset and not (set(pres_shas.items()) & set(preserved_subset.items())):
+                raise ValueError(
+                    "CutWithdrawal M10.1 sibling health probe shares zero preserved node code SHAs with `old_dag` (`V05`)"
+                )
+        if id_pres["public_input_sha256"]:
+            if id_pres["public_input_sha256"] != receipt.target_public_input_sha256:
+                raise ValueError(
+                    "CutWithdrawal preserved probe `public_input_sha256` disagrees with `target_public_input_sha256` (`V05`)"
+                )
+        elif is_m102_ticket:
+            pres_step = (e_pres.get("metadata") or {}).get("step")
+            new_step = (e_new.get("metadata") or {}).get("step")
+            if pres_step is None or new_step is None or int(pres_step) != int(new_step):
+                raise ValueError(
+                    f"CutWithdrawal preserved probe step `{pres_step}` disagrees with target step `{new_step}` (`V05`)"
+                )
+            p_utc = str(e_prior.get("executed_utc") or "")
+            h_utc = str(e_pres.get("executed_utc") or "")
+            n_utc = str(e_new.get("executed_utc") or "")
+            if p_utc and h_utc and n_utc and not (p_utc <= h_utc <= n_utc):
+                raise ValueError("CutWithdrawal preserved probe timestamp outside `[prior_utc, new_passing_utc]` (`V05`)")
 
     if receipt.old_dag_node_code_shas and prior_shas and receipt.old_dag_node_code_shas != prior_shas:
         raise ValueError("CutWithdrawal old_dag_node_code_shas disagrees with prior_positive probe (`U03`)")
@@ -595,6 +1179,7 @@ def verify_m101_cut_withdrawal_external_fk(
     return {
         "verified": True,
         "receipt_id": receipt.receipt_id,
+        "schema_mode": ("legacy_v1" if is_legacy_v1 else "strict_v2"),
         "preserved_evidence_level": receipt.preserved_evidence_level,
         "verified_probe_ids": [
             receipt.prior_positive_probe_id,
@@ -614,7 +1199,10 @@ def compile_m101_dag_to_instrumented_solver_code(
       - topological execution order,
       - `exec_count[nid] == 1` for EVERY active node (especially shared `fan-out >= 2` diamond/skip prefixes!),
       - deep-copy anti-aliasing isolation between nodes,
-      - anti-identity-shell check (`non-sink` nodes must transform their inputs rather than returning an identical copy!).
+      - `runtime_edge_access_tracking` (`V08`): verifies every declared incoming edge key is read via `_TrackedPayloadDict`
+        (note: runtime dictionary access + novel numeric leaf output prevents wrapper shells and completely unread branches,
+        but does NOT by itself prove downstream causal functional contribution — intervention ablation is required for causal claims),
+      - anti-identity/wrapper-shell check (`non-sink` nodes must produce novel numeric arrays rather than echoing inputs).
     """
     topo_info = dag.validate_topology()
     topo_order: list[str] = topo_info["topo_order"]
@@ -825,7 +1413,11 @@ def compile_m101_dag_to_instrumented_solver_code(
         "",
     ]
     code_txt = "\n".join(code_lines)
-    return code_txt, {**topo_info, "compiled_sha256": hashlib.sha256(code_txt.encode("utf-8")).hexdigest()}
+    return code_txt, {
+        **topo_info,
+        "edge_tracking_semantics": "runtime_edge_access_tracking",
+        "compiled_sha256": hashlib.sha256(code_txt.encode("utf-8")).hexdigest(),
+    }
 
 
 # ============================================================================
@@ -1633,20 +2225,24 @@ def build_m101_world_tasks(
     return s_task, tuple(stream_tasks), manifest
 
 
-def materialize_m101_public_study_and_sha(task: HoldoutOODTask) -> tuple[dict[str, Any], str, str]:
-    """Deterministically materialize `study` dict, `public_batch.pkl` SHA-256, and canonical numeric SHA-256 (`0` private truth!)."""
-    import pickle
-
+def materialize_m101_public_batch(task: HoldoutOODTask) -> bytes:
+    """Generate the exact public pickle bytes available to the host and verifier."""
     with tempfile.TemporaryDirectory(prefix="m101_pub_") as td:
         td_p = Path(td)
         patched_setup = task.public_setup_py.replace("/holdout_task/", str(td_p) + "/")
-        ns: dict[str, Any] = {}
-        exec(compile(patched_setup, "<m101_pub_setup>", "exec"), ns)
-        pkl_bytes = (td_p / "public_batch.pkl").read_bytes()
-        pub_sha = hashlib.sha256(pkl_bytes).hexdigest()
-        study = pickle.loads(pkl_bytes)[0]["study"]
-        num_sha = compute_canonical_numeric_item_sha256(study)
-        return study, pub_sha, num_sha
+        exec(compile(patched_setup, "<m101_pub_setup>", "exec"), {})
+        return (td_p / "public_batch.pkl").read_bytes()
+
+
+def materialize_m101_public_study_and_sha(
+    task: HoldoutOODTask, *, public_batch_bytes: bytes | None = None,
+) -> tuple[dict[str, Any], str, str]:
+    """Return the public study, exact pickle SHA-256 and canonical numeric SHA-256."""
+    import pickle
+
+    pkl_bytes = public_batch_bytes if public_batch_bytes is not None else materialize_m101_public_batch(task)
+    study = pickle.loads(pkl_bytes)[0]["study"]
+    return study, hashlib.sha256(pkl_bytes).hexdigest(), compute_canonical_numeric_item_sha256(study)
 
 
 # ============================================================================
@@ -1662,6 +2258,7 @@ def execute_m101_public_gate_in_container(
     y_mae_tol: float = 0.038,
     traj_mae_tol: float = 0.038,
     timeout_sec: int = 40,
+    public_batch_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     """Execute candidate `batch_solver.py` inside isolated `hegel-clean-scipy:m7v1` container using ONLY public data:
       1. Runs `validate_public_schema.py` on `public_batch.pkl` (verifying shapes, finiteness, and `diagnostics_vec` handoff).
@@ -1673,21 +2270,41 @@ def execute_m101_public_gate_in_container(
     t0 = monotonic()
     cand_sha = hashlib.sha256(candidate_code.encode("utf-8")).hexdigest()
     setup_sha = hashlib.sha256(task.public_setup_py.encode("utf-8")).hexdigest()
-    cid = m6f.start_detached_container(CLEAN_SCIPY_SANDBOX_IMAGE, memory_limit="2048m", cpus="2", network_mode="none")
+    def _runtime_error(error: str) -> dict[str, Any]:
+        return {
+            "accepted": False,
+            "schema_valid": False,
+            "execution_status": "infrastructure_error",
+            "failure_kind": "timeout_or_infra",
+            "errors": [error],
+            "candidate_raw_sha256": cand_sha,
+            "setup_source_sha256": setup_sha,
+            "wall_ms": round((monotonic() - t0) * 1000.0, 2),
+        }
+
+    cid = None
     try:
+        cid = m6f.start_detached_container(CLEAN_SCIPY_SANDBOX_IMAGE, memory_limit="2048m", cpus="2", network_mode="none")
         with tempfile.TemporaryDirectory(prefix="m101_gate_") as td:
             td_p = Path(td)
             (td_p / "setup.py").write_text(task.public_setup_py, encoding="utf-8")
             (td_p / "cand.py").write_text(candidate_code, encoding="utf-8")
             probe_py = f"""from __future__ import annotations
-import copy, hashlib, importlib.util, json, os, pickle, sys
+import copy, hashlib, importlib.util, io, json, os, pickle, sys
 import numpy as np
 
 os.environ["HEGEL_M101_DAG_TRACE_PATH"] = "/tmp/m101_dag_trace.json"
 with open("/holdout_task/public_batch.pkl", "rb") as fh:
     raw_pkl = fh.read()
 pub_sha = hashlib.sha256(raw_pkl).hexdigest()
-st = pickle.loads(raw_pkl)[0]["study"]
+print("public_input_sha256:" + pub_sha, flush=True)
+class _PublicBatchUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        if np.__version__.split(".")[0] == "1" and module.startswith("numpy._core"):
+            module = module.replace("numpy._core", "numpy.core", 1)
+        return super().find_class(module, name)
+
+st = _PublicBatchUnpickler(io.BytesIO(raw_pkl)).load()[0]["study"]
 
 spec = importlib.util.spec_from_file_location("_cand", "/holdout_task/batch_solver.py")
 mod = importlib.util.module_from_spec(spec)
@@ -1779,22 +2396,20 @@ print(json.dumps({{
 }}, allow_nan=False))
 """
             (td_p / "probe.py").write_text(probe_py, encoding="utf-8")
-            m6f.exec_container_bash(cid, "mkdir -p /holdout_task", timeout_sec=15)
+            mkdir_r = m6f.exec_container_bash(cid, "mkdir -p /holdout_task", timeout_sec=15)
+            if mkdir_r["exit_code"] != 0:
+                return _runtime_error(f"container_setup_failed:{mkdir_r.get('stderr', '')}")
             subprocess.run(["docker", "cp", str(td_p / "setup.py"), f"{cid}:/tmp/setup.py"], check=True, timeout=15)
             subprocess.run(["docker", "cp", str(td_p / "cand.py"), f"{cid}:/holdout_task/batch_solver.py"], check=True, timeout=15)
             subprocess.run(["docker", "cp", str(td_p / "probe.py"), f"{cid}:/tmp/probe.py"], check=True, timeout=15)
-        setup_r = m6f.exec_container_bash(cid, "OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -I /tmp/setup.py", timeout_sec=30)
-        if setup_r["exit_code"] != 0:
-            return {
-                "accepted": False,
-                "schema_valid": False,
-                "execution_status": "infrastructure_error",
-                "failure_kind": "timeout_or_infra",
-                "errors": [f"setup_failed:{setup_r.get('stderr', '')[-200:]}"],
-                "candidate_raw_sha256": cand_sha,
-                "setup_source_sha256": setup_sha,
-                "wall_ms": round((monotonic() - t0) * 1000.0, 2),
-            }
+            setup_r = m6f.exec_container_bash(cid, "OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -I /tmp/setup.py", timeout_sec=30)
+            if setup_r["exit_code"] != 0:
+                return _runtime_error(f"setup_failed:{setup_r.get('stderr', '')[-200:]}")
+            if public_batch_bytes is not None:
+                # Host and sandbox NumPy can serialize the same arrays differently.
+                # Preserve the setup assets and stage the exact pickle bytes the caller hashed.
+                (td_p / "public_batch.pkl").write_bytes(public_batch_bytes)
+                subprocess.run(["docker", "cp", str(td_p / "public_batch.pkl"), f"{cid}:/holdout_task/public_batch.pkl"], check=True, timeout=15)
         pr = m6f.exec_container_bash(
             cid, "OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python3 -I /tmp/probe.py", timeout_sec=timeout_sec
         )
@@ -1810,7 +2425,17 @@ print(json.dumps({{
                 "setup_source_sha256": setup_sha,
                 "wall_ms": wall_ms,
             }
+        process_output = f"{pr.get('stderr') or ''}\n{pr.get('stdout') or ''}"
+        if pr["exit_code"] in {125, 126, 127} or re.search(
+            r"(?i)error response from daemon|cannot connect to (?:the )?docker daemon"
+            r"|docker (?:daemon|engine)|oci runtime exec failed|docker: error",
+            process_output,
+        ):
+            return _runtime_error(f"container_probe_failed:rc={pr['exit_code']}:{process_output.strip()[-280:]}")
         lines = [ln.strip() for ln in (pr.get("stdout") or "").splitlines() if ln.strip()]
+        input_sha = ""
+        if lines and lines[0].startswith("public_input_sha256:"):
+            input_sha = lines.pop(0).removeprefix("public_input_sha256:")
         if pr["exit_code"] != 0 or not lines:
             err_tail = (pr.get("stderr") or pr.get("stdout") or "").strip()[-280:]
             is_shell_or_dag = (
@@ -1824,6 +2449,7 @@ print(json.dumps({{
                 "schema_valid": False,
                 "execution_status": "completed",
                 "failure_kind": ("schema_or_interface" if not is_shell_or_dag else "dag_invariant_violation"),
+                "public_input_sha256": input_sha,
                 "errors": [err_tail or f"rc={pr['exit_code']}"],
                 "candidate_raw_sha256": cand_sha,
                 "setup_source_sha256": setup_sha,
@@ -1832,6 +2458,9 @@ print(json.dumps({{
         parsed = json.loads(lines[-1])
         ok = bool(parsed.get("accepted"))
         fk = "none" if ok else ("schema_or_interface" if not parsed.get("schema_valid") else "scientific_or_numerical")
+        dag_tr = parsed.get("dag_runtime_trace")
+        if isinstance(dag_tr, dict):
+            dag_tr = {**dag_tr, "edge_tracking_semantics": "runtime_edge_access_tracking"}
         return {
             "accepted": ok,
             "schema_valid": bool(parsed.get("schema_valid")),
@@ -1842,12 +2471,19 @@ print(json.dumps({{
             "candidate_raw_sha256": cand_sha,
             "setup_source_sha256": setup_sha,
             "cv_metrics": dict(parsed.get("cv_metrics") or {}),
-            "dag_runtime_trace": parsed.get("dag_runtime_trace"),
+            "dag_runtime_trace": dag_tr,
             "kernel_version": str(parsed.get("kernel_version") or SHARED_KERNEL_VERSION),
             "wall_ms": wall_ms,
         }
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        detail = getattr(exc, "stderr", None) or str(exc)
+        return _runtime_error(f"container_launcher_failed:{detail}")
     finally:
-        m6f.stop_container_safely(cid)
+        try:
+            m6f.stop_container_safely(cid)
+        except (OSError, subprocess.TimeoutExpired):
+            # Cleanup can also fail when the Docker daemon is unavailable.
+            pass
 
 
 def grade_m101_candidate_in_container(*, task: HoldoutOODTask, candidate_code: str, timeout_sec: int = 45) -> dict[str, Any]:
@@ -2168,20 +2804,29 @@ def check_axis_aligned_all_of_guard_satisfiability(
     positive_witnesses_by_branch: dict[str, list[dict[str, float | None]]],
     effective_negatives_by_branch: dict[str, list[dict[str, float | None]]],
     min_clause_margin: float = 0.035,
+    max_clauses: int = 4,
+    max_search_nodes: int = 50000,
 ) -> dict[str, Any]:
-    """Exact `0`-LLM mathematical satisfiability pre-check for axis-aligned Kleene `all_of` guards (`U02`).
+    """Bounded `0`-LLM mathematical satisfiability solver for axis-aligned Kleene `all_of` guards (`U02 / V06`).
 
     For branch `b` with positive bounding interval `[L_f, U_f]` on feature `f`, a single-threshold clause (`>=` or `<=`)
     can accept all `p in P_b` with margin `>= m` AND reject negative witness `u` with margin `>= m` IF AND ONLY IF
     `f` has global empirical spread `>= 2*m` AND (`L_f - u[f] >= 2*m` OR `u[f] - U_f >= 2*m`).
-    Returns per-branch satisfiability AND constructive max-margin `all_of` guards (`<= 4` clauses) when satisfiable!
+
+    First attempts fast greedy set-cover (`<= max_clauses`); if greedy fails, executes an exact bounded MRV
+    branch-and-bound set-cover search over the finite maximal threshold candidate set (`<= max_clauses`, up to
+    `max_search_nodes` deterministic nodes), emitting explicit 3-state `satisfiability_status`:
+      - `'constructive_sat'`: witness clauses constructed and verified for every branch;
+      - `'proved_unsat'`: exact search exhausted with zero valid cover of size `<= max_clauses`;
+      - `'search_inconclusive'`: node budget reached before exhausting search (never conflated with `proved_unsat`!).
     """
     all_wits: list[dict[str, float | None]] = []
     for bid in branch_ids:
         all_wits.extend(positive_witnesses_by_branch.get(bid, []))
         all_wits.extend(effective_negatives_by_branch.get(bid, []))
 
-    min_spread = 2.0 * float(min_clause_margin)
+    min_m = float(min_clause_margin)
+    min_spread = 2.0 * min_m
     feat_spread: dict[str, float] = {}
     for fn in feature_names:
         vals = [float(w[fn]) for w in all_wits if w.get(fn) is not None]
@@ -2189,8 +2834,17 @@ def check_axis_aligned_all_of_guard_satisfiability(
 
     high_spread_feats = [fn for fn in feature_names if feat_spread.get(fn, 0.0) >= min_spread]
     inseparable_branches: dict[str, list[int]] = {}
+    inconclusive_branches: dict[str, list[int]] = {}
     constructive_guards: dict[str, dict[str, Any]] = {}
     any_nonempty_neg = False
+    total_search_nodes = 0
+
+    def _safe_mid_threshold(bound_val: float, ext_neg: float) -> float:
+        raw_t = 0.5 * (bound_val + ext_neg)
+        rnd_t = round(raw_t, 6)
+        if abs(bound_val - rnd_t) >= min_m and abs(ext_neg - rnd_t) >= min_m:
+            return rnd_t
+        return raw_t
 
     for bid in branch_ids:
         pos_l = positive_witnesses_by_branch.get(bid, [])
@@ -2199,7 +2853,7 @@ def check_axis_aligned_all_of_guard_satisfiability(
             constructive_guards[bid] = {"all_of": []}
             continue
         any_nonempty_neg = True
-        if not pos_l:
+        if not pos_l or int(max_clauses) <= 0:
             inseparable_branches[bid] = list(range(len(neg_l)))
             continue
 
@@ -2209,38 +2863,38 @@ def check_axis_aligned_all_of_guard_satisfiability(
             if len(pvals) == len(pos_l):
                 bounds_f[fn] = (min(pvals), max(pvals))
 
-        # Greedy set-cover over at most 4 max-margin separating clauses
-        uncovered = set(range(len(neg_l)))
+        all_neg_idx = set(range(len(neg_l)))
+
+        # Step 1: Fast greedy set-cover (`<= max_clauses`)
+        uncovered = set(all_neg_idx)
         chosen_clauses: list[dict[str, Any]] = []
-        while uncovered and len(chosen_clauses) < 4:
+        while uncovered and len(chosen_clauses) < int(max_clauses):
             best_cl: dict[str, Any] | None = None
             best_cov: set[int] = set()
             best_margin = -1.0
             for fn, (lo_p, hi_p) in bounds_f.items():
-                # Candidate `>=` clause rejecting `u[fn] <= lo_p - 2*m`
                 cov_ge = {
                     ni
                     for ni in uncovered
-                    if neg_l[ni].get(fn) is not None and (lo_p - float(neg_l[ni][fn])) >= min_spread + 1e-9
+                    if neg_l[ni].get(fn) is not None and (lo_p - float(neg_l[ni][fn])) >= min_spread - 1e-12
                 }
                 if cov_ge:
                     max_neg_ge = max(float(neg_l[ni][fn]) for ni in cov_ge)
                     margin_ge = 0.5 * (lo_p - max_neg_ge)
-                    thr_ge = round(0.5 * (lo_p + max_neg_ge), 6)
+                    thr_ge = _safe_mid_threshold(lo_p, max_neg_ge)
                     if (len(cov_ge), margin_ge) > (len(best_cov), best_margin):
                         best_cov = cov_ge
                         best_margin = margin_ge
                         best_cl = {"feature_name": fn, "op": ">=", "threshold": thr_ge}
-                # Candidate `<=` clause rejecting `u[fn] >= hi_p + 2*m`
                 cov_le = {
                     ni
                     for ni in uncovered
-                    if neg_l[ni].get(fn) is not None and (float(neg_l[ni][fn]) - hi_p) >= min_spread + 1e-9
+                    if neg_l[ni].get(fn) is not None and (float(neg_l[ni][fn]) - hi_p) >= min_spread - 1e-12
                 }
                 if cov_le:
                     min_neg_le = min(float(neg_l[ni][fn]) for ni in cov_le)
                     margin_le = 0.5 * (min_neg_le - hi_p)
-                    thr_le = round(0.5 * (hi_p + min_neg_le), 6)
+                    thr_le = _safe_mid_threshold(hi_p, min_neg_le)
                     if (len(cov_le), margin_le) > (len(best_cov), best_margin):
                         best_cov = cov_le
                         best_margin = margin_le
@@ -2250,17 +2904,138 @@ def check_axis_aligned_all_of_guard_satisfiability(
             chosen_clauses.append(best_cl)
             uncovered -= best_cov
 
-        if uncovered:
-            inseparable_branches[bid] = sorted(uncovered)
-        else:
+        if not uncovered:
             constructive_guards[bid] = {"all_of": chosen_clauses}
+            continue
+
+        # Step 2: Exact bounded MRV branch-and-bound set-cover over finite maximal candidate clauses (`V06`)
+        raw_cands: list[tuple[frozenset[int], float, dict[str, Any]]] = []
+        for fn, (lo_p, hi_p) in bounds_f.items():
+            full_ge = frozenset(
+                ni
+                for ni in all_neg_idx
+                if neg_l[ni].get(fn) is not None and (lo_p - float(neg_l[ni][fn])) >= min_spread - 1e-12
+            )
+            if full_ge:
+                mx_n = max(float(neg_l[ni][fn]) for ni in full_ge)
+                raw_cands.append(
+                    (full_ge, 0.5 * (lo_p - mx_n), {"feature_name": fn, "op": ">=", "threshold": _safe_mid_threshold(lo_p, mx_n)})
+                )
+            full_le = frozenset(
+                ni
+                for ni in all_neg_idx
+                if neg_l[ni].get(fn) is not None and (float(neg_l[ni][fn]) - hi_p) >= min_spread - 1e-12
+            )
+            if full_le:
+                mn_n = min(float(neg_l[ni][fn]) for ni in full_le)
+                raw_cands.append(
+                    (full_le, 0.5 * (mn_n - hi_p), {"feature_name": fn, "op": "<=", "threshold": _safe_mid_threshold(hi_p, mn_n)})
+                )
+
+        # Prune strictly dominated candidate clauses (`cov_a <= cov_b`, keeping highest margin on ties)
+        raw_cands.sort(key=lambda x: (-len(x[0]), -x[1], x[2]["feature_name"], x[2]["op"]))
+        maximal_cands: list[tuple[frozenset[int], float, dict[str, Any]]] = []
+        for cov_s, m_val, cl_d in raw_cands:
+            if any(cov_s <= prev_s for prev_s, _, _ in maximal_cands):
+                continue
+            maximal_cands.append((cov_s, m_val, cl_d))
+
+        union_cov: set[int] = set()
+        for cov_s, _, _ in maximal_cands:
+            union_cov |= set(cov_s)
+        if union_cov != all_neg_idx:
+            # Provably impossible even with unlimited clauses!
+            inseparable_branches[bid] = sorted(all_neg_idx - union_cov)
+            continue
+
+        cands_for_neg: dict[int, list[int]] = {ni: [] for ni in all_neg_idx}
+        for c_idx, (cov_s, _, _) in enumerate(maximal_cands):
+            for ni in cov_s:
+                cands_for_neg[ni].append(c_idx)
+
+        best_exact_solution: tuple[int, float, list[dict[str, Any]]] | None = None
+        budget_hit = False
+        nodes_cap = max(0, int(max_search_nodes))
+
+        def _dfs(rem_negs: frozenset[int], picked_indices: list[int], min_m_so_far: float) -> None:
+            nonlocal total_search_nodes, best_exact_solution, budget_hit
+            if not rem_negs:
+                sol_clauses = [maximal_cands[i][2] for i in picked_indices]
+                cand_key = (-len(sol_clauses), min_m_so_far)
+                if best_exact_solution is None or cand_key > (-best_exact_solution[0], best_exact_solution[1]):
+                    best_exact_solution = (len(sol_clauses), min_m_so_far, sol_clauses)
+                return
+            slots_left = int(max_clauses) - len(picked_indices)
+            if slots_left <= 0:
+                return
+            if best_exact_solution is not None and len(picked_indices) >= best_exact_solution[0] and min_m_so_far <= best_exact_solution[1]:
+                return
+            if total_search_nodes >= nodes_cap:
+                budget_hit = True
+                return
+            total_search_nodes += 1
+
+            # Cardinality upper bound: sum of top `slots_left` gains on `rem_negs` must >= `len(rem_negs)`
+            gains = sorted((len(maximal_cands[ci][0] & rem_negs) for ci in range(len(maximal_cands))), reverse=True)
+            if sum(gains[:slots_left]) < len(rem_negs):
+                return
+
+            # MRV pivot: choose uncovered negative covered by the fewest candidate clauses
+            pivot_ni = min(rem_negs, key=lambda ni: (len(cands_for_neg[ni]), ni))
+            options = sorted(
+                cands_for_neg[pivot_ni],
+                key=lambda ci: (-len(maximal_cands[ci][0] & rem_negs), -maximal_cands[ci][1], ci),
+            )
+            for ci in options:
+                if ci in picked_indices:
+                    continue
+                nxt_rem = rem_negs - maximal_cands[ci][0]
+                nxt_min_m = maximal_cands[ci][1] if not picked_indices else min(min_m_so_far, maximal_cands[ci][1])
+                _dfs(nxt_rem, picked_indices + [ci], nxt_min_m)
+                if budget_hit:
+                    return
+                if best_exact_solution is not None and best_exact_solution[0] <= len(picked_indices) + 1 and slots_left == 1:
+                    break
+
+        _dfs(frozenset(all_neg_idx), [], float("inf"))
+
+        if best_exact_solution is not None:
+            constructive_guards[bid] = {"all_of": best_exact_solution[2]}
+        elif budget_hit:
+            inconclusive_branches[bid] = sorted(uncovered)
+        else:
+            inseparable_branches[bid] = sorted(uncovered)
+
+    is_sat = len(inseparable_branches) == 0 and len(inconclusive_branches) == 0
+    if is_sat and constructive_guards:
+        ver_chk = verify_m101_feasible_domain_guards(
+            branch_guards=constructive_guards,
+            positive_witnesses_by_branch=positive_witnesses_by_branch,
+            effective_negatives_by_branch=effective_negatives_by_branch,
+            feature_spreads=feat_spread,
+            min_clause_margin=min_m,
+        )
+        if not ver_chk["valid"]:
+            is_sat = False
+            satisfiability_status = "search_inconclusive"
+        else:
+            satisfiability_status = "constructive_sat"
+    elif is_sat:
+        satisfiability_status = "constructive_sat"
+    elif inconclusive_branches:
+        satisfiability_status = "search_inconclusive"
+    else:
+        satisfiability_status = "proved_unsat"
 
     return {
-        "satisfiable": len(inseparable_branches) == 0,
+        "satisfiable": is_sat,
+        "satisfiability_status": satisfiability_status,
         "has_distinguishing_negatives": any_nonempty_neg,
         "inseparable_branches": inseparable_branches,
-        "constructive_guards": constructive_guards,
+        "inconclusive_branches": inconclusive_branches,
+        "constructive_guards": (constructive_guards if is_sat else {}),
         "feature_spreads": feat_spread,
+        "search_nodes_explored": total_search_nodes,
     }
 
 
@@ -2386,6 +3161,81 @@ def select_feasible_candidates_ranked_by_public_evidence(
     return [c for _, c in feasible] + [c for _, c in rejected_fallback]
 
 
+_REQUIRED_ONLINE_POLICY_STATE_KEYS: frozenset[str] = frozenset(
+    {
+        "consecutive_failed_dag_searches",
+        "failed_search_events",
+        "solver_free_dag_reuse_hits",
+        "verified_tasks_by_dag",
+        "prior_archive_entries",
+        "mono_rows",
+        "mono_pos_obs",
+        "mono_neg_obs",
+        "investment_gate_log",
+    }
+)
+
+
+def _serialize_verified_task_ref(val: Any) -> dict[str, Any]:
+    if isinstance(val, HoldoutOODTask):
+        return {
+            "task_id": str(val.task_id),
+            "short_name": str(val.short_name),
+            "public_setup_sha256": hashlib.sha256(val.public_setup_py.encode("utf-8")).hexdigest(),
+        }
+    if isinstance(val, dict):
+        return {
+            "task_id": str(val.get("task_id") or ""),
+            "short_name": str(val.get("short_name") or ""),
+            "public_setup_sha256": str(val.get("public_setup_sha256") or ""),
+        }
+    return {"task_id": str(val), "short_name": str(val), "public_setup_sha256": ""}
+
+
+def _normalize_online_policy_state(online_policy_state: dict[str, Any]) -> dict[str, Any]:
+    vt_raw = online_policy_state.get("verified_tasks_by_dag") or {}
+    vt_norm = {str(k): _serialize_verified_task_ref(v) for k, v in sorted(vt_raw.items())}
+    pa_norm: list[dict[str, Any]] = []
+    for ent in online_policy_state.get("prior_archive_entries") or []:
+        c_txt = str(ent.get("code") or "")
+        c_sha = str(ent.get("code_sha256") or hashlib.sha256(c_txt.encode("utf-8")).hexdigest())
+        row_e: dict[str, Any] = {
+            "short_name": str(ent.get("short_name") or ""),
+            "task_id": str(ent.get("task_id") or ""),
+            "code": c_txt,
+            "code_sha256": c_sha,
+            "obs": deepcopy(ent.get("obs")),
+        }
+        if ent.get("dag_id"):
+            row_e["dag_id"] = str(ent["dag_id"])
+        if ent.get("compiled_sha256"):
+            row_e["compiled_sha256"] = str(ent["compiled_sha256"])
+        pa_norm.append(row_e)
+
+    norm: dict[str, Any] = {
+        "consecutive_failed_dag_searches": int(online_policy_state.get("consecutive_failed_dag_searches", 0) or 0),
+        "failed_search_events": deepcopy(list(online_policy_state.get("failed_search_events") or [])),
+        "solver_free_dag_reuse_hits": int(online_policy_state.get("solver_free_dag_reuse_hits", 0) or 0),
+        "verified_tasks_by_dag": vt_norm,
+        "prior_archive_entries": pa_norm,
+        "mono_rows": deepcopy(list(online_policy_state.get("mono_rows") or [])),
+        "mono_pos_obs": deepcopy(dict(online_policy_state.get("mono_pos_obs") or {})),
+        "mono_neg_obs": deepcopy(dict(online_policy_state.get("mono_neg_obs") or {})),
+        "investment_gate_log": deepcopy(list(online_policy_state.get("investment_gate_log") or [])),
+    }
+    for opt_k in (
+        "completed_step",
+        "action_log",
+        "episode_results",
+        "incompatible_interface_fingerprints",
+        "evaluated_compositional_cv_verdicts",
+    ):
+        if opt_k in online_policy_state:
+            val_opt = online_policy_state[opt_k]
+            norm[opt_k] = sorted(val_opt) if isinstance(val_opt, set) else deepcopy(val_opt)
+    return norm
+
+
 def persist_m101_full_prefix_state(
     graph: PersistentMechanismGraph,
     *,
@@ -2404,9 +3254,10 @@ def persist_m101_full_prefix_state(
     version_counter: int,
     dag_counter: int,
     event_seq: int,
+    online_policy_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Persist COMPLETE online continual state (`U11`) so mid-stream cold restart resumes byte-identically."""
-    payload = {
+    """Persist online continual graph + strategy state (`U11 / V07`) with canonical `state_sha256` sealing."""
+    payload: dict[str, Any] = {
         "schema": "hegel_m10_1_1_full_prefix_state_v2",
         "verifier_schema_version": M10_1_1_VERIFIER_SCHEMA_VERSION,
         "shared_kernel_version": SHARED_KERNEL_VERSION,
@@ -2426,6 +3277,8 @@ def persist_m101_full_prefix_state(
         "dag_counter": int(dag_counter),
         "event_seq": int(event_seq),
     }
+    if online_policy_state is not None:
+        payload["online_policy_state"] = _normalize_online_policy_state(online_policy_state)
     state_sha = _canonical_json_sha256(payload)
     full_blob = {**payload, "state_sha256": state_sha}
     graph.forest.questions[M101_DAG_LEDGER_FOREST_KEY] = full_blob
@@ -2440,7 +3293,8 @@ def hydrate_m101_full_prefix_state(
     allowed_guard_features: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Cold-load and strictly verify `state_sha256`, `verifier_schema_version`, all indexed `ProbeReceiptStore` files,
-    every node's external probe receipt, and every `CutWithdrawalMergeReceipt`'s 4-way semantic FK (`U03 + U11`)!
+    every node's external probe receipt, every `CutWithdrawalMergeReceipt`'s 4-way semantic FK (`U03/V05`),
+    and optional `online_policy_state` references (`U11/V07`, reporting `online_policy_state_complete: bool` explicitly).
     """
     blob = graph.forest.questions.get(M101_DAG_LEDGER_FOREST_KEY)
     if not isinstance(blob, dict):
@@ -2479,6 +3333,33 @@ def hydrate_m101_full_prefix_state(
             known_dag_node_shas=known_dag_shas,
         )
 
+    raw_ops = blob.get("online_policy_state")
+    ops_complete = bool(isinstance(raw_ops, dict) and _REQUIRED_ONLINE_POLICY_STATE_KEYS <= set(raw_ops.keys()))
+    hydrated_ops: dict[str, Any] | None = None
+    if isinstance(raw_ops, dict):
+        for mr in raw_ops.get("mono_rows") or []:
+            mr_code = str(mr.get("code") or "")
+            mr_sha = str(mr.get("code_sha256") or "")
+            if mr_sha and hashlib.sha256(mr_code.encode("utf-8")).hexdigest() != mr_sha:
+                raise ValueError(f"Tampered `mono_rows` code_sha256 for `{mr.get('id')}` (`V07`)")
+            if mr.get("probe_id"):
+                probe_store.load_probe_receipt(
+                    str(mr["probe_id"]),
+                    expected_content_sha256=str(mr.get("probe_sha256") or ""),
+                    verify_graph_index=True,
+                )
+        for ent in raw_ops.get("prior_archive_entries") or []:
+            e_code = str(ent.get("code") or "")
+            e_sha = str(ent.get("code_sha256") or "")
+            if e_sha and hashlib.sha256(e_code.encode("utf-8")).hexdigest() != e_sha:
+                raise ValueError(f"Tampered `prior_archive_entries` code_sha256 for `{ent.get('short_name')}` (`V07`)")
+            if ent.get("compiled_sha256") and hashlib.sha256(e_code.encode("utf-8")).hexdigest() != str(ent["compiled_sha256"]):
+                raise ValueError(f"Tampered `prior_archive_entries` compiled_sha256 for `{ent.get('short_name')}` (`V07`)")
+        for vt_dag_id in (raw_ops.get("verified_tasks_by_dag") or {}):
+            if str(vt_dag_id) not in known_dag_shas:
+                raise ValueError(f"Unknown DAG `{vt_dag_id}` in `verified_tasks_by_dag` (`V07`)")
+        hydrated_ops = deepcopy(raw_ops)
+
     return {
         "world_id": str(blob["world_id"]),
         "arm": str(blob.get("arm") or ""),
@@ -2497,6 +3378,8 @@ def hydrate_m101_full_prefix_state(
         "version_counter": int(blob.get("version_counter", 1)),
         "dag_counter": int(blob.get("dag_counter", 1)),
         "event_seq": int(blob.get("event_seq", 0)),
+        "online_policy_state": hydrated_ops,
+        "online_policy_state_complete": ops_complete,
         "state_sha256": stored_sha,
     }
 
@@ -2525,11 +3408,13 @@ __all__ = [
     "build_ref_dev_node_pb_code",
     "build_ref_dev_node_pc_code",
     "check_axis_aligned_all_of_guard_satisfiability",
+    "check_m101_node_version_interface_compatible",
     "compile_m101_dag_to_instrumented_solver_code",
     "compute_m101_neutral_observables",
     "execute_m101_public_gate_in_container",
     "grade_m101_candidate_in_container",
     "hydrate_m101_full_prefix_state",
+    "infer_m101_node_interface_contract",
     "m101_task_to_frontier_task",
     "materialize_m101_public_study_and_sha",
     "persist_m101_full_prefix_state",

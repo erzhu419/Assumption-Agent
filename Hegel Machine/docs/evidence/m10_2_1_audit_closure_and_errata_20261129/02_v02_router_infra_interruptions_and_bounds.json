@@ -1,0 +1,865 @@
+{
+  "schema": "hegel_m10_2_1_v02_router_infra_interruptions_and_bounds_v1",
+  "paid_llm_calls": 0,
+  "ledger_conservation_verified": {
+    "dev": {
+      "logical_calls": 1540,
+      "unique_call_uuids": 1540,
+      "physical_mirror_files": 1540,
+      "statuses": {
+        "completed": 1540
+      },
+      "attempt_count_histogram": {
+        "1": 1540
+      },
+      "unknown_attempt_count": 0,
+      "recomputed_proxy_v1_total": 34999483,
+      "recomputed_proxy_v2_total": 37005845,
+      "max_known_single_call_v2": 89943
+    },
+    "confirmation": {
+      "logical_calls": 3309,
+      "unique_call_uuids": 3309,
+      "physical_mirror_files": 3309,
+      "statuses": {
+        "completed": 3295,
+        "failed_nonzero": 14
+      },
+      "attempt_count_histogram": {
+        "1": 3309
+      },
+      "unknown_attempt_count": 14,
+      "recomputed_proxy_v1_total": 72349819,
+      "recomputed_proxy_v2_total": 76272930,
+      "max_known_single_call_v2": 116100
+    },
+    "combined_rd_logical_calls": 4849,
+    "combined_rd_known_v2": 113278775,
+    "combined_rd_unknown_attempts": 14
+  },
+  "incident_summary": {
+    "total_unknown_usage_attempts": 14,
+    "by_arm": {
+      "Flat_MonolithicArchive_Online": 0,
+      "Eager_BoundedDAG_Online": 8,
+      "Hegel_SelectiveBoundedDAG_Online": 6
+    },
+    "incident_utc_window_start": "2026-11-28T16:34:34.139018+00:00",
+    "incident_utc_window_end": "2026-11-28T16:35:55.982321+00:00",
+    "global_receipt_indices_0based": [
+      3191,
+      3192,
+      3193,
+      3194,
+      3195,
+      3196,
+      3197,
+      3198,
+      3199,
+      3200,
+      3201,
+      3202,
+      3203,
+      3204
+    ],
+    "exact_account_switch_quiet_window_nameerror_verified_count": 13,
+    "unpreserved_planner_stderr_count": 1,
+    "unpreserved_planner_stderr_call_uuid": "dcc91322d0494a07aabe6e1fbd0c4863",
+    "first_contaminated_nested_checkpoint_H": 12,
+    "h12_is_clean_prefault_checkpoint": false,
+    "h12_contamination_explanation": "H = 12 is NOT a clean pre-fault checkpoint: 8 of the 14 unknown-usage router failures occurred on Eager_BoundedDAG_Online conf_m102_b02 steps S10 (6 calls) and S11 (2 calls), inside H <= 12.",
+    "unknown_attempts_at_or_before_step_12": 8,
+    "unknown_attempts_after_step_12": 6
+  },
+  "unknown_usage_calls_detail": [
+    {
+      "global_receipt_index_0based": 3191,
+      "global_receipt_number_1based": 3192,
+      "call_uuid": "771f93c7d93d400c8a8c54f3179800b0",
+      "world_id": "conf_m102_a03",
+      "arm": "Hegel_SelectiveBoundedDAG_Online",
+      "episode_short_name": "conf_m102_a03_batch_14",
+      "step": 14,
+      "call_role": "dag_merge_withdrawal_repair",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_a03__Hegel_SelectiveBoundedDAG_Online__conf_m102_a03_batch_14__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_a03_batch_14__blind_campaign",
+      "utc_started_at": "2026-11-28T16:34:34.139018+00:00",
+      "utc_ended_at": "2026-11-28T16:34:54.257705+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_003_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 20662.14,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_a03/Hegel_SelectiveBoundedDAG_Online/conf_m102_a03_batch_14__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3192,
+      "global_receipt_number_1based": 3193,
+      "call_uuid": "82105ab8421d4ef58acc6537e16d20af",
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "episode_short_name": "conf_m102_b02_batch_10",
+      "step": 10,
+      "call_role": "dag_failed_search",
+      "original_call_role": "dag_compile_and_node_synthesis",
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_b02__Eager_BoundedDAG_Online__conf_m102_b02_batch_10__dag_edit_reuse_subgraph__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_b02_batch_10__blind_campaign__reuse_subgraph",
+      "utc_started_at": "2026-11-28T16:34:35.937393+00:00",
+      "utc_ended_at": "2026-11-28T16:34:38.172087+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_007_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 2232.7,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_b02/Eager_BoundedDAG_Online/conf_m102_b02_batch_10__blind_campaign/dag_edit_reuse_subgraph/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3193,
+      "global_receipt_number_1based": 3194,
+      "call_uuid": "65c17ff1326749239d917b432057c372",
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "episode_short_name": "conf_m102_b02_batch_10",
+      "step": 10,
+      "call_role": "dag_failed_search",
+      "original_call_role": "dag_compile_and_node_synthesis",
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_b02__Eager_BoundedDAG_Online__conf_m102_b02_batch_10__dag_edit_reuse_subgraph__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_b02_batch_10__blind_campaign__reuse_subgraph",
+      "utc_started_at": "2026-11-28T16:34:42.634748+00:00",
+      "utc_ended_at": "2026-11-28T16:34:42.687505+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_008_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 50.21,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_b02/Eager_BoundedDAG_Online/conf_m102_b02_batch_10__blind_campaign/dag_edit_reuse_subgraph/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3194,
+      "global_receipt_number_1based": 3195,
+      "call_uuid": "4fcd418911234b78a6d231411809033c",
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "episode_short_name": "conf_m102_b02_batch_10",
+      "step": 10,
+      "call_role": "dag_failed_search",
+      "original_call_role": "dag_compile_and_node_synthesis",
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_b02__Eager_BoundedDAG_Online__conf_m102_b02_batch_10__dag_edit_reuse_subgraph__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_b02_batch_10__blind_campaign__reuse_subgraph",
+      "utc_started_at": "2026-11-28T16:34:52.695580+00:00",
+      "utc_ended_at": "2026-11-28T16:34:52.744496+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_009_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 46.75,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_b02/Eager_BoundedDAG_Online/conf_m102_b02_batch_10__blind_campaign/dag_edit_reuse_subgraph/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3195,
+      "global_receipt_number_1based": 3196,
+      "call_uuid": "02ac475337634bf89dc763f0d2e9d78b",
+      "world_id": "conf_m102_a03",
+      "arm": "Hegel_SelectiveBoundedDAG_Online",
+      "episode_short_name": "conf_m102_a03_batch_14",
+      "step": 14,
+      "call_role": "dag_merge_withdrawal_repair",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_a03__Hegel_SelectiveBoundedDAG_Online__conf_m102_a03_batch_14__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_a03_batch_14__blind_campaign",
+      "utc_started_at": "2026-11-28T16:34:59.264058+00:00",
+      "utc_ended_at": "2026-11-28T16:34:59.312660+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_004_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 47.11,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_a03/Hegel_SelectiveBoundedDAG_Online/conf_m102_a03_batch_14__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3196,
+      "global_receipt_number_1based": 3197,
+      "call_uuid": "3f3201ca10da4334b6a4944e1ec2dd82",
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "episode_short_name": "conf_m102_b02_batch_10",
+      "step": 10,
+      "call_role": "dag_merge_withdrawal_repair",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_b02__Eager_BoundedDAG_Online__conf_m102_b02_batch_10__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_b02_batch_10__blind_campaign",
+      "utc_started_at": "2026-11-28T16:35:01.427291+00:00",
+      "utc_ended_at": "2026-11-28T16:35:01.476860+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_001_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 47.58,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_b02/Eager_BoundedDAG_Online/conf_m102_b02_batch_10__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3197,
+      "global_receipt_number_1based": 3198,
+      "call_uuid": "7d4ec37553ec45deaf5c101595d24492",
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "episode_short_name": "conf_m102_b02_batch_10",
+      "step": 10,
+      "call_role": "dag_merge_withdrawal_repair",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_b02__Eager_BoundedDAG_Online__conf_m102_b02_batch_10__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_b02_batch_10__blind_campaign",
+      "utc_started_at": "2026-11-28T16:35:06.483214+00:00",
+      "utc_ended_at": "2026-11-28T16:35:06.530879+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_002_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 46.13,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_b02/Eager_BoundedDAG_Online/conf_m102_b02_batch_10__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3198,
+      "global_receipt_number_1based": 3199,
+      "call_uuid": "943b95b9fb3345e3a70e88010322aaa1",
+      "world_id": "conf_m102_a03",
+      "arm": "Hegel_SelectiveBoundedDAG_Online",
+      "episode_short_name": "conf_m102_a03_batch_14",
+      "step": 14,
+      "call_role": "dag_merge_withdrawal_repair",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_a03__Hegel_SelectiveBoundedDAG_Online__conf_m102_a03_batch_14__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_a03_batch_14__blind_campaign",
+      "utc_started_at": "2026-11-28T16:35:09.323595+00:00",
+      "utc_ended_at": "2026-11-28T16:35:09.372446+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_005_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 47.15,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_a03/Hegel_SelectiveBoundedDAG_Online/conf_m102_a03_batch_14__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3199,
+      "global_receipt_number_1based": 3200,
+      "call_uuid": "e6e41fdd39b94570a5954b18cef4f8e0",
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "episode_short_name": "conf_m102_b02_batch_10",
+      "step": 10,
+      "call_role": "dag_merge_withdrawal_repair",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_b02__Eager_BoundedDAG_Online__conf_m102_b02_batch_10__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_b02_batch_10__blind_campaign",
+      "utc_started_at": "2026-11-28T16:35:16.003216+00:00",
+      "utc_ended_at": "2026-11-28T16:35:16.057263+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_003_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 52.33,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_b02/Eager_BoundedDAG_Online/conf_m102_b02_batch_10__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3200,
+      "global_receipt_number_1based": 3201,
+      "call_uuid": "110bb8a28aa040898cc9d7101f3cb250",
+      "world_id": "conf_m102_a03",
+      "arm": "Hegel_SelectiveBoundedDAG_Online",
+      "episode_short_name": "conf_m102_a03_batch_15",
+      "step": 15,
+      "call_role": "stream_solve",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_a03__Hegel_SelectiveBoundedDAG_Online__conf_m102_a03_batch_15__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_a03_batch_15__blind_campaign",
+      "utc_started_at": "2026-11-28T16:35:27.677147+00:00",
+      "utc_ended_at": "2026-11-28T16:35:27.732929+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_001_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 53.55,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_a03/Hegel_SelectiveBoundedDAG_Online/conf_m102_a03_batch_15__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3201,
+      "global_receipt_number_1based": 3202,
+      "call_uuid": "dcc91322d0494a07aabe6e1fbd0c4863",
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "episode_short_name": "conf_m102_b02_batch_11",
+      "step": 11,
+      "call_role": "dag_failed_search",
+      "original_call_role": "dag_structure_proposal",
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_b02__Eager_BoundedDAG_Online__edit_plan_conf_m102_b02_batch_11",
+      "utc_started_at": "2026-11-28T16:35:31.960787+00:00",
+      "utc_ended_at": "2026-11-28T16:35:32.015614+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_001_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 52.14,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": false,
+      "exact_account_switch_quiet_window_nameerror_verified": false,
+      "error_evidence": null,
+      "unpreserved_stderr_reason": "Direct planner call (`edit_plan_call_failed`, `rc=2`) recorded failed attempt in mirror without persisting stderr string in episode summary."
+    },
+    {
+      "global_receipt_index_0based": 3202,
+      "global_receipt_number_1based": 3203,
+      "call_uuid": "b8ee128a399e484c8e59f4e9383d5cdb",
+      "world_id": "conf_m102_a03",
+      "arm": "Hegel_SelectiveBoundedDAG_Online",
+      "episode_short_name": "conf_m102_a03_batch_15",
+      "step": 15,
+      "call_role": "stream_solve",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_a03__Hegel_SelectiveBoundedDAG_Online__conf_m102_a03_batch_15__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_a03_batch_15__blind_campaign",
+      "utc_started_at": "2026-11-28T16:35:32.738467+00:00",
+      "utc_ended_at": "2026-11-28T16:35:32.790395+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_002_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 50.19,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_a03/Hegel_SelectiveBoundedDAG_Online/conf_m102_a03_batch_15__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3203,
+      "global_receipt_number_1based": 3204,
+      "call_uuid": "2ebfb295c3334ea78800c2943d69f30b",
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "episode_short_name": "conf_m102_b02_batch_11",
+      "step": 11,
+      "call_role": "dag_merge_withdrawal_repair",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_b02__Eager_BoundedDAG_Online__conf_m102_b02_batch_11__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_b02_batch_11__blind_campaign",
+      "utc_started_at": "2026-11-28T16:35:35.899719+00:00",
+      "utc_ended_at": "2026-11-28T16:35:55.982321+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_001_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 20623.25,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_b02/Eager_BoundedDAG_Online/conf_m102_b02_batch_11__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    },
+    {
+      "global_receipt_index_0based": 3204,
+      "global_receipt_number_1based": 3205,
+      "call_uuid": "192a45c29eea4d6e87a7b72ed08848d3",
+      "world_id": "conf_m102_a03",
+      "arm": "Hegel_SelectiveBoundedDAG_Online",
+      "episode_short_name": "conf_m102_a03_batch_15",
+      "step": 15,
+      "call_role": "stream_solve",
+      "original_call_role": null,
+      "stage_subdir": "m102_confirmation_20261128T145036Z_a032935b__conf_m102_a03__Hegel_SelectiveBoundedDAG_Online__conf_m102_a03_batch_15__mono_fallback_solve__gpt-6.2-sol__Hegel_M6_9_Antithesis_LiveGPT__conf_m102_a03_batch_15__blind_campaign",
+      "utc_started_at": "2026-11-28T16:35:42.797609+00:00",
+      "utc_ended_at": "2026-11-28T16:35:45.092624+00:00",
+      "raw_status": "failed_nonzero",
+      "attempts": [
+        {
+          "attempt_index": 1,
+          "response_filename": "resp_003_att0.json",
+          "response_sha256": null,
+          "returncode": 2,
+          "timed_out": false,
+          "wall_ms": 2293.61,
+          "usage_known": false,
+          "prompt_tokens": null,
+          "cached_tokens": null,
+          "completion_tokens": null
+        }
+      ],
+      "stderr_preserved_in_sealed_log": true,
+      "exact_account_switch_quiet_window_nameerror_verified": true,
+      "error_evidence": {
+        "file": "continual_streams/conf_m102_a03/Hegel_SelectiveBoundedDAG_Online/conf_m102_a03_batch_15__blind_campaign/mono_fallback_solve/01_decision_provenance_dag.json",
+        "error": "rc=2; errs=[]; stderr=[codex-router][ERROR] Routed account selection failed (fail-closed): name 'ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC' is not defined\n"
+      },
+      "unpreserved_stderr_reason": null
+    }
+  ],
+  "directly_affected_episodes": [
+    {
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "step": 10,
+      "episode_short_name": "conf_m102_b02_batch_10",
+      "unknown_attempt_count": 6,
+      "known_call_count": 7,
+      "total_call_count": 13,
+      "turns_used": 8,
+      "known_scope1_v2": 119341,
+      "public_gate_accepted": false,
+      "has_final_candidate": false,
+      "candidate_delivery_status": "no_candidate",
+      "official_verifier_wall_ms": 0.0,
+      "official_verifier_status": "not_evaluated",
+      "raw_strict_pass_preserved": false,
+      "raw_recorded_execution_mode": "zero_llm_replay",
+      "stale_zero_llm_replay_label_bug": true,
+      "errata_trajectory_classification": "infra_interrupted_no_candidate_not_evaluated",
+      "unknown_call_uuids": [
+        "82105ab8421d4ef58acc6537e16d20af",
+        "65c17ff1326749239d917b432057c372",
+        "4fcd418911234b78a6d231411809033c",
+        "3f3201ca10da4334b6a4944e1ec2dd82",
+        "7d4ec37553ec45deaf5c101595d24492",
+        "e6e41fdd39b94570a5954b18cef4f8e0"
+      ]
+    },
+    {
+      "world_id": "conf_m102_b02",
+      "arm": "Eager_BoundedDAG_Online",
+      "step": 11,
+      "episode_short_name": "conf_m102_b02_batch_11",
+      "unknown_attempt_count": 2,
+      "known_call_count": 11,
+      "total_call_count": 13,
+      "turns_used": 10,
+      "known_scope1_v2": 244365,
+      "public_gate_accepted": true,
+      "has_final_candidate": true,
+      "candidate_delivery_status": "candidate_delivered",
+      "official_verifier_wall_ms": 1670.96,
+      "official_verifier_status": "evaluated",
+      "raw_strict_pass_preserved": true,
+      "raw_recorded_execution_mode": "llm_merge_fallback",
+      "stale_zero_llm_replay_label_bug": false,
+      "errata_trajectory_classification": "infra_interrupted_edit_plan_and_fallback_retry_recovered_pass_path_altered",
+      "unknown_call_uuids": [
+        "dcc91322d0494a07aabe6e1fbd0c4863",
+        "2ebfb295c3334ea78800c2943d69f30b"
+      ]
+    },
+    {
+      "world_id": "conf_m102_a03",
+      "arm": "Hegel_SelectiveBoundedDAG_Online",
+      "step": 14,
+      "episode_short_name": "conf_m102_a03_batch_14",
+      "unknown_attempt_count": 3,
+      "known_call_count": 15,
+      "total_call_count": 18,
+      "turns_used": 15,
+      "known_scope1_v2": 330190,
+      "public_gate_accepted": false,
+      "has_final_candidate": false,
+      "candidate_delivery_status": "no_candidate",
+      "official_verifier_wall_ms": 0.0,
+      "official_verifier_status": "not_evaluated",
+      "raw_strict_pass_preserved": false,
+      "raw_recorded_execution_mode": "zero_llm_replay",
+      "stale_zero_llm_replay_label_bug": true,
+      "errata_trajectory_classification": "infra_interrupted_no_candidate_not_evaluated",
+      "unknown_call_uuids": [
+        "771f93c7d93d400c8a8c54f3179800b0",
+        "02ac475337634bf89dc763f0d2e9d78b",
+        "943b95b9fb3345e3a70e88010322aaa1"
+      ]
+    },
+    {
+      "world_id": "conf_m102_a03",
+      "arm": "Hegel_SelectiveBoundedDAG_Online",
+      "step": 15,
+      "episode_short_name": "conf_m102_a03_batch_15",
+      "unknown_attempt_count": 3,
+      "known_call_count": 0,
+      "total_call_count": 3,
+      "turns_used": 1,
+      "known_scope1_v2": 0,
+      "public_gate_accepted": false,
+      "has_final_candidate": false,
+      "candidate_delivery_status": "no_candidate",
+      "official_verifier_wall_ms": 0.0,
+      "official_verifier_status": "not_evaluated",
+      "raw_strict_pass_preserved": false,
+      "raw_recorded_execution_mode": "zero_llm_replay",
+      "stale_zero_llm_replay_label_bug": true,
+      "errata_trajectory_classification": "infra_interrupted_no_candidate_not_evaluated",
+      "unknown_call_uuids": [
+        "110bb8a28aa040898cc9d7101f3cb250",
+        "b8ee128a399e484c8e59f4e9383d5cdb",
+        "192a45c29eea4d6e87a7b72ed08848d3"
+      ]
+    }
+  ],
+  "stale_execution_mode_label_audit": {
+    "bug_description": "Episodes initialized execution_mode = 'zero_llm_replay' at step start and only overwrote it on candidate adoption; consequently 3 non-zero-call infra-aborted no-candidate episodes retained stale execution_mode = 'zero_llm_replay'.",
+    "stale_labeled_episodes": [
+      {
+        "world_id": "conf_m102_b02",
+        "arm": "Eager_BoundedDAG_Online",
+        "step": 10,
+        "recorded_execution_mode": "zero_llm_replay",
+        "actual_total_calls": 13,
+        "unknown_calls": 6,
+        "turns_used": 8,
+        "strict_pass": false
+      },
+      {
+        "world_id": "conf_m102_a03",
+        "arm": "Hegel_SelectiveBoundedDAG_Online",
+        "step": 14,
+        "recorded_execution_mode": "zero_llm_replay",
+        "actual_total_calls": 18,
+        "unknown_calls": 3,
+        "turns_used": 15,
+        "strict_pass": false
+      },
+      {
+        "world_id": "conf_m102_a03",
+        "arm": "Hegel_SelectiveBoundedDAG_Online",
+        "step": 15,
+        "recorded_execution_mode": "zero_llm_replay",
+        "actual_total_calls": 3,
+        "unknown_calls": 3,
+        "turns_used": 1,
+        "strict_pass": false
+      }
+    ],
+    "all_role_zero_call_pass_counts_uncontaminated": true,
+    "independently_recounted_arm_outcomes": {
+      "Flat_MonolithicArchive_Online": {
+        "episodes": 128,
+        "strict_passes": 125,
+        "solver_free_successes": 43,
+        "all_role_call_free_successes": 38
+      },
+      "Eager_BoundedDAG_Online": {
+        "episodes": 128,
+        "strict_passes": 114,
+        "solver_free_successes": 49,
+        "all_role_call_free_successes": 37
+      },
+      "Hegel_SelectiveBoundedDAG_Online": {
+        "episodes": 128,
+        "strict_passes": 120,
+        "solver_free_successes": 46,
+        "all_role_call_free_successes": 39
+      }
+    }
+  },
+  "algebraic_sensitivity_bounds": {
+    "variables": "x_H >= 0 unknown v2 sum over Selective's 6 attempts (a03 S14,S15); x_E >= 0 unknown v2 sum over Eager's 8 attempts (b02 S10,S11); Mono unknown = 0.",
+    "delta_C_H_minus_M_formula": "1117083 + x_H",
+    "delta_C_H_minus_M_exact_lower_bound_v2": 1117083,
+    "delta_C_H_minus_M_can_flip_to_cost_saving": false,
+    "delta_C_H_minus_E_formula": "-1277984 + x_H - x_E",
+    "delta_C_H_minus_E_sign_flip_threshold_xH_minus_xE_gt": 1277984,
+    "delta_C_H_minus_E_per_hegel_call_cap_U_if_xE_eq_0": 212997.333333,
+    "stratum_B_H_minus_M_exact_delta_v2": -437377,
+    "stratum_B_H_minus_M_unknown_attempts_either_arm": 0,
+    "stratum_B_H_minus_E_formula": "-1820758 - x_E",
+    "billing_proof_disclaimer": "Short elapsed wall time, returncode=2, and local NameError strongly indicate local pre-dispatch failure, but without sealed dispatch-boundary receipts from the external router at runtime, unknown usage is preserved as non-negative x >= 0 and max known single-call v2 (116,100) is treated strictly as an empirical sensitivity scenario rather than a formal upper bound.",
+    "empirical_role_distributions_known_scope1": {
+      "stream_solve": {
+        "known_call_count": 1146,
+        "min_v2": 3802,
+        "median_v2": 23802.5,
+        "p95_ceil_v2": 36710,
+        "max_v2": 49135
+      },
+      "dag_structure_proposal": {
+        "known_call_count": 141,
+        "min_v2": 6669,
+        "median_v2": 18366.0,
+        "p95_ceil_v2": 30549,
+        "max_v2": 40039
+      },
+      "dag_compile_and_node_synthesis": {
+        "known_call_count": 1169,
+        "min_v2": 3731,
+        "median_v2": 22116.0,
+        "p95_ceil_v2": 35278,
+        "max_v2": 49089
+      },
+      "dag_failed_search": {
+        "known_call_count": 242,
+        "min_v2": 4397,
+        "median_v2": 24499.0,
+        "p95_ceil_v2": 44465,
+        "max_v2": 53132
+      },
+      "dag_merge_withdrawal_repair": {
+        "known_call_count": 283,
+        "min_v2": 4340,
+        "median_v2": 26985.0,
+        "p95_ceil_v2": 46118,
+        "max_v2": 55651
+      },
+      "guard_induction": {
+        "known_call_count": 224,
+        "min_v2": 4215,
+        "median_v2": 34214.0,
+        "p95_ceil_v2": 81854,
+        "max_v2": 116100
+      }
+    },
+    "empirical_imputation_scenarios": {
+      "observed_known_only_x_eq_0": {
+        "added_x_H_v2": 0,
+        "added_x_E_v2": 0,
+        "pooled_H_minus_M_delta_v2": 1117083,
+        "pooled_H_minus_M_pct": 4.7462,
+        "pooled_H_minus_E_delta_v2": -1277984,
+        "pooled_H_minus_E_pct": -4.9283,
+        "stratum_B_H_minus_M_delta_v2": -437377,
+        "stratum_B_H_minus_E_delta_v2": -1820758
+      },
+      "empirical_role_median": {
+        "added_x_H_v2": 152361,
+        "added_x_E_v2": 205936,
+        "pooled_H_minus_M_delta_v2": 1269444,
+        "pooled_H_minus_M_pct": 5.3936,
+        "pooled_H_minus_E_delta_v2": -1331559,
+        "pooled_H_minus_E_pct": -5.0945,
+        "stratum_B_H_minus_M_delta_v2": -437377,
+        "stratum_B_H_minus_E_delta_v2": -2026694
+      },
+      "empirical_role_p95_ceil": {
+        "added_x_H_v2": 248484,
+        "added_x_E_v2": 362332,
+        "pooled_H_minus_M_delta_v2": 1365567,
+        "pooled_H_minus_M_pct": 5.802,
+        "pooled_H_minus_E_delta_v2": -1391832,
+        "pooled_H_minus_E_pct": -5.2934,
+        "stratum_B_H_minus_M_delta_v2": -437377,
+        "stratum_B_H_minus_E_delta_v2": -2183090
+      },
+      "empirical_role_max": {
+        "added_x_H_v2": 314358,
+        "added_x_E_v2": 435132,
+        "pooled_H_minus_M_delta_v2": 1431441,
+        "pooled_H_minus_M_pct": 6.0819,
+        "pooled_H_minus_E_delta_v2": -1398758,
+        "pooled_H_minus_E_pct": -5.3051,
+        "stratum_B_H_minus_M_delta_v2": -437377,
+        "stratum_B_H_minus_E_delta_v2": -2255890
+      },
+      "empirical_global_max_116100": {
+        "added_x_H_v2": 696600,
+        "added_x_E_v2": 928800,
+        "pooled_H_minus_M_delta_v2": 1813683,
+        "pooled_H_minus_M_pct": 7.7059,
+        "pooled_H_minus_E_delta_v2": -1510184,
+        "pooled_H_minus_E_pct": -5.6224,
+        "stratum_B_H_minus_M_delta_v2": -437377,
+        "stratum_B_H_minus_E_delta_v2": -2749558
+      },
+      "adversarial_hegel_role_max_eager_zero": {
+        "added_x_H_v2": 314358,
+        "added_x_E_v2": 0,
+        "pooled_H_minus_M_delta_v2": 1431441,
+        "pooled_H_minus_M_pct": 6.0819,
+        "pooled_H_minus_E_delta_v2": -963626,
+        "pooled_H_minus_E_pct": -3.7161,
+        "stratum_B_H_minus_M_delta_v2": -437377,
+        "stratum_B_H_minus_E_delta_v2": -1820758
+      }
+    }
+  },
+  "local_codex_account_router_inspection": {
+    "router_path": "/home/erzhu419/mine_code/Auto-claude-code-research-in-sleep/mcp-servers/web-md-relay/codex_account_router.py",
+    "exists": true,
+    "current_file_sha256": "18ad57c17f031aa00f631be4370799a5ab3f645ee674683fe2235a78f700f051",
+    "account_switch_quiet_window_default_sec_defined": true,
+    "account_switch_quiet_window_default_sec_value": 180.0,
+    "defined_at_line": 73,
+    "audit_scope_note": "External router file resides outside the Hegel Machine git repository tree hash. Current local inspection confirms ACCOUNT_SWITCH_QUIET_WINDOW_DEFAULT_SEC = 180.0 is defined now, while historical unknown-usage records remain preserved as partial_unknown_usage rather than retroactively zeroed."
+  }
+}

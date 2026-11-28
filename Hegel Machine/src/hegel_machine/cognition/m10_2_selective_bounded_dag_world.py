@@ -1,20 +1,23 @@
 """Hegel `M10.2`: Evidence-Gated Selective Bounded Computational DAG Discovery & Maintenance (`H = 16`, De-Scaffolded, Equal-Probe-Cap).
 
-Closes ALL design & attribution gaps identified in `Hegel_M10_1_Audit` (`U01–U12`, `01_Implementation_and_Experiment_Plan_ZH.md` §六–七):
-  1. **Zero Prompt Split-Scaffolding & Neutral Observable Names (`U06 / §七`)**:
-     - Observables are named strictly `stat_00..stat_17` (ZERO `pa/pb/pc/lin_r2/tel_ch` role hints!).
+Closes design & attribution gaps from `Hegel_M10_1_Audit` (`U01–U12`, `01_Implementation_and_Experiment_Plan_ZH.md` §六–七,
+calibrated in `M10.2.1` `V09`):
+  1. **Prompt Split-Scaffolding Removed & Role-Blind Observable Keys (`U06 / V09`)**:
+     - Observable keys are named strictly `stat_00..stat_17` (ZERO `pa/pb/pc/lin_r2/tel_ch` role substrings in key names),
+       while public calibration panels (`panel_a`, `panel_b`, `panel_c`) and panel-derived regression/nonlinear-gain
+       statistics remain symmetrically available across all 3 arms.
      - Prompts provide ZERO `panel_a -> panel_b -> panel_c['v1']/['v2']` decomposition recipes or observable-to-action
-       mapping rules; structure proposals rely purely on generic Python dataflow/AST inspection of `source_code` and
-       statistical shift patterns across `stat_00..stat_17`.
-  2. **100% Equal Pre-LLM Probe Budget Across All 3 Arms (`MAX_PRE_LLM_PROBES_PER_STEP = 4`, `E1`)**:
+       mapping rules; structure proposals inspect `source_code` and `stat_00..stat_17` shifts.
+  2. **Shared Pre-LLM Probe Budget Across All 3 Arms (`MAX_PRE_LLM_PROBES_PER_STEP = 4`, `E1 / V01`)**:
      - `Flat_MonolithicArchive_Online`, `Eager_BoundedDAG_Online`, and `Hegel_SelectiveBoundedDAG_Online` share the
-       EXACT same `max_pre_llm_probes = 4` container CV budget, `M10.1.1` feasible-domain router, and borderline-CV
-       (`0.026 < y_mae <= 0.038`) 2-candidate public comparison rule!
-  3. **Zero-LLM Evidence-Based Structural Investment & Maintenance Gate (`evaluate_m102_selective_investment_gate`, `E2`)**:
-     - Single-factor causal difference between `Eager_BoundedDAG_Online` and `Hegel_SelectiveBoundedDAG_Online`:
-       evaluates (a) Python AST multi-subtable numerical stage separability of `source_code`, (b) localized vs global
-       shift ratio across `stat_00..stat_13` groups, and (c) remaining-horizon payback & consecutive failed-surgery
-       strike-out before spending tokens on structure proposal/maintenance!
+       `max_pre_llm_probes = 4` container CV budget, `M10.1.1` feasible-domain router, and borderline-CV
+       (`0.026 < max(public_cv_y_mae, public_cv_traj_mae) <= 0.038`) 2-candidate public comparison rule.
+  3. **Zero-LLM Heuristic Structural Investment & Maintenance Gate (`evaluate_m102_selective_investment_gate`, `E2 / V09`)**:
+     - Policy intervention distinguishing `Hegel_SelectiveBoundedDAG_Online` from `Eager_BoundedDAG_Online`:
+       evaluates (a) a low-cost syntactic Python AST heuristic (`inspect_monolithic_code_ast_separability`) over
+       `source_code`, (b) localized vs multi-block shifts (`max_delta >= 0.08`) across `4` scale-invariant blocks
+       `G0..G3` of `stat_00..stat_11`, and (c) remaining-horizon payback & failed-surgery cooldown/stop-loss (`>= 3`
+       failed searches with `0` solver-free reuse hits) before spending tokens on structure proposal/maintenance.
   4. **Pre-Registered `H = 16` Continual Horizon (`H = 4, 8, 12` Nested Checkpoints, `H = 16` Single Primary Endpoint, `E4.3`)**:
      - Wave 1 (`S01..S08`) + Wave 2 (`S09..S16`) introducing genuine Wave-2 operator regimes (`A2`, `B2`, `L2`, `R2`, `M2..M4`),
        unseen 3-way/4-way recombinations, periodic cross-stage coupling shifts, and colliding revisits (ZERO duplicate padding!).
@@ -62,7 +65,9 @@ M102_DAG_LEDGER_FOREST_KEY = "__m10_2_selective_bounded_dag_state__"
 
 
 def compute_m102_blind_observables(study: dict[str, Any]) -> dict[str, float | None]:
-    """Compute role-blind `stat_00..stat_17` numerical summary vector (`0` stage-name hints in keys!)."""
+    """Compute role-blind `stat_00..stat_17` numerical summary vector (`0` stage-name hints in keys;
+    symmetrically wraps panel-derived regression/nonlinear-gain summaries from public `study`, `V09`).
+    """
     raw = compute_m101_neutral_observables(study)
     return {
         f"stat_{idx:02d}": raw[old_k]
@@ -624,12 +629,19 @@ def build_m102_world_tasks(
 
 
 def inspect_monolithic_code_ast_separability(source_code: str) -> dict[str, Any]:
-    """Pure Python AST dataflow inspection (`0` LLM calls, `0` domain-truth leakage!).
+    """Low-cost syntactic Python AST heuristic for multi-subtable solver structure (`0` LLM calls, `0` private leakage, `V09`).
 
-    Counts how many distinct non-target top-level sub-tables of `study` (`k not in {'train', 'test', 'eval_times', 'telemetry_log'}`)
-    are actually indexed AND used in numerical solver calls (`lstsq`, `solve`, `minimize`, `least_squares`, `curve_fit`, `inv`, `pinv`).
-    When a monolithic solver directly fits `train['x'] -> y, traj` without using `>= 1` calibration sub-table in numerical estimation
-    (or uses `0` auxiliary sub-tables), decomposing it into `K >= 2` nodes cannot factorize independent calibration stages!
+    Scans AST string subscripts/`.get(...)` keys outside `{'train', 'test', 'eval_times', 'telemetry_log', 'telemetry_vec', '__input__'}`
+    and known SciPy/NumPy numerical solver call names (`lstsq`, `solve`, `minimize`, `least_squares`, `curve_fit`, `inv`, `pinv`, etc.),
+    marking `ast_separable = len(aux_keys) >= 1 and (effective_solver_calls >= 2 or len(aux_keys) >= 2)`.
+
+    Scope & heuristic boundaries (`V09`):
+      - Intended strictly as a cheap `0`-LLM structural investment filter, NOT a formal program-slice or dataflow separability proof.
+      - Potential false positives: dead/uncalled helper functions or local dictionary string keys that do not index `study`
+        can still contribute to `aux_keys_read` because receiver identity and call-graph reachability are not proven.
+      - Potential false negatives: importing/rebinding a numerical routine under a custom alias outside `solver_names` (e.g.
+        `from numpy.linalg import lstsq as fit` with a single `aux_key`) or writing custom pure-NumPy iterative solvers without
+        named `linalg`/`optimize` calls may undercount `solver_call_count`.
     """
     try:
         tree = ast.parse(source_code)
@@ -729,18 +741,20 @@ def evaluate_m102_selective_investment_gate(
     total_failed_dag_searches: int,
     solver_free_dag_reuse_hits: int,
 ) -> dict[str, Any]:
-    """Deterministic `0`-LLM Evidence-Based Structural Investment & Maintenance Policy (`E2`).
+    """Deterministic `0`-LLM Heuristic Structural Investment & Maintenance Policy (`E2 / V09`).
 
-    Decides whether opening paid DAG decomposition / graph-edit search has positive expected return vs `keep_monolithic`:
+    Decides whether opening paid DAG decomposition / graph-edit search is approved vs `keep_monolithic`:
       1. Remaining-horizon payback rule: if `remaining_steps <= 1`, a brand-new decomposition cannot amortize its proposal+validation tax.
-      2. AST separability rule (`initial_decomposition`): if `source_code` does not perform multi-stage numerical solves across
-         auxiliary data sub-tables (`ast_separable == False`), retain `K = 1` (`keep_monolithic`) at `0` LLM cost!
-      3. Shift-localization rule (`initial_decomposition`): group `stat_00..stat_11` into 3 generic 4-stat blocks (`G0=0..3`, `G1=4..7`,
-         `G2=8..11`) and `G_out=12..13`. If `0` of `(G0, G1, G2)` shifted (`max_delta < 0.06`, i.e., pure readout/monolithic shift) OR
-         ALL `3/3` of `(G0, G1, G2)` shifted simultaneously on Step 1 (`coupled_first` shock), defer decomposition to monolithic solve!
-      4. Strike-out rule (`graph_maintenance_edit`): if `consecutive_failed_dag_searches >= 1` OR
-         (`total_failed_dag_searches >= 2` and `solver_free_dag_reuse_hits == 0`), suspend graph surgery for this step and solve
-         monolithically while preserving all existing verified DAGs in the archive!
+      2. Heuristic AST separability rule (`initial_decomposition`): if `inspect_monolithic_code_ast_separability(source_code)` returns
+         `ast_separable == False`, retain `K = 1` (`keep_monolithic`) at `0` LLM cost (`permanent_source_verdict = True` for that source code).
+      3. Shift-localization rule (`initial_decomposition`): partition scale-invariant `R^2`/nonlinear-gain features of `stat_00..stat_11`
+         into `4` blocks (`G0=('stat_00', 'stat_02')`, `G1=('stat_04', 'stat_05', 'stat_06')`, `G2=('stat_08', 'stat_09')`,
+         `G3=('stat_10', 'stat_11')`, excluding finite-sample RMS `stat_03/stat_07`) with block shift threshold `max_delta >= 0.08`.
+         If `0` of `(G0..G3)` shifted (`max_delta < 0.08`, e.g., pure readout/monolithic shift) OR `>= 2` blocks shifted simultaneously
+         on Step 1 (`coupled_first` / multi-block shock), defer initial decomposition to monolithic solve.
+      4. Cooldown & stop-loss rule (`graph_maintenance_edit`): if `consecutive_failed_dag_searches >= 1` (single-step cooldown) OR
+         (`total_failed_dag_searches >= 3` and `solver_free_dag_reuse_hits == 0`, negative net maintenance return stop-loss),
+         suspend graph surgery for this step and solve monolithically while preserving all existing verified DAGs in the archive.
     """
     rem_steps = int(total_horizon) - int(step_index)
     # Four scale-invariant R^2 / nonlinear-gain statistical blocks over `stat_00..stat_11`
@@ -846,7 +860,7 @@ DE_SCAFFOLDED_INITIAL_DECOMP_SYSTEM_PROMPT_TEMPLATE = (
     "- Neutral node IDs ONLY: `node_00`, `node_01`, ...; every node reading raw `study` MUST declare edge `['__input__', node_id]`.\n"
     "- Each node module defines `def run_node(inputs: dict) -> dict:` where `inputs` maps each declared incoming source ID "
     "(`'__input__'` or predecessor `'node_XX'`) to its output dictionary.\n"
-    "- STRICT CAUSAL EDGE CONSUMPTION & NOVEL NUMERIC OUTPUT: Every node MUST actually read every incoming key declared in `edges` "
+    "- STRICT RUNTIME EDGE ACCESS CHECK & NOVEL NUMERIC OUTPUT: Every node MUST actually read every incoming key declared in `edges` "
     "(no dead/unconsumed incoming edges!), and every non-sink node MUST return a non-empty dict containing newly computed `np.ndarray` "
     "numerical features/parameters (NEVER wrap or echo `inputs['__input__']`!).\n"
     "- SHARED COMPUTATION: When two downstream nodes consume the same upstream computation, wire one shared upstream node (`fan-out <= {max_fanout}`) "

@@ -1111,8 +1111,86 @@ _CODEX_CLI_SEMAPHORE = _threading.BoundedSemaphore(_CODEX_CLI_MAX_CONCURRENCY)
 _CODEX_SEQ_LOCK = _threading.Lock()
 
 
+VALID_DISPATCH_OUTCOMES: frozenset[str] = frozenset(
+    {
+        "completed",
+        "pre_dispatch_failure",
+        "post_dispatch_unknown",
+        "scientific_rejection",
+        "container_runtime_error",
+    }
+)
+
+
+class InfraExecutionPausedError(SubscriptionQuotaPausedError):
+    """Resumable pause raised when a local CLI/router or provider infrastructure error interrupts execution (`V02`)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        dispatch_outcome: str = "post_dispatch_unknown",
+        call_result: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.dispatch_outcome = dispatch_outcome
+        self.call_result = call_result
+
+
+def classify_provider_dispatch_outcome(
+    *,
+    ok: bool,
+    returncode: int | None,
+    timed_out: bool,
+    usage_known: bool,
+    response_sha256: str | None,
+    stderr: str,
+    stdout: str = "",
+) -> str:
+    """Classify only an explicit, undispatched router account-selection failure as pre-dispatch."""
+    if ok:
+        return "completed"
+    router_failure = re.search(
+        r"(?im)^\s*\[codex-router\]\[error\] routed account selection failed \(fail-closed\):",
+        stderr or "",
+    )
+    output = f"{stderr or ''}\n{stdout or ''}"
+    dispatch_marker = re.search(
+        r"(?i)\[codex-router\]\s+routed to|\[dispatch(?:ed)?\]"
+        r"|\b(?:post[-_ ]dispatch(?:[-_ ]unknown)?|after[-_ ]dispatch|dispatched|dispatch[-_ ](?:started|completed?))\b"
+        r"|\b(?:provider|model)[-_ ](?:request|call)[-_ ](?:started|sent)\b|response\.(?:created|in_progress|completed|failed)"
+        r"|thread\.started|turn\.(?:started|completed|failed)|item\.(?:started|updated|completed)",
+        output,
+    )
+    if (
+        returncode not in (None, 0)
+        and not timed_out
+        and not usage_known
+        and response_sha256 is None
+        and router_failure
+        and not dispatch_marker
+    ):
+        return "pre_dispatch_failure"
+    return "post_dispatch_unknown"
+
+
+def classify_gate_or_runtime_outcome(gate_receipt: dict[str, Any]) -> str:
+    """Classify a container verification gate receipt into `'completed'` | `'scientific_rejection'` | `'container_runtime_error'` (`V02`)."""
+    if gate_receipt.get("accepted") is True:
+        return "completed"
+    exec_st = str(gate_receipt.get("execution_status") or "")
+    fail_k = str(gate_receipt.get("failure_kind") or "")
+    if exec_st in {"timeout", "infrastructure_error"} or fail_k == "timeout_or_infra":
+        return "container_runtime_error"
+    return "scientific_rejection"
+
+
 class FrontierCodexClient(CodexSubscriptionClient):
     """Thread-safe (`<= 32` concurrent CLI calls) schema-parameterized wrapper around `CodexSubscriptionClient` (`auth_mode == 'chatgpt'`)."""
+
+    def __init__(self, *args: Any, pause_on_infra_failure: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.pause_on_infra_failure = bool(pause_on_infra_failure)
 
     def call_structured(
         self,
@@ -1188,6 +1266,9 @@ class FrontierCodexClient(CodexSubscriptionClient):
         returned_model = self.model
         errs: list[str] = []
         attempt_receipts: list[dict[str, Any]] = []
+        last_full_stderr = ""
+        last_err_msg = ""
+        call_dispatch_outcome = "post_dispatch_unknown"
 
         def _parse_stdout_usage(raw_out: str | bytes | None) -> tuple[int, int, int, bool, str, list[str]]:
             if raw_out is None:
@@ -1228,6 +1309,7 @@ class FrontierCodexClient(CodexSubscriptionClient):
                         "call_seq": call_seq,
                         "stage_subdir": stage_subdir,
                         "status": status_tag,
+                        "dispatch_outcome": (call_dispatch_outcome if status_tag != "in_progress" else "in_progress"),
                         "started_at_utc": started_at_utc,
                         "ended_at_utc": ended_utc,
                         "request_sha256": req_sha256,
@@ -1240,6 +1322,8 @@ class FrontierCodexClient(CodexSubscriptionClient):
                             "cached_tokens": cum_cached_tok,
                             "completion_tokens": cum_out_tok,
                         },
+                        "stderr": last_full_stderr,
+                        "error": (last_err_msg or None),
                         "raw_response_text": raw_resp_txt,
                         "attempts": attempt_receipts,
                     },
@@ -1287,6 +1371,13 @@ class FrontierCodexClient(CodexSubscriptionClient):
             except subprocess.TimeoutExpired as tex:
                 timeout_retries += 1
                 t_in, t_ca, t_out, t_saw, t_mod, t_errs = _parse_stdout_usage(getattr(tex, "stdout", None) or getattr(tex, "output", None))
+                t_raw_err = getattr(tex, "stderr", None)
+                t_stderr = (
+                    t_raw_err.decode("utf-8", errors="replace")
+                    if isinstance(t_raw_err, bytes)
+                    else str(t_raw_err or "")
+                )
+                last_full_stderr = t_stderr
                 cum_in_tok += t_in
                 cum_cached_tok += t_ca
                 cum_out_tok += t_out
@@ -1302,19 +1393,24 @@ class FrontierCodexClient(CodexSubscriptionClient):
                         "response_sha256": None,
                         "returncode": None,
                         "timed_out": True,
+                        "dispatch_outcome": "post_dispatch_unknown",
                         "wall_ms": round((monotonic() - t_att0) * 1000.0, 2),
                         "usage_known": t_saw,
                         "prompt_tokens": (t_in if t_saw else None),
                         "cached_tokens": (t_ca if t_saw else None),
                         "completion_tokens": (t_out if t_saw else None),
+                        "stderr": t_stderr,
                     }
                 )
                 if attempt_idx < 2:
+                    call_dispatch_outcome = "post_dispatch_unknown"
                     _persist_attempts_ledger("retry_after_timeout")
                     sleep((4.0, 10.0)[attempt_idx] + random.uniform(0.5, 2.5))
                     continue
+                call_dispatch_outcome = "post_dispatch_unknown"
+                last_err_msg = f"codex_subscription_timeout_{self.timeout_seconds}s_after_{timeout_retries}_attempts"
                 _persist_attempts_ledger("failed_timeout")
-                return {
+                fail_to = {
                     "ok": False,
                     "call_uuid": call_uuid,
                     "wall_ms": round((monotonic() - t0) * 1000.0, 2),
@@ -1328,12 +1424,22 @@ class FrontierCodexClient(CodexSubscriptionClient):
                     "attempt_count": len(attempt_receipts),
                     "usage_unknown_attempt_count": usage_unknown_attempts,
                     "cost_accounting_status": ("partial_unknown_usage" if usage_unknown_attempts > 0 else "complete"),
+                    "dispatch_outcome": call_dispatch_outcome,
                     "attempt_receipts": attempt_receipts,
                     "timeout_retries": timeout_retries,
-                    "error": f"codex_subscription_timeout_{self.timeout_seconds}s_after_{timeout_retries}_attempts",
+                    "stderr": last_full_stderr,
+                    "error": last_err_msg,
                 }
+                if getattr(self, "pause_on_infra_failure", False):
+                    raise InfraExecutionPausedError(
+                        f"[{self.model}] {last_err_msg}",
+                        dispatch_outcome=call_dispatch_outcome,
+                        call_result=fail_to,
+                    )
+                return fail_to
 
             a_in, a_ca, a_out, a_saw, a_mod, a_errs = _parse_stdout_usage(proc.stdout)
+            last_full_stderr = proc.stderr or ""
             cum_in_tok += a_in
             cum_cached_tok += a_ca
             cum_out_tok += a_out
@@ -1343,6 +1449,15 @@ class FrontierCodexClient(CodexSubscriptionClient):
                 returned_model = a_mod
             errs = list(a_errs)
             resp_sha = hashlib.sha256(resp_wsl.read_bytes()).hexdigest() if resp_wsl.is_file() else None
+            att_outcome = classify_provider_dispatch_outcome(
+                ok=bool(proc.returncode == 0 and resp_wsl.is_file()),
+                returncode=proc.returncode,
+                timed_out=False,
+                usage_known=a_saw,
+                response_sha256=resp_sha,
+                stderr=last_full_stderr,
+                stdout=proc.stdout,
+            )
             attempt_receipts.append(
                 {
                     "attempt_index": attempt_idx + 1,
@@ -1350,21 +1465,26 @@ class FrontierCodexClient(CodexSubscriptionClient):
                     "response_sha256": resp_sha,
                     "returncode": proc.returncode,
                     "timed_out": False,
+                    "dispatch_outcome": att_outcome,
                     "wall_ms": round((monotonic() - t_att0) * 1000.0, 2),
                     "usage_known": a_saw,
                     "prompt_tokens": (a_in if a_saw else None),
                     "cached_tokens": (a_ca if a_saw else None),
                     "completion_tokens": (a_out if a_saw else None),
+                    "stderr": last_full_stderr,
                 }
             )
             if proc.returncode == 0 and resp_wsl.is_file():
                 break
-            err_probe = (proc.stdout + "\n" + proc.stderr).lower()
+            err_probe = (proc.stdout + "\n" + last_full_stderr).lower()
+            if att_outcome == "pre_dispatch_failure":
+                break
             if any(h_kw in err_probe for h_kw in ("usage limit", "you've hit your", "you have hit your", "upgrade to pro")):
                 break
             if attempt_idx < 3 and any(
                 tok in err_probe for tok in ("rate limit", "429", "too many requests", "overloaded", "stream disconnected", "connection")
             ):
+                call_dispatch_outcome = att_outcome
                 _persist_attempts_ledger("retry_after_transient_error")
                 sleep((5.0, 12.0, 25.0)[attempt_idx] + random.uniform(0.5, 4.0))
                 continue
@@ -1378,15 +1498,21 @@ class FrontierCodexClient(CodexSubscriptionClient):
         cost_status = "partial_unknown_usage" if usage_unknown_attempts > 0 else "complete"
 
         if proc.returncode != 0 or not resp_wsl.is_file():
+            call_dispatch_outcome = (
+                "pre_dispatch_failure"
+                if all(a["dispatch_outcome"] == "pre_dispatch_failure" for a in attempt_receipts)
+                else "post_dispatch_unknown"
+            )
+            err_msg = f"rc={proc.returncode}; errs={errs}; stderr={last_full_stderr}"
+            last_err_msg = err_msg
             _persist_attempts_ledger("failed_nonzero")
-            err_msg = f"rc={proc.returncode}; errs={errs}; stderr={proc.stderr[-400:]}"
             low_err = err_msg.lower()
             if any(
                 q_kw in low_err
                 for q_kw in ("usage limit", "you've hit your", "you have hit your", "quota", "rate limit", "too many requests", "upgrade to pro")
             ):
                 raise SubscriptionQuotaPausedError(f"[{self.model}] {err_msg}")
-            return {
+            fail_nz = {
                 "ok": False,
                 "call_uuid": call_uuid,
                 "wall_ms": wall_ms,
@@ -1400,15 +1526,26 @@ class FrontierCodexClient(CodexSubscriptionClient):
                 "attempt_count": len(attempt_receipts),
                 "usage_unknown_attempt_count": usage_unknown_attempts,
                 "cost_accounting_status": cost_status,
+                "dispatch_outcome": call_dispatch_outcome,
                 "attempt_receipts": attempt_receipts,
+                "stderr": last_full_stderr,
                 "error": err_msg,
             }
+            if getattr(self, "pause_on_infra_failure", False):
+                raise InfraExecutionPausedError(
+                    f"[{self.model}] {err_msg}",
+                    dispatch_outcome=call_dispatch_outcome,
+                    call_result=fail_nz,
+                )
+            return fail_nz
 
         try:
             parsed = json.loads(resp_wsl.read_text(encoding="utf-8"))
         except Exception as exc:
+            call_dispatch_outcome = "post_dispatch_unknown"
+            last_err_msg = f"invalid_schema_json:{exc}"
             _persist_attempts_ledger("failed_invalid_json")
-            return {
+            fail_json = {
                 "ok": False,
                 "call_uuid": call_uuid,
                 "wall_ms": wall_ms,
@@ -1422,10 +1559,20 @@ class FrontierCodexClient(CodexSubscriptionClient):
                 "attempt_count": len(attempt_receipts),
                 "usage_unknown_attempt_count": usage_unknown_attempts,
                 "cost_accounting_status": cost_status,
+                "dispatch_outcome": call_dispatch_outcome,
                 "attempt_receipts": attempt_receipts,
-                "error": f"invalid_schema_json:{exc}",
+                "stderr": last_full_stderr,
+                "error": last_err_msg,
             }
+            if getattr(self, "pause_on_infra_failure", False):
+                raise InfraExecutionPausedError(
+                    f"[{self.model}] {last_err_msg}",
+                    dispatch_outcome=call_dispatch_outcome,
+                    call_result=fail_json,
+                )
+            return fail_json
 
+        call_dispatch_outcome = "completed"
         _persist_attempts_ledger("completed")
         return {
             "ok": True,
@@ -1441,7 +1588,9 @@ class FrontierCodexClient(CodexSubscriptionClient):
             "attempt_count": len(attempt_receipts),
             "usage_unknown_attempt_count": usage_unknown_attempts,
             "cost_accounting_status": cost_status,
+            "dispatch_outcome": "completed",
             "attempt_receipts": attempt_receipts,
+            "stderr": last_full_stderr,
             "parsed": parsed,
         }
 
@@ -2954,6 +3103,7 @@ def run_frontier_episode(
     allow_l1_primitives: bool = True,
     disclosure_mode: str = "dedup_full",
     staging_policy: str = "all_compatible",
+    pause_on_infra_failure: bool = False,
 ) -> dict[str, Any]:
     """Execute one containerized multi-step frontier scientific episode and persist full forensic post-mortem logs."""
     assert arm in {
@@ -3011,6 +3161,7 @@ def run_frontier_episode(
         model=model,
         reasoning_effort=reasoning_effort,
         timeout_seconds=360,
+        pause_on_infra_failure=pause_on_infra_failure,
     )
     stage_subdir = f"{run_id}__{model}__{arm}__{task.task_id}".replace(":", "_")
 
@@ -3568,6 +3719,38 @@ def run_frontier_episode(
                     output_schema=active_schema,
                     stage_subdir=stage_subdir,
                 )
+            except InfraExecutionPausedError as infra_exc:
+                llm_infra_retries += 1
+                cr = infra_exc.call_result or {}
+                last_parent = ledger.record_decision(
+                    decision_type=f"D_TURN_{turn_idx:02d}_LLM_ERROR",
+                    parent_decision_id=last_parent,
+                    evidence_inputs={"turn_idx": turn_idx, "llm_infra_retries": llm_infra_retries, "paused_on_infra": True},
+                    candidates_evaluated=[],
+                    chosen_option={
+                        "error": cr.get("error") or str(infra_exc),
+                        "stderr": str(cr.get("stderr") or ""),
+                        "dispatch_outcome": str(cr.get("dispatch_outcome") or infra_exc.dispatch_outcome),
+                        "call_uuid": str(cr.get("call_uuid") or ""),
+                        "attempts_ledger_filename": str(cr.get("attempts_ledger_filename") or ""),
+                        "provider_attempt_count": int(cr.get("attempt_count", 1) or 1),
+                        "usage_unknown_attempt_count": int(cr.get("usage_unknown_attempt_count", 0) or 0),
+                        "cost_accounting_status": str(cr.get("cost_accounting_status") or "partial_unknown_usage"),
+                        "request_sha256": str(cr.get("request_sha256") or ""),
+                    },
+                    rejection_reasons={},
+                    rationale_summary=f"LLM infrastructure pause on turn {turn_idx}: {cr.get('error') or infra_exc}",
+                    prompt_tokens_delta=int(cr.get("prompt_tokens", 0) or 0),
+                    cached_tokens_delta=int(cr.get("cached_tokens", 0) or 0),
+                    completion_tokens_delta=int(cr.get("completion_tokens", 0) or 0),
+                    wall_ms_delta=float(cr.get("wall_ms", 0.0) or 0.0),
+                )
+                prov_pause = verify_decision_provenance_chain(ledger.records)
+                (episode_out_dir / "01_decision_provenance_dag.json").write_text(
+                    json.dumps({"provenance_verification": prov_pause, "records": ledger.records}, indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                raise
             except StopIteration:
                 turns_used = max(1, turn_idx - 1)
                 break
@@ -3580,6 +3763,8 @@ def run_frontier_episode(
                     candidates_evaluated=[],
                     chosen_option={
                         "error": llm_res.get("error"),
+                        "stderr": str(llm_res.get("stderr") or ""),
+                        "dispatch_outcome": str(llm_res.get("dispatch_outcome") or "post_dispatch_unknown"),
                         "call_uuid": str(llm_res.get("call_uuid") or ""),
                         "attempts_ledger_filename": str(llm_res.get("attempts_ledger_filename") or ""),
                         "provider_attempt_count": int(llm_res.get("attempt_count", 1)),
@@ -3595,7 +3780,7 @@ def run_frontier_episode(
                     wall_ms_delta=float(llm_res.get("wall_ms", 0.0)),
                 )
                 turn_logs.append({"turn_idx": turn_idx, "action_type": "llm_error_retry", "rationale": str(llm_res.get("error"))})
-                if llm_infra_retries <= 2:
+                if llm_infra_retries <= 2 and llm_res.get("dispatch_outcome") != "pre_dispatch_failure":
                     sleep(5.0 * llm_infra_retries)
                     continue
                 break
