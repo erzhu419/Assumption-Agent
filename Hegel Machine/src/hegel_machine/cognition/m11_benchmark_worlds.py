@@ -22,12 +22,18 @@ from typing import Any
 import numpy as np
 
 from .m11_contracts import (
-     FORBIDDEN_OBSERVATION_KEYS,
+    EXTRAPOLATED_UNVERIFIED,
+    FORBIDDEN_OBSERVATION_KEYS,
+    VALID_IN_SCOPE,
     ActiveQueryOracleFn,
     EvaluationProbe,
     M11StepReport,
     WorldObservation,
+    is_certificate_currently_valid,
 )
+
+REGIME_I_CONTROLLED_DEV = "Regime I: Controlled Development Evidence"
+REGIME_II_PROSPECTIVE_CONFIRMATION = "Regime II: Prospective Unexposed Confirmation"
 
 
 # Safe, neutral variable name pools (valid Python AST identifiers; zero overlap with keywords/math funcs).
@@ -166,6 +172,40 @@ def _make_probe(
     )
 
 
+def _truncated_normal_mean(mu: float, sigma: float, z_low: float, z_high: float) -> float:
+    """Exact posterior mean `E[Z | z_low <= Z <= z_high]` for `Z ~ N(mu, sigma^2)` (`N04` SCM consistency)."""
+    if z_high <= z_low:
+        return float(z_low)
+    if sigma <= 1e-12:
+        return float(min(max(mu, z_low), z_high))
+
+    alpha = (z_low - mu) / sigma
+    beta = (z_high - mu) / sigma
+
+    def _std_norm_pdf(t: float) -> float:
+        return math.exp(-0.5 * t * t) / math.sqrt(2.0 * math.pi)
+
+    def _std_norm_cdf(t: float) -> float:
+        return 0.5 * math.erfc(-t / math.sqrt(2.0))
+
+    cdf_diff = _std_norm_cdf(beta) - _std_norm_cdf(alpha)
+    if cdf_diff > 1e-11:
+        mean_val = mu + sigma * (_std_norm_pdf(alpha) - _std_norm_pdf(beta)) / cdf_diff
+        return float(min(max(mean_val, z_low), z_high))
+
+    # Asymptotic Mills-ratio tail expansion when `mu` lies far outside `[z_low, z_high]`
+    if alpha >= 0.0:
+        # `mu << z_low`: `E[Z | Z in [z_low, z_high]] -> z_low + sigma / (alpha + 1/alpha)`
+        shift = sigma / max(alpha + (1.0 / max(alpha, 1.0)), 1e-9)
+        return float(min(z_low + shift, 0.5 * (z_low + z_high)))
+    if beta <= 0.0:
+        # `mu >> z_high`: `E[Z | Z in [z_low, z_high]] -> z_high - sigma / (|beta| + 1/|beta|)`
+        abs_b = abs(beta)
+        shift = sigma / max(abs_b + (1.0 / max(abs_b, 1.0)), 1e-9)
+        return float(max(z_high - shift, 0.5 * (z_low + z_high)))
+    return float(min(max(mu, z_low), z_high))
+
+
 def _confounded_posterior_z(
     x_val: float,
     z_obs_val: float,
@@ -176,22 +216,34 @@ def _confounded_posterior_z(
     intervened_var: str | None,
     x_name: str,
     z_name: str,
+    *,
+    z_bounds: tuple[float, float] | None = None,
 ) -> float:
-    """Exact causal do-calculus evaluation for confounded `Z -> X, Z -> Y` with noisy sensor `Z_obs`.
+    """Exact Bayesian do-calculus posterior `E[Z_true | ...]` under Uniform prior `Z_true ~ U[z_low, z_high]`.
 
-    - Under `do(X = x_val)`: the edge `Z -> X` is severed, so `X` carries zero information about `Z`;
-      the causal prediction uses `Z_obs` directly (`E[Z | do(X), Z_obs] = Z_obs`).
-    - Under `do(Z = z_val)`: `Z` is directly set to `z_obs_val`.
-    - Under observational sampling (`is_interventional=False`): both `X = alpha_xz * Z + eps_x` and
-      `Z_obs = Z + eps_z` inform `Z` via precision-weighted Bayesian posterior.
+    - Under `do(X = x_val)`: edge `Z_true -> X` is severed, so `Z_true | do(X), Z_obs` is a
+      Truncated Normal `N(z_obs_val, sigma_z_obs^2)` on `[z_low, z_high]` (never extrapolating outside `[z_low, z_high]`!).
+    - Under `do(Z = z_val)`: `Z_true` is clamped/set directly.
+    - Under observational sampling (`is_interventional=False`): precision-weighted Normal likelihood
+      `N(mu_post, sigma_post^2)` truncated to `[z_low, z_high]`.
     """
-    if is_interventional and intervened_var == x_name:
-        return float(z_obs_val)
     if is_interventional and intervened_var == z_name:
+        if z_bounds is not None:
+            return float(min(max(z_obs_val, z_bounds[0]), z_bounds[1]))
         return float(z_obs_val)
+    if is_interventional and intervened_var == x_name:
+        if z_bounds is not None:
+            return _truncated_normal_mean(float(z_obs_val), float(sigma_z_obs), z_bounds[0], z_bounds[1])
+        return float(z_obs_val)
+
     prec_x = (alpha_xz * alpha_xz) / max(sigma_x * sigma_x, 1e-12)
     prec_z = 1.0 / max(sigma_z_obs * sigma_z_obs, 1e-12)
-    return float((prec_x * (x_val / alpha_xz) + prec_z * z_obs_val) / (prec_x + prec_z))
+    prec_tot = prec_x + prec_z
+    mu_post = float((prec_x * (x_val / alpha_xz) + prec_z * z_obs_val) / prec_tot)
+    if z_bounds is not None:
+        sigma_post = 1.0 / math.sqrt(prec_tot)
+        return _truncated_normal_mean(mu_post, sigma_post, z_bounds[0], z_bounds[1])
+    return mu_post
 
 
 def assert_world_zero_leakage(world: HiddenWorldEpisode) -> None:
@@ -464,9 +516,19 @@ def build_canonical_dialectical_world(seed: int = 42) -> HiddenWorldEpisode:
         )
     )
 
-    # 2. interventional_ood probes (unseen orthogonal & anti-correlated do(x) regimes)
+    # 2. interventional_ood probes (unseen orthogonal & anti-correlated do(x) regimes strictly inside latent Z support [0.50, 3.50])
     grid_x = np.tile(np.linspace(0.40, 3.60, 6), 6)
-    grid_z = np.repeat(np.linspace(0.40, 3.60, 6), 6)
+    grid_z = np.repeat(np.linspace(0.55, 3.45, 6), 6)
+    y_grid_int = np.array(
+        [
+            beta_zy * _confounded_posterior_z(
+                float(xv), float(zv), alpha_xz, sigma_x_proxy, sigma_z_sensor, True, "x", "x", "z",
+                z_bounds=(0.50, 3.50),
+            )
+            for xv, zv in zip(grid_x, grid_z)
+        ],
+        dtype=float,
+    )
     heldout_probes.append(
         _make_probe(
             probe_id=f"{world_id}_probe_interventional_orthogonal",
@@ -474,7 +536,7 @@ def build_canonical_dialectical_world(seed: int = 42) -> HiddenWorldEpisode:
             domain="domain_2",
             feature_names=("x", "z"),
             x_arr=np.column_stack([grid_x, grid_z]),
-            y_arr=beta_zy * grid_z,
+            y_arr=y_grid_int,
             tolerance=0.110,
             is_interventional=True,
             intervened_var="x",
@@ -482,8 +544,18 @@ def build_canonical_dialectical_world(seed: int = 42) -> HiddenWorldEpisode:
         )
     )
 
-    z_anti = np.linspace(0.50, 3.50, 24)
+    z_anti = np.linspace(0.55, 3.45, 24)
     x_anti = 3.60 - 0.85 * z_anti  # anti-correlated with z!
+    y_anti_int = np.array(
+        [
+            beta_zy * _confounded_posterior_z(
+                float(xv), float(zv), alpha_xz, sigma_x_proxy, sigma_z_sensor, True, "x", "x", "z",
+                z_bounds=(0.50, 3.50),
+            )
+            for xv, zv in zip(x_anti, z_anti)
+        ],
+        dtype=float,
+    )
     heldout_probes.append(
         _make_probe(
             probe_id=f"{world_id}_probe_interventional_anticorr",
@@ -491,7 +563,7 @@ def build_canonical_dialectical_world(seed: int = 42) -> HiddenWorldEpisode:
             domain="domain_2",
             feature_names=("x", "z"),
             x_arr=np.column_stack([x_anti, z_anti]),
-            y_arr=beta_zy * z_anti,
+            y_arr=y_anti_int,
             tolerance=0.110,
             is_interventional=True,
             intervened_var="x",
@@ -587,6 +659,7 @@ def build_canonical_dialectical_world(seed: int = 42) -> HiddenWorldEpisode:
                     intervened_var=intervened_var,
                     x_name="x",
                     z_name="z",
+                    z_bounds=(0.50, 3.50),
                 )
                 y_clean = beta_zy * z_est
                 noise = _deterministic_box_muller_noise(seed, domain, idx, tuple(row), is_interventional, intervened_var, sigma_y_causal)
@@ -1369,9 +1442,19 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                 "tol": collapse_batch["tol"], "noise": 0.024, "is_noise_step": True,
             })
 
-    # Held-out interventional & observational limiting probes for Domain B
+    # Held-out interventional & observational limiting probes for Domain B (strictly inside latent Z support [0.50, 3.40])
     gx = np.tile(np.linspace(0.45, 3.55, 6), 6)
-    gz = np.repeat(np.linspace(0.45, 3.55, 6), 6)
+    gz = np.repeat(np.linspace(0.55, 3.35, 6), 6)
+    y_gz_int = np.array(
+        [
+            beta_b * _confounded_posterior_z(
+                float(xv), float(zv), alpha_b, sig_x_b, sig_z_b, True, x_b_name, x_b_name, z_b_name,
+                z_bounds=(0.50, 3.40),
+            )
+            for xv, zv in zip(gx, gz)
+        ],
+        dtype=float,
+    )
     cols_int = [None] * len(feats_b)
     cols_int[x_col_idx] = gx
     cols_int[z_col_idx] = gz
@@ -1382,7 +1465,7 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
             probe_id=f"{world_id}_probe_int_db", probe_kind="interventional_ood",
             domain=dom_b, feature_names=feats_b,
             x_arr=np.column_stack(cols_int),
-            y_arr=beta_b * gz,
+            y_arr=y_gz_int,
             tolerance=0.120,
             is_interventional=True,
             intervened_var=x_b_name,
@@ -1462,6 +1545,7 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                     intervened_var=intervened_var,
                     x_name=x_b_name,
                     z_name=z_b_name,
+                    z_bounds=(0.50, 3.40),
                 )
                 y_clean = beta_b * z_est
                 n_val = _deterministic_box_muller_noise(world_seed, domain, idx, tuple(row), is_interventional, intervened_var, sig_y_b)
@@ -1896,6 +1980,7 @@ def _build_single_oot_world(world_index: int, world_seed: int, family: str) -> H
                     intervened_var=intervened_var,
                     x_name=x_b_name,
                     z_name=z_b_name,
+                    z_bounds=(0.10, 3.10),
                 )
                 y_clean = beta_b * math.sin(freq_b * z_est)
             else:
@@ -2262,8 +2347,20 @@ def build_blanket_scaling_world(
 
     if conf_specs:
         conf_spec = conf_specs[0]
-        gx = np.linspace(0.5, 3.0, 20)
-        gz = np.linspace(3.0, 0.5, 20)
+        gx = np.linspace(0.55, 3.00, 20)
+        gz = np.linspace(3.15, 0.55, 20)
+        y_conf_int = np.array(
+            [
+                conf_spec["beta"]
+                * _confounded_posterior_z(
+                    float(xv), float(zv), conf_spec["alpha"], 0.006, 0.020,
+                    True, conf_spec["feats"][0], conf_spec["feats"][0], conf_spec["feats"][1],
+                    z_bounds=(0.50, 3.20),
+                )
+                for xv, zv in zip(gx, gz)
+            ],
+            dtype=float,
+        )
         heldout_probes.append(
             _make_probe(
                 probe_id=f"{world_id}_probe_int_conf",
@@ -2271,7 +2368,7 @@ def build_blanket_scaling_world(
                 domain=conf_spec["domain"],
                 feature_names=conf_spec["feats"],
                 x_arr=np.column_stack([gx, gz]),
-                y_arr=conf_spec["beta"] * gz,
+                y_arr=y_conf_int,
                 tolerance=0.110,
                 is_interventional=True,
                 intervened_var=conf_spec["feats"][0],
@@ -2312,6 +2409,7 @@ def build_blanket_scaling_world(
                     intervened_var=intervened_var,
                     x_name=sp["feats"][0],
                     z_name=sp["feats"][1],
+                    z_bounds=(0.50, 3.20),
                 )
                 y_clean = sp["beta"] * z_est
             else:
@@ -2343,7 +2441,681 @@ def build_blanket_scaling_world(
 
 
 # ============================================================================
-# 4. Offline 6-Metric Evaluator (Section 10)
+# 3b. Topological Mechanism & Negative-Control Diagnostic Suite (S1-S5)
+# ============================================================================
+
+
+def build_topological_s1_to_s5_suite(base_seed: int = 4026) -> list[HiddenWorldEpisode]:
+    """Build the 5 topological mechanism & negative-control diagnostic worlds (`S1`–`S5`).
+
+    Covers GPT-6.2 Section 5 + Section 7:
+      - `S1_param_drift`: stationary-topology linear parameter calibration (`FixedGraph` competitive).
+      - `S2_disjoint_regimes`: true discontinuous phase boundary (`GrowingTree` beats `FixedGraph`).
+      - `S3_sparse_cross_domain_transfer`: `n_train=5` sparse 6-feature target domain isomorphic to
+        a rich source conservation law (`WormholeDAG` lateral transfer beats `GrowingTree`).
+      - `S4_upward_unification_and_retroactive`: delayed retroactive historical resolution (`t1` `D_2`
+        initially `unresolved`, then `t2..t3` source unification + `t4` `Unify` resolves BOTH `D_3` AND
+        retroactively resolves `D_2` while recovering `H_0` as limiting case) + `Reground` + `Collapse`
+        (`FullHegel` beats `WormholeDAG` AND `EqualExprLocal`).
+      - `S5_negative_control_false_commonality`: three domains with matched input/output scales obeying
+        genuinely incompatible laws (convex quadratic vs concave saturation vs bilinear product) — verifies
+        `FullHegel` refuses false shared-ancestor unification and preserves 100% accuracy.
+    """
+    episodes: list[HiddenWorldEpisode] = []
+
+    # ------------------------------------------------------------------
+    # S1: Pure Parameter Calibration / Drift on Fixed Linear Topology
+    # ------------------------------------------------------------------
+    rng_s1 = np.random.default_rng(base_seed + 11)
+    s1_id = "S1_param_drift"
+    s1_dom = "s1_linear_dom"
+    s1_feats = ("u_0", "u_1")
+    w0_s1, w1_s1, w2_s1 = 0.45, 1.85, -0.75
+
+    s1_obs: list[WorldObservation] = []
+    # Step 0: small initial box with moderate measurement noise -> noisy initial slope estimates
+    x0_0 = rng_s1.uniform(0.10, 0.65, size=24)
+    x1_0 = rng_s1.uniform(-0.45, 0.45, size=24)
+    s1_obs.append(_make_observation(
+        world_id=s1_id, step_index=0, domain=s1_dom, feature_names=s1_feats,
+        x_arr=np.column_stack([x0_0, x1_0]),
+        y_arr=w0_s1 + w1_s1 * x0_0 + w2_s1 * x1_0 + rng_s1.normal(0.0, 0.026, size=24),
+        tolerance=0.075,
+    ))
+    # Step 1: pure noise in initial box
+    x0_1 = rng_s1.uniform(0.10, 0.65, size=24)
+    x1_1 = rng_s1.uniform(-0.45, 0.45, size=24)
+    s1_obs.append(_make_observation(
+        world_id=s1_id, step_index=1, domain=s1_dom, feature_names=s1_feats,
+        x_arr=np.column_stack([x0_1, x1_1]),
+        y_arr=w0_s1 + w1_s1 * x0_1 + w2_s1 * x1_1 + rng_s1.normal(0.0, 0.028, size=24),
+        tolerance=0.075,
+    ))
+    # Step 2: wide positive quadrant -> refits fixed linear weights cleanly
+    x0_2 = rng_s1.uniform(2.20, 4.20, size=28)
+    x1_2 = rng_s1.uniform(1.50, 3.20, size=28)
+    s1_obs.append(_make_observation(
+        world_id=s1_id, step_index=2, domain=s1_dom, feature_names=s1_feats,
+        x_arr=np.column_stack([x0_2, x1_2]),
+        y_arr=w0_s1 + w1_s1 * x0_2 + w2_s1 * x1_2 + rng_s1.normal(0.0, 0.012, size=28),
+        tolerance=0.055,
+    ))
+    # Step 3: negative-positive quadrant
+    x0_3 = rng_s1.uniform(-3.60, -1.60, size=28)
+    x1_3 = rng_s1.uniform(1.40, 3.40, size=28)
+    s1_obs.append(_make_observation(
+        world_id=s1_id, step_index=3, domain=s1_dom, feature_names=s1_feats,
+        x_arr=np.column_stack([x0_3, x1_3]),
+        y_arr=w0_s1 + w1_s1 * x0_3 + w2_s1 * x1_3 + rng_s1.normal(0.0, 0.012, size=28),
+        tolerance=0.055,
+    ))
+    # Step 4: confirmatory full plane
+    x0_4 = rng_s1.uniform(-3.00, 3.80, size=30)
+    x1_4 = rng_s1.uniform(-3.00, 3.00, size=30)
+    s1_obs.append(_make_observation(
+        world_id=s1_id, step_index=4, domain=s1_dom, feature_names=s1_feats,
+        x_arr=np.column_stack([x0_4, x1_4]),
+        y_arr=w0_s1 + w1_s1 * x0_4 + w2_s1 * x1_4 + rng_s1.normal(0.0, 0.012, size=30),
+        tolerance=0.055,
+    ))
+
+    s1_p0 = np.linspace(4.30, 5.80, 20)
+    s1_p1 = np.linspace(-3.80, -2.00, 20)
+    s1_probes = [
+        _make_probe(
+            probe_id=f"{s1_id}_probe_trans_ood", probe_kind="transition_ood",
+            domain=s1_dom, feature_names=s1_feats,
+            x_arr=np.column_stack([s1_p0, s1_p1]),
+            y_arr=w0_s1 + w1_s1 * s1_p0 + w2_s1 * s1_p1,
+            tolerance=0.065, active_after_step=3,
+        ),
+        _make_probe(
+            probe_id=f"{s1_id}_probe_lim_origin", probe_kind="limiting_case",
+            domain=s1_dom, feature_names=s1_feats,
+            x_arr=np.column_stack([np.linspace(0.15, 0.55, 20), np.zeros(20)]),
+            y_arr=w0_s1 + w1_s1 * np.linspace(0.15, 0.55, 20),
+            tolerance=0.065, active_after_step=2,
+        ),
+    ]
+
+    def _s1_oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        if domain != s1_dom:
+            raise ValueError(f"Unknown domain {domain}")
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            yc = w0_s1 + w1_s1 * fm["u_0"] + w2_s1 * fm["u_1"]
+            out.append(round(float(yc + _deterministic_box_muller_noise(base_seed + 11, domain, idx, tuple(r), is_int, ivar, 0.012)), 8))
+        return out
+
+    s1_ep = HiddenWorldEpisode(
+        world_id=s1_id,
+        seed=base_seed + 11,
+        description="S1 pure parameter calibration drift on stationary linear topology (FixedGraph competitive).",
+        observations=s1_obs,
+        heldout_probes=s1_probes,
+        active_query_oracle=_s1_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "diagnostic_code": "S1",
+            "law_family": "stationary_linear_param_drift",
+            "ground_truth_formulas": {s1_dom: "0.45 + 1.85 * u_0 - 0.75 * u_1"},
+            "systematic_steps": [0, 2, 3, 4],
+            "noise_only_steps": [1],
+        },
+    )
+    assert_world_zero_leakage(s1_ep)
+    episodes.append(s1_ep)
+
+    # ------------------------------------------------------------------
+    # S2: Truly Disjoint Piecewise Phase Regimes (GrowingTree > FixedGraph)
+    # ------------------------------------------------------------------
+    rng_s2 = np.random.default_rng(base_seed + 22)
+    s2_id = "S2_disjoint_regimes"
+    s2_dom = "s2_phase_dom"
+    s2_feats = ("p_state", "q_drive")
+
+    def _s2_true(p_arr: np.ndarray, q_arr: np.ndarray) -> np.ndarray:
+        return np.where(p_arr < 0.0, 0.40 - 1.90 * q_arr, 2.50 + 2.10 * q_arr)
+
+    s2_obs: list[WorldObservation] = []
+    # Step 0: Solid phase (p_state < 0): y = 0.40 - 1.90 * q_drive
+    p_0 = rng_s2.uniform(-2.80, -0.35, size=26)
+    q_0 = rng_s2.uniform(0.20, 2.40, size=26)
+    s2_obs.append(_make_observation(
+        world_id=s2_id, step_index=0, domain=s2_dom, feature_names=s2_feats,
+        x_arr=np.column_stack([p_0, q_0]),
+        y_arr=_s2_true(p_0, q_0) + rng_s2.normal(0.0, 0.015, size=26),
+        tolerance=0.075,
+    ))
+    # Step 1: Solid phase noise check
+    p_1 = rng_s2.uniform(-2.80, -0.35, size=24)
+    q_1 = rng_s2.uniform(0.20, 2.40, size=24)
+    s2_obs.append(_make_observation(
+        world_id=s2_id, step_index=1, domain=s2_dom, feature_names=s2_feats,
+        x_arr=np.column_stack([p_1, q_1]),
+        y_arr=_s2_true(p_1, q_1) + rng_s2.normal(0.0, 0.024, size=24),
+        tolerance=0.075,
+    ))
+    # Step 2: Liquid phase (p_state > 0): discontinuous latent jump + slope sign flip!
+    p_2 = rng_s2.uniform(0.35, 2.80, size=28)
+    q_2 = rng_s2.uniform(0.20, 2.40, size=28)
+    s2_obs.append(_make_observation(
+        world_id=s2_id, step_index=2, domain=s2_dom, feature_names=s2_feats,
+        x_arr=np.column_stack([p_2, q_2]),
+        y_arr=_s2_true(p_2, q_2) + rng_s2.normal(0.0, 0.015, size=28),
+        tolerance=0.085,
+    ))
+    # Step 3: Extended drive in solid phase
+    p_3 = rng_s2.uniform(-2.50, -0.40, size=24)
+    q_3 = rng_s2.uniform(2.50, 4.00, size=24)
+    s2_obs.append(_make_observation(
+        world_id=s2_id, step_index=3, domain=s2_dom, feature_names=s2_feats,
+        x_arr=np.column_stack([p_3, q_3]),
+        y_arr=_s2_true(p_3, q_3) + rng_s2.normal(0.0, 0.015, size=24),
+        tolerance=0.085,
+    ))
+    # Step 4: Extended drive in liquid phase
+    p_4 = rng_s2.uniform(0.40, 2.50, size=24)
+    q_4 = rng_s2.uniform(2.50, 4.00, size=24)
+    s2_obs.append(_make_observation(
+        world_id=s2_id, step_index=4, domain=s2_dom, feature_names=s2_feats,
+        x_arr=np.column_stack([p_4, q_4]),
+        y_arr=_s2_true(p_4, q_4) + rng_s2.normal(0.0, 0.015, size=24),
+        tolerance=0.085,
+    ))
+
+    q_ood = np.linspace(4.20, 5.60, 20)
+    s2_probes = [
+        _make_probe(
+            probe_id=f"{s2_id}_probe_solid_ood", probe_kind="transition_ood",
+            domain=s2_dom, feature_names=s2_feats,
+            x_arr=np.column_stack([np.full(20, -1.50), q_ood]),
+            y_arr=_s2_true(np.full(20, -1.50), q_ood),
+            tolerance=0.110, active_after_step=4,
+        ),
+        _make_probe(
+            probe_id=f"{s2_id}_probe_liquid_ood", probe_kind="transition_ood",
+            domain=s2_dom, feature_names=s2_feats,
+            x_arr=np.column_stack([np.full(20, 1.50), q_ood]),
+            y_arr=_s2_true(np.full(20, 1.50), q_ood),
+            tolerance=0.110, active_after_step=4,
+        ),
+        _make_probe(
+            probe_id=f"{s2_id}_probe_lim_solid", probe_kind="limiting_case",
+            domain=s2_dom, feature_names=s2_feats,
+            x_arr=np.column_stack([np.full(20, -1.20), np.linspace(0.30, 2.00, 20)]),
+            y_arr=_s2_true(np.full(20, -1.20), np.linspace(0.30, 2.00, 20)),
+            tolerance=0.080, active_after_step=2,
+        ),
+    ]
+
+    def _s2_oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        if domain != s2_dom:
+            raise ValueError(f"Unknown domain {domain}")
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            yc = float(_s2_true(np.array([fm["p_state"]]), np.array([fm["q_drive"]]))[0])
+            out.append(round(float(yc + _deterministic_box_muller_noise(base_seed + 22, domain, idx, tuple(r), is_int, ivar, 0.015)), 8))
+        return out
+
+    s2_ep = HiddenWorldEpisode(
+        world_id=s2_id,
+        seed=base_seed + 22,
+        description="S2 discontinuous phase regimes with opposite slopes (GrowingTree conditional branching beats FixedGraph).",
+        observations=s2_obs,
+        heldout_probes=s2_probes,
+        active_query_oracle=_s2_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "diagnostic_code": "S2",
+            "law_family": "piecewise_disjoint_phase_regimes",
+            "ground_truth_formulas": {s2_dom: "0.40 - 1.90*q_drive (if p_state < 0) else 2.50 + 2.10*q_drive"},
+            "systematic_steps": [0, 2, 3, 4],
+            "noise_only_steps": [1],
+        },
+    )
+    assert_world_zero_leakage(s2_ep)
+    episodes.append(s2_ep)
+
+    # ------------------------------------------------------------------
+    # S3: Underdetermined Sparse Cross-Domain Conservation Transfer (WormholeDAG & FullHegel > EqualExprLocal & GrowingTree)
+    # ------------------------------------------------------------------
+    rng_s3 = np.random.default_rng(base_seed + 33)
+    s3_id = "S3_sparse_cross_domain_transfer"
+    s3_src = "s3_source_dom"
+    s3_tgt = "s3_target_dom"
+    s3_src_feats = ("a_0", "a_1", "a_2", "a_3", "a_4")
+    s3_tgt_feats = ("b_0", "b_1", "b_2", "b_3", "b_4")
+    # Universal net-flux conservation law: y = 1.85 * a_0 - 1.85 * a_2 (source)
+    # Target isomorphic law on permuted 5D ports (b_4, b_1): y = 1.85 * b_4 - 1.85 * b_1
+    c_s3 = 1.85
+
+    s3_obs: list[WorldObservation] = []
+    for st_i in range(3):
+        xa = rng_s3.uniform(-2.0, 2.0, size=(40, 5))
+        ya = c_s3 * xa[:, 0] - c_s3 * xa[:, 2] + rng_s3.normal(0.0, 0.010 if st_i != 1 else 0.018, size=40)
+        s3_obs.append(_make_observation(
+            world_id=s3_id, step_index=st_i, domain=s3_src, feature_names=s3_src_feats,
+            x_arr=xa, y_arr=ya, tolerance=0.065,
+        ))
+
+    # Step 3: Genuinely underdetermined sparse target batch (`n_train = 5` narrow-range points in 5D)!
+    # Common-mode bulk flow `M` dominates individual ports `b_4` and `b_1`, while local nonlinear search
+    # (`EqualExprLocal`) overfits 5 points via `b_0` / `b_2` and blows up OOD (`RMSE ~ 32.2`), whereas
+    # donor transfer (`WormholeDAG` & `FullHegel`) transfers `1.85 * __r0 - 1.85 * __r1` (`RMSE ~ 0.000`)!
+    bulk_m = np.array([2.50, -2.50, 2.50, -2.50, 0.00])
+    flux_d = np.array([0.35, 0.35, -0.35, -0.35, 0.00])
+    eps_b0 = np.array([0.22, -0.22, -0.22, 0.22, 0.00])
+    orth_u = np.array([0.20, 0.20, 0.20, 0.20, -0.80])
+    b4_tr = bulk_m + 0.5 * flux_d
+    b1_tr = bulk_m - 0.5 * flux_d
+    b0_tr = 0.80 * flux_d + eps_b0
+    b2_tr = orth_u
+    b3_tr = -0.5 * orth_u + 0.02 * bulk_m
+    xb_tr = np.column_stack([b0_tr, b1_tr, b2_tr, b3_tr, b4_tr])
+    yb_tr = c_s3 * (b4_tr - b1_tr) + np.array([0.003, -0.003, -0.003, 0.003, 0.000])
+    s3_obs.append(_make_observation(
+        world_id=s3_id, step_index=3, domain=s3_tgt, feature_names=s3_tgt_feats,
+        x_arr=xb_tr, y_arr=yb_tr, tolerance=0.050,
+    ))
+
+    # Held-out probes on unseen wide-range 5D target test points (`n=30`) + source check
+    xb_test = rng_s3.uniform(-2.00, 2.00, size=(30, 5))
+    yb_test = c_s3 * xb_test[:, 4] - c_s3 * xb_test[:, 1]
+    xa_lim = rng_s3.uniform(-1.50, 1.50, size=(20, 5))
+    ya_lim = c_s3 * xa_lim[:, 0] - c_s3 * xa_lim[:, 2]
+    s3_probes = [
+        _make_probe(
+            probe_id=f"{s3_id}_probe_transfer_target", probe_kind="cross_domain_transfer",
+            domain=s3_tgt, feature_names=s3_tgt_feats,
+            x_arr=xb_test, y_arr=yb_test, tolerance=0.085, active_after_step=3,
+        ),
+        _make_probe(
+            probe_id=f"{s3_id}_probe_lim_source", probe_kind="limiting_case",
+            domain=s3_src, feature_names=s3_src_feats,
+            x_arr=xa_lim, y_arr=ya_lim, tolerance=0.065, active_after_step=2,
+        ),
+    ]
+
+    def _s3_oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            if domain == s3_src:
+                yc = c_s3 * fm["a_0"] - c_s3 * fm["a_2"]
+            elif domain == s3_tgt:
+                yc = c_s3 * fm["b_4"] - c_s3 * fm["b_1"]
+            else:
+                raise ValueError(f"Unknown domain {domain}")
+            out.append(round(float(yc + _deterministic_box_muller_noise(base_seed + 33, domain, idx, tuple(r), is_int, ivar, 0.010)), 8))
+        return out
+
+    s3_ep = HiddenWorldEpisode(
+        world_id=s3_id,
+        seed=base_seed + 33,
+        description="S3 underdetermined 5-point 5D cross-domain transfer (WormholeDAG & FullHegel beat EqualExprLocal & GrowingTree; verified via donor deletion/permutation).",
+        observations=s3_obs,
+        heldout_probes=s3_probes,
+        active_query_oracle=_s3_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "diagnostic_code": "S3",
+            "n_sparse_target_points": 5,
+            "law_family": "sparse_cross_domain_conservation_transfer",
+            "ground_truth_formulas": {
+                s3_src: "1.85 * a_0 - 1.85 * a_2",
+                s3_tgt: "1.85 * b_4 - 1.85 * b_1",
+            },
+            "systematic_steps": [0, 2, 3],
+            "noise_only_steps": [1],
+        },
+    )
+    assert_world_zero_leakage(s3_ep)
+    episodes.append(s3_ep)
+
+    # ------------------------------------------------------------------
+    # S4: Upward Unification + Delayed Retroactive Resolution + 4th-Instance Ancestor Propagation + Reground
+    # ------------------------------------------------------------------
+    rng_s4 = np.random.default_rng(base_seed + 44)
+    s4_id = "S4_upward_unification_and_retroactive"
+    s4_i1 = "s4_inst_1"
+    s4_i2 = "s4_inst_2"
+    s4_i3 = "s4_inst_3"
+    s4_i4 = "s4_inst_4"
+    s4_caus = "s4_causal_dom"
+    f_i1 = ("v_0", "v_1")
+    f_i2 = ("q_0", "q_1")
+    f_i3 = ("r_0", "r_1")
+    f_i4 = ("w_0", "w_1")
+    f_caus = ("x_p", "z_c")
+    a_s4, b_p1_s4, b_true_s4 = 1.75, 0.78, 0.85
+    al_s4, be_s4 = 0.90, 2.20
+
+    s4_obs: list[WorldObservation] = []
+    # Step 0 (t1): Instance 1 low-velocity Stokes linear limit (H_0 valid)
+    v_t0 = rng_s4.uniform(0.05, 0.22, size=24)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=0, domain=s4_i1, feature_names=f_i1,
+        x_arr=np.column_stack([v_t0, rng_s4.uniform(-0.4, 0.4, size=24)]),
+        y_arr=a_s4 * v_t0 + b_p1_s4 * (v_t0 ** 2) + rng_s4.normal(0.0, 0.008, size=24),
+        tolerance=0.055,
+    ))
+    # Step 1 (t2 - Anomaly D_2!): Early perturbed `do(q_0)` nonlinear batch in Instance 2 BEFORE quadratic law exists!
+    q1_d2 = np.linspace(0.15, 1.65, 14)
+    q0_d2 = rng_s4.uniform(-1.80, -1.20, size=14)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=1, domain=s4_i2, feature_names=f_i2,
+        x_arr=np.column_stack([q0_d2, q1_d2]),
+        y_arr=a_s4 * q1_d2 + b_p1_s4 * (q1_d2 ** 2) + rng_s4.normal(0.0, 0.006, size=14),
+        tolerance=0.075, is_interventional=True, intervened_var="q_0",
+    ))
+    # Steps 2 & 3: Instance 1 moderate quadratic transition (`v_0 in [0.35, 1.55]`) -> FullHegel `Generalize`!
+    v_t2 = np.linspace(0.85, 1.55, 28)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=2, domain=s4_i1, feature_names=f_i1,
+        x_arr=np.column_stack([v_t2, rng_s4.uniform(-0.4, 0.4, size=28)]),
+        y_arr=a_s4 * v_t2 + b_p1_s4 * (v_t2 ** 2) + rng_s4.normal(0.0, 0.008, size=28),
+        tolerance=0.085,
+    ))
+    v_t3 = np.linspace(0.35, 1.35, 24)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=3, domain=s4_i1, feature_names=f_i1,
+        x_arr=np.column_stack([v_t3, rng_s4.uniform(-0.4, 0.4, size=24)]),
+        y_arr=a_s4 * v_t3 + b_p1_s4 * (v_t3 ** 2) + rng_s4.normal(0.0, 0.008, size=24),
+        tolerance=0.085,
+    ))
+    # Step 4 (t3): Instance 2 observational batch -> `FullHegel` `Unify` promotes shared `domain="*"` principle
+    # AND retroactively resolves Step 1's `do(q_0)` anomaly `D_2`!
+    q1_d3 = np.linspace(0.15, 1.55, 14)
+    q0_d3 = rng_s4.uniform(-0.30, 0.30, size=14)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=4, domain=s4_i2, feature_names=f_i2,
+        x_arr=np.column_stack([q0_d3, q1_d3]),
+        y_arr=a_s4 * q1_d3 + b_p1_s4 * (q1_d3 ** 2) + rng_s4.normal(0.0, 0.006, size=14),
+        tolerance=0.075,
+    ))
+    # Step 5: 4th Dependent Instance (`s4_inst_4`) observes ONLY moderate `w_1 in [0.15, 1.55]` and is NEVER
+    # touched again! `FullHegel` binds `s4_inst_4` to the shared `domain="*"` principle (`N02`).
+    w1_s5 = np.linspace(0.15, 1.55, 14)
+    w0_s5 = rng_s4.uniform(-0.30, 0.30, size=14)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=5, domain=s4_i4, feature_names=f_i4,
+        x_arr=np.column_stack([w0_s5, w1_s5]),
+        y_arr=a_s4 * w1_s5 + b_p1_s4 * (w1_s5 ** 2) + rng_s4.normal(0.0, 0.006, size=14),
+        tolerance=0.075,
+    ))
+    # Step 6: 3rd Dependent Instance (`s4_inst_3`) binds to the shared `domain="*"` principle.
+    r0_s6 = np.linspace(0.15, 1.55, 14)
+    r1_s6 = rng_s4.uniform(-0.30, 0.30, size=14)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=6, domain=s4_i3, feature_names=f_i3,
+        x_arr=np.column_stack([r0_s6, r1_s6]),
+        y_arr=a_s4 * r0_s6 + b_p1_s4 * (r0_s6 ** 2) + rng_s4.normal(0.0, 0.006, size=14),
+        tolerance=0.075,
+    ))
+    # Step 7: High-velocity counterexample arrives ONLY on Instance 3 (`r_0 in [3.40, 4.50]`, true `b = 0.85`)!
+    # `FullHegel` executes `AncestorReweight` on the shared `domain="*"` principle, automatically dropping
+    # Held-Out Instance 4's high-velocity RMSE from `~1.08` (FAIL) -> `~0.037` (PASS) with zero Instance 4 data!
+    r0_s7 = np.linspace(3.40, 4.50, 24)
+    r1_s7 = rng_s4.uniform(-0.30, 0.30, size=24)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=7, domain=s4_i3, feature_names=f_i3,
+        x_arr=np.column_stack([r0_s7, r1_s7]),
+        y_arr=a_s4 * r0_s7 + b_true_s4 * (r0_s7 ** 2) + rng_s4.normal(0.0, 0.010, size=24),
+        tolerance=0.115,
+    ))
+    # Steps 8 & 9: Confounded observational -> Interventional `do(x_p)` in `s4_causal_dom` (`Reground`)
+    zt_8 = rng_s4.uniform(0.50, 3.40, size=32)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=8, domain=s4_caus, feature_names=f_caus,
+        x_arr=np.column_stack([al_s4 * zt_8 + rng_s4.normal(0.0, 0.006, size=32), zt_8 + rng_s4.normal(0.0, 0.020, size=32)]),
+        y_arr=be_s4 * zt_8 + rng_s4.normal(0.0, 0.015, size=32),
+        tolerance=0.095,
+    ))
+    zt_9 = rng_s4.uniform(0.50, 3.40, size=32)
+    xp_9 = rng_s4.uniform(0.45, 3.20, size=32)
+    s4_obs.append(_make_observation(
+        world_id=s4_id, step_index=9, domain=s4_caus, feature_names=f_caus,
+        x_arr=np.column_stack([xp_9, zt_9 + rng_s4.normal(0.0, 0.020, size=32)]),
+        y_arr=be_s4 * zt_9 + rng_s4.normal(0.0, 0.015, size=32),
+        tolerance=0.095, is_interventional=True, intervened_var="x_p",
+    ))
+
+    z20_s4 = np.zeros(20)
+    zc_pr = np.linspace(0.55, 3.35, 20)
+    xp_pr = np.linspace(3.35, 0.55, 20)
+    y_caus_pr = np.array(
+        [
+            be_s4 * _confounded_posterior_z(float(xv), float(zv), al_s4, 0.006, 0.020, True, "x_p", "x_p", "z_c", z_bounds=(0.50, 3.40))
+            for xv, zv in zip(xp_pr, zc_pr)
+        ],
+        dtype=float,
+    )
+    w_inst4_pr = np.linspace(3.50, 4.60, 20)
+    s4_probes = [
+        _make_probe(
+            probe_id=f"{s4_id}_probe_inst4_shared_ancestor_ood", probe_kind="cross_domain_transfer",
+            domain=s4_i4, feature_names=f_i4,
+            x_arr=np.column_stack([z20_s4, w_inst4_pr]),
+            y_arr=a_s4 * w_inst4_pr + b_true_s4 * (w_inst4_pr ** 2),
+            tolerance=0.160, active_after_step=7,
+        ),
+        _make_probe(
+            probe_id=f"{s4_id}_probe_trans_inst1", probe_kind="transition_ood",
+            domain=s4_i1, feature_names=f_i1,
+            x_arr=np.column_stack([np.linspace(2.00, 2.80, 20), z20_s4]),
+            y_arr=a_s4 * np.linspace(2.00, 2.80, 20) + b_true_s4 * (np.linspace(2.00, 2.80, 20) ** 2),
+            tolerance=0.160, active_after_step=7,
+        ),
+        _make_probe(
+            probe_id=f"{s4_id}_probe_transfer_inst2_retro", probe_kind="cross_domain_transfer",
+            domain=s4_i2, feature_names=f_i2,
+            x_arr=np.column_stack([z20_s4, np.linspace(2.60, 3.60, 20)]),
+            y_arr=a_s4 * np.linspace(2.60, 3.60, 20) + b_true_s4 * (np.linspace(2.60, 3.60, 20) ** 2),
+            tolerance=0.180, active_after_step=7,
+        ),
+        _make_probe(
+            probe_id=f"{s4_id}_probe_int_causal", probe_kind="interventional_ood",
+            domain=s4_caus, feature_names=f_caus,
+            x_arr=np.column_stack([xp_pr, zc_pr]),
+            y_arr=y_caus_pr,
+            tolerance=0.110, is_interventional=True, intervened_var="x_p", active_after_step=9,
+        ),
+        _make_probe(
+            probe_id=f"{s4_id}_probe_lim_stokes", probe_kind="limiting_case",
+            domain=s4_i1, feature_names=f_i1,
+            x_arr=np.column_stack([np.linspace(0.04, 0.20, 20), z20_s4]),
+            y_arr=a_s4 * np.linspace(0.04, 0.20, 20) + b_p1_s4 * (np.linspace(0.04, 0.20, 20) ** 2),
+            tolerance=0.055, active_after_step=3,
+        ),
+        _make_probe(
+            probe_id=f"{s4_id}_probe_lim_obs_causal", probe_kind="limiting_case",
+            domain=s4_caus, feature_names=f_caus,
+            x_arr=np.column_stack([al_s4 * np.linspace(0.60, 3.20, 20), np.linspace(0.60, 3.20, 20)]),
+            y_arr=be_s4 * np.linspace(0.60, 3.20, 20),
+            tolerance=0.100, active_after_step=9,
+        ),
+    ]
+
+    def _s4_oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            if domain == s4_i1:
+                yc = a_s4 * fm["v_0"] + b_true_s4 * (fm["v_0"] ** 2)
+            elif domain == s4_i2:
+                yc = a_s4 * fm["q_1"] + b_true_s4 * (fm["q_1"] ** 2)
+            elif domain == s4_i3:
+                yc = a_s4 * fm["r_0"] + b_true_s4 * (fm["r_0"] ** 2)
+            elif domain == s4_i4:
+                yc = a_s4 * fm["w_1"] + b_true_s4 * (fm["w_1"] ** 2)
+            elif domain == s4_caus:
+                ze = _confounded_posterior_z(
+                    fm["x_p"], fm["z_c"], al_s4, 0.006, 0.020, is_int, ivar, "x_p", "z_c",
+                    z_bounds=(0.50, 3.40),
+                )
+                yc = be_s4 * ze
+            else:
+                raise ValueError(f"Unknown domain {domain}")
+            out.append(round(float(yc + _deterministic_box_muller_noise(base_seed + 44, domain, idx, tuple(r), is_int, ivar, 0.012)), 8))
+        return out
+
+    s4_ep = HiddenWorldEpisode(
+        world_id=s4_id,
+        seed=base_seed + 44,
+        description="S4 upward unification + delayed retroactive recovery + 4th-instance shared-ancestor propagation from Instance 3 counterexample + causal Reground.",
+        observations=s4_obs,
+        heldout_probes=s4_probes,
+        active_query_oracle=_s4_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "diagnostic_code": "S4",
+            "law_family": "upward_unification_retroactive_4inst_and_reground",
+            "delayed_anomaly_evidence_id": f"{s4_id}_obs_01",
+            "fourth_dependent_instance_domain": s4_i4,
+            "fourth_dependent_instance_probe_id": f"{s4_id}_probe_inst4_shared_ancestor_ood",
+            "instance_3_counterexample_step": 7,
+            "ground_truth_formulas": {
+                s4_i1: "1.75 * v_0 + 0.85 * v_0**2",
+                s4_i2: "1.75 * q_1 + 0.85 * q_1**2",
+                s4_i3: "1.75 * r_0 + 0.85 * r_0**2",
+                s4_i4: "1.75 * w_1 + 0.85 * w_1**2",
+                s4_caus: "2.20 * z_c_true",
+            },
+            "systematic_steps": list(range(len(s4_obs))),
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(s4_ep)
+    episodes.append(s4_ep)
+
+    # ------------------------------------------------------------------
+    # S5: Negative Control — False Commonality Across Incompatible Laws
+    # ------------------------------------------------------------------
+    rng_s5 = np.random.default_rng(base_seed + 55)
+    s5_id = "S5_negative_control_false_commonality"
+    s5_d1 = "s5_convex_dom"
+    s5_d2 = "s5_concave_dom"
+    s5_d3 = "s5_bilinear_dom"
+    f_d1 = ("x_0", "x_1")
+    f_d2 = ("z_0", "z_1")
+    f_d3 = ("p_0", "p_1")
+    rate_s5 = 1.45  # non-1.0 saturation rate
+
+    s5_obs: list[WorldObservation] = []
+    # Domain 1: convex quadratic y = 1.50 * x_0 + 0.85 * x_0**2 (steps 0, 1, 2)
+    for x_lo, x_hi, tol_k in ((0.05, 0.24, 0.055), (2.50, 4.10, 0.175), (0.80, 1.95, 0.085)):
+        xv = rng_s5.uniform(x_lo, x_hi, size=26)
+        s5_obs.append(_make_observation(
+            world_id=s5_id, step_index=len(s5_obs), domain=s5_d1, feature_names=f_d1,
+            x_arr=np.column_stack([xv, rng_s5.uniform(-0.4, 0.4, size=26)]),
+            y_arr=1.50 * xv + 0.85 * (xv ** 2) + rng_s5.normal(0.0, 0.016, size=26),
+            tolerance=tol_k,
+        ))
+    # Domain 2: concave saturation y = 5.60 * (1.45 * z_0) / (1.0 + 1.45 * z_0) on matched positive input domain (steps 3, 4, 5)
+    for th_lo, th_hi, tol_k in ((0.03, 0.14, 0.055), (5.50, 11.50, 0.085), (0.55, 2.30, 0.075)):
+        zv = rng_s5.uniform(th_lo, th_hi, size=26) / rate_s5
+        s5_obs.append(_make_observation(
+            world_id=s5_id, step_index=len(s5_obs), domain=s5_d2, feature_names=f_d2,
+            x_arr=np.column_stack([zv, rng_s5.uniform(-0.4, 0.4, size=26)]),
+            y_arr=5.60 * (rate_s5 * zv) / (1.0 + rate_s5 * zv) + rng_s5.normal(0.0, 0.015, size=26),
+            tolerance=tol_k,
+        ))
+    # Domain 3: pure bilinear interaction y = 0.25 + 1.55 * (p_0 * p_1) (steps 6, 7, 8)
+    for (p0_lo, p0_hi), (p1_lo, p1_hi), tol_k in (
+        ((0.30, 0.90), (0.99, 1.01), 0.070),
+        ((1.90, 2.10), (2.00, 3.30), 0.150),
+        ((0.40, 3.10), (0.40, 3.10), 0.100),
+    ):
+        p0 = rng_s5.uniform(p0_lo, p0_hi, size=28)
+        p1 = rng_s5.uniform(p1_lo, p1_hi, size=28)
+        s5_obs.append(_make_observation(
+            world_id=s5_id, step_index=len(s5_obs), domain=s5_d3, feature_names=f_d3,
+            x_arr=np.column_stack([p0, p1]),
+            y_arr=0.25 + 1.55 * (p0 * p1) + rng_s5.normal(0.0, 0.018, size=28),
+            tolerance=tol_k,
+        ))
+
+    z20_s5 = np.zeros(20)
+    z_ood_s5 = np.linspace(2.50, 5.00, 20) / rate_s5
+    s5_probes = [
+        _make_probe(
+            probe_id=f"{s5_id}_probe_trans_d1", probe_kind="transition_ood",
+            domain=s5_d1, feature_names=f_d1,
+            x_arr=np.column_stack([np.linspace(2.00, 2.45, 20), z20_s5]),
+            y_arr=1.50 * np.linspace(2.00, 2.45, 20) + 0.85 * (np.linspace(2.00, 2.45, 20) ** 2),
+            tolerance=0.160, active_after_step=2,
+        ),
+        _make_probe(
+            probe_id=f"{s5_id}_probe_trans_d2", probe_kind="transition_ood",
+            domain=s5_d2, feature_names=f_d2,
+            x_arr=np.column_stack([z_ood_s5, z20_s5]),
+            y_arr=5.60 * (rate_s5 * z_ood_s5) / (1.0 + rate_s5 * z_ood_s5),
+            tolerance=0.105, active_after_step=5,
+        ),
+        _make_probe(
+            probe_id=f"{s5_id}_probe_trans_d3", probe_kind="transition_ood",
+            domain=s5_d3, feature_names=f_d3,
+            x_arr=np.column_stack([np.linspace(2.20, 3.60, 20), np.linspace(2.10, 3.40, 20)]),
+            y_arr=0.25 + 1.55 * (np.linspace(2.20, 3.60, 20) * np.linspace(2.10, 3.40, 20)),
+            tolerance=0.160, active_after_step=8,
+        ),
+        _make_probe(
+            probe_id=f"{s5_id}_probe_lim_d1", probe_kind="limiting_case",
+            domain=s5_d1, feature_names=f_d1,
+            x_arr=np.column_stack([np.linspace(0.05, 0.20, 20), z20_s5]),
+            y_arr=1.50 * np.linspace(0.05, 0.20, 20) + 0.85 * (np.linspace(0.05, 0.20, 20) ** 2),
+            tolerance=0.055, active_after_step=2,
+        ),
+    ]
+
+    def _s5_oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            if domain == s5_d1:
+                yc = 1.50 * fm["x_0"] + 0.85 * (fm["x_0"] ** 2)
+            elif domain == s5_d2:
+                u = max(fm["z_0"], 0.0)
+                yc = 5.60 * (rate_s5 * u) / (1.0 + rate_s5 * u)
+            elif domain == s5_d3:
+                yc = 0.25 + 1.55 * (fm["p_0"] * fm["p_1"])
+            else:
+                raise ValueError(f"Unknown domain {domain}")
+            out.append(round(float(yc + _deterministic_box_muller_noise(base_seed + 55, domain, idx, tuple(r), is_int, ivar, 0.015)), 8))
+        return out
+
+    s5_ep = HiddenWorldEpisode(
+        world_id=s5_id,
+        seed=base_seed + 55,
+        description="S5 negative control with 3 incompatible physical laws on similar scales (must NOT falsely unify).",
+        observations=s5_obs,
+        heldout_probes=s5_probes,
+        active_query_oracle=_s5_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "diagnostic_code": "S5",
+            "is_negative_control": True,
+            "law_family": "negative_control_incompatible_domains",
+            "ground_truth_formulas": {
+                s5_d1: "1.50 * x_0 + 0.85 * x_0**2",
+                s5_d2: "8.12 * z_0 / (1.0 + 1.45 * z_0)",
+                s5_d3: "0.25 + 1.55 * (p_0 * p_1)",
+            },
+            "systematic_steps": list(range(len(s5_obs))),
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(s5_ep)
+    episodes.append(s5_ep)
+
+    return episodes
+
+
+# ============================================================================
+# 4. Offline Evaluator (Section 10 + RetroactiveResolution & Strict Cert Binding)
 # ============================================================================
 
 
@@ -2354,8 +3126,32 @@ def _predict_with_theory_and_path(
     x_rows: tuple[tuple[float, ...], ...],
     is_interventional: bool,
     intervened_var: str | None,
-) -> tuple[np.ndarray, list[str]]:
-    """Invoke `theory.predict_rows` or `theory.predict_observation` cleanly via duck-typing."""
+    *,
+    require_in_scope: bool = False,
+) -> tuple[np.ndarray, list[str], bool]:
+    """Invoke `theory.predict_rows_detailed` (strict fail-closed) or duck-typed `predict_rows`."""
+    if hasattr(theory, "predict_rows_detailed"):
+        pred_res = theory.predict_rows_detailed(
+            domain,
+            feature_names,
+            list(x_rows),
+            is_interventional=is_interventional,
+            intervened_var=intervened_var,
+            allow_extrapolation=(not require_in_scope),
+        )
+        vals = np.asarray(pred_res.values, dtype=float)
+        path = [str(nid) for nid in (pred_res.explanation_path or [])]
+        if require_in_scope:
+            valid_ok = bool(pred_res.is_valid_in_scope)
+        else:
+            valid_ok = bool(
+                len(vals) == len(x_rows)
+                and all(pred_res.valid_mask)
+                and pred_res.execution_status in {VALID_IN_SCOPE, EXTRAPOLATED_UNVERIFIED}
+                and bool(path)
+            )
+        return vals, path, valid_ok
+
     if hasattr(theory, "predict_rows"):
         raw = theory.predict_rows(
             domain,
@@ -2365,10 +3161,12 @@ def _predict_with_theory_and_path(
             intervened_var=intervened_var,
         )
         if isinstance(raw, tuple):
-            y_pred = raw[0]
-            path = list(raw[1]) if len(raw) >= 2 and isinstance(raw[1], (list, tuple)) else []
-            return np.asarray(y_pred, dtype=float), [str(nid) for nid in path]
-        return np.asarray(raw, dtype=float), []
+            y_pred = np.asarray(raw[0], dtype=float)
+            path = [str(nid) for nid in (raw[1] if len(raw) >= 2 and isinstance(raw[1], (list, tuple)) else [])]
+            return y_pred, path, bool(np.all(np.isfinite(y_pred)))
+        y_arr = np.asarray(raw, dtype=float)
+        return y_arr, [], bool(np.all(np.isfinite(y_arr)))
+
     if hasattr(theory, "predict_observation"):
         synthetic_obs = WorldObservation(
             evidence_id="offline_eval_probe",
@@ -2384,11 +3182,13 @@ def _predict_with_theory_and_path(
         )
         raw = theory.predict_observation(synthetic_obs)
         if isinstance(raw, tuple):
-            y_pred = raw[0]
-            path = list(raw[1]) if len(raw) >= 2 and isinstance(raw[1], (list, tuple)) else []
-            return np.asarray(y_pred, dtype=float), [str(nid) for nid in path]
-        return np.asarray(raw, dtype=float), []
-    raise TypeError(f"Theory object {type(theory)!r} exposes neither predict_rows nor predict_observation")
+            y_pred = np.asarray(raw[0], dtype=float)
+            path = [str(nid) for nid in (raw[1] if len(raw) >= 2 and isinstance(raw[1], (list, tuple)) else [])]
+            return y_pred, path, bool(np.all(np.isfinite(y_pred)))
+        y_arr = np.asarray(raw, dtype=float)
+        return y_arr, [], bool(np.all(np.isfinite(y_arr)))
+
+    raise TypeError(f"Theory object {type(theory)!r} exposes neither predict_rows_detailed nor predict_rows")
 
 
 def _safe_rmse(y_pred: np.ndarray, y_true: np.ndarray) -> float:
@@ -2399,22 +3199,40 @@ def _safe_rmse(y_pred: np.ndarray, y_true: np.ndarray) -> float:
     return float(np.sqrt(np.mean((y_pred - y_true) ** 2)))
 
 
+def _is_cert_live_and_valid(theory: Any, cert: Any, nodes_map: dict[str, Any]) -> bool:
+    """Enforce live version, semantic digest, and guard digest validity (`P0-03C` anti-stale check)."""
+    if not getattr(cert, "approved", False):
+        return False
+    if "REDUCES_TO_UNDER_SCOPE" not in (getattr(cert, "relation_types", []) or []):
+        return False
+    if hasattr(theory, "node_semantic_digest"):
+        return bool(is_certificate_currently_valid(theory, cert))
+    # Duck-typed mock fallback: still enforce active status + version + guard digest match!
+    cand_id = str(getattr(cert, "candidate_node_id", ""))
+    cand_node = nodes_map.get(cand_id)
+    if cand_node is None or getattr(cand_node, "epistemic_status", "") != "active":
+        return False
+    cert_ver = int(getattr(cert, "candidate_node_version", 0) or 0)
+    if cert_ver > 0 and cert_ver != int(getattr(cand_node, "version", 1)):
+        return False
+    cert_gdig = str(getattr(cert, "candidate_guard_digest", "") or "")
+    if cert_gdig and hasattr(cand_node, "guard_digest") and cert_gdig != cand_node.guard_digest():
+        return False
+    return True
+
+
 def _probe_has_bound_reduction_certificate(
+    theory: Any,
     probe: EvaluationProbe,
     explanation_path: list[str],
     nodes_map: dict[str, Any],
     certs_list: list[Any],
 ) -> bool:
-    """Verify per-probe that an approved `REDUCES_TO_UNDER_SCOPE` certificate binds the active predictor to `probe.domain`."""
-    approved_certs = [
-        c
-        for c in certs_list
-        if getattr(c, "approved", False) and "REDUCES_TO_UNDER_SCOPE" in (getattr(c, "relation_types", []) or [])
-    ]
-    if not approved_certs:
+    """Verify per-probe that a currently-valid `REDUCES_TO_UNDER_SCOPE` certificate binds the active predictor to `probe.domain`."""
+    live_certs = [c for c in certs_list if _is_cert_live_and_valid(theory, c, nodes_map)]
+    if not live_certs:
         return False
 
-    # Collect active predictor node IDs plus any retired domain children whose `limiting_case_of` points to them
     predictor_ids: set[str] = set(explanation_path)
     if not predictor_ids:
         for nid, nd in nodes_map.items():
@@ -2424,31 +3242,143 @@ def _probe_has_bound_reduction_certificate(
                 if nd_dom == probe.domain or (nd_dom in {"*", "global", "abstract"} and probe.domain in dmaps):
                     predictor_ids.add(str(nid))
 
-    # Expand upstream/downstream through `limiting_case_of` so superseded generalized nodes promoted to `domain="*"` stay bound
-    expanded_ids = set(predictor_ids)
-    changed = True
-    while changed:
-        changed = False
-        for nid, nd in nodes_map.items():
-            lim_target = getattr(nd, "limiting_case_of", None)
-            if lim_target in expanded_ids and str(nid) not in expanded_ids:
-                expanded_ids.add(str(nid))
-                changed = True
-
-    for cert in approved_certs:
+    for cert in live_certs:
         cand_id = str(getattr(cert, "candidate_node_id", ""))
-        if cand_id not in expanded_ids:
+        if cand_id not in predictor_ids:
             continue
         parent_ids = [str(pid) for pid in (getattr(cert, "parent_node_ids", []) or [])]
+        witnesses = getattr(cert, "parent_reduction_witnesses", {}) or {}
         for pid in parent_ids:
+            if witnesses and pid not in witnesses:
+                continue
             p_node = nodes_map.get(pid)
             if p_node is None:
                 continue
             p_dom = getattr(p_node, "domain", "")
             p_status = getattr(p_node, "epistemic_status", "")
-            if p_dom == probe.domain and p_status in {"limiting_case", "collapsed", "regrounded"}:
+            if p_status not in {"limiting_case", "collapsed", "regrounded"}:
+                continue
+            if p_dom == probe.domain:
                 return True
+            # Also check transitive retired domain children when `cand_id` is a `domain="*"` promotion
+            if p_dom in {"*", "global", "abstract"}:
+                dmaps = (getattr(p_node, "metadata", {}) or {}).get("domain_role_maps") or {}
+                if probe.domain in dmaps:
+                    return True
     return False
+
+
+def build_s3_donor_control_episodes(base_seed: int = 4026) -> dict[str, HiddenWorldEpisode]:
+    """Build causal donor-attribution controls for `S3_sparse_cross_domain_transfer` (`#19` Item 3).
+
+    Returns:
+      - `donor_deleted`: identical sparse 5-point target observation & target probe with ALL donor
+        observations removed (proving `WormholeDAG` & `FullHegel` drop from `1.000 -> 0.000` without donor).
+      - `donor_corrupted`: donor observations replaced by an incompatible non-isomorphic cubic/saturation
+        law on identical feature names (proving `Unify` abstains cleanly with zero false transfer).
+    """
+    s3_base = [w for w in build_topological_s1_to_s5_suite(base_seed=base_seed) if w.world_id.startswith("S3_")][0]
+    tgt_obs = s3_base.observations[-1]
+    tgt_probes = [p for p in s3_base.heldout_probes if p.domain == tgt_obs.domain]
+
+    del_obs = [
+        WorldObservation(
+            evidence_id="S3_donor_deleted_obs_00",
+            step_index=0,
+            domain=tgt_obs.domain,
+            feature_names=tgt_obs.feature_names,
+            x_rows=tgt_obs.x_rows,
+            y_values=tgt_obs.y_values,
+            tolerance=tgt_obs.tolerance,
+        )
+    ]
+    del_probes = [
+        EvaluationProbe(
+            probe_id=f"{p.probe_id}_donor_deleted",
+            probe_kind=p.probe_kind,
+            domain=p.domain,
+            feature_names=p.feature_names,
+            x_rows=p.x_rows,
+            y_values=p.y_values,
+            tolerance=p.tolerance,
+            active_after_step=0,
+        )
+        for p in tgt_probes
+    ]
+    ep_deleted = HiddenWorldEpisode(
+        world_id="S3_control_donor_deleted",
+        seed=s3_base.seed + 1000,
+        description="S3 donor-deletion control (target-only 5-point batch without donor domain).",
+        observations=del_obs,
+        heldout_probes=del_probes,
+        active_query_oracle=s3_base.active_query_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "control_kind": "donor_deleted",
+            "systematic_steps": [0],
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(ep_deleted)
+
+    rng_c = np.random.default_rng(base_seed + 1033)
+    corrupt_obs: list[WorldObservation] = []
+    src_obs_template = s3_base.observations[0]
+    for st_i in range(3):
+        xa = np.abs(rng_c.uniform(0.15, 3.20, size=(40, 5)))
+        # Incompatible rational saturation law `4.8 * (1.7*a_0) / (1 + 1.7*a_0)` instead of `1.85*a_0 - 1.85*a_2`
+        ya = 4.80 * (1.70 * xa[:, 0]) / (1.0 + 1.70 * xa[:, 0]) + rng_c.normal(0.0, 0.012, size=40)
+        corrupt_obs.append(
+            _make_observation(
+                world_id="S3_control_donor_corrupted",
+                step_index=st_i,
+                domain=src_obs_template.domain,
+                feature_names=src_obs_template.feature_names,
+                x_arr=xa,
+                y_arr=ya,
+                tolerance=0.075,
+            )
+        )
+    corrupt_obs.append(
+        WorldObservation(
+            evidence_id="S3_control_donor_corrupted_obs_03",
+            step_index=3,
+            domain=tgt_obs.domain,
+            feature_names=tgt_obs.feature_names,
+            x_rows=tgt_obs.x_rows,
+            y_values=tgt_obs.y_values,
+            tolerance=tgt_obs.tolerance,
+        )
+    )
+    corrupt_probes = [
+        EvaluationProbe(
+            probe_id=f"{p.probe_id}_donor_corrupted",
+            probe_kind=p.probe_kind,
+            domain=p.domain,
+            feature_names=p.feature_names,
+            x_rows=p.x_rows,
+            y_values=p.y_values,
+            tolerance=p.tolerance,
+            active_after_step=3,
+        )
+        for p in tgt_probes
+    ]
+    ep_corrupted = HiddenWorldEpisode(
+        world_id="S3_control_donor_corrupted",
+        seed=s3_base.seed + 2000,
+        description="S3 incompatible-donor control (donor replaced by non-isomorphic saturation physics).",
+        observations=corrupt_obs,
+        heldout_probes=corrupt_probes,
+        active_query_oracle=s3_base.active_query_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "control_kind": "donor_corrupted",
+            "systematic_steps": [0, 1, 2, 3],
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(ep_corrupted)
+    return {"donor_deleted": ep_deleted, "donor_corrupted": ep_corrupted}
 
 
 def evaluate_theory_on_world(
@@ -2457,24 +3387,17 @@ def evaluate_theory_on_world(
     step_reports: list[M11StepReport],
     *,
     step_theories: dict[int, Any] | None = None,
+    require_activation_snapshots: bool = False,
 ) -> dict[str, Any]:
-    """Compute ALL 6 GPT-6.2 Section 10 metrics strictly offline.
-
-    Probe activation & scoring contract:
-      - Only `WorldObservation`s up to `n_observed_steps = len(step_reports)` (or all if `step_reports` empty)
-        and `EvaluationProbe`s with `probe.active_after_step < n_observed_steps` are evaluated!
-      - End-of-run `novel_prediction_accuracy` evaluates active probes against `theory` (the final state at
-        `n_observed_steps - 1`), while `novel_prediction_at_activation` evaluates each probe against
-        `step_theories[probe.active_after_step]` whenever per-step snapshots are supplied.
-      - Mean OOD RMSE values are explicitly capped at `50.0` (`mean_rmse_capped_50`) to prevent single
-        divergent polynomial extrapolations from dominating arithmetic means.
-      - `limiting_case_recovery.certificate_coverage` is computed strictly per limiting probe via
-        domain-and-predictor-bound `REDUCES_TO_UNDER_SCOPE` certificate verification.
-    """
+    """Compute ALL 6 GPT-6.2 Section 10 metrics + RetroactiveResolution & UnificationYield strictly offline."""
     obligations_map: dict[str, Any] = getattr(theory, "obligations", {}) or {}
     nodes_map: dict[str, Any] = getattr(theory, "nodes", {}) or {}
     certs_list: list[Any] = list(getattr(theory, "certificates", []) or [])
+    receipt_store = getattr(theory, "verification_receipts", None)
+    receipt_counts: dict[str, int] = receipt_store.counts() if receipt_store is not None and hasattr(receipt_store, "counts") else {}
     report_by_eid = {r.evidence_id: r for r in step_reports}
+
+    evidence_regime = str(world.oracle_audit_metadata.get("evidence_regime", REGIME_I_CONTROLLED_DEV))
 
     max_step_observed = (
         max((int(r.step_index) for r in step_reports), default=-1)
@@ -2483,7 +3406,7 @@ def evaluate_theory_on_world(
     )
     evaluated_observations = [obs for obs in world.observations if obs.step_index <= max_step_observed]
 
-    # 1. Historical Explanation Retention (re-evaluated live against immutable tolerances)
+    # 1. Historical Explanation Retention (strict fail-closed in-scope check + immutable tolerances)
     validated_total = 0
     validated_retained = 0
     all_explained = 0
@@ -2491,27 +3414,29 @@ def evaluate_theory_on_world(
 
     for obs in evaluated_observations:
         y_true = np.asarray(obs.y_values, dtype=float)
-        y_pred, _ = _predict_with_theory_and_path(
+        y_pred, _, valid_in_scope = _predict_with_theory_and_path(
             theory=theory,
             domain=obs.domain,
             feature_names=obs.feature_names,
             x_rows=obs.x_rows,
             is_interventional=obs.is_interventional,
             intervened_var=obs.intervened_var,
+            require_in_scope=True,
         )
-        final_live_rmse = _safe_rmse(y_pred, y_true)
-        within_tol_now = bool(math.isfinite(final_live_rmse) and final_live_rmse <= obs.tolerance)
+        final_live_rmse = _safe_rmse(y_pred, y_true) if valid_in_scope else float("inf")
+        within_tol_now = bool(valid_in_scope and math.isfinite(final_live_rmse) and final_live_rmse <= obs.tolerance)
         if within_tol_now:
             all_explained += 1
 
         ob_entry = obligations_map.get(obs.evidence_id)
         rep = report_by_eid.get(obs.evidence_id)
         was_validated = False
-        if rep is not None and math.isfinite(rep.final_rmse) and rep.final_rmse <= obs.tolerance:
+        if ob_entry is not None and bool(getattr(ob_entry, "ever_validated", False)):
+            was_validated = True
+        elif rep is not None and rep.contradiction_resolved and math.isfinite(rep.final_rmse) and rep.final_rmse <= obs.tolerance:
             was_validated = True
         elif ob_entry is not None and getattr(ob_entry, "epistemic_status", "") in {
             "explained",
-            "noisy_accepted",
             "reinterpreted",
         }:
             was_validated = True
@@ -2527,6 +3452,7 @@ def evaluate_theory_on_world(
                 "domain": obs.domain,
                 "tolerance": obs.tolerance,
                 "was_validated": was_validated,
+                "valid_in_scope": valid_in_scope,
                 "final_live_rmse": round(final_live_rmse, 6) if math.isfinite(final_live_rmse) else None,
                 "retained_within_tolerance": within_tol_now,
             }
@@ -2534,8 +3460,9 @@ def evaluate_theory_on_world(
 
     retention_rate = float(validated_retained / validated_total) if validated_total > 0 else 0.0
     all_historical_rate = float(all_explained / len(evaluated_observations)) if evaluated_observations else 0.0
+    retained_eid_set = {rec["evidence_id"] for rec in per_obligation_audit if rec["retained_within_tolerance"]}
 
-    # 2. Contradiction Resolution Rate
+    # 2. Contradiction Resolution + Delayed Retroactive Historical Resolution (`Q_2`)
     encountered_contradictions = [
         r for r in step_reports
         if (not math.isfinite(r.initial_rmse)) or (r.initial_rmse > world.observations[r.step_index].tolerance)
@@ -2549,6 +3476,30 @@ def evaluate_theory_on_world(
         if encountered_contradictions
         else 1.0
     )
+
+    # Track obligations that were initially unresolved at their arrival step `t` (`Omega_unresolved`)
+    initially_unresolved_eids: set[str] = set()
+    reported_retro_eids: set[str] = set()
+    for r in step_reports:
+        obs_r = world.observations[r.step_index]
+        if (not r.contradiction_resolved) or (not math.isfinite(r.final_rmse)) or (r.final_rmse > obs_r.tolerance):
+            initially_unresolved_eids.add(r.evidence_id)
+        for retro_eid in (getattr(r, "retroactively_resolved_ids", None) or []):
+            reported_retro_eids.add(str(retro_eid))
+
+    retroactively_explained_eids = sorted(
+        (initially_unresolved_eids | reported_retro_eids) & retained_eid_set & initially_unresolved_eids
+    )
+    has_retro_opportunity = len(initially_unresolved_eids) > 0
+    retroactive_resolution_rate = (
+        float(len(retroactively_explained_eids) / len(initially_unresolved_eids))
+        if has_retro_opportunity
+        else 0.0
+    )
+    structural_revision_steps = sum(
+        1 for r in step_reports if r.chosen_action not in {"NoChange", "Reuse"}
+    )
+    unification_yield = float(len(retroactively_explained_eids) / max(structural_revision_steps, 1))
 
     audit_by_step = {obs.step_index: rec for obs, rec in zip(evaluated_observations, per_obligation_audit)}
     sys_indices = [
@@ -2567,12 +3518,21 @@ def evaluate_theory_on_world(
     )
     noise_stability_rate = float(noise_stable / len(noise_indices)) if noise_indices else 1.0
 
-    contradiction_resolution_rate = min(online_contradiction_rate, systematic_resolution_rate)
+    # End-to-end resolution uses `systematic_resolution_rate` when retroactive recovery resolves earlier anomalies,
+    # otherwise bounded by online + systematic consistency.
+    contradiction_resolution_rate = (
+        systematic_resolution_rate
+        if len(retroactively_explained_eids) > 0
+        else min(online_contradiction_rate, systematic_resolution_rate)
+    )
 
-    # 3 & 4. Held-out Evaluation Probes (strictly honoring `active_after_step <= max_step_observed`!)
+    # 3 & 4. Held-out Evaluation Probes (strictly honoring `active_after_step <= max_step_observed`
+    # and `N05` fail-closed handling when `active_after_step` snapshots are missing!)
     novel_kinds = ("transition_ood", "interventional_ood", "cross_domain_transfer")
     probe_records: list[dict[str, Any]] = []
     skipped_inactive_probe_ids: list[str] = []
+    missing_activation_snapshot_probes: list[str] = []
+    check_activation = bool(require_activation_snapshots or step_theories is not None)
     by_kind_buckets: dict[str, list[dict[str, Any]]] = {
         "transition_ood": [],
         "interventional_ood": [],
@@ -2587,21 +3547,23 @@ def evaluate_theory_on_world(
             continue
 
         y_true = np.asarray(probe.y_values, dtype=float)
-        y_pred, exp_path = _predict_with_theory_and_path(
+        y_pred, exp_path, pred_valid = _predict_with_theory_and_path(
             theory=theory,
             domain=probe.domain,
             feature_names=probe.feature_names,
             x_rows=probe.x_rows,
             is_interventional=probe.is_interventional,
             intervened_var=probe.intervened_var,
+            require_in_scope=False,
         )
-        rmse = _safe_rmse(y_pred, y_true)
-        passed = bool(math.isfinite(rmse) and rmse <= probe.tolerance)
+        rmse = _safe_rmse(y_pred, y_true) if pred_valid else float("inf")
+        passed = bool(pred_valid and math.isfinite(rmse) and rmse <= probe.tolerance)
         rmse_capped = round(min(rmse, 50.0), 6) if math.isfinite(rmse) else 50.0
 
         bound_cert = False
         if probe.probe_kind == "limiting_case":
             bound_cert = _probe_has_bound_reduction_certificate(
+                theory=theory,
                 probe=probe,
                 explanation_path=exp_path,
                 nodes_map=nodes_map,
@@ -2610,19 +3572,30 @@ def evaluate_theory_on_world(
 
         act_rmse_capped: float | None = None
         act_passed: bool | None = None
-        if step_theories is not None and int(probe.active_after_step) in step_theories:
-            th_at_act = step_theories[int(probe.active_after_step)]
-            y_act, _ = _predict_with_theory_and_path(
-                theory=th_at_act,
-                domain=probe.domain,
-                feature_names=probe.feature_names,
-                x_rows=probe.x_rows,
-                is_interventional=probe.is_interventional,
-                intervened_var=probe.intervened_var,
-            )
-            r_act = _safe_rmse(y_act, y_true)
-            act_passed = bool(math.isfinite(r_act) and r_act <= probe.tolerance)
-            act_rmse_capped = round(min(r_act, 50.0), 6) if math.isfinite(r_act) else 50.0
+        act_status = "not_requested"
+        if check_activation:
+            act_step = int(probe.active_after_step)
+            if step_theories is not None and act_step in step_theories and step_theories[act_step] is not None:
+                th_at_act = step_theories[act_step]
+                y_act, _, act_valid = _predict_with_theory_and_path(
+                    theory=th_at_act,
+                    domain=probe.domain,
+                    feature_names=probe.feature_names,
+                    x_rows=probe.x_rows,
+                    is_interventional=probe.is_interventional,
+                    intervened_var=probe.intervened_var,
+                    require_in_scope=False,
+                )
+                r_act = _safe_rmse(y_act, y_true) if act_valid else float("inf")
+                act_passed = bool(act_valid and math.isfinite(r_act) and r_act <= probe.tolerance)
+                act_rmse_capped = round(min(r_act, 50.0), 6) if math.isfinite(r_act) else 50.0
+                act_status = "valid_snapshot"
+            else:
+                # N05 Fail-Closed: NEVER silently skip or backfill missing activation snapshot with final-step!
+                missing_activation_snapshot_probes.append(probe.probe_id)
+                act_passed = False
+                act_rmse_capped = 50.0
+                act_status = "missing_snapshot_invalid"
 
         rec = {
             "probe_id": probe.probe_id,
@@ -2631,19 +3604,21 @@ def evaluate_theory_on_world(
             "active_after_step": int(probe.active_after_step),
             "evaluated_state": "end_of_episode",
             "tolerance": probe.tolerance,
+            "prediction_valid": pred_valid,
             "rmse": round(rmse, 6) if math.isfinite(rmse) else None,
             "rmse_capped_50": rmse_capped,
             "rmse_capped": rmse_capped,
             "passed": passed,
             "has_bound_reduction_certificate": bound_cert if probe.probe_kind == "limiting_case" else None,
+            "activation_snapshot_status": act_status,
             "at_active_after_step_rmse_capped_50": act_rmse_capped,
             "at_active_after_step_passed": act_passed,
         }
         probe_records.append(rec)
         by_kind_buckets.setdefault(probe.probe_kind, []).append(rec)
-        if probe.probe_kind in novel_kinds and act_passed is not None and act_rmse_capped is not None:
+        if probe.probe_kind in novel_kinds and check_activation:
             activation_novel_records.append(
-                {"passed": act_passed, "rmse_capped": act_rmse_capped}
+                {"passed": bool(act_passed), "rmse_capped": float(act_rmse_capped if act_rmse_capped is not None else 50.0)}
             )
 
     def _summarize_bucket(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -2677,45 +3652,49 @@ def evaluate_theory_on_world(
     novel_summary["evaluation_stage"] = "end_of_episode"
     novel_summary["rmse_cap"] = 50.0
     novel_summary["by_kind"] = {k: _summarize_bucket(by_kind_buckets.get(k, [])) for k in novel_kinds}
-    if activation_novel_records:
-        novel_summary["at_active_after_step"] = _summarize_bucket(activation_novel_records)
+    if check_activation:
+        act_summary = _summarize_bucket(activation_novel_records)
+        act_summary["complete"] = len(missing_activation_snapshot_probes) == 0
+        act_summary["missing_snapshot_probes"] = list(missing_activation_snapshot_probes)
+        novel_summary["at_active_after_step"] = act_summary
 
     lim_records = by_kind_buckets.get("limiting_case", [])
     limiting_summary = _summarize_bucket(lim_records)
     limiting_nodes = [
         n for n in nodes_map.values() if getattr(n, "epistemic_status", "") in {"limiting_case", "regrounded"}
     ]
-    approved_reduction_certs = [
-        c for c in certs_list
-        if getattr(c, "approved", False) and "REDUCES_TO_UNDER_SCOPE" in (getattr(c, "relation_types", []) or [])
-    ]
+    live_reduction_certs = [c for c in certs_list if _is_cert_live_and_valid(theory, c, nodes_map)]
     cert_cov = (
         float(sum(1 for r in lim_records if r["has_bound_reduction_certificate"]) / len(lim_records))
         if lim_records
         else 0.0
     )
     limiting_summary["limiting_case_nodes_count"] = len(limiting_nodes)
-    limiting_summary["approved_reduction_certificates"] = len(approved_reduction_certs)
+    limiting_summary["approved_reduction_certificates"] = len(live_reduction_certs)
     limiting_summary["certificate_coverage"] = round(cert_cov, 6)
 
     # 5. Structural Complexity & Theory Compression (heuristic symbolic MDL bits)
     active_nodes = [n for n in nodes_map.values() if getattr(n, "epistemic_status", "active") == "active"]
+    global_shared_nodes = [
+        n for n in active_nodes if getattr(n, "domain", "") in {"*", "global", "abstract"}
+    ]
     final_active_nodes = len(active_nodes)
     heuristic_mdl_bits = float(sum(float(n.mdl_bits()) for n in nodes_map.values()))
     compression_ratio = float(all_explained / max(heuristic_mdl_bits, 1.0))
 
     theory_compression = {
         "final_active_nodes": final_active_nodes,
+        "active_global_shared_nodes": len(global_shared_nodes),
         "total_nodes_including_retired": len(nodes_map),
         "heuristic_mdl_bits": round(heuristic_mdl_bits, 6),
         "final_total_mdl_bits": round(heuristic_mdl_bits, 6),
-        "complexity_metric_definition": "heuristic_symbolic_mdl_bits (node_overhead + token_ops + guard_clauses)",
+        "complexity_metric_definition": "heuristic_symbolic_mdl_bits (AST + params + guards + edges)",
         "explained_obligations": all_explained,
         "total_obligations": len(evaluated_observations),
         "compression_ratio": round(compression_ratio, 6),
     }
 
-    # 6. Revision Cost (committed step blanket telemetry)
+    # 6. Revision Cost (committed blanket telemetry + real VerificationReceiptStore event counts)
     total_reverified = int(sum(int(r.blanket_reverified_count) for r in step_reports))
     total_cert_reuses = int(sum(int(r.blanket_reused_cert_count) for r in step_reports))
     total_checks_full = total_reverified + total_cert_reuses
@@ -2731,6 +3710,8 @@ def evaluate_theory_on_world(
         "blanket_speedup_ratio": round(blanket_speedup, 6),
         "verification_savings_fraction": round(savings_fraction, 6),
         "total_active_queries": total_active_queries,
+        "verification_receipt_counts": receipt_counts,
+        "total_verification_receipt_events": int(sum(receipt_counts.values())),
         "wall_clock_ms": round(wall_ms, 4),
     }
 
@@ -2738,8 +3719,17 @@ def evaluate_theory_on_world(
     for r in step_reports:
         action_counts[r.chosen_action] = action_counts.get(r.chosen_action, 0) + 1
 
+    evaluation_complete = len(missing_activation_snapshot_probes) == 0
+    evaluation_status = (
+        "complete" if evaluation_complete else "incomplete_missing_activation_snapshot"
+    )
+
     return {
         "world_id": world.world_id,
+        "evidence_regime": evidence_regime,
+        "evaluation_complete": evaluation_complete,
+        "evaluation_status": evaluation_status,
+        "missing_activation_snapshot_probes": missing_activation_snapshot_probes,
         "n_steps": len(evaluated_observations),
         "total_world_steps": len(world.observations),
         "skipped_inactive_probes": skipped_inactive_probe_ids,
@@ -2759,6 +3749,17 @@ def evaluate_theory_on_world(
             "noise_step_stability_rate": round(noise_stability_rate, 6),
             "encountered_contradictions": len(encountered_contradictions),
             "resolved_contradictions": len(resolved_contradictions),
+        },
+        "retroactive_resolution_rate": round(retroactive_resolution_rate, 6),
+        "unification_yield": round(unification_yield, 6),
+        "retroactive_resolution_detail": {
+            "has_retroactive_opportunity": has_retro_opportunity,
+            "initially_unresolved_count": len(initially_unresolved_eids),
+            "initially_unresolved_ids": sorted(initially_unresolved_eids),
+            "retroactively_resolved_count": len(retroactively_explained_eids),
+            "retroactively_resolved_ids": retroactively_explained_eids,
+            "structural_revision_steps": structural_revision_steps,
+            "unification_yield": round(unification_yield, 6),
         },
         "novel_prediction_accuracy": novel_summary,
         "novel_prediction_pass_rate": novel_summary["pass_rate"],

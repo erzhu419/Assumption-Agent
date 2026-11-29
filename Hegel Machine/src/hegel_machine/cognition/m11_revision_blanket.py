@@ -15,10 +15,10 @@ Implements:
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import permutations
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -26,8 +26,10 @@ from scipy.spatial import cKDTree
 from .m6_causal_wormhole_sandbox import is_d_separated_dag, partial_corr_xy_given_z
 from .m11_contracts import (
     ExplanationObligation,
+    PredictionResult,
     RevisionBlanketResult,
     TheoryNode,
+    VALID_IN_SCOPE,
     WorldObservation,
 )
 from .m11_theory_state import (
@@ -36,6 +38,9 @@ from .m11_theory_state import (
     evaluate_basis_matrix,
     extract_basis_variables,
 )
+
+if TYPE_CHECKING:
+    from .m11_dialectical_engine import DialecticalRevisionEngine
 
 
 M11_CONFLICT_CAUSES: tuple[str, ...] = (
@@ -104,7 +109,7 @@ class ContradictionEngine:
         has_active_model: bool,
     ) -> tuple[bool, dict[str, float]]:
         n = resid.size
-        if rmse <= obs.tolerance + 1e-12:
+        if has_active_model and rmse <= obs.tolerance:
             return True, {"mean_t_stat": 0.0, "max_quad_f_stat": 0.0, "max_split_t_stat": 0.0}
         if not has_active_model or n < 8:
             return False, {}
@@ -227,21 +232,28 @@ class ContradictionEngine:
         obs: WorldObservation,
         y_pred: np.ndarray | None = None,
         explanation_path: list[str] | None = None,
+        *,
+        prediction: PredictionResult | None = None,
     ) -> ConflictDiagnosis:
         """Diagnose why `obs` conflicts with `theory` without accessing any hidden world metadata."""
-        if y_pred is None or explanation_path is None:
-            y_pred_calc, path_calc, _ = theory.predict_observation(obs)
+        if prediction is None and (y_pred is None or explanation_path is None):
+            prediction = theory.predict_observation_detailed(obs)
+        if prediction is not None:
             if y_pred is None:
-                y_pred = y_pred_calc
+                y_pred = np.asarray(prediction.values, dtype=float)
             if explanation_path is None:
-                explanation_path = path_calc
+                explanation_path = prediction.explanation_path
 
-        x_arr = np.asarray(obs.x_rows, dtype=float)
-        if x_arr.ndim == 1:
-            x_arr = x_arr.reshape(1, -1) if len(obs.feature_names) > 0 else x_arr.reshape(-1, 1)
+        assert y_pred is not None and explanation_path is not None
+        x_arr = np.asarray(obs.x_rows, dtype=float).reshape(len(obs.x_rows), len(obs.feature_names))
         y_arr = np.asarray(obs.y_values, dtype=float)
-        resid = y_arr - y_pred
-        rmse = float(np.sqrt(np.mean(resid**2))) if resid.size > 0 else 0.0
+        finite_predictions = bool(np.all(np.isfinite(y_pred)))
+        verified_scope = prediction.is_valid_in_scope if prediction is not None else bool(explanation_path)
+        with np.errstate(over="ignore", invalid="ignore"):
+            resid = y_arr - y_pred if finite_predictions else np.zeros_like(y_arr)
+            rmse = float(np.sqrt(np.mean(resid**2))) if resid.size and verified_scope else float("inf")
+        if not np.all(np.isfinite(resid)):
+            resid = np.zeros_like(y_arr)
 
         # 1. Pure noise / already within tolerance
         is_noise, noise_stats = cls._is_unstructured_noise(
@@ -249,10 +261,10 @@ class ContradictionEngine:
             resid=resid,
             rmse=rmse,
             obs=obs,
-            has_active_model=bool(explanation_path),
+            has_active_model=verified_scope and math.isfinite(rmse),
         )
         if is_noise:
-            action = "Reuse" if rmse <= obs.tolerance + 1e-12 else "NoChange"
+            action = "Reuse" if rmse <= obs.tolerance else "NoChange"
             return ConflictDiagnosis(
                 conflict_kind="noise_only",
                 residual_rmse=rmse,
@@ -360,7 +372,8 @@ class ContradictionEngine:
                     for obl in theory.obligations.values()
                     if obl.evidence_id != obs.evidence_id
                     and obl.domain == obs.domain
-                    and obl.epistemic_status in {"explained", "reinterpreted"}
+                    and obl.observation.feature_names == obs.feature_names
+                    and obl.ever_validated
                     and leaf.node_id in obl.explanation_path
                 ]
                 try:
@@ -469,6 +482,7 @@ class ContradictionEngine:
             obl
             for obl in theory.obligations.values()
             if obl.domain == obs.domain and obl.evidence_id != obs.evidence_id and obl.observation.x_rows
+            and obl.observation.feature_names == obs.feature_names
         ]
         if hist_domain_obls and x_arr.shape[0] > 0:
             x_hist = np.vstack([np.asarray(obl.observation.x_rows, dtype=float) for obl in hist_domain_obls])
@@ -597,7 +611,7 @@ class DynamicRevisionBlanket:
         obls = [
             obl
             for obl in theory.obligations.values()
-            if node_id in obl.bound_node_versions and obl.epistemic_status in {"explained", "reinterpreted"}
+            if node_id in obl.bound_node_versions and _currently_explained(obl)
         ]
         if not obls:
             nd = theory.nodes.get(node_id)
@@ -615,7 +629,7 @@ class DynamicRevisionBlanket:
     ) -> RevisionBlanketResult:
         """Find possible revision paths around a conflict before candidate-specific verification."""
         if explanation_path is None:
-            _, explanation_path, _ = theory.predict_observation(obs)
+            explanation_path = theory.predict_observation_detailed(obs).explanation_path
 
         seed_nodes = [nid for nid in explanation_path if nid in theory.nodes]
         if not seed_nodes:
@@ -732,7 +746,7 @@ class DynamicRevisionBlanket:
         to_reverify: list[str] = []
         reused: list[str] = []
         for eid, obl in theory.obligations.items():
-            if eid == obs.evidence_id or not obl.certificate_hash:
+            if eid == obs.evidence_id or not _has_reusable_prediction(obl):
                 to_reverify.append(eid)
             elif (
                 obl.domain not in affected_domains
@@ -778,6 +792,10 @@ class DynamicRevisionBlanket:
                     if parent is None or parent.epistemic_status != "active":
                         predictions.append(np.zeros(len(obs.x_rows)))
                         continue
+                    theory.verification_receipts.record(
+                        "additive_boundary", evidence_id=obl.evidence_id, candidate_id=child.node_id,
+                        parent_node_id=parent_id, side="prior" if state is theory else "candidate",
+                    )
                     try:
                         predictions.append(
                             state.evaluate_single_node(
@@ -901,7 +919,7 @@ class DynamicRevisionBlanket:
             child_obligations = [
                 obl
                 for obl in theory.obligations.values()
-                if cid in obl.bound_node_versions and obl.epistemic_status in {"explained", "reinterpreted"}
+                if cid in obl.bound_node_versions and _currently_explained(obl)
             ]
             if parent_ids and child_obligations:
                 cert = cls._additive_boundary_certificate(theory, candidate_theory, child, parent_ids, child_obligations)
@@ -954,8 +972,7 @@ class DynamicRevisionBlanket:
             )
             if (
                 eid == conflict_evidence_id
-                or not obl.certificate_hash
-                or not obl.explanation_path
+                or not _has_reusable_prediction(obl)
                 or bound_changed
                 or not versions_match
                 or old_digests[domain] != obl.bound_guard_digest
@@ -982,10 +999,39 @@ class DynamicRevisionBlanket:
         )
 
 
-def _obligation_passes_retention(old_obl: ExplanationObligation, new_rmse: float) -> bool:
-    if old_obl.epistemic_status in {"explained", "reinterpreted", "noisy_accepted"}:
-        return bool(new_rmse <= old_obl.tolerance + 1e-12)
-    return True
+def _has_reusable_prediction(obl: ExplanationObligation) -> bool:
+    return bool(
+        obl.certificate_hash
+        and obl.execution_status == VALID_IN_SCOPE
+        and obl.prediction_result is not None
+        and obl.prediction_result.is_valid_in_scope
+        and obl.explanation_path
+    )
+
+
+def _currently_explained(obl: ExplanationObligation) -> bool:
+    return obl.ever_validated and _obligation_passes_retention(obl, obl)
+
+
+def _obligation_passes_retention(
+    old_obl: ExplanationObligation,
+    new_result: ExplanationObligation | PredictionResult,
+    residual_rmse: float | None = None,
+) -> bool:
+    if not old_obl.ever_validated:
+        return True
+    if isinstance(new_result, ExplanationObligation):
+        if new_result.execution_status != VALID_IN_SCOPE or not new_result.explanation_path:
+            return False
+        residual_rmse = new_result.residual_rmse
+        new_result = new_result.prediction_result
+    return bool(
+        new_result is not None
+        and new_result.is_valid_in_scope
+        and residual_rmse is not None
+        and math.isfinite(residual_rmse)
+        and residual_rmse <= old_obl.tolerance
+    )
 
 
 def verify_blanket_equivalence_with_full_reverify(
@@ -1006,19 +1052,22 @@ def verify_blanket_equivalence_with_full_reverify(
     blanket_verdicts: dict[str, bool] = {}
     full_verdicts: dict[str, bool] = {}
     mismatched_ids: list[str] = []
+    n_reverified = 0
+    n_reused = 0
 
     for eid, old_obl in theory.obligations.items():
-        # 1. Blanket incremental path: zero evaluation for reused certificates!
         if eid in reused_set and eid not in reverify_set:
-            b_ok = _obligation_passes_retention(old_obl, old_obl.residual_rmse)
+            candidate_theory.verification_receipts.record("cert_reuse", evidence_id=eid, stage="blanket_parity")
+            incremental_obl = old_obl
+            n_reused += 1
         else:
-            eval_obl = candidate_theory.explain_obligation(old_obl, update_ledger=False)
-            b_ok = _obligation_passes_retention(old_obl, eval_obl.residual_rmse)
+            incremental_obl = candidate_theory.explain_obligation(old_obl, update_ledger=False)
+            n_reverified += 1
+        b_ok = _obligation_passes_retention(old_obl, incremental_obl)
         blanket_verdicts[eid] = b_ok
 
-        # 2. Brute-force full re-verification path: always evaluates every obligation
         full_obl = candidate_theory.explain_obligation(old_obl, update_ledger=False)
-        f_ok = _obligation_passes_retention(old_obl, full_obl.residual_rmse)
+        f_ok = _obligation_passes_retention(old_obl, full_obl)
         full_verdicts[eid] = f_ok
 
         if b_ok != f_ok:
@@ -1027,9 +1076,6 @@ def verify_blanket_equivalence_with_full_reverify(
     blanket_passed = all(blanket_verdicts.values())
     full_passed = all(full_verdicts.values())
     n_total = len(theory.obligations)
-    n_reverified = len(blanket.obligations_to_reverify)
-    n_reused = len(blanket.obligations_certificate_reused)
-
     return {
         "equivalent": (blanket_passed == full_passed) and (len(mismatched_ids) == 0),
         "blanket_passed": blanket_passed,
@@ -1041,4 +1087,76 @@ def verify_blanket_equivalence_with_full_reverify(
         "full_reverify_count": n_total,
         "verification_cost_fraction": 0.0 if n_total == 0 else round(float(n_reverified) / float(n_total), 6),
         "expanded_to_global": blanket.expanded_to_global,
+    }
+
+
+def _predictions_equal(first: PredictionResult | None, second: PredictionResult | None) -> bool:
+    if first is None or second is None:
+        return first is second
+    return bool(
+        first.execution_status == second.execution_status
+        and first.failure_reason == second.failure_reason
+        and first.valid_mask == second.valid_mask
+        and first.in_scope_mask == second.in_scope_mask
+        and first.explanation_path == second.explanation_path
+        and first.bound_node_versions == second.bound_node_versions
+        and np.array_equal(first.values, second.values, equal_nan=True)
+    )
+
+
+def verify_per_candidate_blanket_parity(
+    engine: DialecticalRevisionEngine,
+    theory: GlobalTheoryState,
+    obs: WorldObservation,
+) -> dict[str, Any]:
+    """Replay a single candidate pool with incremental and full historical verification."""
+    source = theory.clone()
+    obs = source.append_obligation(obs).observation
+    source.validate_graph_integrity()
+    initial = source.explain_obligation(obs, update_ledger=False, step_index=obs.step_index)
+    initial_rmse = initial.residual_rmse if initial.execution_status == VALID_IN_SCOPE else float("inf")
+    diagnosis = engine._diagnose_observation(source, obs, initial)
+    pre_blanket = DynamicRevisionBlanket.discover_blanket(
+        source, obs, explanation_path=diagnosis.explanation_path, diagnosis=diagnosis,
+    )
+    proposals = engine._collect_all_proposals(
+        source, obs, diagnosis, pre_blanket, initial_rmse,
+    ) if obs.x_rows else []
+    candidates: list[dict[str, Any]] = []
+    for index, proposal in enumerate(proposals):
+        incremental = engine.evaluate_candidate(
+            source, obs, replace(proposal), use_blanket=True, diagnosis=diagnosis,
+        )
+        brute_force = engine.evaluate_candidate(
+            source, obs, replace(proposal), use_blanket=False, diagnosis=diagnosis,
+        )
+        incremental_predictions = incremental.obligation_predictions
+        full_predictions = brute_force.obligation_predictions
+        mismatch_ids = sorted(
+            eid for eid in incremental_predictions.keys() | full_predictions.keys()
+            if eid not in incremental_predictions or eid not in full_predictions
+            or not _predictions_equal(incremental_predictions[eid], full_predictions[eid])
+        )
+        objective_match = incremental.objective_score == brute_force.objective_score
+        verdict_match = (
+            incremental.gate_passed == brute_force.gate_passed
+            and incremental.gate_reason == brute_force.gate_reason
+        )
+        candidates.append({
+            "index": index,
+            "action": proposal.action,
+            "primary_node_id": proposal.primary_node_id,
+            "mismatched_prediction_ids": mismatch_ids,
+            "objective_match": objective_match,
+            "verdict_match": verdict_match,
+            "equivalent": not mismatch_ids and objective_match and verdict_match,
+        })
+    checked = len(candidates)
+    matched = sum(entry["equivalent"] for entry in candidates)
+    return {
+        "equivalent": matched == checked,
+        "candidate_count": checked,
+        "matched_candidate_count": matched,
+        "per_candidate_match_rate": matched / checked if checked else 1.0,
+        "candidates": candidates,
     }

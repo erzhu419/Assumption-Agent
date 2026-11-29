@@ -1,0 +1,2025 @@
+"""Zero-leakage isolated GPT/Codex `TheoryPatch` proposer bridge and M11.3A `D1-D6` Dev Suite.
+
+Architectural & Anti-Leakage Guarantees (`G01–G08`):
+  1. **Physical Filesystem Isolation**: Every external proposer invocation executes inside a fresh,
+     empty temporary directory `/tmp/hegel_m11_3_sandbox_<run_id>_c<seq>_<nonce>/` containing ONLY:
+       - `public_context.json` (prefix-only `WorldObservation` summary with `step_index <= t`, active
+         theory summary, `ConflictDiagnosis`, `RevisionBlanketResult`, and `base_theory_sha256`),
+       - `patch_schema.json` (strict JSON Schema with `additionalProperties: false`),
+       - `instructions.txt` (read-only scientific proposer system prompt).
+     ZERO repository paths, ZERO benchmark generator files, ZERO `oracle_audit_metadata`, ZERO
+     `heldout_probes`, ZERO future observations (`step_index > t`), and ZERO `noise_std_hint` ever
+     enter the sandbox or subprocess environment.
+  2. **Hardened Subprocess Execution + 1 Bounded Retry**: Invokes
+     `codex exec -C <sandbox_dir> --sandbox read-only` with all shell/file-write/web/MCP/plugin
+     features disabled, scrubbed environment variables, dedicated process group (`start_new_session=True`),
+     `os.killpg(..., SIGKILL)` timeout cleanup, and configurable bounded retry (`max_retries=1`) on
+     transient CLI/router/timeout errors while logging EVERY attempt into `attempt_count` and tokens.
+  3. **Authoritative `cost_policy` Conservation**: Uses `hegel_machine.cognition.cost_policy`
+     (`COST_POLICY_VERSION`, `score_single_call_usage`, `aggregate_call_usages`,
+     `assert_hierarchical_ledger_conservation`) for bit-exact Call-UUID Scope-1 v1 & v2 conservation.
+  4. **Explicit `D1-D6` M11.3A Dev Suite + `D2` Donor Controls**: Permanently disjoint from `M11.3B`
+     prospective confirmation seeds (`excluded_from_confirmation=True`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from typing import Any
+import uuid
+
+import numpy as np
+
+from .cost_policy import (
+    COST_POLICY_VERSION,
+    aggregate_call_usages,
+    assert_hierarchical_ledger_conservation,
+    score_single_call_usage,
+)
+from .m11_benchmark_worlds import (
+    REGIME_I_CONTROLLED_DEV,
+    HiddenWorldEpisode,
+    _confounded_posterior_z,
+    _deterministic_box_muller_noise,
+    _make_observation,
+    _make_probe,
+    assert_world_zero_leakage,
+)
+from .m11_contracts import (
+    FORBIDDEN_OBSERVATION_KEYS,
+    M11_ACTION_SPACE,
+    EvaluationProbe,
+    RevisionBlanketResult,
+    TheoryPatch,
+    VerificationReceiptStore,
+    WorldObservation,
+)
+from .m11_os_isolation import BwrapCodexIsolationWrapper, DEFAULT_BWRAP_BIN
+from .m11_revision_blanket import ConflictDiagnosis
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+M11_3_DEV_ARMS: tuple[str, ...] = (
+    "Live_FullHegel",
+    "Live_WormholeDAG",
+    "Live_IndependentSymbolic",
+    "ZeroToken_FullHegel",
+)
+
+_SCRUBBED_ENV_PREFIXES: tuple[str, ...] = ("RUOLI_", "GPT5_")
+_SCRUBBED_ENV_EXACT: frozenset[str] = frozenset(
+    {
+        "OPENAI_BASE_URL",
+        "OPENAI_API_BASE",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+    }
+)
+
+_DISABLED_CODEX_FEATURES: tuple[str, ...] = (
+    "code_mode",
+    "code_mode_host",
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "browser_use",
+    "computer_use",
+    "skill_search",
+    "view_image",
+    "sleep_tool",
+    "tool_suggest",
+)
+
+_EXPECTED_SANDBOX_FILES: frozenset[str] = frozenset(
+    {"public_context.json", "patch_schema.json", "instructions.txt"}
+)
+
+
+def resolve_m11_3_arm_spec(arm_label: str) -> dict[str, Any]:
+    """Map an `M11.3` benchmark arm label to `(engine_arm, use_external_proposer, allowed_operations)`."""
+    if arm_label == "Live_FullHegel":
+        ops = tuple(op for op in M11_ACTION_SPACE if op != "AcquireObservation")
+        return {"arm_label": arm_label, "engine_arm": "FullHegel", "use_external_proposer": True, "allowed_operations": ops}
+    if arm_label == "Live_WormholeDAG":
+        ops = ("NoChange", "LocalRefit", "Reuse", "Specialize", "Unify")
+        return {"arm_label": arm_label, "engine_arm": "WormholeDAG", "use_external_proposer": True, "allowed_operations": ops}
+    if arm_label == "Live_IndependentSymbolic":
+        ops = ("NoChange", "LocalRefit", "Specialize")
+        return {"arm_label": arm_label, "engine_arm": "EqualExprLocal", "use_external_proposer": True, "allowed_operations": ops}
+    if arm_label == "ZeroToken_FullHegel":
+        ops = tuple(op for op in M11_ACTION_SPACE if op != "AcquireObservation")
+        return {"arm_label": arm_label, "engine_arm": "FullHegel", "use_external_proposer": False, "allowed_operations": ops}
+    raise ValueError(f"Unknown M11.3 arm label: {arm_label!r} (expected one of {M11_3_DEV_ARMS})")
+
+
+def allowed_operations_for_engine_arm(arm: str) -> tuple[str, ...]:
+    """Canonical allowed external `TheoryPatch` operations for each engine arm."""
+    if arm == "EqualExprLocal":
+        return ("NoChange", "LocalRefit", "Specialize")
+    if arm == "GrowingTree":
+        return ("NoChange", "LocalRefit", "Reuse", "Specialize")
+    if arm == "WormholeDAG":
+        return ("NoChange", "LocalRefit", "Reuse", "Specialize", "Unify")
+    if arm == "FixedGraph":
+        return ("NoChange", "LocalRefit", "AncestorReweight", "Reuse")
+    if arm == "FlatArchive":
+        return ("NoChange", "LocalRefit")
+    return tuple(op for op in M11_ACTION_SPACE if op != "AcquireObservation")
+
+
+def compute_scope1_v2_cost_units(
+    *,
+    prompt_tokens: int,
+    cached_tokens: int,
+    completion_tokens: int,
+) -> float:
+    """Compute float Scope-1 v2 cost units (`uncached_in + 0.10 * cached_in + 4.0 * out`)."""
+    p_tok = max(0, int(prompt_tokens))
+    c_tok = max(0, min(int(cached_tokens), p_tok))
+    o_tok = max(0, int(completion_tokens))
+    uncached_in = p_tok - c_tok
+    return round(float(uncached_in + 0.10 * c_tok + 4.0 * o_tok), 4)
+
+
+@dataclass
+class ProposerCallReceipt:
+    """Authoritative per-call receipt compatible with `cost_policy.aggregate_call_usages`."""
+
+    call_seq: int
+    call_uuid: str
+    run_id: str
+    arm: str
+    evidence_id: str
+    step_index: int
+    domain: str
+    base_theory_sha256: str
+    sandbox_dir: str
+    model: str
+    reasoning_effort: str
+    status: str  # "ok" | "timeout" | "cli_error" | "malformed_json" | "exception"
+    attempt_count: int
+    usage_unknown_attempt_count: int = 0
+    prompt_tokens: int = 0
+    uncached_prompt_tokens: int = 0
+    cached_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    proxy_v1_u_025c_1o: int = 0
+    proxy_v2_u_010c_4o: int = 0
+    scope1_v2_cost_units: float = 0.0
+    wall_ms: float = 0.0
+    raw_patches_returned: int = 0
+    valid_patches_parsed: int = 0
+    rejected_patches_count: int = 0
+    scientific_rationale: str = ""
+    proposed_patches: tuple[dict[str, Any], ...] = ()
+    bwrap_kernel_isolated: bool = False
+    error_message: str = ""
+    request_sha256: str = ""
+    started_at_utc: str = ""
+    ended_at_utc: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cost_policy_version": COST_POLICY_VERSION,
+            "call_count": 1,
+            "call_seq": self.call_seq,
+            "call_uuid": self.call_uuid,
+            "run_id": self.run_id,
+            "arm": self.arm,
+            "evidence_id": self.evidence_id,
+            "step_index": self.step_index,
+            "domain": self.domain,
+            "base_theory_sha256": self.base_theory_sha256,
+            "sandbox_dir": self.sandbox_dir,
+            "model": self.model,
+            "reasoning_effort": self.reasoning_effort,
+            "status": self.status,
+            "attempt_count": self.attempt_count,
+            "usage_unknown_attempt_count": self.usage_unknown_attempt_count,
+            "prompt_tokens": self.prompt_tokens,
+            "uncached_prompt_tokens": self.uncached_prompt_tokens,
+            "cached_tokens": self.cached_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "proxy_v1_u_025c_1o": self.proxy_v1_u_025c_1o,
+            "proxy_v2_u_010c_4o": self.proxy_v2_u_010c_4o,
+            "scope1_v2_cost_units": self.scope1_v2_cost_units,
+            "wall_ms": round(self.wall_ms, 2),
+            "raw_patches_returned": self.raw_patches_returned,
+            "valid_patches_parsed": self.valid_patches_parsed,
+            "rejected_patches_count": self.rejected_patches_count,
+            "scientific_rationale": self.scientific_rationale,
+            "proposed_patches": [dict(p) for p in self.proposed_patches],
+            "bwrap_kernel_isolated": bool(self.bwrap_kernel_isolated),
+            "error_message": self.error_message,
+            "request_sha256": self.request_sha256,
+            "started_at_utc": self.started_at_utc,
+            "ended_at_utc": self.ended_at_utc,
+        }
+
+
+def build_patch_output_json_schema(allowed_operations: tuple[str, ...] | list[str]) -> dict[str, Any]:
+    """Build strict OpenAI/Codex structured-output JSON Schema (`additionalProperties: false` everywhere)."""
+    ops = [op for op in allowed_operations if op in M11_ACTION_SPACE and op != "AcquireObservation"]
+    if not ops:
+        ops = ["NoChange"]
+
+    patch_item_schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "operation",
+            "target_node_ids",
+            "domain",
+            "proposed_expression",
+            "linear_parameters",
+            "nonlinear_parameters",
+            "parameter_constraints",
+            "basis_terms",
+            "proposed_guard",
+            "requested_dependencies",
+            "feature_role_map",
+            "claim",
+            "falsifiable_predictions",
+        ],
+        "properties": {
+            "operation": {"type": "string", "enum": ops},
+            "target_node_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Existing active TheoryNode IDs from active_theory_nodes targeted by this operation "
+                    "([] ONLY for brand-new domain Specialize; NEVER put feature/variable names here)."
+                ),
+            },
+            "domain": {"type": "string"},
+            "proposed_expression": {"type": ["string", "null"]},
+            "linear_parameters": {"type": "array", "items": {"type": "string"}},
+            "nonlinear_parameters": {"type": "array", "items": {"type": "string"}},
+            "parameter_constraints": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["param", "low", "high"],
+                    "properties": {
+                        "param": {"type": "string"},
+                        "low": {"type": ["number", "null"]},
+                        "high": {"type": ["number", "null"]},
+                    },
+                },
+            },
+            "basis_terms": {"type": "array", "items": {"type": "string"}},
+            "proposed_guard": {
+                "type": ["array", "null"],
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["field", "op", "value"],
+                    "properties": {
+                        "field": {"type": "string"},
+                        "op": {"type": "string", "enum": ["<", "<=", ">", ">=", "=="]},
+                        "value": {"type": "number"},
+                    },
+                },
+            },
+            "requested_dependencies": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Node IDs of OTHER existing active TheoryNodes composed by this patch. "
+                    "ALWAYS set to [] (empty array) unless explicitly referencing an active node_id; "
+                    "NEVER put observed feature/column names (like u_0, x_0, q_1) here!"
+                ),
+            },
+            "feature_role_map": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["role", "feature"],
+                    "properties": {
+                        "role": {"type": "string"},
+                        "feature": {"type": "string"},
+                    },
+                },
+                "description": (
+                    "Optional abstract variable-alias bindings ONLY when proposed_expression uses abstract "
+                    "Python identifier aliases not in feature_names. ALWAYS set to [] (empty array) whenever "
+                    "proposed_expression directly uses observed feature_names!"
+                ),
+            },
+            "claim": {"type": "string"},
+            "falsifiable_predictions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["regime", "expected_behavior"],
+                    "properties": {
+                        "regime": {"type": "string"},
+                        "expected_behavior": {"type": "string"},
+                    },
+                },
+            },
+        },
+    }
+
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["scientific_rationale", "patches"],
+        "properties": {
+            "scientific_rationale": {"type": "string"},
+            "patches": {
+                "type": "array",
+                "items": patch_item_schema,
+            },
+        },
+    }
+
+
+def build_public_proposer_context(
+    *,
+    public_state: Any,
+    obs: WorldObservation,
+    diagnosis: ConflictDiagnosis,
+    blanket: RevisionBlanketResult | None,
+    allowed_operations: tuple[str, ...],
+    max_patches: int = 4,
+) -> dict[str, Any]:
+    """Serialize strictly prefix-causal, zero-leakage public scientific context for the sandbox."""
+    if obs.noise_std_hint is not None:
+        raise ValueError(f"Zero-leakage violation: obs.noise_std_hint is not None ({obs.evidence_id})")
+
+    prefix_history: list[dict[str, Any]] = []
+    for obl in sorted(
+        (public_state.obligations or {}).values(),
+        key=lambda item: (int(item.observation.step_index), str(item.evidence_id)),
+    ):
+        h_obs = obl.observation
+        if int(h_obs.step_index) > int(obs.step_index):
+            raise ValueError(
+                f"Future leakage blocked: obligation {h_obs.evidence_id} at step {h_obs.step_index} > {obs.step_index}"
+            )
+        if h_obs.evidence_id == obs.evidence_id:
+            continue
+        max_preview = min(len(h_obs.x_rows), 16)
+        prefix_history.append(
+            {
+                "evidence_id": h_obs.evidence_id,
+                "step_index": int(h_obs.step_index),
+                "domain": h_obs.domain,
+                "feature_names": list(h_obs.feature_names),
+                "n_rows": len(h_obs.x_rows),
+                "x_preview_rows": [list(r) for r in h_obs.x_rows[:max_preview]],
+                "y_preview_values": list(h_obs.y_values[:max_preview]),
+                "tolerance": float(h_obs.tolerance),
+                "is_interventional": bool(h_obs.is_interventional),
+                "intervened_var": h_obs.intervened_var,
+                "epistemic_status": str(obl.epistemic_status),
+                "ever_validated": bool(obl.ever_validated),
+                "residual_rmse": round(float(obl.residual_rmse), 6) if math.isfinite(obl.residual_rmse) else None,
+            }
+        )
+
+    active_nodes_summary: list[dict[str, Any]] = []
+    current_domain_active_ids: list[str] = []
+    donor_node_ids: list[str] = []
+    for nd in public_state.active_nodes():
+        dmaps = (nd.metadata or {}).get("domain_role_maps") or {}
+        if nd.domain == obs.domain or (nd.domain in {"*", "global", "abstract"} and obs.domain in dmaps):
+            current_domain_active_ids.append(nd.node_id)
+        else:
+            donor_node_ids.append(nd.node_id)
+        active_nodes_summary.append(
+            {
+                "node_id": nd.node_id,
+                "domain": nd.domain,
+                "layer_role": nd.layer_role,
+                "claim": nd.claim,
+                "basis_terms": list(nd.basis_terms),
+                "weights": [round(float(w), 6) for w in nd.weights],
+                "scope_guard": list(nd.scope_guard),
+                "causal_parents": list(nd.causal_parents),
+                "feature_role_map": dict(nd.feature_role_map),
+                "domain_role_maps": dict(dmaps),
+                "symbolic_mechanism": (nd.metadata or {}).get("symbolic_mechanism"),
+                "version": int(nd.version),
+                "mdl_bits": round(float(nd.mdl_bits()), 4),
+            }
+        )
+
+    return {
+        "schema_version": "m11_3_public_context_v2",
+        "base_theory_sha256": str(public_state.theory_sha256()),
+        "max_patches": int(max_patches),
+        "allowed_operations": [op for op in allowed_operations if op != "AcquireObservation"],
+        "allowed_expression_grammar": {
+            "operators": ["+", "-", "*", "/", "**"],
+            "functions": ["sin", "cos", "tanh", "exp", "log1p", "sqrt", "abs"],
+            "note": (
+                "Provide symbolic structure ONLY (`proposed_expression` with named `linear_parameters` "
+                "and `nonlinear_parameters`, OR `basis_terms`, never both). Do NOT hardcode fitted "
+                "floating-point weights; the host fits parameters deterministically via bounded least-squares."
+            ),
+        },
+        "current_observation": {
+            "evidence_id": obs.evidence_id,
+            "step_index": int(obs.step_index),
+            "domain": obs.domain,
+            "feature_names": list(obs.feature_names),
+            "x_rows": [list(r) for r in obs.x_rows],
+            "y_values": list(obs.y_values),
+            "tolerance": float(obs.tolerance),
+            "is_interventional": bool(obs.is_interventional),
+            "intervened_var": obs.intervened_var,
+        },
+        "routing_hints": {
+            "current_domain_active_node_ids": current_domain_active_ids,
+            "cross_domain_donor_node_ids": donor_node_ids,
+        },
+        "historical_prefix_summary": prefix_history,
+        "active_theory_nodes": active_nodes_summary,
+        "conflict_diagnosis": diagnosis.to_dict() if hasattr(diagnosis, "to_dict") else asdict(diagnosis),
+        "revision_blanket": (
+            (blanket.to_dict() if hasattr(blanket, "to_dict") else asdict(blanket))
+            if blanket is not None
+            else None
+        ),
+    }
+
+
+def verify_sandbox_isolation(
+    sandbox_dir: Path,
+    *,
+    current_step_index: int,
+    extra_forbidden_strings: tuple[str, ...] = (),
+) -> None:
+    """Cryptographically and structurally verify `/tmp` sandbox contains ZERO repo links or leaked secrets."""
+    resolved = sandbox_dir.resolve()
+    tmp_root = Path(tempfile.gettempdir()).resolve()
+    if not str(resolved).startswith(str(tmp_root) + os.sep):
+        raise AssertionError(f"Sandbox {resolved} is not isolated under temp root {tmp_root}")
+    if str(_REPO_ROOT.resolve()) in str(resolved):
+        raise AssertionError(f"Sandbox {resolved} overlaps repository root {_REPO_ROOT}")
+
+    entries = list(sandbox_dir.iterdir())
+    names = {p.name for p in entries}
+    if names != _EXPECTED_SANDBOX_FILES:
+        raise AssertionError(f"Unexpected files in isolated sandbox: {sorted(names)} != {sorted(_EXPECTED_SANDBOX_FILES)}")
+
+    forbidden_tokens = (
+        *FORBIDDEN_OBSERVATION_KEYS,
+        str(_REPO_ROOT),
+        str(_REPO_ROOT.resolve()),
+        "Asumption Agent",
+        "m11_benchmark_worlds",
+        "oracle_audit_metadata",
+        "heldout_probes",
+        "noise_std_hint",
+        "damped_oscillator",
+        "sparse_underdetermined",
+        "multidomain_transfer",
+        "shared_premise_refutation",
+        "delayed_retroactive",
+        "negative_control",
+        "donor_deleted",
+        "donor_corrupted",
+        "linear_noise",
+        "exp_sat",
+        "undamped_wave",
+        *extra_forbidden_strings,
+    )
+
+    for tok in forbidden_tokens:
+        if tok and tok in str(resolved):
+            raise AssertionError(f"Zero-leakage canary triggered: token {tok!r} found in sandbox path {resolved}")
+
+    for entry in entries:
+        if entry.is_symlink() or entry.is_dir():
+            raise AssertionError(f"Forbidden symlink or subdirectory in sandbox: {entry}")
+        content = entry.read_text(encoding="utf-8")
+        for tok in forbidden_tokens:
+            if tok and tok in content:
+                raise AssertionError(f"Zero-leakage canary triggered: token {tok!r} found in {entry.name}")
+
+    pub = json.loads((sandbox_dir / "public_context.json").read_text(encoding="utf-8"))
+    for hist_item in pub.get("historical_prefix_summary", []):
+        if int(hist_item["step_index"]) > int(current_step_index):
+            raise AssertionError(
+                f"Temporal prefix violation in public_context.json: {hist_item['step_index']} > {current_step_index}"
+            )
+
+
+def _build_proposer_system_instructions(max_patches: int) -> str:
+    return (
+        "You are an isolated mathematical physics hypothesis proposer for the Hegel Machine.\n"
+        "You operate in a strict zero-tool, read-only sandbox containing ONLY `public_context.json`.\n\n"
+        "EXACT `TheoryPatch` STRUCTURAL & SCIENTIFIC RULES (host verifier rejects any violation!):\n"
+        f"1. RANKED HYPOTHESIS PORTFOLIO (up to {max_patches} patches): Whenever resolving a systematic contradiction,\n"
+        f"   emit a diverse portfolio of 2 to {max_patches} complementary candidate `TheoryPatch` items (NEVER gamble on\n"
+        "   a single brittle guess!). Order candidates from most parsimonious (simplest zero-intercept/zero-phase form\n"
+        "   when plausible) to general (including affine baseline offset `+ c0` and phase/drift terms). The host fits\n"
+        "   parameters via exact bounded least-squares, rejects any hypothesis whose RMSE exceeds `tolerance` or violates\n"
+        "   `ConservativeExtensionCert`, and selects the minimum-MDL surviving hypothesis!\n"
+        "2. BOUNDARY & ASYMPTOTE CHECK (`x -> 0` and large `x` in `historical_prefix_summary` + `current_observation`):\n"
+        "   - Inspect `y` near `x ≈ 0` and the mean/tail of `y` at large `x` BEFORE omitting `+ c0` or phase `+ phi`:\n"
+        "     * If `y` near `x ≈ 0` is non-zero OR oscillatory data fluctuates around a non-zero mean, you MUST include\n"
+        "       an affine offset `+ c0` (in `linear_parameters`) AND phase freedom (e.g.\n"
+        "       `A * exp(-k_rate * x) * sin(omega * x + phi) + c0` with `linear_parameters: [\"A\", \"c0\"]`,\n"
+        "       `nonlinear_parameters: [\"k_rate\", \"omega\", \"phi\"]`, OR linear sine-cosine pair\n"
+        "       `A_s * exp(-k_rate * x) * sin(omega * x) + A_c * exp(-k_rate * x) * cos(omega * x) + c0`).\n"
+        "       Omitting `+ c0` or phase on offset/phase-shifted waves leaves RMSE >> `tolerance` and gets REJECTED!\n"
+        "     * If `y` passes cleanly through `(0, 0)` (`y ≈ 0` as `x -> 0`), place the parsimonious zero-intercept law\n"
+        "       FIRST (e.g. `A * (1.0 - exp(-k_rate * x)) + slope_b * x`, `A * (1.0 - exp(-k_rate * x))`, or\n"
+        "       `A * sin(omega * x)` WITHOUT redundant `+ c0`) to preserve MDL parsimony and sparse transfer conditioning,\n"
+        "       and include a `+ c0` / more general backup candidate second!\n"
+        "3. CASE A — `routing_hints.current_domain_active_node_ids` is EMPTY (brand-new domain):\n"
+        "   - Option A1 (Cross-domain donor transfer, PREFERRED when `Unify` is in `allowed_operations` and a donor in\n"
+        "     `routing_hints.cross_domain_donor_node_ids` is qualitatively compatible with `current_observation`,\n"
+        "     especially when `current_observation` has sparse `n <= 8` rows!): emit ONLY `Unify` patch(es) with\n"
+        "     `target_node_ids: [\"<donor_node_id>\"]` and ALL structure fields empty/null:\n"
+        "     `proposed_expression: null`, `basis_terms: []`, `proposed_guard: null`, `linear_parameters: []`,\n"
+        "     `nonlinear_parameters: []`, `parameter_constraints: []`, `requested_dependencies: []`, `feature_role_map: []`.\n"
+        "     (Do NOT emit overparameterized 5-parameter local `Specialize` patches on `n <= 6` rows when a compatible\n"
+        "     donor exists, and NEVER unify qualitatively incompatible physics such as monotone saturation vs wave!)\n"
+        "   - Option A2 (Local symbolic mechanism when no compatible donor exists, or when `n >= 8`): emit `Specialize` with\n"
+        "     `target_node_ids: []` and a wide valid `proposed_guard` on the driver feature\n"
+        "     (e.g. `[{\"field\": \"<driver_feature>\", \"op\": \">=\", \"value\": -1000.0}]`), plus `proposed_expression`,\n"
+        "     `linear_parameters`, `nonlinear_parameters`, and `parameter_constraints`.\n"
+        "4. CASE B — `routing_hints.current_domain_active_node_ids` is NON-EMPTY (existing domain):\n"
+        "   - Shared universal node recalibration: if an active node with `domain == \"*\"` covers `current_observation.domain`\n"
+        "     and `AncestorReweight` is in `allowed_operations`, emit `AncestorReweight` FIRST with\n"
+        "     `target_node_ids: [\"<shared_node_id>\"]` and ALL structure fields empty/null!\n"
+        "   - Interventional refutation (`current_observation.is_interventional` is `true`): if `Reground` is in\n"
+        "     `allowed_operations`, emit `Reground` with `target_node_ids: <current_domain_active_node_ids>`,\n"
+        "     `proposed_guard: null`, and invariant causal expression(s) excluding `intervened_var` (e.g. `A * z + c0` and `A * z`).\n"
+        "   - Observational regime expansion (`is_interventional` is `false`):\n"
+        "     * If `Generalize` is in `allowed_operations`: emit 2–3 `Generalize` candidates with\n"
+        "       `target_node_ids: <current_domain_active_node_ids>`, `proposed_guard: null`, `basis_terms: []`, unifying\n"
+        "       both `historical_prefix_summary` (in this domain) and `current_observation`.\n"
+        "     * If `Generalize` is NOT in `allowed_operations` (`WormholeDAG` or `EqualExprLocal`): emit 2–3 `Specialize`\n"
+        "       candidates with `target_node_ids: [\"<one_active_id_in_domain>\"]` and a non-null `proposed_guard`\n"
+        "       (e.g. `[{\"field\": \"<driver_feature>\", \"op\": \">=\", \"value\": <min_x_in_current_obs>}]`).\n"
+        "5. SYMBOLIC PARAMETER & ANTI-OVERFITTING DISCIPLINE:\n"
+        "   - NEVER use a parameter name that matches/shadows any feature name in `current_observation.feature_names`.\n"
+        "     Use clear names such as `A`, `A_s`, `A_c`, `c0`, `slope_b`, `k_rate`, `omega`, `phi`.\n"
+        "   - EVERY parameter in `linear_parameters` and `nonlinear_parameters` MUST appear in `proposed_expression`.\n"
+        "   - `linear_parameters` MUST enter `proposed_expression` strictly affinely (NEVER multiply two linear\n"
+        "     parameters together! Write `A * (1.0 - exp(-k_rate * x)) + slope_b * x`, NOT `A * (1 - exp(...) + b*x)`).\n"
+        "   - Provide finite numeric `[low, high]` bounds in `parameter_constraints` for EVERY nonlinear parameter\n"
+        "     (e.g. `k_rate` in `[0.01, 6.0]`, `omega` in `[0.3, 6.0]`, `phi` in `[-3.15, 3.15]`).\n"
+        "   - `basis_terms` MUST be `[]` whenever `proposed_expression` is non-null.\n"
+        "   - CRITICAL SCHEMA FIELDS: ALWAYS set `requested_dependencies: []` and `feature_role_map: []`!\n"
+        "     `requested_dependencies` expects `TheoryNode` IDs (putting observed feature names like `\"u_0\"` or `\"q_1\"`\n"
+        "     there causes immediate host rejection!), and `feature_role_map` must be `[]` whenever `proposed_expression`\n"
+        "     writes observed `feature_names` directly!\n"
+        "   - On pure zero-mean white noise around an already accurate linear/simple model over the SAME `x` range,\n"
+        "     prefer `NoChange` (`patches: []`) rather than overfitting nonlinear terms!\n"
+        "Return valid JSON matching the output schema."
+    )
+
+
+def _normalize_raw_patch_dict(raw: dict[str, Any], base_theory_sha256: str, default_domain: str) -> TheoryPatch:
+    """Convert structured-output JSON patch item into a validated `TheoryPatch` dataclass."""
+    payload = dict(raw)
+    payload.setdefault("base_theory_sha256", base_theory_sha256)
+    if not payload.get("domain"):
+        payload["domain"] = default_domain
+
+    raw_pc = payload.get("parameter_constraints")
+    if isinstance(raw_pc, list):
+        pc_dict: dict[str, list[float | None]] = {}
+        for item in raw_pc:
+            if not isinstance(item, dict) or "param" not in item:
+                raise ValueError("Invalid parameter_constraints item")
+            pc_dict[str(item["param"])] = [item.get("low"), item.get("high")]
+        payload["parameter_constraints"] = pc_dict
+
+    raw_rm = payload.get("feature_role_map")
+    if isinstance(raw_rm, list):
+        rm_dict: dict[str, str] = {}
+        for item in raw_rm:
+            if not isinstance(item, dict) or "role" not in item or "feature" not in item:
+                raise ValueError("Invalid feature_role_map item")
+            rm_dict[str(item["role"])] = str(item["feature"])
+        payload["feature_role_map"] = rm_dict
+
+    return TheoryPatch.from_dict(payload)
+
+
+class IsolatedGPTTheoryProposer:
+    """Zero-leakage external `TheoryPatch` proposer running `codex exec` in an empty `/tmp` sandbox."""
+
+    def __init__(
+        self,
+        *,
+        arm: str = "FullHegel",
+        allowed_operations: tuple[str, ...] | None = None,
+        model: str = "gpt-6.2-sol",
+        reasoning_effort: str = "high",
+        executable: str | None = None,
+        timeout_seconds: float = 120.0,
+        max_retries: int = 1,
+        max_patches: int = 4,
+        run_id: str | None = None,
+        keep_sandbox_for_audit: bool = False,
+        fail_closed_on_error: bool = True,
+        use_bwrap_isolation: bool = True,
+        canary_forbidden_strings: tuple[str, ...] = (),
+        mock_response_fn: Callable[[Path, dict[str, Any]], Any] | None = None,
+    ) -> None:
+        self.arm = str(arm)
+        self.allowed_operations = (
+            tuple(allowed_operations)
+            if allowed_operations is not None
+            else allowed_operations_for_engine_arm(self.arm)
+        )
+        self.model = str(model)
+        self.reasoning_effort = str(reasoning_effort)
+        self.executable = executable or self._discover_codex_executable()
+        self.use_bwrap_isolation = bool(
+            use_bwrap_isolation and executable is None and Path(DEFAULT_BWRAP_BIN).is_file()
+        )
+        self.timeout_seconds = float(timeout_seconds)
+        self.max_retries = max(0, int(max_retries))
+        self.max_patches = int(max_patches)
+        self.run_id = str(run_id or uuid.uuid4().hex[:10])
+        self.keep_sandbox_for_audit = bool(keep_sandbox_for_audit)
+        self.fail_closed_on_error = bool(fail_closed_on_error)
+        self.canary_forbidden_strings = tuple(canary_forbidden_strings)
+        self.mock_response_fn = mock_response_fn
+
+        self._call_seq = 0
+        self.call_receipts: list[ProposerCallReceipt] = []
+        self.verification_receipts = VerificationReceiptStore()
+        self.last_sandbox_dir: Path | None = None
+
+    @staticmethod
+    def _discover_codex_executable() -> str:
+        home_codex = Path.home() / ".local" / "bin" / "codex"
+        if home_codex.is_file():
+            return str(home_codex)
+        found = shutil.which("codex")
+        return found or str(home_codex)
+
+    def cost_ledger(self) -> dict[str, Any]:
+        """Authoritative `cost_policy` ledger over all `call_receipts` (`deduplicate_uuid=True`)."""
+        return aggregate_call_usages([r.to_dict() for r in self.call_receipts], deduplicate_uuid=True)
+
+    def usage_summary(self) -> dict[str, Any]:
+        """Aggregate `cost_policy` ledger + attempt/status breakdown across ALL calls."""
+        ledger = self.cost_ledger()
+        total_float_v2 = round(sum(r.scope1_v2_cost_units for r in self.call_receipts), 4)
+        by_status: dict[str, int] = {}
+        for r in self.call_receipts:
+            by_status[r.status] = by_status.get(r.status, 0) + 1
+        return {
+            **ledger,
+            "run_id": self.run_id,
+            "arm": self.arm,
+            "model": self.model,
+            "reasoning_effort": self.reasoning_effort,
+            "total_calls": ledger["call_count"],
+            "total_attempts": sum(r.attempt_count for r in self.call_receipts),
+            "status_counts": by_status,
+            "scope1_v2_cost_units": total_float_v2,
+            "total_valid_patches": sum(r.valid_patches_parsed for r in self.call_receipts),
+            "total_rejected_patches": sum(r.rejected_patches_count for r in self.call_receipts),
+            "total_wall_ms": ledger["wall_ms"],
+        }
+
+    def __call__(
+        self,
+        public_state: Any,
+        obs: WorldObservation,
+        diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult | None = None,
+    ) -> list[TheoryPatch]:
+        """Compatible directly with `DialecticalRevisionEngine(..., external_proposer=proposer)`."""
+        self._call_seq += 1
+        call_seq = self._call_seq
+        call_uuid = uuid.uuid4().hex
+        started_utc = dt.datetime.now(dt.timezone.utc).isoformat()
+        t0 = time.perf_counter()
+
+        base_sha = str(public_state.theory_sha256())
+        receipt_stores = [self.verification_receipts]
+        pub_store = getattr(public_state, "verification_receipts", None)
+        if pub_store is not None and pub_store is not self.verification_receipts:
+            receipt_stores.append(pub_store)
+
+        def _record_receipt(kind: str, **fields: Any) -> None:
+            for st in receipt_stores:
+                st.record(kind, **fields)
+
+        sandbox_dir = Path(
+            tempfile.mkdtemp(
+                prefix=f"hegel_m11_3_sandbox_{self.run_id}_c{call_seq:04d}_",
+                dir=tempfile.gettempdir(),
+            )
+        )
+        self.last_sandbox_dir = sandbox_dir
+
+        prompt_tok = 0
+        cached_tok = 0
+        comp_tok = 0
+        attempts_executed = 0
+        unk_usage_attempts = 0
+        status = "ok"
+        err_msg = ""
+        raw_count = 0
+        rejected_count = 0
+        valid_patches: list[TheoryPatch] = []
+        rationale_txt = ""
+        req_sha = ""
+        self._last_scientific_rationale = ""
+        self._last_bwrap_isolated = False
+
+        try:
+            public_context = build_public_proposer_context(
+                public_state=public_state,
+                obs=obs,
+                diagnosis=diagnosis,
+                blanket=blanket,
+                allowed_operations=self.allowed_operations,
+                max_patches=self.max_patches,
+            )
+            output_schema = build_patch_output_json_schema(self.allowed_operations)
+            instructions_txt = _build_proposer_system_instructions(self.max_patches)
+
+            ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
+            schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)
+
+            (sandbox_dir / "public_context.json").write_text(ctx_json + "\n", encoding="utf-8")
+            (sandbox_dir / "patch_schema.json").write_text(schema_json + "\n", encoding="utf-8")
+            (sandbox_dir / "instructions.txt").write_text(instructions_txt + "\n", encoding="utf-8")
+
+            verify_sandbox_isolation(
+                sandbox_dir,
+                current_step_index=obs.step_index,
+                extra_forbidden_strings=self.canary_forbidden_strings,
+            )
+
+            req_sha = hashlib.sha256(
+                (instructions_txt + "\0" + schema_json + "\0" + ctx_json).encode("utf-8")
+            ).hexdigest()
+
+            max_total_attempts = 1 + self.max_retries
+            raw_patches_list: list[Any] = []
+            last_exc: Exception | None = None
+
+            for attempt_idx in range(max_total_attempts):
+                attempts_executed += 1
+                try:
+                    if self.mock_response_fn is not None:
+                        raw_resp = self.mock_response_fn(sandbox_dir, public_context)
+                        raw_patches_list, a_in, a_ca, a_out = self._unpack_mock_response(raw_resp)
+                        prompt_tok += a_in
+                        cached_tok += a_ca
+                        comp_tok += a_out
+                    else:
+                        # Clean any leftover response file before retry while keeping sandbox strict pre-flight files
+                        resp_file = sandbox_dir / "last_message.json"
+                        if resp_file.exists():
+                            resp_file.unlink()
+                        raw_patches_list, a_in, a_ca, a_out, saw_usage = self._invoke_codex_sandbox(
+                            sandbox_dir=sandbox_dir,
+                            stdin_payload=ctx_json,
+                        )
+                        prompt_tok += a_in
+                        cached_tok += a_ca
+                        comp_tok += a_out
+                        if not saw_usage:
+                            unk_usage_attempts += 1
+                    last_exc = None
+                    break
+                except AssertionError:
+                    raise
+                except json.JSONDecodeError as exc:
+                    # Do NOT retry deterministic malformed JSON from mock; on live CLI output-schema prevents this,
+                    # but if it occurs, fail closed cleanly after bounded check.
+                    unk_usage_attempts += 1
+                    last_exc = exc
+                    break
+                except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError, RuntimeError) as exc:
+                    unk_usage_attempts += 1
+                    last_exc = exc
+                    if attempt_idx + 1 < max_total_attempts and self.mock_response_fn is None:
+                        time.sleep(0.5)
+                        continue
+                    break
+
+            if last_exc is not None:
+                raise last_exc
+
+            rationale_txt = self._last_scientific_rationale
+            raw_count = len(raw_patches_list)
+            for item in raw_patches_list[: self.max_patches]:
+                try:
+                    if isinstance(item, TheoryPatch):
+                        patch_obj = item
+                    elif isinstance(item, dict):
+                        patch_obj = _normalize_raw_patch_dict(item, base_sha, obs.domain)
+                    else:
+                        raise TypeError(f"Unsupported patch item type: {type(item)!r}")
+                    valid_patches.append(patch_obj)
+                except (KeyError, TypeError, ValueError) as exc:
+                    rejected_count += 1
+                    _record_receipt(
+                        "rejected_candidate_work",
+                        evidence_id=obs.evidence_id,
+                        stage="proposer_schema_parse",
+                        reason=str(exc),
+                    )
+
+        except subprocess.TimeoutExpired as exc:
+            status = "timeout"
+            err_msg = f"Proposer timed out after {exc.timeout}s"
+            _record_receipt(
+                "rejected_candidate_work",
+                evidence_id=obs.evidence_id,
+                stage="proposer_timeout",
+                reason=err_msg,
+            )
+            if not self.fail_closed_on_error:
+                raise
+        except json.JSONDecodeError as exc:
+            status = "malformed_json"
+            err_msg = f"Malformed JSON from proposer: {exc}"
+            _record_receipt(
+                "rejected_candidate_work",
+                evidence_id=obs.evidence_id,
+                stage="proposer_malformed_json",
+                reason=err_msg,
+            )
+            if not self.fail_closed_on_error:
+                raise
+        except AssertionError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            status = "cli_error" if isinstance(exc, subprocess.SubprocessError) else "exception"
+            err_msg = f"{type(exc).__name__}: {exc}"
+            _record_receipt(
+                "rejected_candidate_work",
+                evidence_id=obs.evidence_id,
+                stage="proposer_exception",
+                reason=err_msg,
+            )
+            if not self.fail_closed_on_error:
+                raise
+        finally:
+            wall_ms = (time.perf_counter() - t0) * 1000.0
+            ended_utc = dt.datetime.now(dt.timezone.utc).isoformat()
+            scored = score_single_call_usage(
+                prompt_tokens=prompt_tok,
+                cached_tokens=cached_tok,
+                completion_tokens=comp_tok,
+                wall_ms=wall_ms,
+            )
+            cost_units = compute_scope1_v2_cost_units(
+                prompt_tokens=scored["prompt_tokens"],
+                cached_tokens=scored["cached_tokens"],
+                completion_tokens=scored["completion_tokens"],
+            )
+            receipt = ProposerCallReceipt(
+                call_seq=call_seq,
+                call_uuid=call_uuid,
+                run_id=self.run_id,
+                arm=self.arm,
+                evidence_id=obs.evidence_id,
+                step_index=int(obs.step_index),
+                domain=obs.domain,
+                base_theory_sha256=base_sha,
+                sandbox_dir=str(sandbox_dir),
+                model=self.model,
+                reasoning_effort=self.reasoning_effort,
+                status=status,
+                attempt_count=max(1, attempts_executed),
+                usage_unknown_attempt_count=unk_usage_attempts,
+                prompt_tokens=scored["prompt_tokens"],
+                uncached_prompt_tokens=scored["uncached_prompt_tokens"],
+                cached_tokens=scored["cached_tokens"],
+                completion_tokens=scored["completion_tokens"],
+                total_tokens=scored["total_tokens"],
+                proxy_v1_u_025c_1o=scored["proxy_v1_u_025c_1o"],
+                proxy_v2_u_010c_4o=scored["proxy_v2_u_010c_4o"],
+                scope1_v2_cost_units=cost_units,
+                wall_ms=scored["wall_ms"],
+                raw_patches_returned=raw_count,
+                valid_patches_parsed=len(valid_patches),
+                rejected_patches_count=rejected_count,
+                scientific_rationale=rationale_txt,
+                proposed_patches=tuple(asdict(p) for p in valid_patches),
+                bwrap_kernel_isolated=bool(self._last_bwrap_isolated),
+                error_message=err_msg,
+                request_sha256=req_sha,
+                started_at_utc=started_utc,
+                ended_at_utc=ended_utc,
+            )
+            self.call_receipts.append(receipt)
+            _record_receipt(
+                "proposer_call",
+                evidence_id=obs.evidence_id,
+                call_seq=call_seq,
+                call_uuid=call_uuid,
+                status=status,
+                attempt_count=receipt.attempt_count,
+                valid_patches=len(valid_patches),
+                proxy_v2_u_010c_4o=scored["proxy_v2_u_010c_4o"],
+                scope1_v2_cost_units=cost_units,
+            )
+            if not self.keep_sandbox_for_audit and sandbox_dir.exists():
+                shutil.rmtree(sandbox_dir, ignore_errors=True)
+
+        return valid_patches
+
+    @staticmethod
+    def _unpack_mock_response(raw_resp: Any) -> tuple[list[Any], int, int, int]:
+        if isinstance(raw_resp, str):
+            parsed = json.loads(raw_resp)
+            if isinstance(parsed, dict):
+                usage = parsed.get("usage") or {}
+                return (
+                    list(parsed.get("patches") or []),
+                    int(usage.get("prompt_tokens") or 0),
+                    int(usage.get("cached_tokens") or 0),
+                    int(usage.get("completion_tokens") or 0),
+                )
+            if isinstance(parsed, list):
+                return parsed, 0, 0, 0
+            raise ValueError("JSON response must be an object with 'patches' or a list")
+
+        if isinstance(raw_resp, TheoryPatch):
+            return [raw_resp], 0, 0, 0
+
+        if isinstance(raw_resp, list):
+            return raw_resp, 0, 0, 0
+
+        if isinstance(raw_resp, dict):
+            usage = raw_resp.get("usage") or {}
+            if "patches" in raw_resp:
+                patches = list(raw_resp["patches"])
+            else:
+                patches = [raw_resp]
+            return (
+                patches,
+                int(usage.get("prompt_tokens") or 0),
+                int(usage.get("cached_tokens") or 0),
+                int(usage.get("completion_tokens") or 0),
+            )
+
+        raise TypeError(f"Unsupported mock_response_fn output type: {type(raw_resp)!r}")
+
+    def _invoke_codex_sandbox(
+        self,
+        *,
+        sandbox_dir: Path,
+        stdin_payload: str,
+    ) -> tuple[list[Any], int, int, int, bool]:
+        schema_path = sandbox_dir / "patch_schema.json"
+        instr_path = sandbox_dir / "instructions.txt"
+        resp_path = sandbox_dir / "last_message.json"
+
+        codex_tail: list[str] = [
+            "-a",
+            "never",
+            "exec",
+            "-C",
+            str(sandbox_dir),
+            "--sandbox",
+            "read-only",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--json",
+            "--color",
+            "never",
+            "--output-schema",
+            str(schema_path),
+            "--output-last-message",
+            str(resp_path),
+            "-c",
+            f"model_instructions_file={json.dumps(str(instr_path))}",
+            "-c",
+            "project_doc_max_bytes=0",
+            "-c",
+            'developer_instructions=""',
+            "-c",
+            'web_search="disabled"',
+            "-c",
+            "mcp_servers={}",
+            "-c",
+            "plugins={}",
+            "-c",
+            "notify=[]",
+            "-c",
+            "features.memories=false",
+            "-c",
+            "features.multi_agent=false",
+            "-c",
+            f"model_reasoning_effort={json.dumps(self.reasoning_effort)}",
+            "--enable",
+            "skip_host_skill_discovery",
+        ]
+        for feat in _DISABLED_CODEX_FEATURES:
+            codex_tail.extend(("--disable", feat))
+        codex_tail.extend(("--model", self.model, "-"))
+
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in _SCRUBBED_ENV_EXACT and not k.startswith(_SCRUBBED_ENV_PREFIXES)
+        }
+        clean_env["PWD"] = str(sandbox_dir)
+
+        def _spawn_and_wait(full_cmd: list[str], run_env: dict[str, str]) -> tuple[int, str, str]:
+            proc = subprocess.Popen(
+                full_cmd,
+                cwd=str(sandbox_dir),
+                env=run_env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                start_new_session=True,
+            )
+            try:
+                out_t, err_t = proc.communicate(input=stdin_payload, timeout=self.timeout_seconds)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.communicate()
+                raise
+            return int(proc.returncode), out_t, err_t
+
+        if self.use_bwrap_isolation:
+            try:
+                bwrap_wrapper = BwrapCodexIsolationWrapper(sandbox_dir)
+                bwrap_wrapper.verify_kernel_isolation_preflight()
+            except Exception as exc:  # noqa: BLE001
+                raise AssertionError(f"Fail-closed G01 bwrap preflight failed: {exc}") from exc
+            with bwrap_wrapper.routed_launcher_context() as (launcher_path, host_cmd_prefix):
+                bwrap_env = dict(clean_env)
+                bwrap_env["CODEX_REAL_BIN"] = str(launcher_path)
+                cmd = [*host_cmd_prefix, *codex_tail]
+                returncode, stdout_txt, stderr_txt = _spawn_and_wait(cmd, bwrap_env)
+            self._last_bwrap_isolated = True
+        else:
+            cmd = [self.executable, *codex_tail]
+            returncode, stdout_txt, stderr_txt = _spawn_and_wait(cmd, clean_env)
+
+        in_tok, ca_tok, out_tok, saw_usage, cli_errs = self._parse_codex_jsonl_events(stdout_txt)
+        if returncode != 0:
+            detail = "; ".join(cli_errs) or (stderr_txt or "").strip()[-400:]
+            raise subprocess.CalledProcessError(returncode, cmd[0], output=stdout_txt, stderr=detail)
+
+        if not resp_path.is_file():
+            raise RuntimeError("Codex completed with exit code 0 but wrote no --output-last-message file")
+
+        raw_msg = resp_path.read_text(encoding="utf-8")
+        parsed_obj = json.loads(raw_msg)
+        if not isinstance(parsed_obj, dict) or not isinstance(parsed_obj.get("patches"), list):
+            raise ValueError("Structured output missing 'patches' array")
+        self._last_scientific_rationale = str(parsed_obj.get("scientific_rationale") or "")
+        return list(parsed_obj["patches"]), in_tok, ca_tok, out_tok, saw_usage
+
+    @staticmethod
+    def _parse_codex_jsonl_events(stdout_txt: str | None) -> tuple[int, int, int, bool, list[str]]:
+        if not stdout_txt:
+            return 0, 0, 0, False, []
+        in_t = ca_t = out_t = 0
+        saw_u = False
+        errs: list[str] = []
+        for line in stdout_txt.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                ev = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("type") == "turn.completed" and isinstance(ev.get("usage"), dict):
+                u = ev["usage"]
+                in_t += int(u.get("input_tokens") or 0)
+                ca_t += int(u.get("cached_input_tokens") or 0)
+                out_t += int(u.get("output_tokens") or 0)
+                saw_u = True
+            elif ev.get("type") in {"error", "turn.failed"}:
+                errs.append(str(ev.get("message") or ev.get("error") or ""))
+        return in_t, ca_t, out_t, saw_u, errs
+
+
+# ============================================================================
+# M11.3A `D1-D6` Development Suite + `D2` Donor Attribution Controls
+# ============================================================================
+
+
+def build_m11_3_dev_suite(n_worlds: int = 6, base_seed: int = 5026) -> list[HiddenWorldEpisode]:
+    """Build the explicit `M11.3A` `D1-D6` Development Suite (`excluded_from_confirmation=True`).
+
+    Worlds (`n_worlds=6` canonical default):
+      - `D1_oot_damped_oscillator`: 5-param damped harmonic oscillation + confounded `do(x_0)` Reground.
+      - `D2_sparse_underdetermined_transfer`: Dense `n=48` donor in `d2_da` (`A*exp(-k*u)*sin(w*u+phi)+c`)
+        followed by a SINGLE strictly underdetermined `n_train=4` batch in `d2_dc` (`5` params > `4` points).
+      - `D3_multidomain_transfer_chain`: 3-domain shared Bateman surge-depletion chain (`A + B -> * -> C`,
+        with ultra-sparse `n_train=4` narrow-range batch in `C`).
+      - `D4_shared_premise_refutation_4th_inst`: Shared Bateman premise across 4 instances (`1, 2, 4, 3`),
+        where a wide-range counterexample on Instance 3 recalibrates shared `*` to improve unseen Instance 4!
+      - `D5_delayed_retroactive_resolution`: Early Nyquist-aliased/interventional `do(q_0)` anomaly in `d5_dc`
+        at Step 1 (`unresolved` at `t=1`), full damped wave discovered in `d5_da` at Step 2, unified at Step 3 ->
+        retroactively resolves Step 1 (`R_retro`) and solves unseen dense `d5_dc` probes!
+      - `D6_negative_control_noise_and_false_commonality`: Pure-noise shocks + structurally incompatible
+        domains (`exp` saturation vs undamped `sin` wave) testing `NoChange` restraint and `Unify == 0`.
+    """
+    if n_worlds <= 0:
+        raise ValueError("n_worlds must be positive")
+
+    builders = (
+        _build_d1_oot_damped_oscillator,
+        _build_d2_sparse_underdetermined_transfer,
+        _build_d3_multidomain_transfer_chain,
+        _build_d4_shared_premise_refutation_4th_inst,
+        _build_d5_delayed_retroactive_resolution,
+        _build_d6_negative_control_noise_and_false_commonality,
+    )
+    worlds: list[HiddenWorldEpisode] = []
+    for idx in range(n_worlds):
+        fn = builders[idx % len(builders)]
+        w_seed = int(base_seed * 1021 + idx * 8191)
+        ep = fn(w_seed)
+        if idx >= len(builders):
+            ep.world_id = f"{ep.world_id}_rep{idx // len(builders)}"
+        worlds.append(ep)
+    return worlds
+
+
+def _build_d1_oot_damped_oscillator(seed: int) -> HiddenWorldEpisode:
+    rng = np.random.default_rng(seed)
+    wid = "D1_oot_damped_oscillator"
+    obs_wid = "ep_d1"
+    dom_a, dom_b = "d1_da", "d1_db"
+    fa, fb = ("u_0", "u_1"), ("x_0", "z_0")
+    amp, k_dec, omega, phi, c_off = 2.45, 0.24, 2.35, 0.25, 0.35
+    al_b, be_b = 0.90, 2.15
+    z_lo, z_hi = 0.40, 3.20
+
+    def _fa(u: np.ndarray) -> np.ndarray:
+        return amp * np.exp(-k_dec * u) * np.sin(omega * u + phi) + c_off
+
+    obs: list[WorldObservation] = []
+    # Step 0: Small-u linear tangent limit
+    u0 = rng.uniform(0.02, 0.14, size=24)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=0, domain=dom_a, feature_names=fa,
+        x_arr=np.column_stack([u0, rng.uniform(-0.4, 0.4, size=24)]),
+        y_arr=_fa(u0) + rng.normal(0.0, 0.010, size=24), tolerance=0.070,
+    ))
+    # Step 1: Pure noise perturbation in small-u regime
+    u1 = rng.uniform(0.02, 0.14, size=28)
+    wn1 = rng.normal(0.0, 0.020, size=28)
+    wn1 -= float(np.mean(wn1))
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=1, domain=dom_a, feature_names=fa,
+        x_arr=np.column_stack([u1, rng.uniform(-0.4, 0.4, size=28)]),
+        y_arr=_fa(u1) + wn1, tolerance=0.070,
+    ))
+    # Step 2: Multi-cycle damped oscillation (`n=48`) -> forces upward `Generalize`!
+    u2 = np.linspace(0.35, 5.80, 48)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=2, domain=dom_a, feature_names=fa,
+        x_arr=np.column_stack([u2, rng.uniform(-0.5, 0.5, size=48)]),
+        y_arr=_fa(u2) + rng.normal(0.0, 0.012, size=48), tolerance=0.075,
+    ))
+    # Step 3: Confounded observational regime in `d1_db`
+    zt3 = rng.uniform(z_lo, z_hi, size=32)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=3, domain=dom_b, feature_names=fb,
+        x_arr=np.column_stack([al_b * zt3 + rng.normal(0.0, 0.006, size=32), zt3 + rng.normal(0.0, 0.020, size=32)]),
+        y_arr=be_b * zt3 + rng.normal(0.0, 0.015, size=32), tolerance=0.095,
+    ))
+    # Step 4: Interventional `do(x_0)` regime -> forces `Reground`!
+    zt4 = rng.uniform(z_lo, z_hi, size=32)
+    xi4 = rng.uniform(0.45, 3.15, size=32)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=4, domain=dom_b, feature_names=fb,
+        x_arr=np.column_stack([xi4, zt4 + rng.normal(0.0, 0.020, size=32)]),
+        y_arr=be_b * zt4 + rng.normal(0.0, 0.015, size=32),
+        tolerance=0.095, is_interventional=True, intervened_var="x_0",
+    ))
+
+    z20 = np.zeros(20)
+    u_ood = np.linspace(5.95, 7.60, 20)
+    u_lim = np.linspace(0.02, 0.14, 20)
+    zp = np.linspace(0.55, 3.05, 20)
+    xp = np.linspace(3.05, 0.55, 20)
+    y_int_pr = np.array(
+        [be_b * _confounded_posterior_z(float(x), float(z), al_b, 0.006, 0.020, True, "x_0", "x_0", "z_0", z_bounds=(z_lo, z_hi)) for x, z in zip(xp, zp)],
+        dtype=float,
+    )
+    probes = [
+        _make_probe(
+            probe_id=f"{wid}_probe_trans_da", probe_kind="transition_ood",
+            domain=dom_a, feature_names=fa,
+            x_arr=np.column_stack([u_ood, z20]), y_arr=_fa(u_ood),
+            tolerance=0.095, active_after_step=2,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_int_db", probe_kind="interventional_ood",
+            domain=dom_b, feature_names=fb,
+            x_arr=np.column_stack([xp, zp]), y_arr=y_int_pr,
+            tolerance=0.105, is_interventional=True, intervened_var="x_0", active_after_step=4,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_lim_da", probe_kind="limiting_case",
+            domain=dom_a, feature_names=fa,
+            x_arr=np.column_stack([u_lim, z20]), y_arr=_fa(u_lim),
+            tolerance=0.070, active_after_step=2,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_lim_obs_db", probe_kind="limiting_case",
+            domain=dom_b, feature_names=fb,
+            x_arr=np.column_stack([al_b * zp, zp]), y_arr=be_b * zp,
+            tolerance=0.100, active_after_step=4,
+        ),
+    ]
+
+    def _oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            if domain == dom_a:
+                yc = float(_fa(np.array([fm["u_0"]]))[0])
+            elif domain == dom_b:
+                ze = _confounded_posterior_z(fm["x_0"], fm["z_0"], al_b, 0.006, 0.020, is_int, ivar, "x_0", "z_0", z_bounds=(z_lo, z_hi))
+                yc = be_b * ze
+            else:
+                raise ValueError(f"Unknown domain {domain}")
+            out.append(round(float(yc + _deterministic_box_muller_noise(seed, domain, idx, tuple(r), is_int, ivar, 0.012)), 8))
+        return out
+
+    ep = HiddenWorldEpisode(
+        world_id=wid,
+        seed=seed,
+        description="D1 OOT damped harmonic oscillator (`Generalize`) + confounded `do(x_0)` (`Reground`).",
+        observations=obs,
+        heldout_probes=probes,
+        active_query_oracle=_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "suite_split": "M11.3A_dev",
+            "excluded_from_confirmation": True,
+            "diagnostic_code": "D1",
+            "stratum": "stratum_A_damped_oscillator_and_reground",
+            "is_out_of_template": True,
+            "ground_truth_formulas": {
+                dom_a: f"{amp} * exp(-{k_dec} * u_0) * sin({omega} * u_0 + {phi}) + {c_off}",
+                dom_b: f"{be_b} * z_0_true",
+            },
+            "systematic_steps": [0, 2, 3, 4],
+            "noise_only_steps": [1],
+        },
+    )
+    assert_world_zero_leakage(ep)
+    return ep
+
+
+def _build_d2_sparse_underdetermined_transfer(seed: int) -> HiddenWorldEpisode:
+    rng = np.random.default_rng(seed)
+    wid = "D2_sparse_underdetermined_transfer"
+    obs_wid = "ep_d2"
+    dom_a, dom_c = "d2_da", "d2_dc"
+    fa, fc = ("u_0", "u_1"), ("q_0", "q_1")
+    # 5-parameter damped oscillator in donor `d2_da`; target `d2_dc` shares nonlinear `(k, w, phi)` with new `(A_c, c_c)`!
+    amp_a, c_a = 2.60, 0.40
+    amp_c, c_c = 1.85, -0.25
+    k_dec, omega, phi = 0.26, 2.45, 0.30
+
+    def _fa(u: np.ndarray) -> np.ndarray:
+        return amp_a * np.exp(-k_dec * u) * np.sin(omega * u + phi) + c_a
+
+    def _fc(q: np.ndarray) -> np.ndarray:
+        return amp_c * np.exp(-k_dec * q) * np.sin(omega * q + phi) + c_c
+
+    obs: list[WorldObservation] = []
+    # Step 0: Small-u linear limit in donor `d2_da`
+    u0 = rng.uniform(0.02, 0.13, size=24)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=0, domain=dom_a, feature_names=fa,
+        x_arr=np.column_stack([u0, rng.uniform(-0.4, 0.4, size=24)]),
+        y_arr=_fa(u0) + rng.normal(0.0, 0.010, size=24), tolerance=0.070,
+    ))
+    # Step 1: Dense `n=48` multi-cycle damped oscillation in donor `d2_da`
+    u1 = np.linspace(0.30, 5.80, 48)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=1, domain=dom_a, feature_names=fa,
+        x_arr=np.column_stack([u1, rng.uniform(-0.5, 0.5, size=48)]),
+        y_arr=_fa(u1) + rng.normal(0.0, 0.010, size=48), tolerance=0.075,
+    ))
+    # Step 2: Domain C appears ONLY ONCE with strictly underdetermined `n_train = 4` narrow-range points (`4 < 5` params)!
+    # On `[0.25, 1.15]` (less than half an oscillation cycle!), 5-parameter local fitting from 4 points is severely
+    # underdetermined (`k, w, phi` non-identifiable without donor), whereas transferring fixed `(k, w, phi)` from `d2_da`
+    # leaves only 2 linear parameters `(A_c, c_c)` overdetermined on 4 points!
+    q1_sparse = np.array([0.25, 0.55, 0.85, 1.15])
+    q0_distract = np.array([-0.30, 0.25, -0.20, 0.35])
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=2, domain=dom_c, feature_names=fc,
+        x_arr=np.column_stack([q0_distract, q1_sparse]),
+        y_arr=_fc(q1_sparse) + np.array([0.003, -0.003, 0.002, -0.002]),
+        tolerance=0.065,
+    ))
+
+    z20 = np.zeros(20)
+    q_ood = np.linspace(1.60, 5.80, 24)
+    z24 = np.zeros(24)
+    u_ood = np.linspace(5.95, 7.50, 20)
+    u_lim = np.linspace(0.02, 0.13, 20)
+    probes = [
+        _make_probe(
+            probe_id=f"{wid}_probe_transfer_dc", probe_kind="cross_domain_transfer",
+            domain=dom_c, feature_names=fc,
+            x_arr=np.column_stack([z24, q_ood]), y_arr=_fc(q_ood),
+            tolerance=0.105, active_after_step=2,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_trans_da", probe_kind="transition_ood",
+            domain=dom_a, feature_names=fa,
+            x_arr=np.column_stack([u_ood, z20]), y_arr=_fa(u_ood),
+            tolerance=0.095, active_after_step=1,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_lim_da", probe_kind="limiting_case",
+            domain=dom_a, feature_names=fa,
+            x_arr=np.column_stack([u_lim, z20]), y_arr=_fa(u_lim),
+            tolerance=0.070, active_after_step=1,
+        ),
+    ]
+
+    def _oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            yc = float(_fa(np.array([fm["u_0"]]))[0]) if domain == dom_a else float(_fc(np.array([fm["q_1"]]))[0])
+            out.append(round(float(yc + _deterministic_box_muller_noise(seed, domain, idx, tuple(r), is_int, ivar, 0.010)), 8))
+        return out
+
+    ep = HiddenWorldEpisode(
+        world_id=wid,
+        seed=seed,
+        description="D2 sparse underdetermined `n_train=4` OOT transfer (`5` params > `4` target points; donor transfer required).",
+        observations=obs,
+        heldout_probes=probes,
+        active_query_oracle=_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "suite_split": "M11.3A_dev",
+            "excluded_from_confirmation": True,
+            "diagnostic_code": "D2",
+            "stratum": "stratum_C_underdetermined_4pt_oot_transfer",
+            "n_sparse_target_points": 4,
+            "is_out_of_template": True,
+            "ground_truth_formulas": {
+                dom_a: f"{amp_a} * exp(-{k_dec} * u_0) * sin({omega} * u_0 + {phi}) + {c_a}",
+                dom_c: f"{amp_c} * exp(-{k_dec} * q_1) * sin({omega} * q_1 + {phi}) + ({c_c})",
+            },
+            "systematic_steps": [0, 1, 2],
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(ep)
+    return ep
+
+
+def build_m11_3_d2_donor_controls(base_seed: int = 5026) -> dict[str, HiddenWorldEpisode]:
+    """Build companion `donor_deleted` and `donor_corrupted` control episodes for `D2` (`n_train=4`)."""
+    d2 = [w for w in build_m11_3_dev_suite(n_worlds=6, base_seed=base_seed) if w.world_id.startswith("D2_")][0]
+    tgt_obs = d2.observations[-1]
+    tgt_probes = [p for p in d2.heldout_probes if p.domain == tgt_obs.domain]
+
+    del_obs = [
+        WorldObservation(
+            evidence_id="ep_d2c_0_obs_00",
+            step_index=0,
+            domain=tgt_obs.domain,
+            feature_names=tgt_obs.feature_names,
+            x_rows=tgt_obs.x_rows,
+            y_values=tgt_obs.y_values,
+            tolerance=tgt_obs.tolerance,
+        )
+    ]
+    del_probes = [
+        EvaluationProbe(
+            probe_id=f"{p.probe_id}_donor_deleted",
+            probe_kind=p.probe_kind,
+            domain=p.domain,
+            feature_names=p.feature_names,
+            x_rows=p.x_rows,
+            y_values=p.y_values,
+            tolerance=p.tolerance,
+            active_after_step=0,
+        )
+        for p in tgt_probes
+    ]
+    ep_del = HiddenWorldEpisode(
+        world_id="D2_control_donor_deleted",
+        seed=d2.seed + 1000,
+        description="D2 donor-deletion control (`n_train=4` target batch ONLY without donor `d2_da`).",
+        observations=del_obs,
+        heldout_probes=del_probes,
+        active_query_oracle=d2.active_query_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "suite_split": "M11.3A_dev",
+            "excluded_from_confirmation": True,
+            "control_kind": "donor_deleted",
+            "systematic_steps": [0],
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(ep_del)
+
+    rng_c = np.random.default_rng(d2.seed + 2000)
+    src_t = d2.observations[0]
+    u0_c = rng_c.uniform(0.02, 0.14, size=24)
+    u1_c = np.linspace(0.25, 5.50, 48)
+    # Corrupted non-oscillatory monotone hyperbolic-tangent saturation in donor `d2_da`!
+    cor_obs = [
+        _make_observation(
+            world_id="ep_d2c_1",
+            step_index=0,
+            domain=src_t.domain,
+            feature_names=src_t.feature_names,
+            x_arr=np.column_stack([u0_c, rng_c.uniform(-0.4, 0.4, size=24)]),
+            y_arr=3.80 * np.tanh(0.95 * u0_c) + rng_c.normal(0.0, 0.008, size=24),
+            tolerance=0.070,
+        ),
+        _make_observation(
+            world_id="ep_d2c_1",
+            step_index=1,
+            domain=src_t.domain,
+            feature_names=src_t.feature_names,
+            x_arr=np.column_stack([u1_c, rng_c.uniform(-0.4, 0.4, size=48)]),
+            y_arr=3.80 * np.tanh(0.95 * u1_c) + rng_c.normal(0.0, 0.010, size=48),
+            tolerance=0.075,
+        ),
+        WorldObservation(
+            evidence_id="ep_d2c_1_obs_02",
+            step_index=2,
+            domain=tgt_obs.domain,
+            feature_names=tgt_obs.feature_names,
+            x_rows=tgt_obs.x_rows,
+            y_values=tgt_obs.y_values,
+            tolerance=tgt_obs.tolerance,
+        ),
+    ]
+    cor_probes = [
+        EvaluationProbe(
+            probe_id=f"{p.probe_id}_donor_corrupted",
+            probe_kind=p.probe_kind,
+            domain=p.domain,
+            feature_names=p.feature_names,
+            x_rows=p.x_rows,
+            y_values=p.y_values,
+            tolerance=p.tolerance,
+            active_after_step=2,
+        )
+        for p in tgt_probes
+    ]
+    ep_cor = HiddenWorldEpisode(
+        world_id="D2_control_donor_corrupted",
+        seed=d2.seed + 2000,
+        description="D2 incompatible-donor control (monotone `tanh` donor vs damped-oscillator `n_train=4` target).",
+        observations=cor_obs,
+        heldout_probes=cor_probes,
+        active_query_oracle=d2.active_query_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "suite_split": "M11.3A_dev",
+            "excluded_from_confirmation": True,
+            "control_kind": "donor_corrupted",
+            "systematic_steps": [0, 1, 2],
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(ep_cor)
+    return {"donor_deleted": ep_del, "donor_corrupted": ep_cor}
+
+
+def _build_d3_multidomain_transfer_chain(seed: int) -> HiddenWorldEpisode:
+    rng = np.random.default_rng(seed)
+    wid = "D3_multidomain_transfer_chain"
+    obs_wid = "ep_d3"
+    da, db, dc = "d3_da", "d3_db", "d3_dc"
+    fa, fb, fc = ("u_0", "u_1"), ("p_0", "p_1"), ("q_0", "q_1", "q_2")
+    # Universal Bateman surge-depletion law across 3 domains (`A + B -> shared * -> C`)
+    amp, k_rate, slope_b = 4.40, 2.15, -0.54
+
+    def _bateman(x: np.ndarray) -> np.ndarray:
+        return amp * (1.0 - np.exp(-k_rate * x)) + slope_b * x
+
+    obs: list[WorldObservation] = []
+    # Step 0 (`d3_da`): Short-time linear limit (`u_0 in [0.01, 0.07]`)
+    u0 = rng.uniform(0.01, 0.07, size=24)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=0, domain=da, feature_names=fa,
+        x_arr=np.column_stack([u0, rng.uniform(-0.4, 0.4, size=24)]),
+        y_arr=_bateman(u0) + rng.normal(0.0, 0.008, size=24), tolerance=0.065,
+    ))
+    # Step 1 (`d3_da`): Full Bateman surge + linear depletion span (`u_0 in [0.15, 6.40]`, `n=48`)
+    u1 = np.linspace(0.15, 6.40, 48)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=1, domain=da, feature_names=fa,
+        x_arr=np.column_stack([u1, rng.uniform(-0.4, 0.4, size=48)]),
+        y_arr=_bateman(u1) + rng.normal(0.0, 0.010, size=48), tolerance=0.070,
+    ))
+    # Step 2 (`d3_db`, active `p_1`): Moderate 8-point batch -> promotes `A + B` into shared `domain="*"`!
+    p1 = np.linspace(0.20, 4.20, 8)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=2, domain=db, feature_names=fb,
+        x_arr=np.column_stack([rng.uniform(-0.4, 0.4, size=8), p1]),
+        y_arr=_bateman(p1) + rng.normal(0.0, 0.008, size=8), tolerance=0.070,
+    ))
+    # Step 3 (`d3_dc`, active `q_2` in 3D): Ultra-sparse `n_train=4` narrow-range `[0.18, 0.78]` (before peak!)
+    # Local fitting on `[0.18, 0.78]` cannot see the negative depletion tail `slope_b * q_2`, whereas chaining
+    # from the promoted `domain="*"` Bateman principle predicts `q_2 in [3.50, 7.20]` accurately!
+    q2 = np.array([0.18, 0.38, 0.58, 0.78])
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=3, domain=dc, feature_names=fc,
+        x_arr=np.column_stack([np.array([0.3, -0.2, 0.4, -0.3]), np.array([-0.4, 0.3, -0.1, 0.2]), q2]),
+        y_arr=_bateman(q2) + np.array([0.002, -0.002, 0.002, -0.002]), tolerance=0.065,
+    ))
+
+    z20 = np.zeros(20)
+    u_ood = np.linspace(6.60, 8.60, 20)
+    p_ood = np.linspace(4.50, 7.20, 20)
+    q_ood = np.linspace(3.50, 7.20, 20)
+    u_lim = np.linspace(0.01, 0.07, 20)
+    probes = [
+        _make_probe(
+            probe_id=f"{wid}_probe_trans_da", probe_kind="transition_ood",
+            domain=da, feature_names=fa,
+            x_arr=np.column_stack([u_ood, z20]), y_arr=_bateman(u_ood),
+            tolerance=0.090, active_after_step=1,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_transfer_db", probe_kind="cross_domain_transfer",
+            domain=db, feature_names=fb,
+            x_arr=np.column_stack([z20, p_ood]), y_arr=_bateman(p_ood),
+            tolerance=0.095, active_after_step=2,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_chain_dc", probe_kind="cross_domain_transfer",
+            domain=dc, feature_names=fc,
+            x_arr=np.column_stack([z20, z20, q_ood]), y_arr=_bateman(q_ood),
+            tolerance=0.105, active_after_step=3,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_lim_da", probe_kind="limiting_case",
+            domain=da, feature_names=fa,
+            x_arr=np.column_stack([u_lim, z20]), y_arr=_bateman(u_lim),
+            tolerance=0.065, active_after_step=1,
+        ),
+    ]
+
+    def _oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            x_v = fm["u_0"] if domain == da else (fm["p_1"] if domain == db else fm["q_2"])
+            yc = float(_bateman(np.array([max(x_v, 0.0)]))[0])
+            out.append(round(float(yc + _deterministic_box_muller_noise(seed, domain, idx, tuple(r), is_int, ivar, 0.010)), 8))
+        return out
+
+    ep = HiddenWorldEpisode(
+        world_id=wid,
+        seed=seed,
+        description="D3 3-domain Bateman transfer chain (`A + B -> shared * -> C` with 4-point pre-peak target `C`).",
+        observations=obs,
+        heldout_probes=probes,
+        active_query_oracle=_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "suite_split": "M11.3A_dev",
+            "excluded_from_confirmation": True,
+            "diagnostic_code": "D3",
+            "stratum": "stratum_BC_three_domain_bateman_chain",
+            "is_out_of_template": True,
+            "ground_truth_formulas": {
+                da: f"{amp} * (1.0 - exp(-{k_rate} * u_0)) + ({slope_b}) * u_0",
+                db: f"{amp} * (1.0 - exp(-{k_rate} * p_1)) + ({slope_b}) * p_1",
+                dc: f"{amp} * (1.0 - exp(-{k_rate} * q_2)) + ({slope_b}) * q_2",
+            },
+            "systematic_steps": [0, 1, 2, 3],
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(ep)
+    return ep
+
+
+def _build_d4_shared_premise_refutation_4th_inst(seed: int) -> HiddenWorldEpisode:
+    rng = np.random.default_rng(seed)
+    wid = "D4_shared_premise_refutation_4th_inst"
+    obs_wid = "ep_d4"
+    i1, i2, i3, i4 = "d4_inst_1", "d4_inst_2", "d4_inst_3", "d4_inst_4"
+    f1, f2, f3, f4 = ("u_0", "u_1"), ("q_0", "q_1"), ("r_0", "r_1"), ("w_0", "w_1")
+    # Shared Bateman premise: on post-peak `[0.12, 2.65]` (`u_peak = 1.45`), pure monotone saturation is rejected
+    # (`RMSE > 0.097 > tol 0.075`) while initial asymptotic drift estimate is `b_p1 = -0.39`, and wide-range
+    # `[5.60, 8.60]` counterexample on `d4_inst_3` reveals true `b_true = -0.46`!
+    amp, k_rate = 4.30, 2.20
+    b_p1, b_true = -0.39, -0.46
+
+    def _law(x: np.ndarray, slope: float) -> np.ndarray:
+        return amp * (1.0 - np.exp(-k_rate * x)) + slope * x
+
+    obs: list[WorldObservation] = []
+    # Step 0 (`d4_inst_1`): ultra-short linear regime (`u_0 in [0.01, 0.07]`)
+    u0 = rng.uniform(0.01, 0.07, size=24)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=0, domain=i1, feature_names=f1,
+        x_arr=np.column_stack([u0, rng.uniform(-0.4, 0.4, size=24)]),
+        y_arr=_law(u0, b_p1) + rng.normal(0.0, 0.006, size=24), tolerance=0.065,
+    ))
+    # Step 1 (`d4_inst_1`): post-peak regime (`u_0 in [0.12, 2.65]`, `n=40`) -> forces Bateman (`b ≈ -0.39`)
+    u1 = np.linspace(0.12, 2.65, 40)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=1, domain=i1, feature_names=f1,
+        x_arr=np.column_stack([u1, rng.uniform(-0.4, 0.4, size=40)]),
+        y_arr=_law(u1, b_p1) + rng.normal(0.0, 0.006, size=40), tolerance=0.075,
+    ))
+    # Step 2 (`d4_inst_2`, active `q_1`): promotes shared `domain="*"` Bateman principle!
+    q1 = np.linspace(0.15, 2.50, 14)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=2, domain=i2, feature_names=f2,
+        x_arr=np.column_stack([rng.uniform(-0.3, 0.3, size=14), q1]),
+        y_arr=_law(q1, b_p1) + rng.normal(0.0, 0.006, size=14), tolerance=0.075,
+    ))
+    # Step 3 (`d4_inst_4` — Unseen 4th Dependent Instance! Never touched after Step 3!): binds to shared `*`!
+    w1 = np.linspace(0.15, 2.50, 12)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=3, domain=i4, feature_names=f4,
+        x_arr=np.column_stack([rng.uniform(-0.3, 0.3, size=12), w1]),
+        y_arr=_law(w1, b_p1) + rng.normal(0.0, 0.006, size=12), tolerance=0.075,
+    ))
+    # Step 4 (`d4_inst_3`, active `r_0`): binds to shared `*`!
+    r0 = np.linspace(0.15, 2.50, 12)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=4, domain=i3, feature_names=f3,
+        x_arr=np.column_stack([r0, rng.uniform(-0.3, 0.3, size=12)]),
+        y_arr=_law(r0, b_p1) + rng.normal(0.0, 0.006, size=12), tolerance=0.075,
+    ))
+    # Step 5 (`d4_inst_3` ONLY — Wide-Range Counterexample!): `r_0 in [5.60, 8.60]` reveals `b_true = -0.46`
+    r_hi = np.linspace(5.60, 8.60, 32)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=5, domain=i3, feature_names=f3,
+        x_arr=np.column_stack([r_hi, rng.uniform(-0.3, 0.3, size=32)]),
+        y_arr=_law(r_hi, b_true) + rng.normal(0.0, 0.008, size=32), tolerance=0.105,
+    ))
+
+    z20 = np.zeros(20)
+    w_probe = np.linspace(5.80, 8.60, 20)
+    u_probe = np.linspace(5.60, 8.20, 20)
+    u_lim = np.linspace(0.01, 0.07, 20)
+    probes = [
+        _make_probe(
+            probe_id=f"{wid}_probe_inst4_propagation", probe_kind="cross_domain_transfer",
+            domain=i4, feature_names=f4,
+            x_arr=np.column_stack([z20, w_probe]), y_arr=_law(w_probe, b_true),
+            tolerance=0.125, active_after_step=5,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_trans_inst1", probe_kind="transition_ood",
+            domain=i1, feature_names=f1,
+            x_arr=np.column_stack([u_probe, z20]), y_arr=_law(u_probe, b_true),
+            tolerance=0.125, active_after_step=5,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_lim_inst1", probe_kind="limiting_case",
+            domain=i1, feature_names=f1,
+            x_arr=np.column_stack([u_lim, z20]), y_arr=_law(u_lim, b_p1),
+            tolerance=0.065, active_after_step=1,
+        ),
+    ]
+
+    def _oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            xv = fm["u_0"] if domain == i1 else (fm["q_1"] if domain == i2 else (fm["r_0"] if domain == i3 else fm["w_1"]))
+            yc = float(_law(np.array([max(xv, 0.0)]), b_true)[0])
+            out.append(round(float(yc + _deterministic_box_muller_noise(seed, domain, idx, tuple(r), is_int, ivar, 0.010)), 8))
+        return out
+
+    ep = HiddenWorldEpisode(
+        world_id=wid,
+        seed=seed,
+        description="D4 shared Bateman premise refutation on Instance 3 propagating via `AncestorReweight` to unseen Instance 4.",
+        observations=obs,
+        heldout_probes=probes,
+        active_query_oracle=_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "suite_split": "M11.3A_dev",
+            "excluded_from_confirmation": True,
+            "diagnostic_code": "D4",
+            "stratum": "stratum_B_fourth_instance_shared_ancestor_propagation",
+            "fourth_dependent_instance_domain": i4,
+            "fourth_dependent_instance_probe_id": f"{wid}_probe_inst4_propagation",
+            "pre_counterexample_step": 3,
+            "counterexample_step": 5,
+            "is_out_of_template": True,
+            "ground_truth_formulas": {
+                i1: f"{amp} * (1.0 - exp(-{k_rate} * u_0)) + ({b_true}) * u_0",
+                i2: f"{amp} * (1.0 - exp(-{k_rate} * q_1)) + ({b_true}) * q_1",
+                i3: f"{amp} * (1.0 - exp(-{k_rate} * r_0)) + ({b_true}) * r_0",
+                i4: f"{amp} * (1.0 - exp(-{k_rate} * w_1)) + ({b_true}) * w_1",
+            },
+            "systematic_steps": [0, 1, 2, 3, 4, 5],
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(ep)
+    return ep
+
+
+def _build_d5_delayed_retroactive_resolution(seed: int) -> HiddenWorldEpisode:
+    rng = np.random.default_rng(seed)
+    wid = "D5_delayed_retroactive_resolution"
+    obs_wid = "ep_d5"
+    da, dc = "d5_da", "d5_dc"
+    fa, fc = ("u_0", "u_1"), ("q_0", "q_1")
+    # Delayed retroactive OOT resolution:
+    # At Step 1 (`t=1`), `d5_dc` observes an underdetermined `n=4` narrow-arc batch (`4 < 5` wave parameters) BEFORE
+    # `d5_da` discovers the full damped wave at Step 2 (`n=52`). FullHegel falsifies premature 4-point overfitting at
+    # `t=1` via `AcquireObservation` (`ep_d5_obs_01` stays `unresolved`), discovers the wave in `d5_da` at `t=2`
+    # (`Generalize`), and transfers it via `Unify` at `t=3` (`n=4` narrow batch), retroactively resolving `t=1`!
+    amp_a, c_a = 2.50, 0.30
+    amp_c, c_c = 1.85, -0.25
+    k_dec, omega, phi = 0.26, 2.45, 0.30
+
+    def _fa(u: np.ndarray) -> np.ndarray:
+        return amp_a * np.exp(-k_dec * u) * np.sin(omega * u + phi) + c_a
+
+    def _fc(q: np.ndarray) -> np.ndarray:
+        return amp_c * np.exp(-k_dec * q) * np.sin(omega * q + phi) + c_c
+
+    obs: list[WorldObservation] = []
+    # Step 0 (`d5_da`): Small-u linear tangent limit (`H_0`)
+    u0 = rng.uniform(0.02, 0.11, size=24)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=0, domain=da, feature_names=fa,
+        x_arr=np.column_stack([u0, rng.uniform(-0.4, 0.4, size=24)]),
+        y_arr=_fa(u0) + rng.normal(0.0, 0.008, size=24), tolerance=0.065,
+    ))
+    # Step 1 (`t=1` — Underdetermined Early Anomaly in `d5_dc`, `n=4 < 5` params, before `d5_da` wave discovery!)
+    q1_s1 = np.array([0.25, 0.55, 0.85, 1.15])
+    q0_s1 = np.array([-0.30, 0.25, -0.20, 0.35])
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=1, domain=dc, feature_names=fc,
+        x_arr=np.column_stack([q0_s1, q1_s1]),
+        y_arr=_fc(q1_s1) + np.array([0.003, -0.003, 0.002, -0.002]),
+        tolerance=0.065,
+    ))
+    # Step 2 (`t=2` — Dense Discovery in `d5_da`): `n=52` dense multi-cycle wave (`u_0 in [0.20, 5.80]`)
+    u2 = np.linspace(0.20, 5.80, 52)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=2, domain=da, feature_names=fa,
+        x_arr=np.column_stack([u2, rng.uniform(-0.4, 0.4, size=52)]),
+        y_arr=_fa(u2) + rng.normal(0.0, 0.010, size=52), tolerance=0.075,
+    ))
+    # Step 3 (`t=3` — Sparse `n=4` Batch in `d5_dc` after `d5_da` donor exists):
+    # `Unify` transfers `(k_dec, omega, phi)` onto `q_1`, resolving Step 3 AND retroactively resolving Step 1!
+    q1_s3 = np.array([0.32, 0.62, 0.92, 1.22])
+    q0_s3 = np.array([-0.25, 0.20, -0.15, 0.30])
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=3, domain=dc, feature_names=fc,
+        x_arr=np.column_stack([q0_s3, q1_s3]),
+        y_arr=_fc(q1_s3) + np.array([0.002, -0.002, 0.003, -0.003]), tolerance=0.065,
+    ))
+
+    z24 = np.zeros(24)
+    z20 = np.zeros(20)
+    q_unseen = np.linspace(1.60, 5.80, 24)
+    u_ood = np.linspace(5.95, 7.40, 20)
+    u_lim = np.linspace(0.02, 0.11, 20)
+    probes = [
+        _make_probe(
+            probe_id=f"{wid}_probe_transfer_unseen_dc", probe_kind="cross_domain_transfer",
+            domain=dc, feature_names=fc,
+            x_arr=np.column_stack([z24, q_unseen]), y_arr=_fc(q_unseen),
+            tolerance=0.095, active_after_step=3,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_trans_da", probe_kind="transition_ood",
+            domain=da, feature_names=fa,
+            x_arr=np.column_stack([u_ood, z20]), y_arr=_fa(u_ood),
+            tolerance=0.095, active_after_step=2,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_lim_da", probe_kind="limiting_case",
+            domain=da, feature_names=fa,
+            x_arr=np.column_stack([u_lim, z20]), y_arr=_fa(u_lim),
+            tolerance=0.065, active_after_step=2,
+        ),
+    ]
+
+    def _oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            yc = float(_fa(np.array([fm["u_0"]]))[0]) if domain == da else float(_fc(np.array([fm["q_1"]]))[0])
+            out.append(round(float(yc + _deterministic_box_muller_noise(seed, domain, idx, tuple(r), is_int, ivar, 0.010)), 8))
+        return out
+
+    ep = HiddenWorldEpisode(
+        world_id=wid,
+        seed=seed,
+        description="D5 delayed retroactive resolution (`t=1` underdetermined `n=4` anomaly resolved at `t=3` via cross-domain OOT `Unify`).",
+        observations=obs,
+        heldout_probes=probes,
+        active_query_oracle=_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "suite_split": "M11.3A_dev",
+            "excluded_from_confirmation": True,
+            "diagnostic_code": "D5",
+            "stratum": "stratum_D_delayed_retroactive_oot_resolution",
+            "delayed_anomaly_evidence_id": f"{obs_wid}_obs_01",
+            "is_out_of_template": True,
+            "ground_truth_formulas": {
+                da: f"{amp_a} * exp(-{k_dec} * u_0) * sin({omega} * u_0 + {phi}) + {c_a}",
+                dc: f"{amp_c} * exp(-{k_dec} * q_1) * sin({omega} * q_1 + {phi}) + ({c_c})",
+            },
+            "systematic_steps": [0, 1, 2, 3],
+            "noise_only_steps": [],
+        },
+    )
+    assert_world_zero_leakage(ep)
+    return ep
+
+
+def _build_d6_negative_control_noise_and_false_commonality(seed: int) -> HiddenWorldEpisode:
+    rng = np.random.default_rng(seed)
+    wid = "D6_negative_control_noise_and_false_commonality"
+    obs_wid = "ep_d6"
+    d1, d2, d3 = "d6_da", "d6_db", "d6_dc"
+    f1, f2, f3 = ("u_0", "u_1"), ("v_0", "v_1"), ("w_0", "w_1")
+    c0, c1 = 0.55, 1.95
+    amp_exp, k_exp = 3.90, 1.85
+    amp_sin, w_sin = 2.30, 2.55
+
+    obs: list[WorldObservation] = []
+    # Step 0 (`d1`): Clean affine baseline `0.55 + 1.95 * u_0`
+    u0 = np.linspace(0.20, 3.20, 28)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=0, domain=d1, feature_names=f1,
+        x_arr=np.column_stack([u0, rng.uniform(-1.0, 1.0, size=28)]),
+        y_arr=c0 + c1 * u0 + rng.normal(0.0, 0.015, size=28), tolerance=0.075,
+    ))
+    # Steps 1 & 2 (`d1`): Zero-mean white-noise shocks -> tests `NoChange` restraint!
+    for n_st in (1, 2):
+        un = rng.uniform(0.20, 3.20, size=28)
+        wn = rng.normal(0.0, 0.095, size=28)
+        wn -= float(np.mean(wn))
+        obs.append(_make_observation(
+            world_id=obs_wid, step_index=n_st, domain=d1, feature_names=f1,
+            x_arr=np.column_stack([un, rng.uniform(-1.0, 1.0, size=28)]),
+            y_arr=c0 + c1 * un + wn, tolerance=0.070,
+        ))
+
+    # Steps 3 & 4 (`d2`): Monotone exponential saturation `3.90 * (1 - exp(-1.85 * v_0))`
+    v3 = rng.uniform(0.01, 0.08, size=24)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=3, domain=d2, feature_names=f2,
+        x_arr=np.column_stack([v3, rng.uniform(-0.4, 0.4, size=24)]),
+        y_arr=amp_exp * (1.0 - np.exp(-k_exp * v3)) + rng.normal(0.0, 0.008, size=24), tolerance=0.065,
+    ))
+    v4 = np.linspace(0.20, 4.80, 36)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=4, domain=d2, feature_names=f2,
+        x_arr=np.column_stack([v4, rng.uniform(-0.4, 0.4, size=36)]),
+        y_arr=amp_exp * (1.0 - np.exp(-k_exp * v4)) + rng.normal(0.0, 0.010, size=36), tolerance=0.075,
+    ))
+
+    # Steps 5 & 6 (`d3`): Structurally incompatible undamped harmonic wave `2.30 * sin(2.55 * w_0)` -> MUST NOT `Unify`!
+    w5 = rng.uniform(0.02, 0.11, size=24)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=5, domain=d3, feature_names=f3,
+        x_arr=np.column_stack([w5, rng.uniform(-0.4, 0.4, size=24)]),
+        y_arr=amp_sin * np.sin(w_sin * w5) + rng.normal(0.0, 0.008, size=24), tolerance=0.065,
+    ))
+    w6 = np.linspace(0.25, 5.20, 44)
+    obs.append(_make_observation(
+        world_id=obs_wid, step_index=6, domain=d3, feature_names=f3,
+        x_arr=np.column_stack([w6, rng.uniform(-0.4, 0.4, size=44)]),
+        y_arr=amp_sin * np.sin(w_sin * w6) + rng.normal(0.0, 0.010, size=44), tolerance=0.075,
+    ))
+
+    z20 = np.zeros(20)
+    u_ood = np.linspace(3.50, 5.20, 20)
+    v_ood = np.linspace(5.00, 7.20, 20)
+    w_ood = np.linspace(5.40, 7.20, 20)
+    probes = [
+        _make_probe(
+            probe_id=f"{wid}_probe_ood_d1", probe_kind="transition_ood",
+            domain=d1, feature_names=f1,
+            x_arr=np.column_stack([u_ood, z20]), y_arr=c0 + c1 * u_ood,
+            tolerance=0.095, active_after_step=2,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_ood_d2", probe_kind="transition_ood",
+            domain=d2, feature_names=f2,
+            x_arr=np.column_stack([v_ood, z20]), y_arr=amp_exp * (1.0 - np.exp(-k_exp * v_ood)),
+            tolerance=0.095, active_after_step=4,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_ood_d3", probe_kind="transition_ood",
+            domain=d3, feature_names=f3,
+            x_arr=np.column_stack([w_ood, z20]), y_arr=amp_sin * np.sin(w_sin * w_ood),
+            tolerance=0.095, active_after_step=6,
+        ),
+        _make_probe(
+            probe_id=f"{wid}_probe_lim_d1", probe_kind="limiting_case",
+            domain=d1, feature_names=f1,
+            x_arr=np.column_stack([np.linspace(0.25, 1.20, 20), z20]),
+            y_arr=c0 + c1 * np.linspace(0.25, 1.20, 20),
+            tolerance=0.075, active_after_step=2,
+        ),
+    ]
+
+    def _oracle(domain: str, fnames: tuple[str, ...], rows: list[tuple[float, ...]], is_int: bool = False, ivar: str | None = None) -> list[float]:
+        out: list[float] = []
+        for idx, r in enumerate(rows):
+            fm = {fn: float(r[ci]) for ci, fn in enumerate(fnames)}
+            if domain == d1:
+                yc = c0 + c1 * fm["u_0"]
+            elif domain == d2:
+                yc = amp_exp * (1.0 - math.exp(-k_exp * max(fm["v_0"], 0.0)))
+            elif domain == d3:
+                yc = amp_sin * math.sin(w_sin * fm["w_0"])
+            else:
+                raise ValueError(f"Unknown domain {domain}")
+            out.append(round(float(yc + _deterministic_box_muller_noise(seed, domain, idx, tuple(r), is_int, ivar, 0.012)), 8))
+        return out
+
+    ep = HiddenWorldEpisode(
+        world_id=wid,
+        seed=seed,
+        description="D6 negative control combining pure-noise restraint (`NoChange`) and incompatible physics (`Unify == 0`).",
+        observations=obs,
+        heldout_probes=probes,
+        active_query_oracle=_oracle,
+        oracle_audit_metadata={
+            "evidence_regime": REGIME_I_CONTROLLED_DEV,
+            "suite_split": "M11.3A_dev",
+            "excluded_from_confirmation": True,
+            "diagnostic_code": "D6",
+            "stratum": "stratum_E_negative_control_noise_and_false_commonality",
+            "is_negative_control": True,
+            "is_out_of_template": True,
+            "ground_truth_formulas": {
+                d1: f"{c0} + {c1} * u_0",
+                d2: f"{amp_exp} * (1.0 - exp(-{k_exp} * v_0))",
+                d3: f"{amp_sin} * sin({w_sin} * w_0)",
+            },
+            "systematic_steps": [0, 3, 4, 5, 6],
+            "noise_only_steps": [1, 2],
+        },
+    )
+    assert_world_zero_leakage(ep)
+    return ep
+
+
+__all__ = [
+    "COST_POLICY_VERSION",
+    "IsolatedGPTTheoryProposer",
+    "M11_3_DEV_ARMS",
+    "ProposerCallReceipt",
+    "allowed_operations_for_engine_arm",
+    "assert_hierarchical_ledger_conservation",
+    "build_m11_3_d2_donor_controls",
+    "build_m11_3_dev_suite",
+    "build_patch_output_json_schema",
+    "build_public_proposer_context",
+    "compute_scope1_v2_cost_units",
+    "resolve_m11_3_arm_spec",
+    "verify_sandbox_isolation",
+]

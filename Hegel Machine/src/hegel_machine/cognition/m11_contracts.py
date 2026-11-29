@@ -10,16 +10,28 @@ Strict invariants:
   3. `ConservativeExtensionCert` implements the live, data-computed (zero-fixture) version of the
      six dialectical promotion relations from `assumption_os/conservative_generalization_gate.py`:
      `GENERALIZES`, `REDUCES_TO_UNDER_SCOPE`, `EXPLAINS_RESIDUAL`, `PRESERVES_SUCCESS_CASES`,
-     `MODIFIES_BOUNDARY_OF`, and `PREDICTS_NEW_CASE`.
+     `MODIFIES_BOUNDARY_OF`, and `PREDICTION_READY`. Independent observations can subsequently
+     establish `PREDICTS_NEW_CASE`.
 """
 
 from __future__ import annotations
 
+import ast
+from collections import Counter
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
+from functools import lru_cache
 import hashlib
 import json
-from typing import Any, Callable
+import keyword
+import math
+import re
+from typing import TYPE_CHECKING, Any, Callable
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from .m11_theory_state import GlobalTheoryState
 
 
 M11_REQUIRED_PROMOTION_RELATIONS: tuple[str, ...] = (
@@ -28,7 +40,7 @@ M11_REQUIRED_PROMOTION_RELATIONS: tuple[str, ...] = (
     "EXPLAINS_RESIDUAL",
     "PRESERVES_SUCCESS_CASES",
     "MODIFIES_BOUNDARY_OF",
-    "PREDICTS_NEW_CASE",
+    "PREDICTION_READY",
 )
 
 M11_ACTION_SPACE: tuple[str, ...] = (
@@ -52,7 +64,18 @@ M11_ABLATION_ARMS: tuple[str, ...] = (
     "FixedGraph",    # Arm C: parametric reweight on fixed topology only
     "WormholeDAG",   # Arm D: split + reweight + lateral reuse + local merge (M10-style, no upward Generalize/Reground/Collapse)
     "FullHegel",     # Arm E: full M11 dialectical engine (all operators + Dynamic Revision Blanket + GlobalConsistencyGate)
+    "EqualExprLocal",  # Arm F: equal expression search with domain-local revisions
 )
+
+VALID_IN_SCOPE = "VALID_IN_SCOPE"
+EXTRAPOLATED_UNVERIFIED = "EXTRAPOLATED_UNVERIFIED"
+OUT_OF_SCOPE = "OUT_OF_SCOPE"
+EXECUTION_ERROR = "EXECUTION_ERROR"
+NONFINITE = "NONFINITE"
+UNEXPLAINED = "UNEXPLAINED"
+PREDICTION_STATUSES = frozenset({
+    VALID_IN_SCOPE, EXTRAPOLATED_UNVERIFIED, OUT_OF_SCOPE, EXECUTION_ERROR, NONFINITE, UNEXPLAINED,
+})
 
 FORBIDDEN_OBSERVATION_KEYS: frozenset[str] = frozenset(
     {
@@ -74,6 +97,59 @@ def canonical_json_hash(payload: Any, length: int = 16) -> str:
     return hashlib.sha256(encoded).hexdigest()[:length]
 
 
+@dataclass
+class PredictionResult:
+    """Row-wise execution and applicability evidence for a prediction batch."""
+
+    values: np.ndarray | tuple[float, ...]
+    valid_mask: tuple[bool, ...]
+    in_scope_mask: tuple[bool, ...]
+    explanation_path: list[str]
+    bound_node_versions: dict[str, int]
+    execution_status: str
+    failure_reason: str = ""
+
+    def __post_init__(self) -> None:
+        if self.execution_status not in PREDICTION_STATUSES:
+            raise ValueError(f"Unknown prediction execution status: {self.execution_status}")
+        if len(self.values) != len(self.valid_mask) or len(self.values) != len(self.in_scope_mask):
+            raise ValueError("Prediction values and row masks must have equal lengths")
+
+    @property
+    def is_valid_in_scope(self) -> bool:
+        return (
+            self.execution_status == VALID_IN_SCOPE
+            and bool(self.explanation_path)
+            and bool(self.valid_mask)
+            and all(self.valid_mask)
+            and all(self.in_scope_mask)
+            and bool(np.all(np.isfinite(self.values)))
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "values": [float(v) if math.isfinite(v) else None for v in self.values],
+            "valid_mask": [bool(value) for value in self.valid_mask],
+            "in_scope_mask": [bool(value) for value in self.in_scope_mask],
+            "explanation_path": list(self.explanation_path),
+            "bound_node_versions": dict(self.bound_node_versions),
+            "execution_status": self.execution_status,
+            "failure_reason": self.failure_reason,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PredictionResult:
+        return cls(
+            values=tuple(float(v) if v is not None else math.nan for v in data["values"]),
+            valid_mask=tuple(bool(value) for value in data["valid_mask"]),
+            in_scope_mask=tuple(bool(value) for value in data["in_scope_mask"]),
+            explanation_path=list(data["explanation_path"]),
+            bound_node_versions=dict(data["bound_node_versions"]),
+            execution_status=data["execution_status"],
+            failure_reason=data.get("failure_reason", ""),
+        )
+
+
 @dataclass(frozen=True)
 class WorldObservation:
     """Public, zero-leakage empirical batch presented to the online theory engine at step `t`."""
@@ -91,27 +167,57 @@ class WorldObservation:
     observable_context: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        bad = set(self.observable_context.keys()) & FORBIDDEN_OBSERVATION_KEYS
-        if bad:
-            raise ValueError(f"Zero-leakage violation: forbidden keys in observable_context: {sorted(bad)}")
-        if len(self.x_rows) != len(self.y_values):
-            raise ValueError(f"x_rows ({len(self.x_rows)}) and y_values ({len(self.y_values)}) length mismatch")
-        if self.x_rows and len(self.x_rows[0]) != len(self.feature_names):
-            raise ValueError("x_rows column width does not match feature_names")
+        context = object.__getattribute__(self, "observable_context")
+        if not isinstance(context, dict):
+            raise ValueError("observable_context must be a dictionary")
+        try:
+            json.dumps(context, sort_keys=True, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("observable_context must contain canonical JSON data") from exc
+        pending: list[Any] = [context]
+        while pending:
+            value = pending.pop()
+            if isinstance(value, dict):
+                if not all(isinstance(key, str) for key in value):
+                    raise ValueError("observable_context keys must be strings")
+                bad = value.keys() & FORBIDDEN_OBSERVATION_KEYS
+                if bad:
+                    raise ValueError(f"Zero-leakage violation: forbidden keys in observable_context: {sorted(bad)}")
+                pending.extend(value.values())
+            elif isinstance(value, (list, tuple)):
+                pending.extend(value)
+        feature_names = tuple(self.feature_names)
+        x_rows = tuple(tuple(row) for row in self.x_rows)
+        y_values = tuple(self.y_values)
+        if len(x_rows) != len(y_values):
+            raise ValueError(f"x_rows ({len(x_rows)}) and y_values ({len(y_values)}) length mismatch")
+        if any(len(row) != len(feature_names) for row in x_rows):
+            raise ValueError("Every x_rows column width must match feature_names")
+        if any(not math.isfinite(value) for row in x_rows for value in row):
+            raise ValueError("x_rows must contain only finite values")
+        if any(not math.isfinite(value) for value in y_values):
+            raise ValueError("y_values must contain only finite values")
+        if not math.isfinite(self.tolerance) or self.tolerance <= 0:
+            raise ValueError("tolerance must be finite and strictly positive")
+        if self.is_interventional and self.intervened_var is not None and self.intervened_var not in feature_names:
+            raise ValueError("intervened_var must be one of feature_names")
+        object.__setattr__(self, "step_index", int(self.step_index))
+        object.__setattr__(self, "feature_names", feature_names)
+        object.__setattr__(self, "x_rows", tuple(tuple(float(value) for value in row) for row in x_rows))
+        object.__setattr__(self, "y_values", tuple(float(value) for value in y_values))
+        object.__setattr__(self, "tolerance", float(self.tolerance))
+        object.__setattr__(self, "is_interventional", bool(self.is_interventional))
+        if self.noise_std_hint is not None:
+            object.__setattr__(self, "noise_std_hint", float(self.noise_std_hint))
+        object.__setattr__(self, "observable_context", deepcopy(context))
+
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        # Preserve the public dict/list interface without giving out mutable evidence.
+        return deepcopy(value) if name == "observable_context" else value
 
     def observation_digest(self) -> str:
-        return canonical_json_hash(
-            {
-                "evidence_id": self.evidence_id,
-                "domain": self.domain,
-                "feature_names": list(self.feature_names),
-                "x_rows": [[float(v) for v in row] for row in self.x_rows],
-                "y_values": [float(v) for v in self.y_values],
-                "tolerance": float(self.tolerance),
-                "is_interventional": self.is_interventional,
-                "intervened_var": self.intervened_var,
-            }
-        )
+        return canonical_json_hash(self.to_dict(), length=64)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -125,7 +231,7 @@ class WorldObservation:
             "is_interventional": self.is_interventional,
             "intervened_var": self.intervened_var,
             "noise_std_hint": self.noise_std_hint,
-            "observable_context": deepcopy(self.observable_context),
+            "observable_context": self.observable_context,
         }
 
     @classmethod
@@ -141,7 +247,7 @@ class WorldObservation:
             is_interventional=bool(data.get("is_interventional", False)),
             intervened_var=(str(data["intervened_var"]) if data.get("intervened_var") is not None else None),
             noise_std_hint=(float(data["noise_std_hint"]) if data.get("noise_std_hint") is not None else None),
-            observable_context=deepcopy(data.get("observable_context") or {}),
+            observable_context=data.get("observable_context") or {},
         )
 
 
@@ -190,8 +296,37 @@ class ExplanationObligation:
     bound_guard_digest: str = ""
     residual_rmse: float = float("inf")
     residual_max_abs: float = float("inf")
-    epistemic_status: str = "unresolved"  # "explained" | "unresolved" | "reinterpreted" | "noisy_accepted"
+    epistemic_status: str = "unresolved"
     certificate_hash: str = ""
+    ever_validated: bool = False
+    first_validated_at: int | None = None
+    execution_status: str = UNEXPLAINED
+    failure_reason: str = ""
+    prediction_result: PredictionResult | None = None
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in {"evidence_id", "domain", "observation_digest", "observation", "tolerance"} and name in self.__dict__:
+            raise AttributeError(f"Historical evidence field {name} is immutable")
+        if name == "epistemic_status":
+            value = {"reinterpreted": "explained", "noisy_accepted": "noise_compatible"}.get(value, value)
+            if value not in {"explained", "unresolved", "noise_compatible", "refuted"}:
+                raise ValueError(f"Unknown obligation epistemic status: {value}")
+        super().__setattr__(name, value)
+
+    @property
+    def is_currently_validated(self) -> bool:
+        result = self.prediction_result
+        return (
+            self.execution_status == VALID_IN_SCOPE
+            and bool(self.explanation_path)
+            and math.isfinite(self.residual_rmse)
+            and self.residual_rmse <= self.tolerance
+            and result is not None
+            and result.is_valid_in_scope
+            and len(result.values) == len(self.observation.y_values)
+            and result.explanation_path == self.explanation_path
+            and result.bound_node_versions == self.bound_node_versions
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -207,15 +342,34 @@ class ExplanationObligation:
             "residual_max_abs": self.residual_max_abs,
             "epistemic_status": self.epistemic_status,
             "certificate_hash": self.certificate_hash,
+            "ever_validated": self.ever_validated,
+            "first_validated_at": self.first_validated_at,
+            "execution_status": self.execution_status,
+            "failure_reason": self.failure_reason,
+            "prediction_result": self.prediction_result.to_dict() if self.prediction_result is not None else None,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ExplanationObligation":
-        return cls(
+        observation = WorldObservation.from_dict(data["observation"])
+        if (data["evidence_id"], data["domain"], float(data["tolerance"])) != (
+            observation.evidence_id, observation.domain, observation.tolerance,
+        ):
+            raise ValueError(f"Evidence binding mismatch for {observation.evidence_id}")
+        digest = observation.observation_digest()
+        stored_digest = str(data["observation_digest"])
+        if stored_digest != digest:
+            legacy = observation.to_dict()
+            for key in ("step_index", "observable_context", "noise_std_hint"):
+                del legacy[key]
+            if stored_digest != canonical_json_hash(legacy):
+                raise ValueError(f"Evidence digest mismatch for {observation.evidence_id}")
+        result = data.get("prediction_result")
+        obligation = cls(
             evidence_id=str(data["evidence_id"]),
             domain=str(data["domain"]),
-            observation_digest=str(data["observation_digest"]),
-            observation=WorldObservation.from_dict(data["observation"]),
+            observation_digest=digest,
+            observation=observation,
             tolerance=float(data["tolerance"]),
             explanation_path=list(data.get("explanation_path") or []),
             bound_node_versions={str(k): int(v) for k, v in (data.get("bound_node_versions") or {}).items()},
@@ -224,7 +378,223 @@ class ExplanationObligation:
             residual_max_abs=float(data.get("residual_max_abs", float("inf"))),
             epistemic_status=str(data.get("epistemic_status", "unresolved")),
             certificate_hash=str(data.get("certificate_hash") or ""),
+            ever_validated=bool(data.get("ever_validated", False)),
+            first_validated_at=(int(data["first_validated_at"]) if data.get("first_validated_at") is not None else None),
+            execution_status=str(data.get("execution_status", UNEXPLAINED)),
+            failure_reason=str(data.get("failure_reason", "")),
+            prediction_result=PredictionResult.from_dict(result) if result is not None else None,
         )
+        if obligation.epistemic_status == "explained" and not obligation.is_currently_validated:
+            obligation.epistemic_status = "unresolved"
+        return obligation
+
+
+def _string_tuple(value: Any, name: str, *, unique: bool = False) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)) or any(not isinstance(item, str) or not item.strip() for item in value):
+        raise ValueError(f"{name} must be a sequence of nonempty strings")
+    if unique and len(set(value)) != len(value):
+        raise ValueError(f"{name} must contain unique strings")
+    return tuple(value)
+
+
+def _parameter_spec(
+    linear: Any, nonlinear: Any, bounds: Any,
+) -> tuple[tuple[str, ...], tuple[str, ...], dict[str, tuple[float | None, float | None]]]:
+    linear = _string_tuple(linear, "linear_parameters", unique=True)
+    nonlinear = _string_tuple(nonlinear, "nonlinear_parameters", unique=True)
+    parameters = set(linear) | set(nonlinear)
+    if set(linear) & set(nonlinear) or any(not name.isidentifier() or keyword.iskeyword(name) for name in parameters):
+        raise ValueError("Symbolic parameter names must be distinct Python identifiers")
+    if not isinstance(bounds, dict) or not set(bounds) <= parameters:
+        raise ValueError("parameter_constraints must refer to declared parameters")
+    constraints: dict[str, tuple[float | None, float | None]] = {}
+    for name, pair in bounds.items():
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError(f"Parameter {name} requires a lower and upper bound")
+        if any(value is not None and not _is_finite_number(value) for value in pair):
+            raise ValueError(f"Parameter {name} bounds must be finite numbers or None")
+        lo, hi = (float(value) if value is not None else None for value in pair)
+        if lo is not None and hi is not None and lo > hi:
+            raise ValueError(f"Parameter {name} lower bound exceeds its upper bound")
+        constraints[name] = lo, hi
+    return linear, nonlinear, constraints
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _dict_records(value: Any, name: str) -> tuple[dict[str, Any], ...]:
+    if not isinstance(value, (list, tuple)) or any(not isinstance(item, dict) for item in value):
+        raise ValueError(f"{name} must be a sequence of dictionaries")
+    records = tuple(deepcopy(value))
+    json.dumps(records, sort_keys=True, allow_nan=False)
+    return records
+
+
+@dataclass(frozen=True)
+class TheoryPatch:
+    """Untrusted proposal structure. The engine owns fitting and verification."""
+
+    base_theory_sha256: str
+    operation: str
+    target_node_ids: tuple[str, ...]
+    domain: str = ""
+    proposed_expression: str | None = None
+    linear_parameters: tuple[str, ...] = ()
+    nonlinear_parameters: tuple[str, ...] = ()
+    parameter_constraints: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)
+    basis_terms: tuple[str, ...] = ()
+    proposed_guard: tuple[dict[str, Any], ...] | None = None
+    requested_dependencies: tuple[str, ...] = ()
+    feature_role_map: dict[str, str] = field(default_factory=dict)
+    claim: str = ""
+    falsifiable_predictions: tuple[dict[str, Any], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.base_theory_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", self.base_theory_sha256):
+            raise ValueError("base_theory_sha256 must be a full, lowercase SHA-256 digest")
+        if self.operation not in M11_ACTION_SPACE:
+            raise ValueError(f"Unknown TheoryPatch operation: {self.operation}")
+        if not isinstance(self.domain, str) or not isinstance(self.claim, str):
+            raise ValueError("domain and claim must be strings")
+        if self.proposed_expression is not None and (
+            not isinstance(self.proposed_expression, str) or not self.proposed_expression.strip()
+        ):
+            raise ValueError("proposed_expression must be a nonempty string or None")
+        targets = _string_tuple(self.target_node_ids, "target_node_ids", unique=True)
+        dependencies = _string_tuple(self.requested_dependencies, "requested_dependencies", unique=True)
+        terms = _string_tuple(self.basis_terms, "basis_terms")
+        linear, nonlinear, constraints = _parameter_spec(
+            self.linear_parameters, self.nonlinear_parameters, self.parameter_constraints,
+        )
+        if self.proposed_expression is not None and terms:
+            raise ValueError("Specify one symbolic expression or a list of basis terms")
+        if self.proposed_expression is None and (linear or nonlinear):
+            raise ValueError("Named parameters require a symbolic expression")
+        if not isinstance(self.feature_role_map, dict) or any(
+            not isinstance(key, str) or not key.strip() or not isinstance(value, str) or not value.strip()
+            for key, value in self.feature_role_map.items()
+        ):
+            raise ValueError("feature_role_map must map nonempty strings to nonempty strings")
+
+        guard = self.proposed_guard
+        if guard is not None:
+            guard = _dict_records(guard, "proposed_guard")
+            for rule in guard:
+                if set(rule) - {"field", "op", "value"} or not isinstance(rule.get("field"), str) or not rule["field"].strip():
+                    raise ValueError("Guard clauses require a nonempty field and a supported comparison")
+                op = rule.get("op", "==")
+                value = rule.get("value")
+                if op in ("in", "not_in"):
+                    valid = isinstance(value, (list, tuple)) and all(_is_finite_number(item) for item in value)
+                else:
+                    valid = op in ("==", "!=", "<", "<=", ">", ">=") and _is_finite_number(value)
+                if not valid:
+                    raise ValueError("Guard clauses must compare finite numeric observable values")
+
+        object.__setattr__(self, "target_node_ids", targets)
+        object.__setattr__(self, "requested_dependencies", dependencies)
+        object.__setattr__(self, "basis_terms", terms)
+        object.__setattr__(self, "linear_parameters", linear)
+        object.__setattr__(self, "nonlinear_parameters", nonlinear)
+        object.__setattr__(self, "parameter_constraints", constraints)
+        object.__setattr__(self, "proposed_guard", guard)
+        object.__setattr__(self, "feature_role_map", dict(self.feature_role_map))
+        object.__setattr__(self, "falsifiable_predictions", _dict_records(self.falsifiable_predictions, "falsifiable_predictions"))
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> TheoryPatch:
+        if not isinstance(data, dict):
+            raise ValueError("TheoryPatch must be a dictionary")
+        unknown = set(data) - {item.name for item in fields(cls)}
+        if unknown:
+            raise ValueError(f"Unsupported TheoryPatch fields: {sorted(map(str, unknown))}")
+        return cls(**data)
+
+
+@dataclass(frozen=True)
+class SymbolicMechanism:
+    """A symbolic expression with separately declared linear and nonlinear parameters."""
+
+    expression: str
+    linear_parameters: tuple[str, ...] = ()
+    nonlinear_parameters: tuple[str, ...] = ()
+    parameter_constraints: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)
+    parameter_values: dict[str, float] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.expression, str) or not self.expression.strip():
+            raise ValueError("A symbolic mechanism requires a nonempty expression")
+        linear, nonlinear, constraints = _parameter_spec(
+            self.linear_parameters, self.nonlinear_parameters, self.parameter_constraints,
+        )
+        if not isinstance(self.parameter_values, dict) or not set(self.parameter_values) <= set(linear + nonlinear):
+            raise ValueError("Symbolic values must refer to declared parameters")
+        values: dict[str, float] = {}
+        for name, value in self.parameter_values.items():
+            if not _is_finite_number(value):
+                raise ValueError(f"Parameter {name} must be finite")
+            lo, hi = constraints.get(name, (None, None))
+            if (lo is not None and value < lo) or (hi is not None and value > hi):
+                raise ValueError(f"Parameter {name} violates its bounds")
+            values[name] = float(value)
+        object.__setattr__(self, "expression", self.expression.strip())
+        object.__setattr__(self, "linear_parameters", linear)
+        object.__setattr__(self, "nonlinear_parameters", nonlinear)
+        object.__setattr__(self, "parameter_constraints", constraints)
+        object.__setattr__(self, "parameter_values", values)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "expression": self.expression,
+            "linear_parameters": list(self.linear_parameters),
+            "nonlinear_parameters": list(self.nonlinear_parameters),
+            "parameter_constraints": {name: list(pair) for name, pair in self.parameter_constraints.items()},
+            "parameter_values": dict(self.parameter_values),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SymbolicMechanism:
+        return cls(**data)
+
+
+def _numeric_description_bits(value: int | float) -> float:
+    # Python's canonical shortest round-trip float encoding determines the precision charge.
+    if isinstance(value, int):
+        return 0.25 * abs(value).bit_length()
+    return 0.125 * len(repr(float(value)))
+
+
+@lru_cache(maxsize=1024)
+def _expression_description_bits(expression: str, mode: str = "eval") -> float:
+    try:
+        tree = ast.parse(expression.strip(), mode=mode)
+    except (SyntaxError, ValueError, RecursionError):
+        # Malformed expressions still occupy their literal encoding.
+        return 8.0 * len(expression.encode("utf-8"))
+
+    bits = 0.0
+    for node in ast.walk(tree):
+        bits += 0.5
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, (int, float)):
+                bits += _numeric_description_bits(node.value)
+            elif isinstance(node.value, (str, bytes)):
+                bits += len(node.value)
+    return bits
+
+
+def _data_description_bits(value: Any) -> float:
+    if isinstance(value, dict):
+        return 0.5 + sum(0.5 + _data_description_bits(item) for item in value.values())
+    if isinstance(value, (tuple, list)):
+        return 0.5 + sum(_data_description_bits(item) for item in value)
+    if isinstance(value, (int, float)):
+        return 0.5 + _numeric_description_bits(value)
+    if isinstance(value, str):
+        return 0.5 + 0.125 * len(value.encode("utf-8"))
+    return 0.5
 
 
 @dataclass
@@ -250,27 +620,61 @@ class TheoryNode:
     epistemic_status: str = "active"  # "active" | "limiting_case" | "collapsed" | "regrounded" | "deprecated"
     limiting_case_of: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    epistemic_level: str = "L1_observational"
+
+    def __post_init__(self) -> None:
+        if self.epistemic_level not in {"L1_observational", "L2_interventional_invariant", "L3_causal_identified"}:
+            raise ValueError(f"Unknown theory epistemic level: {self.epistemic_level}")
 
     def guard_digest(self) -> str:
         return canonical_json_hash(self.scope_guard)
 
     def mdl_bits(self) -> float:
-        """Deterministic Minimum Description Length complexity penalty `L(node)` (blocks bloated fake generalizations)."""
-        # Active nodes pay full structural cost; retired limiting_case / collapsed nodes keep archival pointer only.
+        """Canonical AST description length of the active mechanism and its applicability."""
+        # The live theory references a retired mechanism via an archival pointer.
         if self.epistemic_status in {"limiting_case", "collapsed", "regrounded", "deprecated"}:
             return 0.35
-        term_cost = 0.0
-        for t in self.basis_terms:
-            # Penalize higher-order / composite terms proportionally to symbolic tokens
-            ops = sum(t.count(ch) for ch in ("*", "/", "+", "-", "("))
-            term_cost += 1.6 + 0.45 * ops
-        guard_cost = 1.4 * len(self.scope_guard)
-        node_overhead = 2.0
-        return node_overhead + term_cost + guard_cost
+        mechanism = self.metadata.get("symbolic_mechanism")
+        if isinstance(mechanism, SymbolicMechanism):
+            mechanism = mechanism.to_dict()
+        expression = str(mechanism.get("expression", "")).strip() if isinstance(mechanism, dict) else None
+        basis_terms = [term for term in self.basis_terms if term.strip() != expression]
+        bits = 2.0 + sum(_expression_description_bits(term) for term in basis_terms)
+        bits += max(len(basis_terms), len(self.weights))
+        bits += sum(_numeric_description_bits(weight) for weight in self.weights)
+        for rule in self.scope_guard:
+            bits += 1.0 + _expression_description_bits(str(rule.get("field", "")))
+            bits += _data_description_bits(rule.get("value"))
+        bits += 0.75 * (
+            len(self.causal_parents) + len(self.causal_edges) + len(self.parent_node_ids) + len(self.child_node_ids)
+            + len(self.wormhole_peer_ids) + len(self.metadata.get("dependency_node_ids") or ())
+            + len(self.metadata.get("requested_dependencies") or ())
+        )
+        bits += len(self.feature_role_map)
+        bits += sum(0.5 + len(mapping) for mapping in (self.metadata.get("domain_role_maps") or {}).values())
+        for equation in (self.metadata.get("structural_equations") or {}).values():
+            bits += 1.0  # Target binding for the equation.
+            if isinstance(equation, str):
+                bits += _expression_description_bits(equation)
+            elif isinstance(equation, dict):
+                terms = equation.get("basis_terms") or ()
+                weights = equation.get("weights") or ()
+                bits += sum(_expression_description_bits(term) for term in terms)
+                bits += max(len(terms), len(weights)) + sum(_numeric_description_bits(weight) for weight in weights)
+        if isinstance(mechanism, dict) and expression is not None:
+            bits += _expression_description_bits(expression)
+            bits += len(mechanism.get("linear_parameters") or ()) + 1.5 * len(mechanism.get("nonlinear_parameters") or ())
+            bits += sum(_numeric_description_bits(value) for value in (mechanism.get("parameter_values") or {}).values())
+            bits += _data_description_bits(mechanism.get("parameter_constraints") or {})
+        if self.executable_code:
+            bits += _expression_description_bits(self.executable_code, mode="exec")
+        return bits
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
         out["causal_edges"] = [[u, v] for u, v in self.causal_edges]
+        if isinstance(self.metadata.get("symbolic_mechanism"), SymbolicMechanism):
+            out["metadata"]["symbolic_mechanism"] = self.metadata["symbolic_mechanism"].to_dict()
         equations = out["metadata"].get("structural_equations")
         if isinstance(equations, dict):
             # JSON key sorting must not change the execution sequence. Encode old
@@ -310,6 +714,7 @@ class TheoryNode:
             epistemic_status=str(data.get("epistemic_status", "active")),
             limiting_case_of=(str(data["limiting_case_of"]) if data.get("limiting_case_of") is not None else None),
             metadata=metadata,
+            epistemic_level=str(data.get("epistemic_level", "L1_observational")),
         )
 
 
@@ -350,29 +755,66 @@ class ConservativeExtensionCert:
     certificate_hash: str = ""
     bound_node_digests: dict[str, str] = field(default_factory=dict)
     bound_evidence_digests: dict[str, str] = field(default_factory=dict)
+    novel_prediction_witness_ids: list[str] = field(default_factory=list)
+    parent_reduction_witnesses: dict[str, dict[str, Any]] = field(default_factory=dict)
+    candidate_node_version: int = 0
+    candidate_semantic_digest: str = ""
+    candidate_guard_digest: str = ""
+    verifier_version: str = "m11_v2"
 
     def __post_init__(self) -> None:
         if not self.certificate_hash:
-            self.certificate_hash = canonical_json_hash(
-                {
-                    "certificate_id": self.certificate_id,
-                    "action": self.action,
-                    "candidate_node_id": self.candidate_node_id,
-                    "parent_node_ids": self.parent_node_ids,
-                    "old_success_preservation": self.old_success_preservation,
-                    "residual_explanation_gain": self.residual_explanation_gain,
-                    "limiting_case_reduction_fidelity": self.limiting_case_reduction_fidelity,
-                    "mdl_compression_delta": self.mdl_compression_delta,
-                    "novel_prediction_readiness": self.novel_prediction_readiness,
-                    "max_historical_regression": self.max_historical_regression,
-                    "retroactive_projection_passed": self.retroactive_projection_passed,
-                    "relation_types": sorted(self.relation_types),
-                    "approved": self.approved,
-                    "reason": self.reason,
-                    "bound_node_digests": self.bound_node_digests,
-                    "bound_evidence_digests": self.bound_evidence_digests,
-                }
-            )
+            self.certificate_hash = self.compute_certificate_hash()
+
+    def compute_certificate_hash(self) -> str:
+        payload = asdict(self)
+        del payload["certificate_hash"]
+        payload["relation_types"] = sorted(self.relation_types)
+        return canonical_json_hash(payload, length=64)
+
+
+def is_certificate_currently_valid(theory: GlobalTheoryState, cert: ConservativeExtensionCert) -> bool:
+    """Check that an issued certificate still binds the same executable theory and guard."""
+    node = theory.nodes.get(cert.candidate_node_id)
+    if (
+        node is None
+        or node.epistemic_status != "active"
+        or cert.verifier_version != "m11_v2"
+        or cert.candidate_node_version != node.version
+        or not cert.candidate_semantic_digest
+        or cert.candidate_guard_digest != node.guard_digest()
+        or cert.certificate_hash != cert.compute_certificate_hash()
+    ):
+        return False
+    try:
+        return cert.candidate_semantic_digest == theory.node_semantic_digest(node.node_id)
+    except KeyError:
+        return False
+
+
+class VerificationReceiptStore:
+    """Append receipts when verification calls occur, including failed and rejected work."""
+
+    def __init__(self) -> None:
+        self._events: list[dict[str, Any]] = []
+
+    @property
+    def events(self) -> list[dict[str, Any]]:
+        return deepcopy(self._events)
+
+    def record(self, kind: str, *, evidence_id: str = "", candidate_id: str = "", **details: Any) -> str:
+        receipt_id = f"m11v_{len(self._events) + 1}"
+        self._events.append({
+            "receipt_id": receipt_id,
+            "kind": kind,
+            "evidence_id": evidence_id,
+            "candidate_id": candidate_id,
+            "details": deepcopy(details),
+        })
+        return receipt_id
+
+    def counts(self) -> dict[str, int]:
+        return dict(Counter(event["kind"] for event in self._events))
 
 
 @dataclass
@@ -397,3 +839,4 @@ class M11StepReport:
     active_queries_issued: int = 0
     elapsed_ms: float = 0.0
     query_changed_winner: bool = False
+    retroactively_resolved_ids: list[str] = field(default_factory=list)

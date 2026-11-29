@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import ast
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from functools import lru_cache
+from graphlib import CycleError, TopologicalSorter
 import json
 import math
 import os
@@ -26,8 +28,17 @@ import numpy as np
 
 from .m11_contracts import (
     ConservativeExtensionCert,
+    EXECUTION_ERROR,
+    EXTRAPOLATED_UNVERIFIED,
     ExplanationObligation,
+    NONFINITE,
+    OUT_OF_SCOPE,
+    PredictionResult,
+    SymbolicMechanism,
     TheoryNode,
+    UNEXPLAINED,
+    VALID_IN_SCOPE,
+    VerificationReceiptStore,
     WorldObservation,
     canonical_json_hash,
 )
@@ -42,7 +53,9 @@ from .wormhole_forest import (
 
 
 _DENOM_EPS: float = 1e-9
+_STRICT_DENOM_EPS: float = 1e-12
 _VALUE_CLIP: float = 1e12
+_INACTIVE_NODE_STATUSES = frozenset({"collapsed", "limiting_case", "regrounded", "deprecated"})
 
 _ALLOWED_AST_CALLS: frozenset[str] = frozenset(
     {
@@ -100,9 +113,41 @@ def _safe_pow(base: Any, exp: Any) -> Any:
     return np.clip(np.power(np.maximum(b_arr, 0.0), e_arr), -_VALUE_CLIP, _VALUE_CLIP)
 
 
-def _eval_ast_node(node: ast.AST, env: dict[str, Any], term_src: str) -> Any:
+class NonfiniteEvaluationError(ValueError):
+    """An otherwise executable mechanism produced a non-finite numerical value."""
+
+
+def _require_finite(result: Any, source: str) -> Any:
+    if not np.all(np.isfinite(result)):
+        raise NonfiniteEvaluationError(f"Non-finite value in {source}")
+    return result
+
+
+def _unbound_obligation(obligation: ExplanationObligation) -> ExplanationObligation:
+    return ExplanationObligation(
+        evidence_id=obligation.evidence_id, domain=obligation.domain,
+        observation_digest=obligation.observation_digest, observation=obligation.observation,
+        tolerance=obligation.tolerance, ever_validated=obligation.ever_validated,
+        first_validated_at=obligation.first_validated_at,
+    )
+
+
+def _keep_first_validation(
+    bindings: ExplanationObligation, live: ExplanationObligation,
+) -> ExplanationObligation:
+    if live.ever_validated and (not bindings.ever_validated or bindings.first_validated_at is None):
+        return replace(bindings, ever_validated=True, first_validated_at=live.first_validated_at)
+    return bindings
+
+
+def _eval_ast_node(node: ast.AST, env: dict[str, Any], term_src: str, strict: bool) -> Any:
+    result = _eval_ast_expression(node, env, term_src, strict)
+    return _require_finite(result, term_src) if strict else result
+
+
+def _eval_ast_expression(node: ast.AST, env: dict[str, Any], term_src: str, strict: bool) -> Any:
     if isinstance(node, ast.Expression):
-        return _eval_ast_node(node.body, env, term_src)
+        return _eval_ast_node(node.body, env, term_src, strict)
 
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
@@ -119,7 +164,7 @@ def _eval_ast_node(node: ast.AST, env: dict[str, Any], term_src: str) -> Any:
         return env[node.id]
 
     if isinstance(node, ast.UnaryOp):
-        operand = _eval_ast_node(node.operand, env, term_src)
+        operand = _eval_ast_node(node.operand, env, term_src, strict)
         if isinstance(node.op, ast.UAdd):
             return +operand
         if isinstance(node.op, ast.USub):
@@ -127,8 +172,8 @@ def _eval_ast_node(node: ast.AST, env: dict[str, Any], term_src: str) -> Any:
         raise ValueError(f"Unsupported unary operator {type(node.op).__name__} in {term_src!r}")
 
     if isinstance(node, ast.BinOp):
-        left = _eval_ast_node(node.left, env, term_src)
-        right = _eval_ast_node(node.right, env, term_src)
+        left = _eval_ast_node(node.left, env, term_src, strict)
+        right = _eval_ast_node(node.right, env, term_src, strict)
         if isinstance(node.op, ast.Add):
             res = left + right
         elif isinstance(node.op, ast.Sub):
@@ -136,11 +181,17 @@ def _eval_ast_node(node: ast.AST, env: dict[str, Any], term_src: str) -> Any:
         elif isinstance(node.op, ast.Mult):
             res = left * right
         elif isinstance(node.op, ast.Div):
-            return _safe_div(left, right)
+            if not strict:
+                return _safe_div(left, right)
+            if np.any(np.abs(right) < _STRICT_DENOM_EPS):
+                raise ValueError(f"Division requires |denominator| >= {_STRICT_DENOM_EPS:g} in {term_src!r}")
+            return np.divide(left, right)
         elif isinstance(node.op, ast.Pow):
-            return _safe_pow(left, right)
+            return np.power(left, right) if strict else _safe_pow(left, right)
         else:
             raise ValueError(f"Unsupported binary operator {type(node.op).__name__} in {term_src!r}")
+        if strict:
+            return res
         if isinstance(res, np.ndarray):
             return np.clip(res, -_VALUE_CLIP, _VALUE_CLIP)
         return float(max(-_VALUE_CLIP, min(_VALUE_CLIP, float(res))))
@@ -152,7 +203,7 @@ def _eval_ast_node(node: ast.AST, env: dict[str, Any], term_src: str) -> Any:
         if node.keywords:
             raise ValueError(f"Keyword arguments disallowed in basis term {term_src!r}")
         fn = node.func.id
-        args = [_eval_ast_node(a, env, term_src) for a in node.args]
+        args = [_eval_ast_node(a, env, term_src, strict) for a in node.args]
         if fn in {"maximum", "minimum"}:
             if len(args) != 2:
                 raise ValueError(f"{fn}() expects exactly 2 arguments in {term_src!r}")
@@ -165,11 +216,15 @@ def _eval_ast_node(node: ast.AST, env: dict[str, Any], term_src: str) -> Any:
         if fn == "abs":
             out = np.abs(x)
         elif fn == "sqrt":
-            out = np.sqrt(np.maximum(x, 0.0))
+            if strict and np.any(np.asarray(x) < 0.0):
+                raise ValueError(f"sqrt() requires nonnegative input in {term_src!r}")
+            out = np.sqrt(x if strict else np.maximum(x, 0.0))
         elif fn == "log1p":
-            out = np.log1p(np.maximum(x, -1.0 + _DENOM_EPS))
+            if strict and np.any(np.asarray(x) <= -1.0):
+                raise ValueError(f"log1p() requires input greater than -1 in {term_src!r}")
+            out = np.log1p(x if strict else np.maximum(x, -1.0 + _DENOM_EPS))
         elif fn == "exp":
-            out = np.exp(np.clip(x, -40.0, 40.0))
+            out = np.exp(x if strict else np.clip(x, -40.0, 40.0))
         elif fn == "tanh":
             out = np.tanh(x)
         elif fn == "sin":
@@ -183,14 +238,19 @@ def _eval_ast_node(node: ast.AST, env: dict[str, Any], term_src: str) -> Any:
     raise ValueError(f"Disallowed AST construct {type(node).__name__} in basis term {term_src!r}")
 
 
-def evaluate_basis_term(term: str, feature_dict: dict[str, Any]) -> np.ndarray | float:
+@lru_cache(maxsize=2048)
+def _parse_basis_term(term: str) -> ast.Expression:
+    return ast.parse(term, mode="eval")
+
+
+def evaluate_basis_term(term: str, feature_dict: dict[str, Any], *, strict: bool = True) -> np.ndarray | float:
     """Safely evaluate one symbolic basis term via strict `ast.parse` whitelist (NEVER raw `eval()`).
 
     Supports scalar dicts (`dict[str, float]`) -> `float` and array dicts (`dict[str, np.ndarray]`) -> `np.ndarray`.
     """
     if not isinstance(term, str) or not term.strip():
         raise ValueError("Basis term must be a non-empty string")
-    parsed = ast.parse(term.strip(), mode="eval")
+    parsed = _parse_basis_term(term.strip())
 
     vector_len: int | None = None
     env: dict[str, Any] = {}
@@ -208,15 +268,18 @@ def evaluate_basis_term(term: str, feature_dict: dict[str, Any]) -> np.ndarray |
         else:
             env[k] = float(v)
 
-    raw = _eval_ast_node(parsed, env, term)
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        raw = _eval_ast_node(parsed, env, term, strict)
     if vector_len is not None:
         if isinstance(raw, np.ndarray):
+            if strict:
+                return np.asarray(raw, dtype=float)
             return np.nan_to_num(np.asarray(raw, dtype=float), nan=0.0, posinf=_VALUE_CLIP, neginf=-_VALUE_CLIP)
         return np.full(vector_len, float(raw), dtype=float)
     if isinstance(raw, np.ndarray):
         return float(raw.item()) if raw.ndim == 0 else np.asarray(raw, dtype=float)
     val = float(raw)
-    return 0.0 if not math.isfinite(val) else val
+    return val if strict or math.isfinite(val) else 0.0
 
 
 def extract_basis_variables(basis_terms: list[str]) -> list[str]:
@@ -228,6 +291,118 @@ def extract_basis_variables(basis_terms: list[str]) -> list[str]:
             if isinstance(sub, ast.Name) and sub.id not in _ALLOWED_AST_CALLS and sub.id not in seen:
                 seen.append(sub.id)
     return seen
+
+
+def _decode_theory_node(data: dict[str, Any]) -> TheoryNode:
+    metadata = data.get("metadata") or {}
+    equations = metadata.get("structural_equations")
+    if equations is None or isinstance(equations, dict):
+        return TheoryNode.from_dict(data)
+    if isinstance(equations, (list, tuple)):
+        targets = [str(pair[0]) for pair in equations if isinstance(pair, (list, tuple)) and len(pair) == 2]
+        if len(set(targets)) == len(equations):
+            try:
+                return TheoryNode.from_dict({**data, "metadata": {**metadata, "structural_equations": list(equations)}})
+            except json.JSONDecodeError:
+                pass
+    # Preserve invalid declarations for prediction without passing them to dict-based consumers.
+    return TheoryNode.from_dict({**data, "metadata": {
+        **metadata, "structural_equations": None, "invalid_structural_equations": equations,
+    }})
+
+
+def _execute_structural_equations(
+    equations: Any,
+    env: dict[str, np.ndarray],
+    role_map: dict[str, str],
+    n_rows: int,
+    intervened_var: str | None,
+    *,
+    strict: bool,
+) -> np.ndarray | None:
+    if isinstance(equations, dict):
+        declarations = equations.items()
+    elif isinstance(equations, (list, tuple)):
+        declarations = equations
+    else:
+        raise ValueError("Structural equations must be a mapping or sequence of pairs")
+
+    aliases: dict[str, list[str]] = {}
+    for role, feature in role_map.items():
+        aliases.setdefault(feature, []).append(role)
+
+    def bind(variable: str, values: np.ndarray) -> None:
+        if role_map.get(variable, variable) == variable:
+            env[variable] = values
+        for role in aliases.get(variable, ()):
+            env[role] = values
+
+    physical_features = set(env)
+    observed = env.copy()
+    for role, feature in sorted(role_map.items()):
+        if role in env:
+            observed.setdefault(feature, env[role])
+    env.clear()
+    for variable, values in observed.items():
+        bind(variable, values)
+
+    assignments: dict[str, tuple[list[str], np.ndarray | None]] = {}
+    dependencies: dict[str, set[str]] = {}
+    for declaration in declarations:
+        if not isinstance(declaration, (tuple, list)) or len(declaration) != 2:
+            raise ValueError("Each structural equation must be a target and specification pair")
+        target_var, spec = declaration
+        if not isinstance(target_var, str) or not target_var.isidentifier():
+            raise ValueError(f"Invalid structural equation target {target_var!r}")
+        target = role_map.get(target_var, target_var)
+        if target in assignments:
+            raise ValueError(f"Duplicate structural equation target {target!r}")
+        if isinstance(spec, str):
+            terms, weights = [spec], None
+        elif isinstance(spec, dict):
+            terms = list(spec.get("basis_terms") or [])
+            weights = np.asarray(spec.get("weights") or [], dtype=float)
+            if weights.shape != (len(terms),):
+                raise ValueError(f"Invalid structural equation weights for {target_var!r}")
+        else:
+            raise ValueError(f"Invalid structural equation for {target_var!r}")
+        if not terms or any(not isinstance(term, str) or not term.strip() for term in terms):
+            raise ValueError(f"Invalid structural equation terms for {target_var!r}")
+        assignments[target] = (terms, weights)
+        dependencies[target] = {role_map.get(name, name) for name in extract_basis_variables(terms)}
+
+    graph = TopologicalSorter()
+    for target in sorted(dependencies):
+        unknown = dependencies[target] - assignments.keys() - observed.keys()
+        if unknown:
+            raise ValueError(f"Unresolved structural equation dependencies for {target!r}: {sorted(unknown)}")
+        graph.add(target, *sorted(dependencies[target] & assignments.keys()))
+    try:
+        execution_order = tuple(graph.static_order())
+    except CycleError as exc:
+        raise ValueError(f"Structural equation cycle: {exc.args[1]}") from exc
+
+    # Interventions name observed columns when role and physical names overlap.
+    intervention = intervened_var
+    if intervention is not None and (intervention not in physical_features or intervention not in aliases):
+        intervention = role_map.get(intervention, intervention)
+    output = role_map.get("Y", "Y")
+    prediction = None
+    for target in execution_order:
+        if target == intervention:
+            if target not in observed:
+                raise ValueError(f"Missing observed intervention value for {target!r}")
+            values = observed[target]
+        else:
+            terms, weights = assignments[target]
+            cols = [np.broadcast_to(evaluate_basis_term(term, env, strict=strict), (n_rows,)) for term in terms]
+            values = cols[0] if weights is None else np.column_stack(cols) @ weights
+        if strict:
+            _require_finite(values, f"structural equation for {target!r}")
+        bind(target, values)
+        if target == output:
+            prediction = values
+    return prediction
 
 
 def _rewrite_ast_names(node: ast.AST, var_map: dict[str, str]) -> ast.AST:
@@ -291,9 +466,7 @@ def build_feature_env(
     for idx, fname in enumerate(feature_names):
         env[str(fname)] = x_arr[:, idx]
     if feature_role_map:
-        for role_var, domain_var in feature_role_map.items():
-            if domain_var in env:
-                env[str(role_var)] = env[domain_var]
+        env.update({str(role): env[feature] for role, feature in feature_role_map.items() if feature in env})
     return env
 
 
@@ -302,6 +475,8 @@ def evaluate_basis_matrix(
     feature_names: tuple[str, ...] | list[str],
     x_rows: Any,
     feature_role_map: dict[str, str] | None = None,
+    *,
+    strict: bool = True,
 ) -> np.ndarray:
     """Evaluate `basis_terms` on `(N, D)` `x_rows`, returning `(N, M)` design matrix."""
     x_arr = np.asarray(x_rows, dtype=float)
@@ -311,8 +486,151 @@ def evaluate_basis_matrix(
     if not basis_terms or n_rows == 0:
         return np.zeros((n_rows, len(basis_terms)), dtype=float)
     env = build_feature_env(feature_names, x_arr, feature_role_map=feature_role_map)
-    cols = [np.asarray(evaluate_basis_term(t, env), dtype=float).reshape(n_rows) for t in basis_terms]
+    cols = [np.asarray(evaluate_basis_term(t, env, strict=strict), dtype=float).reshape(n_rows) for t in basis_terms]
     return np.column_stack(cols)
+
+
+def _linear_parameter_degree(node: ast.AST, parameter_names: set[str]) -> int:
+    """Check that the declared linear parameters enter the expression jointly affinely."""
+    if isinstance(node, ast.Name):
+        return int(node.id in parameter_names)
+    if isinstance(node, ast.UnaryOp):
+        return _linear_parameter_degree(node.operand, parameter_names)
+    if isinstance(node, ast.BinOp):
+        left = _linear_parameter_degree(node.left, parameter_names)
+        right = _linear_parameter_degree(node.right, parameter_names)
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            return max(left, right)
+        if isinstance(node.op, ast.Mult):
+            return left + right
+        if isinstance(node.op, ast.Div) and right == 0:
+            return left
+        return 2 if left or right else 0
+    if isinstance(node, ast.Call):
+        return 2 if any(_linear_parameter_degree(arg, parameter_names) for arg in node.args) else 0
+    return 2 if any(_linear_parameter_degree(child, parameter_names) for child in ast.iter_child_nodes(node)) else 0
+
+
+def fit_symbolic_mechanism(
+    mechanism: SymbolicMechanism,
+    feature_names: tuple[str, ...] | list[str],
+    x_rows: Any,
+    y_values: Any,
+    feature_role_map: dict[str, str] | None = None,
+) -> SymbolicMechanism:
+    """Fit a whitelisted expression by projecting out its affine parameters at each nonlinear trial."""
+    from scipy.optimize import least_squares, lsq_linear
+
+    x = np.asarray(x_rows, dtype=float)
+    y = np.asarray(y_values, dtype=float)
+    if x.ndim != 2 or x.shape != (y.size, len(feature_names)) or y.ndim != 1 or not y.size:
+        raise ValueError("Symbolic fitting requires a nonempty aligned observation batch")
+    _require_finite(x, "symbolic fitting features")
+    _require_finite(y, "symbolic fitting targets")
+    features = build_feature_env(feature_names, x, feature_role_map)
+    linear = tuple(mechanism.linear_parameters)
+    nonlinear = tuple(mechanism.nonlinear_parameters)
+    parameters = (*linear, *nonlinear)
+    if set(parameters) & set(features):
+        raise ValueError("Symbolic parameters cannot shadow observed features or feature roles")
+    expression = mechanism.expression
+    ast_expr = _parse_basis_term(expression.strip())
+    variables = set(extract_basis_variables([expression]))
+    if variables - (set(features) | set(parameters)):
+        raise ValueError("Symbolic expression references unknown variables")
+    if set(parameters) - variables:
+        raise ValueError("Every declared parameter must occur in the symbolic expression")
+    if _linear_parameter_degree(ast_expr.body, set(linear)) > 1:
+        raise ValueError("Declared linear parameters must enter the expression jointly affinely")
+
+    def bounds(names: tuple[str, ...]) -> tuple[np.ndarray, np.ndarray]:
+        limits = [mechanism.parameter_constraints.get(name, (None, None)) for name in names]
+        return (
+            np.array([-np.inf if low is None else low for low, _ in limits], dtype=float),
+            np.array([np.inf if high is None else high for _, high in limits], dtype=float),
+        )
+
+    linear_low, linear_high = bounds(linear)
+    nonlinear_low, nonlinear_high = bounds(nonlinear)
+    linear_free = linear_low < linear_high
+    nonlinear_free = nonlinear_low < nonlinear_high
+    nonlinear_seed = np.clip(
+        np.array([mechanism.parameter_values.get(name, 0.0) for name in nonlinear], dtype=float),
+        nonlinear_low, nonlinear_high,
+    )
+
+    def projected_fit(free_params: np.ndarray) -> tuple[np.ndarray, dict[str, float]]:
+        nonlinear_params = nonlinear_seed.copy()
+        nonlinear_params[nonlinear_free] = free_params
+        fitted = dict(zip(nonlinear, map(float, nonlinear_params)))
+        env = {**features, **fitted, **dict.fromkeys(linear, 0.0)}
+        offset = np.broadcast_to(evaluate_basis_term(expression, env), y.shape)
+        linear_params = linear_low.copy()
+        if linear:
+            columns = [
+                np.broadcast_to(evaluate_basis_term(expression, {**env, name: 1.0}), y.shape) - offset
+                for name in linear
+            ]
+            design = np.column_stack(columns)
+            target = y - offset - design[:, ~linear_free] @ linear_params[~linear_free]
+            if np.any(linear_free):
+                design_free = design[:, linear_free]
+                low, high = linear_low[linear_free], linear_high[linear_free]
+                if np.any(np.isfinite(low)) or np.any(np.isfinite(high)):
+                    solution = lsq_linear(design_free, target, bounds=(low, high), method="bvls")
+                    if not solution.success:
+                        raise ValueError("Bounded linear projection did not converge")
+                    linear_params[linear_free] = solution.x
+                else:
+                    linear_params[linear_free] = np.linalg.lstsq(design_free, target, rcond=None)[0]
+        fitted.update(zip(linear, map(float, linear_params)))
+        prediction = np.broadcast_to(evaluate_basis_term(expression, {**features, **fitted}), y.shape)
+        return _require_finite(prediction - y, "symbolic fit residual"), fitted
+
+    if not np.any(nonlinear_free):
+        _, fitted = projected_fit(np.empty(0))
+        return replace(mechanism, parameter_values=fitted)
+
+    low, high = nonlinear_low[nonlinear_free], nonlinear_high[nonlinear_free]
+    initial = nonlinear_seed[nonlinear_free]
+    penalty = np.full(y.size, min(1e100, max(1.0, float(np.max(np.abs(y)))) * 1e6))
+
+    def residual(params: np.ndarray) -> np.ndarray:
+        try:
+            return projected_fit(params)[0]
+        except (KeyError, ValueError, ArithmeticError, np.linalg.LinAlgError):
+            return penalty
+
+    # Preview deterministic starts across both feature-scaled and raw parameter ranges.
+    # Only the strongest previews need a full nonlinear optimization.
+    positive_spans = np.ptp(x, axis=0)
+    positive_spans = positive_spans[positive_spans > 0.0]
+    span = float(np.median(positive_spans)) if positive_spans.size else 1.0
+    rng = np.random.default_rng(11)
+    starts = [initial]
+    for scale in (1.0, max(1.0, min(100.0, 12.0 / span)), max(2.0, min(1e4, 48.0 / span))):
+        start_low = np.where(np.isfinite(low), low, np.minimum(initial, high) - scale)
+        start_high = np.where(np.isfinite(high), high, np.maximum(initial, low) + scale)
+        start_low = np.maximum(start_low, initial - scale)
+        start_high = np.minimum(start_high, initial + scale)
+        starts.extend(start_low + (start_high - start_low) * rng.random((16, initial.size)))
+    ranked = sorted(starts, key=lambda params: float(np.linalg.norm(residual(params))))
+    best_values: dict[str, float] | None = None
+    best_error = float("inf")
+    for initial in ranked[:10]:
+        result = least_squares(residual, initial, bounds=(low, high), max_nfev=200)
+        try:
+            difference, values = projected_fit(result.x)
+        except (KeyError, ValueError, ArithmeticError, np.linalg.LinAlgError):
+            continue
+        error = float(np.linalg.norm(difference))
+        if error < best_error:
+            best_error, best_values = error, values
+        if best_error <= 1e-10 * max(1.0, float(np.linalg.norm(y))):
+            break
+    if best_values is None:
+        raise ValueError("Symbolic expression could not be fitted over its declared parameter bounds")
+    return replace(mechanism, parameter_values=best_values)
 
 
 def evaluate_scope_guard_mask(
@@ -325,11 +643,21 @@ def evaluate_scope_guard_mask(
 
     Supports direct feature names, mapped `feature_role_map` aliases, and composite dimensionless guard fields.
     """
+    return _scope_guard_matches(scope_guard, feature_names, x_rows, feature_role_map)[0]
+
+
+def _scope_guard_matches(
+    scope_guard: list[dict[str, Any]],
+    feature_names: tuple[str, ...] | list[str],
+    x_rows: np.ndarray,
+    feature_role_map: dict[str, str] | None,
+) -> tuple[np.ndarray, np.ndarray]:
     n_rows = x_rows.shape[0]
+    invalid = np.zeros(n_rows, dtype=bool)
     if not scope_guard:
-        return np.ones(n_rows, dtype=bool)
+        return np.ones(n_rows, dtype=bool), invalid
     if n_rows == 0:
-        return np.zeros(0, dtype=bool)
+        return invalid, invalid.copy()
 
     vec_env = build_feature_env(feature_names, x_rows, feature_role_map=feature_role_map)
     derived_cols: dict[str, np.ndarray] = {}
@@ -338,20 +666,32 @@ def evaluate_scope_guard_mask(
         if field_expr and field_expr not in vec_env and field_expr not in derived_cols:
             try:
                 derived_cols[field_expr] = np.asarray(evaluate_basis_term(field_expr, vec_env), dtype=float)
-            except (ValueError, KeyError, SyntaxError):
-                pass
+            except (ValueError, KeyError, SyntaxError, ArithmeticError):
+                # One invalid row must not erase valid guard matches in the rest of a batch.
+                derived = np.full(n_rows, np.nan, dtype=float)
+                for row_idx in range(n_rows):
+                    try:
+                        derived[row_idx] = evaluate_basis_term(
+                            field_expr, {key: values[row_idx] for key, values in vec_env.items()},
+                        )
+                    except (ValueError, KeyError, SyntaxError, ArithmeticError):
+                        continue
+                derived_cols[field_expr] = derived
 
     mask = np.ones(n_rows, dtype=bool)
     for row_idx in range(n_rows):
         row_features: dict[str, Any] = {k: float(col[row_idx]) for k, col in vec_env.items()}
-        for dk, dcol in derived_cols.items():
-            row_features[dk] = float(dcol[row_idx])
+        row_features.update({key: float(col[row_idx]) for key, col in derived_cols.items() if np.isfinite(col[row_idx])})
         for rule in scope_guard:
-            verdict = evaluate_predicate_rule(rule, row_features)
+            try:
+                verdict = evaluate_predicate_rule(rule, row_features) if rule.get("value") is not None else "UNKNOWN"
+            except (TypeError, ValueError):
+                verdict = "UNKNOWN"
             if verdict != "TRUE":
                 mask[row_idx] = False
+                invalid[row_idx] = verdict == "UNKNOWN"
                 break
-    return mask
+    return mask, invalid
 
 
 def estimate_node_lipschitz_bound(
@@ -380,30 +720,41 @@ def estimate_node_lipschitz_bound(
     w = np.asarray(node.weights, dtype=float)
     eps = 1e-5
     try:
-        base_pred = evaluate_basis_matrix(node.basis_terms, feature_names, x_arr, eff_rmap) @ w
-    except (KeyError, ValueError):
-        return max(0.1, float(np.sum(np.abs(node.weights))))
-    grad_sq = np.zeros(n_rows, dtype=float)
-    for j in range(n_cols):
-        x_pert = x_arr.copy()
-        x_pert[:, j] += eps
-        pert_pred = evaluate_basis_matrix(node.basis_terms, feature_names, x_pert, eff_rmap) @ w
-        grad_j = (pert_pred - base_pred) / eps
-        grad_sq += grad_j**2
-    return float(max(1e-4, np.max(np.sqrt(grad_sq))))
+        with np.errstate(over="ignore", invalid="ignore"):
+            base_pred = evaluate_basis_matrix(node.basis_terms, feature_names, x_arr, eff_rmap) @ w
+            grad_sq = np.zeros(n_rows, dtype=float)
+            for j in range(n_cols):
+                x_pert = x_arr.copy()
+                x_pert[:, j] += eps
+                pert_pred = evaluate_basis_matrix(node.basis_terms, feature_names, x_pert, eff_rmap) @ w
+                grad_j = (pert_pred - base_pred) / eps
+                grad_sq += grad_j**2
+        return float(max(1e-4, np.max(np.sqrt(_require_finite(grad_sq, node.node_id)))))
+    except (KeyError, ValueError, SyntaxError, ArithmeticError):
+        return float("inf")
 
 
 class RevisionTransaction:
-    """Atomic transaction wrapper guaranteeing failed or uncommitted revisions never mutate `GlobalTheoryState`."""
+    """Roll back theory structure and verification bindings while retaining appended evidence."""
 
     def __init__(self, theory: "GlobalTheoryState") -> None:
         self.theory = theory
         self._snapshot: dict[str, Any] | None = None
+        self._obligation_bindings: dict[str, ExplanationObligation] = {}
         self._forest: PhilosophicalForest | None = None
         self._committed: bool = False
 
     def __enter__(self) -> "RevisionTransaction":
-        self._snapshot = self.theory.snapshot()
+        self._snapshot = self.theory._structure_snapshot()
+        self._obligation_bindings = {
+            evidence_id: replace(
+                obligation,
+                explanation_path=list(obligation.explanation_path),
+                bound_node_versions=dict(obligation.bound_node_versions),
+                prediction_result=deepcopy(obligation.prediction_result),
+            )
+            for evidence_id, obligation in self.theory.obligations.items()
+        }
         self._forest = self.theory.forest
         self._committed = False
         return self
@@ -414,7 +765,17 @@ class RevisionTransaction:
     def rollback(self) -> None:
         if self._snapshot is not None and self._forest is not None:
             self.theory.forest = self._forest
-            self.theory.restore(self._snapshot)
+            self.theory._restore_structure(self._snapshot)
+            live = self.theory.obligations
+            for evidence_id, previous in self._obligation_bindings.items():
+                current = live.get(evidence_id)
+                if current is not None and current.observation_digest == previous.observation_digest:
+                    previous = _keep_first_validation(previous, current)
+                live[evidence_id] = previous
+            for evidence_id, current in live.items():
+                if evidence_id in self._obligation_bindings:
+                    continue
+                live[evidence_id] = _unbound_obligation(current)
         self._committed = False
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> bool:
@@ -447,6 +808,7 @@ class GlobalTheoryState:
         self.revision_history: list[dict[str, Any]] = []
         self.theory_version: int = 0
         self.next_candidate_seq: int = next_candidate_seq
+        self.verification_receipts = VerificationReceiptStore()
 
     # ------------------------------------------------------------------
     # Node & Forest Registry Management
@@ -462,7 +824,7 @@ class GlobalTheoryState:
 
     def upsert_node(self, node: TheoryNode, *, sync_forest: bool = True) -> TheoryNode:
         """Insert or update a `TheoryNode` and synchronize its contract into `self.forest`."""
-        stored = TheoryNode.from_dict(node.to_dict())
+        stored = _decode_theory_node(node.to_dict())
         self.nodes[stored.node_id] = stored
         if sync_forest:
             self._sync_node_to_forest(stored)
@@ -554,6 +916,76 @@ class GlobalTheoryState:
                         preserved_contract={"metric": "rmse"},
                         scope={"guards": deepcopy(self.nodes[child_id].scope_guard)},
                     )
+
+    def validate_graph_integrity(self) -> None:
+        """Validate references and acyclicity over the union of theory and forest DAG edges."""
+        edges: dict[str, set[str]] = {node_id: set() for node_id in self.nodes.keys() | self.forest.nodes.keys()}
+
+        def check_reference(node_id: str, registry: dict[str, Any]) -> None:
+            if not isinstance(node_id, str) or node_id not in registry:
+                raise ValueError(f"Graph references unknown node {node_id!r}")
+
+        for node_id, node in self.nodes.items():
+            if node.node_id != node_id:
+                raise ValueError(f"Theory node key {node_id!r} does not match its identifier")
+            dependencies = [
+                *node.metadata.get("dependency_node_ids", []),
+                *node.metadata.get("requested_dependencies", []),
+                *self._executable_parent_ids(node),
+            ]
+            for parent_id in [*node.parent_node_ids, *dependencies]:
+                check_reference(parent_id, self.nodes)
+                edges[parent_id].add(node_id)
+                if (node.epistemic_status == "active" and self.nodes[parent_id].epistemic_status != "active"
+                        and parent_id in dependencies):
+                    raise ValueError(f"Active predictor {node_id!r} depends on inactive node {parent_id!r}")
+            for child_id in node.child_node_ids:
+                check_reference(child_id, self.nodes)
+                edges[node_id].add(child_id)
+            for peer_id in node.wormhole_peer_ids:
+                check_reference(peer_id, self.nodes)
+                if peer_id == node_id:
+                    raise ValueError(f"Wormhole peer {node_id!r} links to itself")
+            if node.limiting_case_of is not None:
+                check_reference(node.limiting_case_of, self.nodes)
+                edges[node.limiting_case_of].add(node_id)
+
+        for records, source, target in (
+            (self.forest.local_implication_edges, "stronger_node_id", "weaker_node_id"),
+            (self.forest.coarse_graining_edges, "fine_node_id", "coarse_node_id"),
+        ):
+            for record in records:
+                start, end = record.get(source), record.get(target)
+                check_reference(start, self.forest.nodes)
+                check_reference(end, self.forest.nodes)
+                edges[start].add(end)
+
+        # Wormholes are symmetric correspondences rather than directed execution edges.
+        for record in self.forest.horizontal_wormhole_edges.values():
+            a_id, b_id = record.get("node_a_id"), record.get("node_b_id")
+            check_reference(a_id, self.forest.nodes)
+            check_reference(b_id, self.forest.nodes)
+            if a_id == b_id:
+                raise ValueError(f"Forest wormhole endpoint {a_id!r} links to itself")
+            role_map = record.get("role_and_observation_map") or {}
+            for node_id in role_map.get("m11_nodes", ()):
+                check_reference(node_id, self.nodes)
+
+        incoming = dict.fromkeys(edges, 0)
+        for children in edges.values():
+            for child_id in children:
+                incoming[child_id] += 1
+        ready = [node_id for node_id, count in incoming.items() if count == 0]
+        visited = 0
+        while ready:
+            node_id = ready.pop()
+            visited += 1
+            for child_id in edges[node_id]:
+                incoming[child_id] -= 1
+                if incoming[child_id] == 0:
+                    ready.append(child_id)
+        if visited != len(edges):
+            raise ValueError("Cycle detected in theory/forest graph")
 
     def add_wormhole_link(
         self,
@@ -649,18 +1081,31 @@ class GlobalTheoryState:
                 candidates.append(nd)
             elif nd.domain in {"*", "global", "abstract"}:
                 domain_maps = nd.metadata.get("domain_role_maps") or {}
-                if domain in domain_maps or nd.feature_role_map or not extract_basis_variables(nd.basis_terms):
+                symbolic = nd.metadata.get("symbolic_mechanism")
+                terms = nd.basis_terms
+                parameters: set[str] = set()
+                if isinstance(symbolic, dict):
+                    terms = [symbolic["expression"]]
+                    parameters = set(symbolic.get("linear_parameters", ())) | set(symbolic.get("nonlinear_parameters", ()))
+                try:
+                    feature_vars = set(extract_basis_variables(terms)) - parameters
+                except (SyntaxError, ValueError):
+                    feature_vars = {"<invalid expression>"}
+                if domain in domain_maps or nd.feature_role_map or not feature_vars:
                     candidates.append(nd)
         return candidates
 
     def _predictive_routing_candidates(self, domain: str) -> list[TheoryNode]:
         return [
             node for node in self.routing_candidates_for_domain(domain)
-            if not node.metadata.get("is_router_only", False) and node.basis_terms
+            if not node.metadata.get("is_router_only", False) and (
+                node.basis_terms or node.metadata.get("symbolic_mechanism") or node.metadata.get("structural_equations")
+                or "invalid_structural_equations" in node.metadata
+            )
         ]
 
     def node_routing_digest(self, node: TheoryNode) -> str:
-        equations = node.metadata.get("structural_equations")
+        equations = node.metadata.get("invalid_structural_equations", node.metadata.get("structural_equations"))
         return canonical_json_hash(
             {
                 "domain": node.domain,
@@ -675,7 +1120,12 @@ class GlobalTheoryState:
                 "basis_terms": node.basis_terms,
                 "weights": node.weights,
                 "parent_node_ids": node.parent_node_ids,
+                "dependency_node_ids": node.metadata.get("dependency_node_ids"),
+                "requested_dependencies": node.metadata.get("requested_dependencies"),
                 "composition_mode": node.metadata.get("composition_mode"),
+                **({"additive_parent_ids": node.metadata["additive_parent_ids"]}
+                   if node.metadata.get("additive_parent_ids") else {}),
+                "symbolic_mechanism": node.metadata.get("symbolic_mechanism"),
                 "structural_equations": list(equations.items()) if isinstance(equations, dict) else equations,
             }
         )
@@ -689,7 +1139,8 @@ class GlobalTheoryState:
             if nd.node_id in tokens:
                 return
             tokens[nd.node_id] = self.node_routing_digest(nd)
-            for pid in nd.parent_node_ids:
+            for pid in [*nd.parent_node_ids, *nd.metadata.get("dependency_node_ids", ()),
+                        *nd.metadata.get("requested_dependencies", ()), *self._executable_parent_ids(nd)]:
                 if pid in self.nodes:
                     _collect(self.nodes[pid])
 
@@ -697,12 +1148,51 @@ class GlobalTheoryState:
             _collect(c)
         return canonical_json_hash(tokens)
 
+    def node_semantic_digest(self, node_id: str) -> str:
+        """Bind a certificate to the node and its linked semantic inputs."""
+        seen: dict[str, dict[str, Any] | None] = {}
+        pending = [node_id]
+        while pending:
+            current_id = pending.pop()
+            if current_id in seen:
+                continue
+            node = self.nodes.get(current_id)
+            if node is None:
+                seen[current_id] = None
+                continue
+            seen[current_id] = node.to_dict()
+            pending.extend(node.parent_node_ids)
+            pending.extend(node.metadata.get("dependency_node_ids", ()))
+            pending.extend(node.metadata.get("requested_dependencies", ()))
+            pending.extend(self._executable_parent_ids(node))
+        return canonical_json_hash(seen, length=64)
+
+    def theory_sha256(self) -> str:
+        """Identity of the structural theory a proposal is authorized to change."""
+        return canonical_json_hash({
+            "version": self.theory_version,
+            "nodes": {node_id: node.to_dict() for node_id, node in self.nodes.items()},
+            "forest_nodes": self.forest.nodes,
+            "implications": self.forest.local_implication_edges,
+            "coarse_graining": self.forest.coarse_graining_edges,
+            "wormholes": self.forest.horizontal_wormhole_edges,
+        }, length=64)
+
     def _effective_role_map(self, node: TheoryNode, domain: str) -> dict[str, str]:
         role_map = dict(node.feature_role_map)
         domain_maps = node.metadata.get("domain_role_maps")
         if isinstance(domain_maps, dict) and domain in domain_maps:
             role_map.update({str(k): str(v) for k, v in domain_maps[domain].items()})
         return role_map
+
+    @staticmethod
+    def _executable_parent_ids(node: TheoryNode) -> tuple[str, ...]:
+        explicit = node.metadata.get("additive_parent_ids")
+        if explicit:
+            return tuple(explicit)
+        if node.metadata.get("composition_mode") == "additive_residual":
+            return tuple(node.parent_node_ids)
+        return ()
 
     def _routing_guard_mask(
         self,
@@ -712,12 +1202,40 @@ class GlobalTheoryState:
         x_arr: np.ndarray,
     ) -> np.ndarray:
         try:
-            return evaluate_scope_guard_mask(
-                node.scope_guard, feature_names, x_arr,
-                feature_role_map=self._effective_role_map(node, domain),
-            )
-        except (KeyError, ValueError):
+            return self._routing_guard_assessment(node, domain, feature_names, x_arr)[0]
+        except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError):
             return np.zeros(x_arr.shape[0], dtype=bool)
+
+    def _routing_guard_assessment(
+        self,
+        node: TheoryNode,
+        domain: str,
+        feature_names: tuple[str, ...] | list[str],
+        x_arr: np.ndarray,
+        active_path: frozenset[str] = frozenset(),
+    ) -> tuple[np.ndarray, np.ndarray]:
+        if node.node_id in active_path or node.epistemic_status in _INACTIVE_NODE_STATUSES:
+            raise ValueError(f"Invalid routing dependency on {node.node_id!r}")
+        matches, invalid = _scope_guard_matches(
+            node.scope_guard, feature_names, x_arr, self._effective_role_map(node, domain),
+        )
+        parent_ids = self._executable_parent_ids(node)
+        if parent_ids:
+            active_path = active_path | {node.node_id}
+            for parent_id in parent_ids:
+                selected = np.flatnonzero(matches)
+                if not selected.size:
+                    break
+                parent = self.nodes.get(parent_id)
+                if parent is None:
+                    # Preserve routing priority so execution can report the missing dependency.
+                    continue
+                parent_matches, parent_invalid = self._routing_guard_assessment(
+                    parent, domain, feature_names, x_arr[selected], active_path,
+                )
+                invalid[selected] |= parent_invalid
+                matches[selected] &= parent_matches
+        return matches, invalid
 
     def evaluate_single_node(
         self,
@@ -728,8 +1246,15 @@ class GlobalTheoryState:
         *,
         is_interventional: bool = False,
         intervened_var: str | None = None,
+        strict: bool = True,
+        _evaluating: frozenset[str] = frozenset(),
     ) -> np.ndarray:
         """Evaluate one `TheoryNode`'s prediction on `x_arr` (including additive parent composition & Pearl `do()`)."""
+        if node.epistemic_status in _INACTIVE_NODE_STATUSES:
+            raise ValueError(f"Inactive node {node.node_id!r} cannot execute")
+        if node.node_id in _evaluating:
+            raise ValueError(f"Cycle while evaluating node {node.node_id!r}")
+        _evaluating = _evaluating | {node.node_id}
         n_rows = x_arr.shape[0]
         if n_rows == 0:
             return np.zeros(0, dtype=float)
@@ -738,52 +1263,42 @@ class GlobalTheoryState:
         work_x = x_arr
         work_names = tuple(feature_names)
 
-        # Support optional explicit structural equations (`X -> M -> Y` under `do(M)` or `do(X)`)
-        scm_eqs = node.metadata.get("structural_equations")
-        if isinstance(scm_eqs, dict) and scm_eqs:
-            env = build_feature_env(work_names, work_x, feature_role_map=role_map)
-            for target_var, eq_spec in scm_eqs.items():
-                if is_interventional and intervened_var is not None and target_var == intervened_var:
-                    # Pearl graph mutilation: `do(intervened_var)` keeps observed intervened value!
-                    continue
-                if isinstance(eq_spec, str):
-                    val_vec = np.broadcast_to(evaluate_basis_term(eq_spec, env), (n_rows,))
-                else:
-                    eq_terms = list(eq_spec.get("basis_terms") or [])
-                    eq_weights = np.asarray(eq_spec.get("weights") or [], dtype=float)
-                    if not eq_terms or len(eq_terms) != len(eq_weights):
-                        continue
-                    cols = [np.broadcast_to(evaluate_basis_term(t, env), (n_rows,)) for t in eq_terms]
-                    val_vec = np.column_stack(cols) @ eq_weights
-                env[str(target_var)] = val_vec
-                if target_var == "Y":
-                    base_pred = val_vec
-                    break
-            else:
-                design = evaluate_basis_matrix(node.basis_terms, list(env.keys()), np.column_stack(list(env.values())))
-                w = np.asarray(node.weights, dtype=float)
-                base_pred = design @ w if design.shape[1] == len(w) else np.zeros(n_rows, dtype=float)
-        else:
-            if not node.basis_terms or not node.weights:
-                base_pred = np.zeros(n_rows, dtype=float)
-            else:
-                design = evaluate_basis_matrix(node.basis_terms, work_names, work_x, feature_role_map=role_map)
-                w = np.asarray(node.weights, dtype=float)
-                base_pred = design @ w
+        def evaluate_mechanism(env: dict[str, Any]) -> np.ndarray:
+            symbolic = node.metadata.get("symbolic_mechanism")
+            if symbolic is not None:
+                mechanism = symbolic if isinstance(symbolic, SymbolicMechanism) else SymbolicMechanism.from_dict(symbolic)
+                declared = set(mechanism.linear_parameters) | set(mechanism.nonlinear_parameters)
+                if declared != set(mechanism.parameter_values) or declared & set(env):
+                    raise ValueError(f"Invalid symbolic parameter bindings for {node.node_id!r}")
+                val = evaluate_basis_term(mechanism.expression, {**env, **mechanism.parameter_values}, strict=strict)
+                return np.broadcast_to(val, (n_rows,))
+            if not node.basis_terms or len(node.basis_terms) != len(node.weights):
+                raise ValueError(f"Node {node.node_id!r} has no aligned executable basis and weights")
+            cols = [np.broadcast_to(evaluate_basis_term(term, env, strict=strict), (n_rows,)) for term in node.basis_terms]
+            return np.column_stack(cols) @ np.asarray(node.weights, dtype=float)
 
-        # Support additive hierarchical residual composition (`y = f_ancestor(x) + f_child(x)`)
-        if node.metadata.get("composition_mode") == "additive_residual":
-            for pid in node.parent_node_ids:
+        # Support optional explicit structural equations (`X -> M -> Y` under `do(M)` or `do(X)`)
+        scm_eqs = node.metadata.get("invalid_structural_equations", node.metadata.get("structural_equations"))
+        env = build_feature_env(work_names, work_x, feature_role_map=role_map if scm_eqs is None else None)
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            base_pred = None
+            if scm_eqs is not None:
+                base_pred = _execute_structural_equations(
+                    scm_eqs, env, role_map, n_rows, intervened_var if is_interventional else None, strict=strict,
+                )
+            if base_pred is None:
+                base_pred = evaluate_mechanism(env)
+
+            for pid in self._executable_parent_ids(node):
                 parent = self.nodes.get(pid)
-                if parent is not None and parent.epistemic_status == "active":
-                    base_pred = base_pred + self.evaluate_single_node(
-                        parent,
-                        domain,
-                        work_names,
-                        work_x,
-                        is_interventional=is_interventional,
-                        intervened_var=intervened_var,
-                    )
+                if parent is None:
+                    raise ValueError(f"missing_parent_node:{pid}")
+                base_pred = base_pred + self.evaluate_single_node(
+                    parent, domain, work_names, work_x, is_interventional=is_interventional,
+                    intervened_var=intervened_var, strict=strict, _evaluating=_evaluating,
+                )
+        if strict:
+            return _require_finite(np.asarray(base_pred, dtype=float), node.node_id)
         return np.nan_to_num(base_pred, nan=0.0, posinf=_VALUE_CLIP, neginf=-_VALUE_CLIP)
 
     def _node_routing_key(self, node: TheoryNode) -> tuple[int, int, int, int, str]:
@@ -803,13 +1318,171 @@ class GlobalTheoryState:
                 return
             visited.add(nid)
             nd = self.nodes[nid]
-            for pid in nd.parent_node_ids:
+            if nd.epistemic_status != "active":
+                return
+            for pid in [*nd.parent_node_ids, *self._executable_parent_ids(nd)]:
                 if pid in self.nodes:
                     _walk(pid)
             chain.append(nid)
 
         _walk(node_id)
         return chain
+
+    def predict_rows_detailed(
+        self,
+        domain: str,
+        feature_names: tuple[str, ...] | list[str],
+        x_rows: Any,
+        is_interventional: bool = False,
+        intervened_var: str | None = None,
+        *,
+        allow_extrapolation: bool = True,
+        _executed_node_ids: list[str | None] | None = None,
+    ) -> PredictionResult:
+        """Route rows to active mechanisms and report whether their predictions can count as evidence."""
+        if _executed_node_ids is not None:
+            _executed_node_ids.clear()
+        try:
+            x_arr = np.asarray(x_rows, dtype=float)
+        except (TypeError, ValueError, OverflowError) as exc:
+            count = len(x_rows) if hasattr(x_rows, "__len__") else 1
+            return PredictionResult(np.full(count, np.nan), (False,) * count, (False,) * count, [], {},
+                                    EXECUTION_ERROR, str(exc))
+        if x_arr.ndim and x_arr.shape[0] == 0:
+            return PredictionResult(np.empty(0, dtype=float), (), (), [], {}, UNEXPLAINED, "No input rows")
+        if x_arr.ndim == 1:
+            x_arr = x_arr.reshape(1, -1)
+        if x_arr.ndim != 2 or x_arr.shape[1] != len(feature_names):
+            count = x_arr.shape[0] if x_arr.ndim else 1
+            return PredictionResult(np.full(count, np.nan), (False,) * count, (False,) * count, [], {},
+                                    EXECUTION_ERROR, "Input row widths do not match feature names")
+        n_rows = x_arr.shape[0]
+        if _executed_node_ids is not None:
+            _executed_node_ids.extend([None] * n_rows)
+        y_pred = np.full(n_rows, np.nan, dtype=float)
+        valid = np.zeros(n_rows, dtype=bool)
+        in_scope = np.zeros(n_rows, dtype=bool)
+        finite_input = np.all(np.isfinite(x_arr), axis=1)
+        failures: dict[str, str] = {}
+        if not np.all(finite_input):
+            failures[NONFINITE] = "Non-finite observed feature value"
+        candidates = self._predictive_routing_candidates(domain)
+        if not candidates:
+            status = NONFINITE if failures else UNEXPLAINED
+            return PredictionResult(y_pred, (False,) * n_rows, (False,) * n_rows, [], {}, status,
+                                    failures.get(status, "No active predictor for the domain"))
+
+        # Sort candidates from highest routing priority to lowest
+        ranked = sorted(candidates, key=self._node_routing_key, reverse=True)
+        assigned_node_idx = np.full(n_rows, -1, dtype=int)
+        invalid_guards: dict[int, np.ndarray] = {}
+
+        for c_idx, nd in enumerate(ranked):
+            unassigned = (assigned_node_idx < 0) & finite_input
+            if not np.any(unassigned):
+                break
+            unassigned_indices = np.flatnonzero(unassigned)
+            try:
+                sub_mask, invalid = self._routing_guard_assessment(nd, domain, feature_names, x_arr[unassigned])
+            except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError):
+                sub_mask = np.zeros(len(unassigned_indices), dtype=bool)
+                invalid = ~sub_mask
+            if np.any(invalid):
+                invalid_guards[c_idx] = unassigned_indices[invalid]
+            matched_rows = unassigned_indices[sub_mask]
+            if matched_rows.size > 0:
+                assigned_node_idx[matched_rows] = c_idx
+                in_scope[matched_rows] = True
+
+        # Fallback for uncovered rows (e.g., FlatArchive boxes outside unseen OOD points):
+        # route to nearest centroid node if box centers exist, else highest-ranked fallback node.
+        # These rows stay out of scope, including branches excluded by a recursive parent guard.
+        still_unassigned = np.flatnonzero((assigned_node_idx < 0) & finite_input)
+        if allow_extrapolation and still_unassigned.size > 0:
+            centroid_nodes = [
+                (c_idx, np.asarray(nd.metadata["box_centroid"], dtype=float))
+                for c_idx, nd in enumerate(ranked)
+                if "box_centroid" in nd.metadata and len(nd.metadata["box_centroid"]) == x_arr.shape[1]
+            ]
+            if centroid_nodes:
+                for r_idx in still_unassigned:
+                    with np.errstate(over="ignore", invalid="ignore"):
+                        best_c = min(
+                            centroid_nodes, key=lambda item: float(np.linalg.norm(x_arr[r_idx] - item[1])),
+                        )[0]
+                    assigned_node_idx[r_idx] = best_c
+            else:
+                assigned_node_idx[still_unassigned] = 0
+
+        used_leaf_ids: list[str] = []
+        failed_nodes: set[str] = set()
+        for c_idx, guard_rows in invalid_guards.items():
+            unusable = guard_rows[assigned_node_idx[guard_rows] == c_idx]
+            if unusable.size:
+                assigned_node_idx[unusable] = -1
+                node_id = ranked[c_idx].node_id
+                failed_nodes.add(node_id)
+                failures.setdefault(EXECUTION_ERROR, f"Could not evaluate the scope guard for node {node_id!r}")
+
+        def evaluate_assigned_rows(node: TheoryNode, row_indices: np.ndarray) -> None:
+            prediction = self.evaluate_single_node(
+                node, domain, feature_names, x_arr[row_indices], is_interventional=is_interventional,
+                intervened_var=intervened_var, strict=True,
+            )
+            if prediction.shape != (len(row_indices),):
+                raise ValueError(f"Mechanism {node.node_id!r} produced an invalid prediction shape")
+            y_pred[row_indices] = _require_finite(prediction, node.node_id)
+            valid[row_indices] = True
+            if _executed_node_ids is not None:
+                for row_index in row_indices:
+                    _executed_node_ids[row_index] = node.node_id
+
+        for c_idx, nd in enumerate(ranked):
+            rows = np.flatnonzero(assigned_node_idx == c_idx)
+            if not rows.size:
+                continue
+            try:
+                evaluate_assigned_rows(nd, rows)
+            except (KeyError, TypeError, ValueError, SyntaxError, ArithmeticError, IndexError, RecursionError) as batch_error:
+                if rows.size == 1:
+                    failures.setdefault(NONFINITE if isinstance(batch_error, NonfiniteEvaluationError) else EXECUTION_ERROR,
+                                        str(batch_error))
+                    failed_nodes.add(nd.node_id)
+                    continue
+                # Retry individually only after failure to preserve the status of independent rows.
+                for row_id in rows:
+                    try:
+                        evaluate_assigned_rows(nd, np.array([row_id]))
+                    except (KeyError, TypeError, ValueError, SyntaxError, ArithmeticError, IndexError, RecursionError) as exc:
+                        failures.setdefault(NONFINITE if isinstance(exc, NonfiniteEvaluationError) else EXECUTION_ERROR,
+                                            str(exc))
+                        failed_nodes.add(nd.node_id)
+            if nd.node_id not in failed_nodes:
+                used_leaf_ids.append(nd.node_id)
+
+        explanation_path: list[str] = []
+        for leaf_id in used_leaf_ids:
+            for nid in self._ancestor_chain(leaf_id):
+                if nid not in explanation_path and nid not in failed_nodes:
+                    explanation_path.append(nid)
+        bound_versions = {nid: self.nodes[nid].version for nid in explanation_path if nid in self.nodes}
+        in_scope &= valid
+        if EXECUTION_ERROR in failures:
+            status = EXECUTION_ERROR
+        elif NONFINITE in failures:
+            status = NONFINITE
+        elif np.any(~valid):
+            status = OUT_OF_SCOPE
+        elif np.any(~in_scope):
+            status = EXTRAPOLATED_UNVERIFIED
+        else:
+            status = VALID_IN_SCOPE if explanation_path else UNEXPLAINED
+        reason = failures.get(status, {
+            OUT_OF_SCOPE: "No applicable guard for at least one row",
+            EXTRAPOLATED_UNVERIFIED: "At least one row used an out-of-scope fallback",
+        }.get(status, ""))
+        return PredictionResult(y_pred, tuple(map(bool, valid)), tuple(map(bool, in_scope)), explanation_path,
+                                bound_versions, status, reason)
 
     def predict_rows(
         self,
@@ -819,79 +1492,15 @@ class GlobalTheoryState:
         is_interventional: bool = False,
         intervened_var: str | None = None,
     ) -> tuple[np.ndarray, list[str], dict[str, int]]:
-        """Predict targets row-by-row through active `TheoryNode`s and return `(y_pred, explanation_path, bound_versions)`."""
-        x_arr = np.asarray(x_rows, dtype=float)
-        if x_arr.shape[0] == 0:
-            return np.zeros(0, dtype=float), [], {}
-        if x_arr.ndim == 1:
-            x_arr = x_arr.reshape(1, -1) if len(feature_names) > 0 else x_arr.reshape(-1, 1)
-        n_rows = x_arr.shape[0]
+        """Return the legacy array, explanation path, and bound version tuple."""
+        result = self.predict_rows_detailed(domain, feature_names, x_rows, is_interventional, intervened_var)
+        return np.asarray(result.values), result.explanation_path, result.bound_node_versions
 
-        candidates = self._predictive_routing_candidates(domain)
-        if not candidates:
-            return np.zeros(n_rows, dtype=float), [], {}
-
-        # Sort candidates from highest routing priority to lowest
-        ranked = sorted(candidates, key=self._node_routing_key, reverse=True)
-        assigned_node_idx = np.full(n_rows, -1, dtype=int)
-
-        for c_idx, nd in enumerate(ranked):
-            unassigned = assigned_node_idx < 0
-            if not np.any(unassigned):
-                break
-            sub_mask = self._routing_guard_mask(nd, domain, feature_names, x_arr[unassigned])
-            unassigned_indices = np.flatnonzero(unassigned)
-            matched_rows = unassigned_indices[sub_mask]
-            if matched_rows.size > 0:
-                assigned_node_idx[matched_rows] = c_idx
-
-        # Fallback for uncovered rows (e.g., FlatArchive boxes outside unseen OOD points):
-        # route to nearest centroid node if box centers exist, else highest-ranked fallback node.
-        still_unassigned = np.flatnonzero(assigned_node_idx < 0)
-        if still_unassigned.size > 0:
-            centroid_nodes = [
-                (c_idx, np.asarray(nd.metadata["box_centroid"], dtype=float))
-                for c_idx, nd in enumerate(ranked)
-                if "box_centroid" in nd.metadata and len(nd.metadata["box_centroid"]) == x_arr.shape[1]
-            ]
-            if centroid_nodes:
-                for r_idx in still_unassigned:
-                    best_c = min(
-                        centroid_nodes,
-                        key=lambda item: float(np.sum((x_arr[r_idx] - item[1]) ** 2)),
-                    )[0]
-                    assigned_node_idx[r_idx] = best_c
-            else:
-                assigned_node_idx[still_unassigned] = 0
-
-        y_pred = np.zeros(n_rows, dtype=float)
-        used_leaf_ids: list[str] = []
-        for c_idx, nd in enumerate(ranked):
-            rows_mask = assigned_node_idx == c_idx
-            if not np.any(rows_mask):
-                continue
-            try:
-                y_sub = self.evaluate_single_node(
-                    nd,
-                    domain,
-                    feature_names,
-                    x_arr[rows_mask],
-                    is_interventional=is_interventional,
-                    intervened_var=intervened_var,
-                )
-            except (KeyError, ValueError):
-                y_sub = np.zeros(int(np.sum(rows_mask)), dtype=float)
-            y_pred[rows_mask] = y_sub
-            if nd.node_id not in used_leaf_ids:
-                used_leaf_ids.append(nd.node_id)
-
-        explanation_path: list[str] = []
-        for leaf_id in used_leaf_ids:
-            for nid in self._ancestor_chain(leaf_id):
-                if nid not in explanation_path:
-                    explanation_path.append(nid)
-        bound_versions = {nid: self.nodes[nid].version for nid in explanation_path if nid in self.nodes}
-        return y_pred, explanation_path, bound_versions
+    def predict_observation_detailed(self, obs: WorldObservation, *, allow_extrapolation: bool = True) -> PredictionResult:
+        return self.predict_rows_detailed(
+            obs.domain, obs.feature_names, obs.x_rows, obs.is_interventional, obs.intervened_var,
+            allow_extrapolation=allow_extrapolation,
+        )
 
     def predict_observation(self, obs: WorldObservation) -> tuple[np.ndarray, list[str], dict[str, int]]:
         """Predict `obs.y_values` using ONLY public `obs` fields (strict zero-leakage protocol)."""
@@ -916,11 +1525,14 @@ class GlobalTheoryState:
             evidence_id=obs.evidence_id,
             domain=obs.domain,
             observation_digest=obs.observation_digest(),
-            observation=deepcopy(obs),
+            observation=obs,
             tolerance=obs.tolerance,
         )
         self.obligations[obs.evidence_id] = obl
         return obl
+
+    def append_observation(self, obs: WorldObservation) -> ExplanationObligation:
+        return self.append_obligation(obs)
 
     def _obligation_for_observation(self, obs: WorldObservation) -> ExplanationObligation | None:
         existing = self.obligations.get(obs.evidence_id)
@@ -936,9 +1548,11 @@ class GlobalTheoryState:
         obs: WorldObservation | ExplanationObligation,
         *,
         update_ledger: bool = True,
+        step_index: int | None = None,
     ) -> ExplanationObligation:
         """Evaluate active theory on `obs`, compute residual & incremental verification certificate hash."""
         w_obs = obs.observation if isinstance(obs, ExplanationObligation) else obs
+        self.verification_receipts.record("explain_obligation", evidence_id=w_obs.evidence_id)
         existing = self._obligation_for_observation(w_obs)
         if existing is None and isinstance(obs, ExplanationObligation):
             existing = obs
@@ -946,33 +1560,42 @@ class GlobalTheoryState:
         if existing is not None:
             w_obs = existing.observation
 
-        y_pred, explanation_path, bound_node_versions = self.predict_observation(w_obs)
+        prediction = self.predict_observation_detailed(w_obs)
+        explanation_path = prediction.explanation_path
+        bound_node_versions = prediction.bound_node_versions
         y_true = np.asarray(w_obs.y_values, dtype=float)
-        if y_true.size == 0:
-            rmse = 0.0
-            max_abs = 0.0
-        else:
-            resid = y_true - y_pred
-            rmse = float(np.sqrt(np.mean(resid**2)))
-            max_abs = float(np.max(np.abs(resid)))
+        rmse = max_abs = float("inf")
+        if y_true.size and all(prediction.valid_mask):
+            with np.errstate(over="ignore", invalid="ignore"):
+                residuals = y_true - np.asarray(prediction.values, dtype=float)
+                max_abs = float(np.max(np.abs(residuals)))
+                if math.isfinite(max_abs):
+                    rmse = max_abs * float(np.sqrt(np.mean((residuals / max_abs) ** 2))) if max_abs else 0.0
 
         bound_guard_digest = self.domain_guard_digest(w_obs.domain)
         sorted_node_versions = sorted(bound_node_versions.items())
         observation_digest = w_obs.observation_digest()
-        cert_hash = canonical_json_hash(
-            (
+        passed = prediction.is_valid_in_scope and rmse <= tolerance
+        cert_hash = (
+            canonical_json_hash((
                 observation_digest,
                 sorted_node_versions,
                 bound_guard_digest,
-                "m11_v1",
-            )
+                "m11_v2",
+            )) if passed else ""
         )
 
         prev_status = existing.epistemic_status if existing is not None else "unresolved"
-        if y_true.size and rmse <= tolerance and explanation_path:
-            status = "reinterpreted" if prev_status == "reinterpreted" else "explained"
-        elif y_true.size and prev_status == "noisy_accepted" and rmse <= tolerance:
-            status = "noisy_accepted"
+        prior_validated = bool(existing and existing.ever_validated)
+        first_validated_at = existing.first_validated_at if existing is not None else None
+        if passed:
+            status = "explained"
+            if first_validated_at is None:
+                first_validated_at = w_obs.step_index if step_index is None else step_index
+        elif prior_validated and prediction.is_valid_in_scope:
+            status = "refuted"
+        elif prev_status in {"noise_compatible", "refuted"}:
+            status = prev_status
         else:
             status = "unresolved"
 
@@ -980,7 +1603,7 @@ class GlobalTheoryState:
             evidence_id=w_obs.evidence_id,
             domain=w_obs.domain,
             observation_digest=observation_digest,
-            observation=deepcopy(w_obs) if update_ledger and existing is None else w_obs,
+            observation=w_obs,
             tolerance=tolerance,
             explanation_path=explanation_path,
             bound_node_versions=bound_node_versions,
@@ -989,6 +1612,11 @@ class GlobalTheoryState:
             residual_max_abs=max_abs,
             epistemic_status=status,
             certificate_hash=cert_hash,
+            ever_validated=prior_validated or passed,
+            first_validated_at=first_validated_at,
+            execution_status=prediction.execution_status,
+            failure_reason=prediction.failure_reason,
+            prediction_result=prediction,
         )
         if update_ledger:
             self.obligations[w_obs.evidence_id] = obl_out
@@ -1001,11 +1629,11 @@ class GlobalTheoryState:
         relevant = [
             obl
             for obl in self.obligations.values()
-            if (not validated_only) or (obl.epistemic_status in {"explained", "reinterpreted"})
+            if not validated_only or obl.ever_validated
         ]
         if not relevant:
             return 1.0
-        passed = sum(1 for obl in relevant if obl.residual_rmse <= obl.tolerance)
+        passed = sum(1 for obl in relevant if obl.is_currently_validated)
         return float(passed) / float(len(relevant))
 
     # ------------------------------------------------------------------
@@ -1046,18 +1674,23 @@ class GlobalTheoryState:
         forest.mutation_epoch = int(data.get("mutation_epoch", 0))
         return forest
 
-    def to_dict(self) -> dict[str, Any]:
+    def _structure_snapshot(self) -> dict[str, Any]:
         return {
             "schema_version": "m11_global_theory_state_v1",
             "theory_version": int(self.theory_version),
             "next_candidate_seq": self.next_candidate_seq,
             "nodes": {nid: node.to_dict() for nid, node in self.nodes.items()},
             "node_order": list(self.nodes),
-            "obligations": {eid: obligation.to_dict() for eid, obligation in self.obligations.items()},
-            "obligation_order": list(self.obligations),
             "certificates": [asdict(cert) for cert in self.certificates],
             "revision_history": deepcopy(self.revision_history),
             "forest": self._serialize_forest(),
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            **self._structure_snapshot(),
+            "obligations": {eid: obligation.to_dict() for eid, obligation in self.obligations.items()},
+            "obligation_order": list(self.obligations),
         }
 
     @classmethod
@@ -1068,40 +1701,18 @@ class GlobalTheoryState:
         nodes = data.get("nodes") or {}
         obligations = data.get("obligations") or {}
         state.nodes = {
-            str(nid): TheoryNode.from_dict(nodes[nid])
+            str(nid): _decode_theory_node(nodes[nid])
             for nid in data.get("node_order", nodes)
         }
         state.obligations = {
             str(eid): ExplanationObligation.from_dict(obligations[eid])
             for eid in data.get("obligation_order", obligations)
         }
-        state.certificates = [
-            ConservativeExtensionCert(
-                certificate_id=str(c["certificate_id"]),
-                action=str(c["action"]),
-                candidate_node_id=str(c["candidate_node_id"]),
-                parent_node_ids=list(c.get("parent_node_ids") or []),
-                old_success_preservation=float(c["old_success_preservation"]),
-                residual_explanation_gain=float(c["residual_explanation_gain"]),
-                limiting_case_reduction_fidelity=float(c["limiting_case_reduction_fidelity"]),
-                mdl_compression_delta=float(c["mdl_compression_delta"]),
-                novel_prediction_readiness=float(c["novel_prediction_readiness"]),
-                max_historical_regression=float(c["max_historical_regression"]),
-                relation_types=list(c.get("relation_types") or []),
-                retroactive_projection_passed=(
-                    bool(c["retroactive_projection_passed"])
-                    if c.get("retroactive_projection_passed") is not None
-                    else None
-                ),
-                approved=bool(c.get("approved", False)),
-                reason=str(c.get("reason", "")),
-                certificate_hash=str(c.get("certificate_hash", "")),
-                bound_node_digests=dict(c.get("bound_node_digests") or {}),
-                bound_evidence_digests=dict(c.get("bound_evidence_digests") or {}),
-            )
-            for c in (data.get("certificates") or [])
-        ]
+        state.certificates = [ConservativeExtensionCert(**deepcopy(c)) for c in (data.get("certificates") or [])]
         state.revision_history = deepcopy(data.get("revision_history") or [])
+        for evidence_id, saved in obligations.items():
+            if "execution_status" not in saved and saved.get("epistemic_status") in {"explained", "reinterpreted"}:
+                state.explain_obligation(state.obligations[evidence_id])
         return state
 
     def snapshot(self) -> dict[str, Any]:
@@ -1109,16 +1720,35 @@ class GlobalTheoryState:
 
     def restore(self, snapshot_data: dict[str, Any]) -> None:
         recovered = GlobalTheoryState.from_dict(snapshot_data)
+        bindings = dict(recovered.obligations)
+        for evidence_id, live in self.obligations.items():
+            from_snapshot = bindings.get(evidence_id)
+            if from_snapshot is None:
+                bindings[evidence_id] = _unbound_obligation(live)
+                continue
+            if from_snapshot.observation_digest != live.observation_digest:
+                raise ValueError(f"Conflicting observation for evidence_id {evidence_id!r}")
+            bindings[evidence_id] = _keep_first_validation(from_snapshot, live)
+            if live.ever_validated and live.first_validated_at is not None:
+                bindings[evidence_id].first_validated_at = live.first_validated_at
+        self._apply_structure(recovered)
+        self.obligations.update(bindings)
+
+    def _restore_structure(self, structure_snapshot: dict[str, Any]) -> None:
+        self._apply_structure(GlobalTheoryState.from_dict(structure_snapshot))
+
+    def _apply_structure(self, recovered: "GlobalTheoryState") -> None:
         vars(self.forest).update(vars(recovered.forest))
         self.nodes = recovered.nodes
-        self.obligations = recovered.obligations
         self.certificates = recovered.certificates
         self.revision_history = recovered.revision_history
         self.theory_version = recovered.theory_version
         self.next_candidate_seq = recovered.next_candidate_seq
 
     def clone(self) -> "GlobalTheoryState":
-        return GlobalTheoryState.from_dict(self.to_dict())
+        state = GlobalTheoryState.from_dict(self.to_dict())
+        state.verification_receipts = self.verification_receipts
+        return state
 
     def transaction(self) -> RevisionTransaction:
         return RevisionTransaction(self)
