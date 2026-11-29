@@ -1,33 +1,38 @@
 #!/usr/bin/env python3
-"""M11.4B — OS-Isolated (`bwrap`) Live GPT CLI Bidirectional Theory–Program Closed-Loop Runner.
+"""M11.4B — OS-Isolated (`bwrap`) Live GPT CLI Bidirectional Theory–Program Runner (`R3-01b/03/07b/08b`).
 
-Closes `G01` (kernel mount-namespace isolation via `BwrapCodexIsolationWrapper` + `--unshare-net`
-hermetic Python execution) and replaces deterministic `Lift / Diagnose / Revise` hypothesis selection
-with an OS-isolated Live GPT CLI (`codex_routed_bin.py` + `gpt-6.2-sol`, `reasoning_effort=high`)
-structured-JSON proposer across `N = 4` held-out unseen `M11.4B` calibration worlds (`base_seed = 8426`,
-strictly disjoint from `M11.4A` `base_seed = 20261129`).
-
-Scientific & Anti-Cheating Guarantees (`C01–C06` + `G01` + `CostPolicy v2`):
-  - **OS-Level Sandbox (`G01`)**: `codex_routed_bin.py` runs on the host (preserving 3-account routing),
-    while `CODEX_REAL_BIN` launches `codex-real` inside `/usr/bin/bwrap` with `--tmpfs /home` and
-    `--tmpfs /tmp` so `/home/erzhu419/mine_code` DOES NOT EXIST (`ENOENT`) in the child VFS.
-  - **Hermetic Program Execution**: Subclasses `TheoryProgramBridge` (`BwrapHermeticTheoryProgramBridge`)
-    so every compiled Python program executes inside `bwrap` (`--unshare-net --tmpfs /home python3 -I`).
-  - **Causal Prefix Two-Stage Proposer (Zero Oracle / Zero `P4` / Anonymized Diagnostic Cases)**:
-    - Stage A (`lift_t0`): receives ONLY public `P1, P2` execution traces at `c == 0` (zero `P1/P2`
-      source code, zero `P3`, zero `P4`, zero hidden parameters) -> proposes `T0` IR family.
-    - Stage B (`diagnose_and_revise_t1`): receives ONLY active `T0` summary + 3 seed-shuffled,
-      anonymized public execution traces (`trace_case_1`, `trace_case_2`, `trace_case_3` covering
-      real `P3` counterexample, `P_impl_bug` wrapper bug, and `P_false_common` incompatible physics —
-      with ZERO case-label hints and ZERO `P4`!) -> proposes 5-class layered diagnoses and `T1` IR
-      candidates.
-  - **Strict Host Gate Enforcement (Zero Silent Fallback)**: Host mechanically fits ONLY the IR families
-    proposed by the LLM on `P1, P2` (Stage A) and `P1, P2, P3` (Stage B), enforces `C01–C06`,
-    `ConservativeExtensionCert` (`is_certificate_currently_valid`), `Frozen-T0` vs `Revised-T1`
-    counterfactual on unseen `P4` (`Delta_propagation`), `M10-Local-Patch` baseline, and `Wrong-Theory`
-    same-parameter control.
-  - **Exact Scope-1 v2 Call-UUID Conservation**: Every physical CLI attempt carries a unique `call_uuid`
-    and passes `assert_hierarchical_ledger_conservation` across `calls == stages == worlds == arm`.
+Closes all Round 3 Track 2 gates:
+  1. `R3-01b` (Cost Transaction & Same-Episode Pause/Resume):
+     - Pre-registers per-attempt `call_uuid`, parses & persists known `prompt/cached/completion` tokens
+       and raw `stdout/stderr/last_message` BEFORE raising on non-zero exit / malformed JSON / missing
+       usage (`116 v2` NEVER dropped to `0`!).
+     - Raises `InfraExecutionPausedError` (shared with `m11_live_llm_bridge.py`) on CLI/timeout/unknown-usage
+       errors so scientific updates pause immediately without silent fallback.
+     - Supports `--resume-stage-cache-dir` so resumed runs reuse already-completed stage checkpoints
+       without repeating finished calls or duplicating costs.
+  2. `R3-03` (Host-Enforced Action Permissions & Unified `TheoryEvidenceAdapter` Contract):
+     - Stage B schema explicitly supports `overall_revision_action` in
+       `["NoChange", "RepairProgram", "RebindRoles", "ExtendScope", "ReviseSharedTheory"]` and
+       `target_case_id: string | null` (never forces choosing a case for shared revision).
+     - Host enforces permissions strictly via `bridge.diagnose` + `bridge.revise` (`implementation_error ->
+       RepairProgram`, `role_binding_error -> RebindRoles`, `no_error / false_commonality -> NoChange`,
+       `Delta_theory = L_IR(T0; D) - L_IR(T1; D) > 0` from independent IR, `N_unauthorized_commit == 0`).
+  3. `R3-07b` (Content-Addressed Raw Evidence & Receipt Persistence):
+     - Persists complete raw GPT requests/responses (`m11_4b_raw_gpt_interactions.jsonl`) and all hermetic
+       program execution receipts (`m11_4b_program_execution_receipts.jsonl`), referenced by SHA-256 in
+       the summary JSON and `SHA256SUMS.txt`.
+  4. `R3-08b` (`N = 32` Multi-Mechanism Confirmation Suite + Competitive Shared IR Selectors + `Delta_11.4`):
+     - Supports `--suite dev_n8` (`base_seed = 8426`) and `--suite confirmation_n32` (`base_seed = 20261201`:
+       `8` `coupled_rank1`, `8` `full_linear`, `8` `nonlinear_warp` [`4` `scope_extension` + `4`
+       `in_scope_refutation` each], and `8` `negative_control_no_shared_revision` [`3` `impl_bug`,
+       `2` `role_binding`, `2` `false_commonality`, `1` `no_error`]), with randomized case count (`1..3`)
+       and order.
+     - Evaluates all 6 pre-registered arms:
+       `Live_FullHegel`, `Live_Ordinary_Shared_IR_Selector` (primary competitive comparator),
+       `ZeroToken_Shared_Selector`, `Frozen_T0_Control`, `M10_Local_Program_Patch`, and
+       `Wrong_Theory_Same_Param_Control`.
+     - Reports primary endpoint `Delta_11.4` over bounded normalized loss `ell_ij = min(10, RMSE_ij / eps_ij)`
+       alongside `Delta_propagation`, false-shared-revision rate, historical retention, and full Scope-1 v2 cost.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import datetime as dt
 import hashlib
+from itertools import permutations
 import json
 import math
 import os
@@ -69,6 +75,7 @@ from hegel_machine.cognition.cost_policy import (  # noqa: E402
 from hegel_machine.cognition.m11_4_theory_program_bridge import (  # noqa: E402
     CALIBRATION_IR_KINDS,
     M11_4_DIAGNOSIS_CLASSES,
+    M11_4_REVISION_ACTIONS,
     CalibrationTheoryIR,
     CalibrationWorldBundle,
     CompiledProgramSpec,
@@ -77,31 +84,50 @@ from hegel_machine.cognition.m11_4_theory_program_bridge import (  # noqa: E402
     TheoryExecutableContract,
     TheoryProgramBridge,
     build_m11_4_calibration_world,
+    build_m11_4b_confirmation_suite,
+    compute_normalized_instance_loss,
+    evaluate_independent_ir_on_evidence,
     evaluate_task_operator_numpy,
+    fit_single_calibration_ir_family,
+    invert_task_outputs_to_z_checked,
     run_m10_local_program_repair_baseline,
     run_wrong_theory_same_param_control,
+    run_zero_token_shared_ir_selector,
 )
-from hegel_machine.cognition.m11_contracts import (  # noqa: E402
-    ConservativeExtensionCert,
-    M11_REQUIRED_PROMOTION_RELATIONS,
-    canonical_json_hash,
-    is_certificate_currently_valid,
+from hegel_machine.cognition.m11_contracts import canonical_json_hash  # noqa: E402
+from hegel_machine.cognition.m11_live_llm_bridge import (  # noqa: E402
+    InfraExecutionPausedError,
+    compute_scope1_v2_cost_units,
 )
 from hegel_machine.cognition.m11_os_isolation import (  # noqa: E402
+    DEFAULT_BWRAP_BIN,
     BwrapCodexIsolationWrapper,
     probe_bwrap_capabilities,
     run_python_in_bwrap_sandbox,
 )
-from hegel_machine.cognition.m11_theory_state import (  # noqa: E402
-    GlobalTheoryState,
-    RevisionTransaction,
-)
+from hegel_machine.cognition.m11_theory_state import GlobalTheoryState  # noqa: E402
+
+
+def _bwrap_available() -> bool:
+    cand = os.environ.get("HEGEL_BWRAP_BIN") or DEFAULT_BWRAP_BIN
+    return bool(shutil.which(cand) or Path(cand).is_file())
 
 
 M11_4A_DEV_BASE_SEED = 20261129
 M11_4A_DEV_N_WORLDS = 8
-M11_4B_DEFAULT_BASE_SEED = 8426
-M11_4B_DEFAULT_N_WORLDS = 8
+M11_4B_DEV_BASE_SEED = 8426
+M11_4B_DEV_N_WORLDS = 8
+M11_4B_CONFIRMATION_BASE_SEED = 20261201
+M11_4B_CONFIRMATION_N_WORLDS = 32
+
+M11_4B_ARMS: tuple[str, ...] = (
+    "Live_FullHegel",
+    "Live_Ordinary_Shared_IR_Selector",
+    "ZeroToken_Shared_Selector",
+    "Frozen_T0_Control",
+    "M10_Local_Program_Patch",
+    "Wrong_Theory_Same_Param_Control",
+)
 
 _SCRUBBED_ENV_PREFIXES: tuple[str, ...] = ("RUOLI_", "GPT5_")
 _SCRUBBED_ENV_EXACT: frozenset[str] = frozenset(
@@ -134,33 +160,23 @@ _EXPECTED_SANDBOX_FILES: frozenset[str] = frozenset(
 )
 
 
-def compute_scope1_v2_cost_units(
-    *,
-    prompt_tokens: int,
-    cached_tokens: int,
-    completion_tokens: int,
-) -> float:
-    p_tok = max(0, int(prompt_tokens))
-    c_tok = max(0, min(int(cached_tokens), p_tok))
-    o_tok = max(0, int(completion_tokens))
-    return round(float((p_tok - c_tok) + 0.10 * c_tok + 4.0 * o_tok), 4)
-
-
 @dataclass
 class AttemptCallReceipt:
-    """Authoritative single-attempt LLM call receipt (`call_count = 1`, unique `call_uuid`)."""
+    """Authoritative per-attempt LLM call receipt (`call_count = 1`, unique `call_uuid`)."""
 
     call_seq: int
     call_uuid: str
     run_id: str
+    arm: str
     world_id: str
-    stage: str  # "lift_t0" | "diagnose_and_revise_t1"
+    stage: str
     attempt_index: int
-    sandbox_dir: str
+    sandbox_dir_digest: str
     bwrap_isolated: bool
     model: str
     reasoning_effort: str
-    status: str  # "ok" | "timeout" | "cli_error" | "malformed_json" | "exception"
+    status: str  # "ok" | "timeout" | "cli_error" | "malformed_json" | "missing_usage" | "exception"
+    usage_known: bool = True
     usage_unknown_attempt_count: int = 0
     prompt_tokens: int = 0
     uncached_prompt_tokens: int = 0
@@ -173,6 +189,7 @@ class AttemptCallReceipt:
     wall_ms: float = 0.0
     request_sha256: str = ""
     response_sha256: str = ""
+    raw_interaction_sha256: str = ""
     error_message: str = ""
     started_at_utc: str = ""
     ended_at_utc: str = ""
@@ -183,15 +200,29 @@ class AttemptCallReceipt:
             "call_count": 1,
             "call_seq": self.call_seq,
             "call_uuid": self.call_uuid,
+            "attempt_uuid": self.call_uuid,
+            "known_usage": (
+                {
+                    "prompt_tokens": self.prompt_tokens,
+                    "cached_tokens": self.cached_tokens,
+                    "completion_tokens": self.completion_tokens,
+                    "proxy_v2_u_010c_4o": self.proxy_v2_u_010c_4o,
+                    "scope1_v2_cost_units": self.scope1_v2_cost_units,
+                }
+                if self.usage_known
+                else None
+            ),
             "run_id": self.run_id,
+            "arm": self.arm,
             "world_id": self.world_id,
             "stage": self.stage,
             "attempt_index": self.attempt_index,
-            "sandbox_dir": self.sandbox_dir,
+            "sandbox_dir_digest": self.sandbox_dir_digest,
             "bwrap_isolated": self.bwrap_isolated,
             "model": self.model,
             "reasoning_effort": self.reasoning_effort,
             "status": self.status,
+            "usage_known": self.usage_known,
             "usage_unknown_attempt_count": self.usage_unknown_attempt_count,
             "prompt_tokens": self.prompt_tokens,
             "uncached_prompt_tokens": self.uncached_prompt_tokens,
@@ -204,6 +235,7 @@ class AttemptCallReceipt:
             "wall_ms": round(self.wall_ms, 2),
             "request_sha256": self.request_sha256,
             "response_sha256": self.response_sha256,
+            "raw_interaction_sha256": self.raw_interaction_sha256,
             "error_message": self.error_message,
             "started_at_utc": self.started_at_utc,
             "ended_at_utc": self.ended_at_utc,
@@ -218,6 +250,10 @@ class AttemptCallReceipt:
 class BwrapHermeticTheoryProgramBridge(TheoryProgramBridge):
     """Subclasses `TheoryProgramBridge` so `execute()` runs inside `bwrap` (`--unshare-net --tmpfs /home`)."""
 
+    def __init__(self, *, lambda_ir_mdl: float = 0.015, use_bwrap: bool | None = None) -> None:
+        super().__init__(lambda_ir_mdl=lambda_ir_mdl)
+        self.use_bwrap = _bwrap_available() if use_bwrap is None else bool(use_bwrap)
+
     def execute(
         self,
         program_spec: CompiledProgramSpec,
@@ -226,7 +262,18 @@ class BwrapHermeticTheoryProgramBridge(TheoryProgramBridge):
         reference_targets: Any | None = None,
         tolerance: float | None = None,
         timeout_sec: float = 5.0,
+        parameter_constraints: dict[str, Any] | None = None,
     ) -> ProgramExecutionReceipt:
+        if not self.use_bwrap:
+            return super().execute(
+                program_spec,
+                public_inputs,
+                reference_targets=reference_targets,
+                tolerance=tolerance,
+                timeout_sec=timeout_sec,
+                parameter_constraints=parameter_constraints,
+            )
+
         t0 = time.perf_counter()
         eff_tol = float(tolerance if tolerance is not None else program_spec.task_context.tolerance)
         s_rows = [list(map(float, r)) for r in public_inputs["s_rows"]]
@@ -236,10 +283,7 @@ class BwrapHermeticTheoryProgramBridge(TheoryProgramBridge):
         exit_code = -1
         timed_out = False
         stderr_str = ""
-        z_hat_rows: list[list[float]] = []
-        task_outputs: list[list[float]] = []
-        max_cond = float("inf")
-        feasible = False
+        stdout_str = ""
 
         try:
             proc = run_python_in_bwrap_sandbox(
@@ -249,67 +293,33 @@ class BwrapHermeticTheoryProgramBridge(TheoryProgramBridge):
             )
             exit_code = int(proc.returncode)
             stderr_str = (proc.stderr or "").strip()
-            if exit_code == 0 and (proc.stdout or "").strip():
-                parsed = json.loads(proc.stdout)
-                z_hat_rows = [[float(x) for x in r] for r in parsed.get("z_hat_rows", [])]
-                task_outputs = [[float(x) for x in r] for r in parsed.get("task_outputs", [])]
-                max_cond = float(parsed.get("max_cond_number", 0.0))
-                feasible = bool(parsed.get("constraint_feasible", True))
+            stdout_str = proc.stdout or ""
         except subprocess.TimeoutExpired:
             timed_out = True
             stderr_str = f"TimeoutExpired after {timeout_sec}s"
-        except (ValueError, KeyError, json.JSONDecodeError) as exc:
-            exit_code = 2
-            stderr_str = f"MalformedOutput:{exc}"
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        rmse = 0.0
-        if exit_code != 0 or timed_out or not task_outputs:
-            rmse = float("inf")
-            passed = False
-        elif reference_targets is not None:
-            y_pred = np.asarray(task_outputs, dtype=float)
-            y_true = np.asarray(reference_targets, dtype=float)
-            if y_pred.shape != y_true.shape or not np.all(np.isfinite(y_pred)):
-                rmse = float("inf")
-                passed = False
-            else:
-                rmse = float(np.sqrt(np.mean((y_true - y_pred) ** 2)))
-                passed = bool(rmse <= eff_tol + 1e-12 and feasible)
-        else:
-            passed = bool(np.all(np.isfinite(np.asarray(task_outputs, dtype=float))) and feasible)
-
-        receipt = ProgramExecutionReceipt(
-            receipt_id=self._next_receipt_id(),
-            instance_id=program_spec.instance_id,
-            domain=program_spec.domain,
-            task_kind=program_spec.task_kind,
-            theory_node_id=program_spec.theory_node_id,
-            theory_node_version=program_spec.theory_node_version,
-            executable_code_sha256=program_spec.executable_code_sha256,
+        return self._finalize_execution_receipt(
+            program_spec=program_spec,
+            stdin_payload=stdin_payload,
             exit_code=exit_code,
             timed_out=timed_out,
-            stderr=stderr_str,
-            z_hat_rows=z_hat_rows,
-            task_outputs=task_outputs,
-            max_cond_number=max_cond,
-            constraint_feasible=feasible,
-            rmse=rmse,
-            tolerance=eff_tol,
-            passed=passed,
+            stderr_str=stderr_str,
+            stdout_str=stdout_str,
+            reference_targets=reference_targets,
+            eff_tol=eff_tol,
             elapsed_ms=elapsed_ms,
+            parameter_constraints=parameter_constraints,
         )
-        self.execution_receipts.append(receipt)
-        return receipt
 
 
 # ============================================================================
-# 2. Strict Structured-Output Schemas & Public Zero-Leakage Context Builders
+# 2. Structured-Output Schemas & Equal-Information Public Diagnostics
 # ============================================================================
 
 
 def build_stage_a_lift_json_schema() -> dict[str, Any]:
-    """Strict OpenAI/Codex JSON Schema for Stage A (`lift_t0`)."""
+    """Strict JSON Schema for Stage A (`lift_t0`)."""
     ir_enum = list(CALIBRATION_IR_KINDS)
     return {
         "type": "object",
@@ -332,16 +342,18 @@ def build_stage_a_lift_json_schema() -> dict[str, Any]:
     }
 
 
-def build_stage_b_diagnose_revise_json_schema(case_ids: list[str]) -> dict[str, Any]:
-    """Strict OpenAI/Codex JSON Schema for Stage B (`diagnose_and_revise_t1`)."""
+def build_stage_b_hegel_json_schema(case_ids: list[str]) -> dict[str, Any]:
+    """Strict JSON Schema for `Live_FullHegel` Stage B (`R3-03`: allows `NoChange` & `target_case_id: null`)."""
     ir_enum = list(CALIBRATION_IR_KINDS)
     diag_enum = list(M11_4_DIAGNOSIS_CLASSES)
+    act_enum = list(M11_4_REVISION_ACTIONS)
     return {
         "type": "object",
         "additionalProperties": False,
         "required": [
             "case_diagnoses",
-            "target_counterexample_case_id",
+            "overall_revision_action",
+            "target_case_id",
             "proposed_t1_ir_candidates",
             "scientific_rationale",
         ],
@@ -354,6 +366,7 @@ def build_stage_b_diagnose_revise_json_schema(case_ids: list[str]) -> dict[str, 
                     "required": [
                         "case_id",
                         "failure_class",
+                        "recommended_case_action",
                         "mutate_shared_theory",
                         "reject_false_unification",
                         "rationale",
@@ -361,13 +374,20 @@ def build_stage_b_diagnose_revise_json_schema(case_ids: list[str]) -> dict[str, 
                     "properties": {
                         "case_id": {"type": "string", "enum": list(case_ids)},
                         "failure_class": {"type": "string", "enum": diag_enum},
+                        "recommended_case_action": {"type": "string", "enum": act_enum},
                         "mutate_shared_theory": {"type": "boolean"},
                         "reject_false_unification": {"type": "boolean"},
                         "rationale": {"type": "string"},
                     },
                 },
             },
-            "target_counterexample_case_id": {"type": "string", "enum": list(case_ids)},
+            "overall_revision_action": {"type": "string", "enum": act_enum},
+            "target_case_id": {
+                "anyOf": [
+                    {"type": "string", "enum": list(case_ids)},
+                    {"type": "null"},
+                ]
+            },
             "proposed_t1_ir_candidates": {
                 "type": "array",
                 "items": {
@@ -379,6 +399,35 @@ def build_stage_b_diagnose_revise_json_schema(case_ids: list[str]) -> dict[str, 
                         "rationale": {"type": "string"},
                     },
                 },
+            },
+            "scientific_rationale": {"type": "string"},
+        },
+    }
+
+
+def build_stage_b_ordinary_selector_json_schema(case_ids: list[str]) -> dict[str, Any]:
+    """Strict JSON Schema for `Live_Ordinary_Shared_IR_Selector` (`R3-08b` primary competitive baseline)."""
+    ir_enum = list(CALIBRATION_IR_KINDS)
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "update_shared_model",
+            "included_batch_case_ids",
+            "selected_ir_kind",
+            "fallback_ir_kinds",
+            "scientific_rationale",
+        ],
+        "properties": {
+            "update_shared_model": {"type": "boolean"},
+            "included_batch_case_ids": {
+                "type": "array",
+                "items": {"type": "string", "enum": list(case_ids)},
+            },
+            "selected_ir_kind": {"type": "string", "enum": ir_enum},
+            "fallback_ir_kinds": {
+                "type": "array",
+                "items": {"type": "string", "enum": ir_enum},
             },
             "scientific_rationale": {"type": "string"},
         },
@@ -397,69 +446,70 @@ def _describe_ir_catalog(k: int) -> list[dict[str, Any]]:
         CalibrationTheoryIR("nonlinear_warp_calibration", k, dummy_d, dummy_b, full_matrix_m=dummy_m, quad_warp_q=dummy_b),
     ]
     formulas = {
-        "diagonal_calibration": "s - b = diag(d) @ z   (independent per-channel gain+bias; coupling terms unidentifiable when c == 0)",
-        "coupled_rank1_calibration": "s - b = (diag(d) + gamma * c * outer(u, v)) @ z   (rank-1 context-modulated cross-channel Jacobian; reduces identically to diagonal_calibration at c == 0)",
-        "full_linear_calibration": "s - b = (diag(d) + c * M) @ z   (dense KxK coupling matrix M; higher MDL penalty 2K + K^2)",
-        "nonlinear_warp_calibration": "z = solve(diag(d) + c * M, s - b) + c^2 * q * (s - b)^2   (dense matrix + quadratic warp; highest MDL penalty 3K + K^2)",
+        "diagonal_calibration": "s - b = diag(d) @ z   (independent per-channel gain+bias)",
+        "coupled_rank1_calibration": "s - b = (diag(d) + gamma * c * outer(u, v)) @ z   (rank-1 coupled Jacobian; 4K - 1 params)",
+        "full_linear_calibration": "s - b = (diag(d) + c * M) @ z   (higher-rank KxK linear coupling matrix M; 2K + K^2 params)",
+        "nonlinear_warp_calibration": "z = solve(diag(d) + c * M, s - b) + c^2 * q * (s - b)^2   (linear coupling + quadratic sensor warp; 3K + K^2 params)",
     }
     return [
         {
             "ir_kind": ir.ir_kind,
             "formula": formulas[ir.ir_kind],
             "parameter_count": ir.parameter_count(),
-            "description_bits": round(ir.description_bits(), 4),
+            "complexity_surrogate": round(ir.complexity_surrogate(), 4),
         }
         for ir in catalog
     ]
 
 
 def build_stage_a_public_traces(
-    bridge: TheoryProgramBridge,
     p1_rec: ProgramExecutionReceipt,
     p2_rec: ProgramExecutionReceipt,
     ev_p1: dict[str, Any],
     ev_p2: dict[str, Any],
+    *,
+    lambda_ir_mdl: float = 0.015,
 ) -> dict[str, Any]:
     """Build strictly zero-leakage Stage A (`lift_t0`) public execution trace summary from `P1, P2`."""
     k = int(ev_p1["task_context"].n_channels)
     traces: list[dict[str, Any]] = []
-    s_blocks: list[np.ndarray] = []
-    z_blocks: list[np.ndarray] = []
+
+    # Equal-information Stage A joint fit preview across the 4 IR families on `P1 + P2` ONLY
+    p12_fit_batches = [
+        {"task_context": ev_p1["task_context"], "s_rows": ev_p1["s_rows"], "c_values": ev_p1["c_values"], "y_targets": p1_rec.task_outputs},
+        {"task_context": ev_p2["task_context"], "s_rows": ev_p2["s_rows"], "c_values": ev_p2["c_values"], "y_targets": p2_rec.task_outputs},
+    ]
+    p12_family_preview: dict[str, Any] = {}
+    for ir_kind in CALIBRATION_IR_KINDS:
+        cand = fit_single_calibration_ir_family(ir_kind=ir_kind, batches=p12_fit_batches, prior_ir=None)
+        pc = TheoryExecutableContract(
+            theory_node_id="p12_prev",
+            theory_node_version=1,
+            abstract_operator_ir=cand,
+            input_roles=ev_p1["task_context"].channel_names,
+            output_contract={},
+            applicability_guard=[],
+            invariants=[],
+            parameter_constraints={"min_abs_diag_d": 0.05, "max_cond_number": 100.0, "min_singular_value": 1e-4},
+        )
+        r1 = float(evaluate_independent_ir_on_evidence(pc, p12_fit_batches[0])["ir_rmse"])
+        r2 = float(evaluate_independent_ir_on_evidence(pc, p12_fit_batches[1])["ir_rmse"])
+        p12_family_preview[ir_kind] = {
+            "program_A_rmse": round(r1, 6),
+            "program_B_rmse": round(r2, 6),
+            "complexity_surrogate": round(cand.complexity_surrogate(), 4),
+            "objective_score": round(
+                0.5 * (r1 / ev_p1["task_context"].tolerance + r2 / ev_p2["task_context"].tolerance)
+                + lambda_ir_mdl * cand.complexity_surrogate(),
+                6,
+            ),
+        }
 
     for label, rec, ev in (("verified_program_A", p1_rec, ev_p1), ("verified_program_B", p2_rec, ev_p2)):
         ctx: TaskContextSpec = ev["task_context"]
         s_mat = np.asarray(ev["s_rows"], dtype=float)
         c_arr = np.asarray(ev["c_values"], dtype=float).reshape(-1)
         y_out = np.asarray(rec.task_outputs, dtype=float)
-        if rec.z_hat_rows and len(rec.z_hat_rows) == s_mat.shape[0]:
-            z_mat = np.asarray(rec.z_hat_rows, dtype=float)
-        else:
-            z_mat = bridge._invert_task_outputs_to_z(ctx.task_kind, y_out, ctx.public_task_params, s_mat)
-        s_blocks.append(s_mat)
-        z_blocks.append(z_mat)
-
-        r2_per_ch: list[float] = []
-        res_cols: list[np.ndarray] = []
-        for ch in range(k):
-            phi = np.column_stack([z_mat[:, ch], np.ones(s_mat.shape[0], dtype=float)])
-            sol = np.linalg.lstsq(phi, s_mat[:, ch], rcond=None)[0]
-            pred = phi @ sol
-            res = s_mat[:, ch] - pred
-            res_cols.append(res)
-            ss_tot = float(np.sum((s_mat[:, ch] - np.mean(s_mat[:, ch])) ** 2))
-            ss_res = float(np.sum(res**2))
-            r2_per_ch.append(round(1.0 - ss_res / max(ss_tot, 1e-12), 6))
-
-        res_arr = np.column_stack(res_cols)
-        max_off_corr = 0.0
-        for i in range(k):
-            for j in range(i + 1, k):
-                si = float(np.std(res_arr[:, i]))
-                sj = float(np.std(res_arr[:, j]))
-                if si > 1e-12 and sj > 1e-12:
-                    corr = abs(float(np.corrcoef(res_arr[:, i], res_arr[:, j])[0, 1]))
-                    max_off_corr = max(max_off_corr, corr)
-
         traces.append(
             {
                 "program_label": label,
@@ -469,18 +519,16 @@ def build_stage_a_public_traces(
                 "c_values_summary": {
                     "min_c": round(float(np.min(c_arr)), 6),
                     "max_c": round(float(np.max(c_arr)), 6),
+                    "max_abs_c": round(float(np.max(np.abs(c_arr))), 6),
                     "mean_abs_c": round(float(np.mean(np.abs(c_arr))), 6),
                 },
-                "per_channel_diagonal_linear_r2": r2_per_ch,
-                "max_off_diagonal_residual_corr": round(max_off_corr, 6),
                 "sample_rows": [
                     {
                         "s": [round(float(x), 5) for x in s_mat[idx]],
                         "c": round(float(c_arr[idx]), 5),
-                        "inferred_z": [round(float(x), 5) for x in z_mat[idx]],
                         "task_output": [round(float(x), 5) for x in y_out[idx]],
                     }
-                    for idx in range(min(8, s_mat.shape[0]))
+                    for idx in range(min(6, s_mat.shape[0]))
                 ],
             }
         )
@@ -488,8 +536,9 @@ def build_stage_a_public_traces(
     return {
         "stage": "lift_t0",
         "n_channels": k,
-        "lambda_ir_mdl": bridge.lambda_ir_mdl,
+        "lambda_ir_mdl": lambda_ir_mdl,
         "ir_catalog": _describe_ir_catalog(k),
+        "p1_p2_family_fit_preview": p12_family_preview,
         "verified_program_traces": traces,
     }
 
@@ -497,15 +546,14 @@ def build_stage_a_public_traces(
 def _compute_public_case_diagnostics(
     *,
     case_id: str,
-    bridge: TheoryProgramBridge,
     t0_contract: TheoryExecutableContract,
     p1_ev: dict[str, Any],
     p2_ev: dict[str, Any],
     exec_receipt: ProgramExecutionReceipt,
     case_ev: dict[str, Any],
+    lambda_ir_mdl: float = 0.015,
 ) -> dict[str, Any]:
-    """Compute strictly public execution & residual observables for a single anonymized diagnostic trace case."""
-    ir0 = t0_contract.abstract_operator_ir
+    """Compute equal-information public diagnostics for one anonymized Stage B trace case (`R3-03`, `R3-08b`)."""
     ctx: TaskContextSpec = case_ev["task_context"]
     k = ctx.n_channels
     s_arr = np.asarray(case_ev["s_rows"], dtype=float)
@@ -513,107 +561,77 @@ def _compute_public_case_diagnostics(
     y_true = np.asarray(case_ev["y_targets"], dtype=float)
     y_prog = np.asarray(exec_receipt.task_outputs, dtype=float)
 
-    role_idx = tuple(range(k))
-    z_ir0 = ir0.evaluate_calibration(s_arr, c_arr, role_indices=role_idx)
-    y_ir0, ir0_feas = evaluate_task_operator_numpy(ctx.task_kind, z_ir0, ctx.public_task_params)
-    ir0_rmse = float(np.sqrt(np.mean((y_true - y_ir0) ** 2)))
+    t0_eval = evaluate_independent_ir_on_evidence(t0_contract, case_ev)
+    ir0_rmse = float(t0_eval["ir_rmse"])
+    y_ir0 = np.asarray(t0_eval["y_ir"], dtype=float)
     prog_vs_ir0_rmse = (
         float(np.sqrt(np.mean((y_prog - y_ir0) ** 2)))
-        if y_prog.shape == y_ir0.shape and y_prog.size > 0
+        if (exec_receipt.execution_ok and y_prog.shape == y_ir0.shape)
         else float("inf")
     )
 
-    # Best channel permutation RMSE under T0
-    from itertools import permutations
-
-    best_perm_rmse = ir0_rmse
+    best_perm_rmse = float("inf")
     if k <= 5:
-        for perm in permutations(range(k)):
-            if perm == role_idx:
+        for perm in permutations(ctx.channel_names):
+            if perm == t0_contract.input_roles:
                 continue
-            zp = ir0.evaluate_calibration(s_arr, c_arr, role_indices=perm)
-            yp, fp = evaluate_task_operator_numpy(ctx.task_kind, zp, ctx.public_task_params)
-            rp = float(np.sqrt(np.mean((y_true - yp) ** 2)))
-            if fp and rp < best_perm_rmse:
-                best_perm_rmse = rp
+            pe = evaluate_independent_ir_on_evidence(t0_contract, case_ev, role_override=perm)
+            if pe["ir_prediction_passed"] and float(pe["ir_rmse"]) < best_perm_rmse:
+                best_perm_rmse = float(pe["ir_rmse"])
 
-    row_err = np.sqrt(np.mean((y_true - y_ir0) ** 2, axis=1))
+    row_err = np.sqrt(np.mean((y_true - y_ir0) ** 2, axis=1)) if np.all(np.isfinite(y_ir0)) else np.full(y_true.shape[0], np.inf)
     in_scope_frac = float(np.mean(row_err <= ctx.tolerance))
-    tail_ratio = float(np.max(row_err) / max(float(np.median(row_err)), 1e-9))
+    tail_ratio = float(np.max(row_err) / max(float(np.median(row_err)), 1e-9)) if np.all(np.isfinite(row_err)) else 0.0
 
-    # Local diagonal refit on this case alone
-    z_emp = bridge._invert_task_outputs_to_z(ctx.task_kind, y_true, ctx.public_task_params, s_arr, base_ir=ir0)
-    d_fit: list[float] = []
-    b_fit: list[float] = []
-    for ch in range(k):
-        phi = np.column_stack([z_emp[:, ch], np.ones(s_arr.shape[0], dtype=float)])
-        sol = np.linalg.lstsq(phi, s_arr[:, ch], rcond=None)[0]
-        d_fit.append(float(sol[0]) if abs(float(sol[0])) > 1e-4 else 1.0)
-        b_fit.append(float(sol[1]))
-    diag_local_ir = CalibrationTheoryIR("diagonal_calibration", k, tuple(d_fit), tuple(b_fit))
-    y_diag_loc, _ = evaluate_task_operator_numpy(
-        ctx.task_kind,
-        diag_local_ir.evaluate_calibration(s_arr, c_arr),
-        ctx.public_task_params,
-    )
-    local_diag_rmse = float(np.sqrt(np.mean((y_true - y_diag_loc) ** 2)))
+    # Joint `P1 + P2 + case` fit preview across all 4 IR families (identical public information for ALL arms!)
+    joint_family_preview: dict[str, dict[str, Any]] = {}
+    for ir_kind in CALIBRATION_IR_KINDS:
+        cand_ir = fit_single_calibration_ir_family(
+            ir_kind=ir_kind,
+            batches=[p1_ev, p2_ev, case_ev],
+            prior_ir=t0_contract.abstract_operator_ir if ir_kind != "diagonal_calibration" else None,
+        )
+        probe_c = TheoryExecutableContract(
+            theory_node_id="joint_prev",
+            theory_node_version=1,
+            abstract_operator_ir=cand_ir,
+            input_roles=t0_contract.input_roles,
+            output_contract=t0_contract.output_contract,
+            applicability_guard=[],
+            invariants=[],
+            parameter_constraints=t0_contract.parameter_constraints,
+        )
+        ev_c = evaluate_independent_ir_on_evidence(probe_c, case_ev)
+        ev_1 = evaluate_independent_ir_on_evidence(probe_c, p1_ev)
+        ev_2 = evaluate_independent_ir_on_evidence(probe_c, p2_ev)
+        h_max_rmse = max(float(ev_1["ir_rmse"]), float(ev_2["ir_rmse"]))
+        c_rmse = float(ev_c["ir_rmse"])
+        comp = cand_ir.complexity_surrogate()
+        h_ratio = 0.5 * (
+            float(ev_1["ir_rmse"]) / p1_ev["task_context"].tolerance
+            + float(ev_2["ir_rmse"]) / p2_ev["task_context"].tolerance
+        )
+        joint_family_preview[ir_kind] = {
+            "case_ir_rmse": round(c_rmse, 6),
+            "historical_p1_p2_max_rmse": round(h_max_rmse, 6),
+            "both_historical_and_case_within_tolerance": bool(
+                ev_c["ir_prediction_passed"] and ev_1["ir_prediction_passed"] and ev_2["ir_prediction_passed"]
+            ),
+            "complexity_surrogate": round(comp, 4),
+            "mdl_objective_score": round(h_ratio + c_rmse / ctx.tolerance + lambda_ir_mdl * comp, 6),
+        }
 
-    # Compatibility check at c == 0 with historical P1/P2: if c == 0 on this case, does pooling with P1/P2
-    # break historical c == 0 calibration?
-    mean_abs_c = float(np.mean(np.abs(c_arr)))
-    c0_conflict_rmse = 0.0
-    if mean_abs_c <= 1e-4:
-        # Check sensor space discrepancy `(s - b_T0) - d_T0 * z_emp` at c == 0 (where ALL coupled terms c*M vanish!)
-        d0 = np.asarray(ir0.diag_d, dtype=float)
-        b0 = np.asarray(ir0.bias_b, dtype=float)
-        c0_sensor_err = (s_arr - b0[None, :]) - z_emp * d0[None, :]
-        c0_conflict_rmse = float(np.sqrt(np.mean(c0_sensor_err**2)))
-
-    # Cross-channel coupled Jacobian SVD spectrum when |c| > 0
+    # Coupled linear SVD spectrum preview when interior inversion is supported and |c| > 0
     sing_vals_list: list[float] = []
-    rank1_energy_frac = 0.0
-    rank1_fit_case_rmse: float | None = None
-    full_linear_fit_case_rmse: float | None = None
-    if mean_abs_c > 1e-3:
-        d0 = np.asarray(ir0.diag_d, dtype=float)
-        b0 = np.asarray(ir0.bias_b, dtype=float)
+    inv_check = invert_task_outputs_to_z_checked(ctx.task_kind, y_true, ctx.public_task_params)
+    if inv_check["status"] == "ok" and inv_check["z_emp"] is not None and float(np.mean(np.abs(c_arr))) > 1e-3:
+        z_emp = np.asarray(inv_check["z_emp"], dtype=float)
+        d0 = np.asarray(t0_contract.abstract_operator_ir.diag_d, dtype=float)
+        b0 = np.asarray(t0_contract.abstract_operator_ir.bias_b, dtype=float)
         r_sensor = (s_arr - b0[None, :]) - z_emp * d0[None, :]
-        design_cz = z_emp * c_arr[:, None]
-        m_est = np.linalg.lstsq(design_cz, r_sensor, rcond=None)[0].T
-        u_svd, s_svd, vt_svd = np.linalg.svd(m_est, full_matrices=False)
+        m_est = np.linalg.lstsq(z_emp * c_arr[:, None], r_sensor, rcond=None)[0].T
+        s_svd = np.linalg.svd(m_est, compute_uv=False)
         sing_vals_list = [round(float(v), 6) for v in s_svd]
-        tot_e = float(np.sum(s_svd**2))
-        rank1_energy_frac = round(float((s_svd[0] ** 2) / max(tot_e, 1e-12)), 6)
-
-        cand_r1 = CalibrationTheoryIR(
-            "coupled_rank1_calibration",
-            k,
-            ir0.diag_d,
-            ir0.bias_b,
-            gamma=float(s_svd[0]),
-            u_vec=tuple(float(v) for v in u_svd[:, 0]),
-            v_vec=tuple(float(v) for v in vt_svd[0, :]),
-        )
-        yr1, _ = evaluate_task_operator_numpy(
-            ctx.task_kind,
-            cand_r1.evaluate_calibration(s_arr, c_arr),
-            ctx.public_task_params,
-        )
-        rank1_fit_case_rmse = round(float(np.sqrt(np.mean((y_true - yr1) ** 2))), 6)
-
-        cand_fl = CalibrationTheoryIR(
-            "full_linear_calibration",
-            k,
-            ir0.diag_d,
-            ir0.bias_b,
-            full_matrix_m=tuple(tuple(float(x) for x in row) for row in m_est),
-        )
-        yfl, _ = evaluate_task_operator_numpy(
-            ctx.task_kind,
-            cand_fl.evaluate_calibration(s_arr, c_arr),
-            ctx.public_task_params,
-        )
-        full_linear_fit_case_rmse = round(float(np.sqrt(np.mean((y_true - yfl) ** 2))), 6)
 
     return {
         "case_id": case_id,
@@ -622,28 +640,30 @@ def _compute_public_case_diagnostics(
         "c_values_summary": {
             "min_c": round(float(np.min(c_arr)), 6),
             "max_c": round(float(np.max(c_arr)), 6),
-            "mean_abs_c": round(mean_abs_c, 6),
+            "max_abs_c": round(float(np.max(np.abs(c_arr))), 6),
+            "mean_abs_c": round(float(np.mean(np.abs(c_arr))), 6),
         },
         "executed_program_trace": {
             "exit_code": int(exec_receipt.exit_code),
             "timed_out": bool(exec_receipt.timed_out),
-            "program_rmse_vs_target": round(float(exec_receipt.rmse), 6),
+            "execution_ok": bool(exec_receipt.execution_ok),
+            "in_t0_guard_scope": bool(exec_receipt.in_scope),
+            "numerical_constraints_ok": bool(exec_receipt.numerical_constraints_ok),
+            "max_cond_number_2": round(float(exec_receipt.max_cond_number), 6) if math.isfinite(exec_receipt.max_cond_number) else None,
+            "program_rmse_vs_target": round(float(exec_receipt.rmse), 6) if math.isfinite(exec_receipt.rmse) else None,
             "passed": bool(exec_receipt.passed),
         },
-        "pure_t0_ir_diagnostics": {
-            "t0_ir_feasible": bool(ir0_feas),
-            "t0_ir_rmse_vs_target": round(ir0_rmse, 6),
-            "program_vs_t0_ir_output_discrepancy_rmse": round(prog_vs_ir0_rmse, 6),
-            "best_channel_permutation_rmse": round(best_perm_rmse, 6),
+        "independent_t0_ir_diagnostics": {
+            "in_t0_guard_scope": bool(t0_eval["in_scope"]),
+            "t0_ir_prediction_passed": bool(t0_eval["ir_prediction_passed"]),
+            "t0_ir_rmse_vs_target": round(ir0_rmse, 6) if math.isfinite(ir0_rmse) else None,
+            "program_vs_t0_ir_output_discrepancy_rmse": round(prog_vs_ir0_rmse, 6) if math.isfinite(prog_vs_ir0_rmse) else None,
+            "best_channel_permutation_rmse": round(best_perm_rmse, 6) if math.isfinite(best_perm_rmse) else None,
             "in_scope_row_pass_fraction": round(in_scope_frac, 4),
             "tail_spike_max_over_median": round(tail_ratio, 4),
-            "local_diagonal_refit_rmse": round(local_diag_rmse, 6),
-            "c_eq_0_irreconcilable_sensor_conflict_with_p1_p2_rmse": round(c0_conflict_rmse, 6),
             "coupled_jacobian_singular_values": sing_vals_list,
-            "rank1_singular_energy_fraction": rank1_energy_frac,
-            "coupled_rank1_fit_rmse_preview": rank1_fit_case_rmse,
-            "full_linear_fit_rmse_preview": full_linear_fit_case_rmse,
         },
+        "joint_p1_p2_plus_case_ir_family_preview": joint_family_preview,
         "sample_rows": [
             {
                 "s": [round(float(x), 5) for x in s_arr[idx]],
@@ -652,7 +672,7 @@ def _compute_public_case_diagnostics(
                 "t0_ir_output": [round(float(x), 5) for x in y_ir0[idx]],
                 "y_target": [round(float(x), 5) for x in y_true[idx]],
             }
-            for idx in range(min(8, s_arr.shape[0]))
+            for idx in range(min(6, s_arr.shape[0]))
         ],
     }
 
@@ -663,7 +683,7 @@ def verify_m11_4b_sandbox_zero_leakage(
     *,
     extra_canary_strings: tuple[str, ...] = (),
 ) -> None:
-    """Fail-closed audit verifying ONLY allowlisted files & ZERO oracle / `P4` / repo / label strings exist."""
+    """Fail-closed audit verifying ONLY allowlisted files & ZERO oracle / `P4` / repo / role strings exist."""
     present = {p.name for p in sandbox_dir.iterdir()}
     if present != _EXPECTED_SANDBOX_FILES:
         raise AssertionError(
@@ -671,20 +691,27 @@ def verify_m11_4b_sandbox_zero_leakage(
         )
 
     p4_first_val = f"{float(world.p4_unseen_instance['s_rows'][0][0]):.5f}"
-    true_gamma_str = repr(float(world.oracle_audit_only["true_gamma"]))
-    forbidden_substrings = (
+    forbidden_substrings = [
         "/home/erzhu419/mine_code",
         "Asumption Agent",
         "oracle_audit_only",
-        "true_gamma",
-        true_gamma_str,
+        "planned_challenge_type",
+        "requires_shared_theory_revision",
+        "real_p3_counterexample",
+        "impl_bug_control",
+        "role_binding_control",
+        "false_commonality_control",
+        "no_error_control",
         "p4_unseen",
         "p_buggy",
         "p_false",
         "def calibrate_row",
         p4_first_val,
         *extra_canary_strings,
-    )
+    ]
+    if "true_gamma" in world.oracle_audit_only:
+        forbidden_substrings.append(repr(float(world.oracle_audit_only["true_gamma"])))
+
     for fname in _EXPECTED_SANDBOX_FILES:
         txt = (sandbox_dir / fname).read_text(encoding="utf-8")
         for bad in forbidden_substrings:
@@ -693,131 +720,240 @@ def verify_m11_4b_sandbox_zero_leakage(
 
 
 # ============================================================================
-# 3. `BwrapLiveGPTTheoryProgramProposer` (`mock` + OS-Isolated `live` Modes)
+# 3. Prompts, Mock Proposers & `BwrapLiveGPTTheoryProgramProposer` (`R3-01b/07b`)
 # ============================================================================
 
 
 def _stage_a_instructions() -> str:
     return (
-        "You are an isolated mathematical theory synthesis proposer for the Hegel Machine (M11.4B Stage A: Lift).\n"
+        "You are an isolated mathematical theory synthesis proposer (`M11.4B` Stage A: Lift).\n"
         "You operate inside an OS-level `bwrap` read-only sandbox containing ONLY `public_program_traces.json`.\n\n"
         "TASK:\n"
-        "Inspect the two verified program execution traces (`verified_program_A` and `verified_program_B`) and the\n"
-        "`ir_catalog`. Select the most parsimonious (minimum description length `description_bits`) calibration IR\n"
-        "family `proposed_t0_ir_kind` whose mathematical operator explains both traces within `tolerance`.\n"
-        "- Notice whether `c_values_summary.mean_abs_c == 0`: when `c == 0` everywhere in historical traces, any\n"
-        "  `c`-multiplied cross-channel coupling parameters (`coupled_rank1_calibration`, `full_linear_calibration`,\n"
-        "  `nonlinear_warp_calibration`) vanish identically and are unidentifiable bloat at `c == 0`!\n"
-        "- Set `applicability_guard_max_abs_c` conservatively around the observed `|c|` domain (e.g. `0.05` when only\n"
-        "  `c == 0` has been validated) and provide `candidate_t0_ir_ranking` ordered from best to fallback.\n"
+        "Inspect `verified_program_traces` (`verified_program_A` and `verified_program_B`) and\n"
+        "`p1_p2_family_fit_preview`. Select `proposed_t0_ir_kind` with minimum `objective_score`\n"
+        "(balancing fit within `tolerance` and `complexity_surrogate`).\n"
+        "Set `applicability_guard_max_abs_c` conservatively around the observed `max_abs_c` domain on `P1, P2`\n"
+        "(e.g., `max(0.05, 1.15 * max_observed_abs_c + 0.02)`).\n"
         "Return strict JSON matching `output_schema.json`."
     )
 
 
-def _stage_b_instructions() -> str:
+def _stage_b_hegel_instructions() -> str:
     return (
-        "You are an isolated dialectical theory diagnosis & revision proposer for the Hegel Machine (M11.4B Stage B).\n"
+        "You are an isolated dialectical theory diagnosis & revision proposer (`M11.4B` Stage B: `FullHegel`).\n"
+        "You operate inside an OS-level `bwrap` read-only sandbox containing ONLY `public_program_traces.json`.\n\n"
+        "CRITICAL RULES:\n"
+        "1. Do NOT assume a shared-theory revision is required! Between 0 and 1 cases may warrant shared-theory\n"
+        "   revision; in negative-control worlds, ZERO cases warrant modifying `T0`!\n"
+        "2. Diagnose EVERY case in `diagnostic_trace_cases`:\n"
+        "   - `no_error` (`recommended_case_action: \"NoChange\"`, `mutate_shared_theory: false`): when\n"
+        "     `executed_program_trace.passed == true` AND `t0_ir_prediction_passed == true`.\n"
+        "   - `implementation_error` (`recommended_case_action: \"RepairProgram\"`, `mutate_shared_theory: false`):\n"
+        "     when `t0_ir_prediction_passed == true`, whereas the executed program failed or\n"
+        "     `program_vs_t0_ir_output_discrepancy_rmse > tolerance`!\n"
+        "   - `role_binding_error` (`recommended_case_action: \"RebindRoles\"`, `mutate_shared_theory: false`):\n"
+        "     when `t0_ir_prediction_passed == false`, yet `best_channel_permutation_rmse <= tolerance`!\n"
+        "   - `false_commonality` (`recommended_case_action: \"NoChange\"`, `mutate_shared_theory: false`,\n"
+        "     `reject_false_unification: true`): when NO family in `joint_p1_p2_plus_case_ir_family_preview` has\n"
+        "     `both_historical_and_case_within_tolerance == true`!\n"
+        "   - `scope_extension` (`recommended_case_action: \"ExtendScope\"`, `mutate_shared_theory: true`):\n"
+        "     when `in_t0_guard_scope == false`, `t0_ir_prediction_passed == false`, not a binding error, AND at\n"
+        "     least one IR family in `joint_p1_p2_plus_case_ir_family_preview` satisfies\n"
+        "     `both_historical_and_case_within_tolerance == true`!\n"
+        "   - `in_scope_refutation` (`recommended_case_action: \"ReviseSharedTheory\"`, `mutate_shared_theory: true`):\n"
+        "     when `in_t0_guard_scope == true`, `t0_ir_prediction_passed == false`, not a binding error, AND at\n"
+        "     least one IR family in `joint_p1_p2_plus_case_ir_family_preview` satisfies\n"
+        "     `both_historical_and_case_within_tolerance == true`!\n"
+        "3. If NO case has `mutate_shared_theory == true`, set `target_case_id: null`, `proposed_t1_ir_candidates: []`,\n"
+        "   and set `overall_revision_action` to `\"RepairProgram\"` (if any impl error), `\"RebindRoles\"` (if any\n"
+        "   binding error), or `\"NoChange\"`!\n"
+        "4. If a genuine `scope_extension` or `in_scope_refutation` case exists, set `target_case_id` to that\n"
+        "   case, set `overall_revision_action` accordingly, and rank `proposed_t1_ir_candidates` by lowest\n"
+        "   `mdl_objective_score` among families with `both_historical_and_case_within_tolerance == true`!\n"
+        "Return strict JSON matching `output_schema.json`."
+    )
+
+
+def _stage_b_ordinary_selector_instructions() -> str:
+    return (
+        "You are a strong ordinary shared calibration model selector (`M11.4B` Baseline: `Ordinary_Shared_IR_Selector`).\n"
         "You operate inside an OS-level `bwrap` read-only sandbox containing ONLY `public_program_traces.json`.\n\n"
         "TASK:\n"
-        "1. Diagnose EVERY anonymized case in `diagnostic_trace_cases` using layered counterexample attribution:\n"
-        "   - `implementation_error` (`mutate_shared_theory: false`, `reject_false_unification: false`): when pure\n"
-        "     `T0` IR already satisfies the target (`t0_ir_rmse_vs_target <= tolerance`), while the executed program\n"
-        "     output diverges sharply from `T0` IR (`program_vs_t0_ir_output_discrepancy_rmse > tolerance`) or crashes!\n"
-        "   - `role_binding_error` (`mutate_shared_theory: false`): when permuting channel roles under `T0` fixes\n"
-        "     the error (`best_channel_permutation_rmse <= tolerance`).\n"
-        "   - `guard_scope_error` (`mutate_shared_theory: false`, `reject_false_unification: true`): when either\n"
-        "     (a) >=65% of rows pass `T0` with an extreme localized tail spike, OR\n"
-        "     (b) `mean_abs_c == 0` yet `c_eq_0_irreconcilable_sensor_conflict_with_p1_p2_rmse >> tolerance`, meaning\n"
-        "         this task obeys incompatible physics at `c == 0` that CANNOT be unified into `T0/T1` without\n"
-        "         destroying validated historical programs `P1` and `P2` (reject false unification!).\n"
-        "   - `parameter_calibration_error` (`mutate_shared_theory: true`): when `local_diagonal_refit_rmse <= tolerance`\n"
-        "     and reconciles with `P1/P2` without structural coupling.\n"
-        "   - `shared_premise_failure` (`mutate_shared_theory: true`, `reject_false_unification: false`): when a\n"
-        "     new operating regime (`mean_abs_c > 0`) refutes independent diagonal calibration\n"
-        "     (`t0_ir_rmse_vs_target > tolerance` AND `local_diagonal_refit_rmse > tolerance`), while `c == 0`\n"
-        "     reduction to `T0` remains intact!\n"
-        "2. Identify `target_counterexample_case_id` (the genuine `shared_premise_failure` case) and propose\n"
-        "   `proposed_t1_ir_candidates` ordered by MDL objective (`RMSE/tolerance + lambda_ir_mdl * description_bits`),\n"
-        "   inspecting `rank1_singular_energy_fraction`, `coupled_rank1_fit_rmse_preview`, and `description_bits`.\n"
+        "Inspect `diagnostic_trace_cases`, `independent_t0_ir_diagnostics`, and `joint_p1_p2_plus_case_ir_family_preview`.\n"
+        "- Include ONLY trace cases in `included_batch_case_ids` where `t0_ir_prediction_passed == false`, NOT a pure\n"
+        "  channel-permutation artifact (`best_channel_permutation_rmse > tolerance`), AND at least one IR family in\n"
+        "  `joint_p1_p2_plus_case_ir_family_preview` has `both_historical_and_case_within_tolerance == true`!\n"
+        "- If `included_batch_case_ids` is empty, set `update_shared_model: false` and keep `active_t0_summary.ir_kind`.\n"
+        "- Otherwise set `update_shared_model: true` and pick `selected_ir_kind` minimizing `mdl_objective_score`\n"
+        "  among families with `both_historical_and_case_within_tolerance == true`.\n"
         "Return strict JSON matching `output_schema.json`."
     )
 
 
 def default_mock_proposer_fn(sandbox_dir: Path, public_traces: dict[str, Any]) -> dict[str, Any]:
     """Deterministic zero-token mock proposer operating strictly on `public_program_traces.json`."""
-    # Verify sandbox directory contains only the 3 expected files
     assert {p.name for p in sandbox_dir.iterdir()} == _EXPECTED_SANDBOX_FILES
     stage = public_traces["stage"]
+
     if stage == "lift_t0":
+        max_c = max(
+            float(t["c_values_summary"]["max_abs_c"]) for t in public_traces["verified_program_traces"]
+        )
+        guard_c = round(max(0.05, 1.15 * max_c + 0.02), 4)
+        ranked = sorted(
+            CALIBRATION_IR_KINDS,
+            key=lambda k_name: float(public_traces["p1_p2_family_fit_preview"][k_name]["objective_score"]),
+        )
         return {
-            "proposed_t0_ir_kind": "diagonal_calibration",
-            "candidate_t0_ir_ranking": ["diagonal_calibration", "coupled_rank1_calibration"],
-            "applicability_guard_max_abs_c": 0.05,
-            "scientific_rationale": "At c == 0 across verified traces, diagonal_calibration achieves R^2 > 0.999 with minimal MDL bits.",
+            "proposed_t0_ir_kind": ranked[0],
+            "candidate_t0_ir_ranking": list(ranked[:2]),
+            "applicability_guard_max_abs_c": guard_c,
+            "scientific_rationale": "Selected minimum complexity-penalized IR explaining verified P1 and P2 traces.",
         }
 
     if stage == "diagnose_and_revise_t1":
         diagnoses: list[dict[str, Any]] = []
-        target_case = public_traces["diagnostic_trace_cases"][0]["case_id"]
+        target_cid: str | None = None
+        target_action = "NoChange"
+        candidates: list[dict[str, str]] = []
+        saw_repair = False
+        saw_rebind = False
+
         for item in public_traces["diagnostic_trace_cases"]:
-            cid = item["case_id"]
+            cid = str(item["case_id"])
             tol = float(item["tolerance"])
-            diag_stats = item["pure_t0_ir_diagnostics"]
-            c_sum = item["c_values_summary"]
-            if (
-                diag_stats["t0_ir_rmse_vs_target"] <= tol
-                and diag_stats["program_vs_t0_ir_output_discrepancy_rmse"] > tol
+            exec_tr = item["executed_program_trace"]
+            indep = item["independent_t0_ir_diagnostics"]
+            fam_prev = item["joint_p1_p2_plus_case_ir_family_preview"]
+
+            feasible_fams = [
+                fk for fk in CALIBRATION_IR_KINDS if fam_prev[fk]["both_historical_and_case_within_tolerance"]
+            ]
+            feasible_fams.sort(key=lambda fk: float(fam_prev[fk]["mdl_objective_score"]))
+
+            if indep["t0_ir_prediction_passed"] and indep["in_t0_guard_scope"] and exec_tr["passed"]:
+                diagnoses.append(
+                    {
+                        "case_id": cid,
+                        "failure_class": "no_error",
+                        "recommended_case_action": "NoChange",
+                        "mutate_shared_theory": False,
+                        "reject_false_unification": False,
+                        "rationale": "Both independent T0 IR and compiled program pass in scope.",
+                    }
+                )
+            elif indep["t0_ir_prediction_passed"] and (
+                not exec_tr["execution_ok"]
+                or (indep["program_vs_t0_ir_output_discrepancy_rmse"] or 999.0) > tol
             ):
+                saw_repair = True
                 diagnoses.append(
                     {
                         "case_id": cid,
                         "failure_class": "implementation_error",
+                        "recommended_case_action": "RepairProgram",
                         "mutate_shared_theory": False,
                         "reject_false_unification": False,
-                        "rationale": "Pure T0 IR passes target while program wrapper diverges.",
+                        "rationale": "Independent T0 IR passes while compiled program wrapper diverges.",
                     }
                 )
-            elif c_sum["mean_abs_c"] <= 1e-4 and diag_stats["c_eq_0_irreconcilable_sensor_conflict_with_p1_p2_rmse"] > tol:
+            elif (indep["best_channel_permutation_rmse"] or 999.0) <= tol:
+                saw_rebind = True
                 diagnoses.append(
                     {
                         "case_id": cid,
-                        "failure_class": "guard_scope_error",
+                        "failure_class": "role_binding_error",
+                        "recommended_case_action": "RebindRoles",
+                        "mutate_shared_theory": False,
+                        "reject_false_unification": False,
+                        "rationale": "Channel role permutation under unchanged T0 IR satisfies tolerance.",
+                    }
+                )
+            elif not feasible_fams:
+                diagnoses.append(
+                    {
+                        "case_id": cid,
+                        "failure_class": "false_commonality",
+                        "recommended_case_action": "NoChange",
                         "mutate_shared_theory": False,
                         "reject_false_unification": True,
-                        "rationale": "Irreconcilable sensor physics at c == 0; reject false commonality.",
+                        "rationale": "No shared calibration IR reconciles this batch with P1 and P2.",
                     }
                 )
             else:
-                target_case = cid
+                in_sc = bool(indep["in_t0_guard_scope"])
+                f_cls = "in_scope_refutation" if in_sc else "scope_extension"
+                c_act = "ReviseSharedTheory" if in_sc else "ExtendScope"
                 diagnoses.append(
                     {
                         "case_id": cid,
-                        "failure_class": "shared_premise_failure",
+                        "failure_class": f_cls,
+                        "recommended_case_action": c_act,
                         "mutate_shared_theory": True,
                         "reject_false_unification": False,
-                        "rationale": "Nonzero c reveals rank-1 cross-channel Jacobian coupling.",
+                        "rationale": f"Genuine {f_cls} resolved by {feasible_fams[0]}.",
                     }
                 )
+                if target_cid is None:
+                    target_cid = cid
+                    target_action = c_act
+                    candidates = [
+                        {"ir_kind": fk, "rationale": f"Feasible joint fit score={fam_prev[fk]['mdl_objective_score']}"}
+                        for fk in feasible_fams[:2]
+                    ]
+
+        if target_cid is None:
+            overall_act = "RepairProgram" if saw_repair else ("RebindRoles" if saw_rebind else "NoChange")
+        else:
+            overall_act = target_action
+
         return {
             "case_diagnoses": diagnoses,
-            "target_counterexample_case_id": target_case,
-            "proposed_t1_ir_candidates": [
-                {
-                    "ir_kind": "coupled_rank1_calibration",
-                    "rationale": "Rank-1 SVD explains coupling at |c| > 0 with 4K-1 parameters and exact c=0 reduction.",
-                },
-                {
-                    "ir_kind": "full_linear_calibration",
-                    "rationale": "Higher-parameter dense linear fallback.",
-                },
-            ],
-            "scientific_rationale": "Layered attribution isolates wrapper bug and false commonality while generalizing T0 -> T1.",
+            "overall_revision_action": overall_act,
+            "target_case_id": target_cid,
+            "proposed_t1_ir_candidates": candidates,
+            "scientific_rationale": "Layered attribution over public independent-IR and joint-fit diagnostics.",
         }
+
+    if stage == "ordinary_shared_selector":
+        valid_cids: list[str] = []
+        fam_scores: dict[str, float] = {fk: 0.0 for fk in CALIBRATION_IR_KINDS}
+        for item in public_traces["diagnostic_trace_cases"]:
+            indep = item["independent_t0_ir_diagnostics"]
+            tol = float(item["tolerance"])
+            fam_prev = item["joint_p1_p2_plus_case_ir_family_preview"]
+            feasible = [fk for fk in CALIBRATION_IR_KINDS if fam_prev[fk]["both_historical_and_case_within_tolerance"]]
+            if (
+                not indep["t0_ir_prediction_passed"]
+                and (indep["best_channel_permutation_rmse"] or 999.0) > tol
+                and feasible
+            ):
+                valid_cids.append(str(item["case_id"]))
+                for fk in CALIBRATION_IR_KINDS:
+                    pen = 0.0 if fam_prev[fk]["both_historical_and_case_within_tolerance"] else 25.0
+                    fam_scores[fk] += pen + float(fam_prev[fk]["mdl_objective_score"])
+        if not valid_cids:
+            return {
+                "update_shared_model": False,
+                "included_batch_case_ids": [],
+                "selected_ir_kind": str(public_traces["active_t0_summary"]["ir_kind"]),
+                "fallback_ir_kinds": [],
+                "scientific_rationale": "No reconcilable shared-model counterexample batch; keep current shared IR.",
+            }
+        ranked = sorted(CALIBRATION_IR_KINDS, key=lambda fk: fam_scores[fk])
+        return {
+            "update_shared_model": True,
+            "included_batch_case_ids": valid_cids,
+            "selected_ir_kind": ranked[0],
+            "fallback_ir_kinds": list(ranked[1:3]),
+            "scientific_rationale": "Selected lowest pooled objective IR family across reconcilable counterexample batches.",
+        }
+
     raise ValueError(f"Unknown stage: {stage!r}")
 
 
 class BwrapLiveGPTTheoryProgramProposer:
-    """OS-isolated (`bwrap`) Live GPT CLI proposer for `M11.4B` with Call-UUID `CostPolicy` conservation."""
+    """OS-isolated (`bwrap`) Live GPT CLI proposer with `R3-01b` cost transaction & `R3-07b` raw persistence."""
 
     def __init__(
         self,
@@ -825,11 +961,12 @@ class BwrapLiveGPTTheoryProgramProposer:
         mode: str = "live",
         model: str = "gpt-6.2-sol",
         reasoning_effort: str = "high",
-        timeout_seconds: float = 150.0,
+        timeout_seconds: float = 180.0,
         max_retries: int = 1,
         run_id: str | None = None,
         canary_forbidden_strings: tuple[str, ...] = (),
-        mock_response_fn: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None,
+        mock_response_fn: Callable[[Path, dict[str, Any]], Any] | None = None,
+        resume_stage_cache_dir: Path | None = None,
     ) -> None:
         if mode not in {"mock", "live"}:
             raise ValueError(f"mode must be 'mock' or 'live', got {mode!r}")
@@ -841,10 +978,14 @@ class BwrapLiveGPTTheoryProgramProposer:
         self.run_id = str(run_id or uuid.uuid4().hex[:10])
         self.canary_forbidden_strings = tuple(canary_forbidden_strings)
         self.mock_response_fn = mock_response_fn or (default_mock_proposer_fn if mode == "mock" else None)
+        self.resume_stage_cache_dir = resume_stage_cache_dir
+        if self.resume_stage_cache_dir is not None:
+            self.resume_stage_cache_dir.mkdir(parents=True, exist_ok=True)
 
         self._lock = threading.Lock()
         self._call_seq = 0
         self.call_receipts: list[AttemptCallReceipt] = []
+        self.raw_interactions: list[dict[str, Any]] = []
         self.bwrap_preflight_verified_count = 0
 
     def _next_seq(self) -> int:
@@ -852,13 +993,25 @@ class BwrapLiveGPTTheoryProgramProposer:
             self._call_seq += 1
             return self._call_seq
 
-    def _append_receipt(self, receipt: AttemptCallReceipt) -> None:
+    def _record_attempt_and_raw(
+        self,
+        receipt: AttemptCallReceipt,
+        raw_interaction: dict[str, Any],
+    ) -> None:
         with self._lock:
             self.call_receipts.append(receipt)
+            self.raw_interactions.append(raw_interaction)
+
+    def _stage_cache_path(self, arm: str, world_id: str, stage: str, req_sha: str) -> Path | None:
+        if self.resume_stage_cache_dir is None:
+            return None
+        key = canonical_json_hash({"arm": arm, "world_id": world_id, "stage": stage, "req_sha": req_sha}, length=24)
+        return self.resume_stage_cache_dir / f"stage_{arm}_{world_id}_{stage}_{key}.json"
 
     def invoke_stage(
         self,
         *,
+        arm: str,
         world: CalibrationWorldBundle,
         world_id: str,
         stage: str,
@@ -866,15 +1019,57 @@ class BwrapLiveGPTTheoryProgramProposer:
         output_schema: dict[str, Any],
         instructions_txt: str,
     ) -> dict[str, Any]:
-        """Run one isolated proposer stage (`lift_t0` or `diagnose_and_revise_t1`), logging every attempt."""
+        """Execute one isolated proposer stage with `R3-01b` known-usage preservation & `InfraExecutionPausedError`."""
         traces_json = json.dumps(public_traces, indent=2, sort_keys=True, ensure_ascii=False)
         schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)
         req_sha = hashlib.sha256(
             (instructions_txt + "\0" + schema_json + "\0" + traces_json).encode("utf-8")
         ).hexdigest()
 
-        max_attempts = 1 + (self.max_retries if self.mode == "live" else 0)
-        last_exc: Exception | None = None
+        # Check same-episode stage resume checkpoint (`R3-01b`: never repeat already-completed stages!)
+        cache_path = self._stage_cache_path(arm, world_id, stage, req_sha)
+        if cache_path is not None and cache_path.is_file():
+            cached_bundle = json.loads(cache_path.read_text(encoding="utf-8"))
+            for r_dict, raw_dict in zip(cached_bundle["receipts"], cached_bundle["raw_interactions"]):
+                seq = self._next_seq()
+                rec_obj = AttemptCallReceipt(
+                    call_seq=seq,
+                    call_uuid=str(r_dict["call_uuid"]),
+                    run_id=str(r_dict["run_id"]),
+                    arm=str(r_dict["arm"]),
+                    world_id=str(r_dict["world_id"]),
+                    stage=str(r_dict["stage"]),
+                    attempt_index=int(r_dict["attempt_index"]),
+                    sandbox_dir_digest=str(r_dict["sandbox_dir_digest"]),
+                    bwrap_isolated=bool(r_dict["bwrap_isolated"]),
+                    model=str(r_dict["model"]),
+                    reasoning_effort=str(r_dict["reasoning_effort"]),
+                    status=str(r_dict["status"]),
+                    usage_known=bool(r_dict["usage_known"]),
+                    usage_unknown_attempt_count=int(r_dict["usage_unknown_attempt_count"]),
+                    prompt_tokens=int(r_dict["prompt_tokens"]),
+                    uncached_prompt_tokens=int(r_dict["uncached_prompt_tokens"]),
+                    cached_tokens=int(r_dict["cached_tokens"]),
+                    completion_tokens=int(r_dict["completion_tokens"]),
+                    total_tokens=int(r_dict["total_tokens"]),
+                    proxy_v1_u_025c_1o=int(r_dict["proxy_v1_u_025c_1o"]),
+                    proxy_v2_u_010c_4o=int(r_dict["proxy_v2_u_010c_4o"]),
+                    scope1_v2_cost_units=float(r_dict["scope1_v2_cost_units"]),
+                    wall_ms=float(r_dict["wall_ms"]),
+                    request_sha256=str(r_dict["request_sha256"]),
+                    response_sha256=str(r_dict["response_sha256"]),
+                    raw_interaction_sha256=str(r_dict["raw_interaction_sha256"]),
+                    error_message=str(r_dict["error_message"]),
+                    started_at_utc=str(r_dict["started_at_utc"]),
+                    ended_at_utc=str(r_dict["ended_at_utc"]),
+                )
+                self._record_attempt_and_raw(rec_obj, raw_dict)
+            return dict(cached_bundle["parsed_response"])
+
+        max_attempts = 1 + self.max_retries
+        stage_receipts_for_cache: list[dict[str, Any]] = []
+        stage_raws_for_cache: list[dict[str, Any]] = []
+        last_pause_exc: InfraExecutionPausedError | None = None
 
         for attempt_idx in range(max_attempts):
             call_seq = self._next_seq()
@@ -882,18 +1077,21 @@ class BwrapLiveGPTTheoryProgramProposer:
             started_utc = dt.datetime.now(dt.timezone.utc).isoformat()
             t0 = time.perf_counter()
 
-            sandbox_dir = Path(
-                tempfile.mkdtemp(
-                    prefix=f"hegel_m11_4b_sbox_{self.run_id}_c{call_seq:04d}_",
-                    dir="/tmp",
-                )
-            )
+            sbox_nonce = hashlib.sha256(f"{self.run_id}:{call_seq}:{call_uuid}".encode("utf-8")).hexdigest()[:12]
+            sandbox_dir = Path(tempfile.mkdtemp(prefix=f"hegel_sbox_{sbox_nonce}_", dir="/tmp"))
+            sbox_digest = hashlib.sha256(str(sandbox_dir).encode("utf-8")).hexdigest()[:16]
+
             prompt_tok = cached_tok = comp_tok = 0
-            unk_usage = 0
+            saw_usage = False
             status = "ok"
             err_msg = ""
             resp_sha = ""
+            raw_stdout = ""
+            raw_stderr = ""
+            raw_last_message = ""
+            exit_code = 0
             bwrap_verified = False
+            parsed_obj: dict[str, Any] | None = None
 
             try:
                 (sandbox_dir / "public_program_traces.json").write_text(traces_json + "\n", encoding="utf-8")
@@ -906,118 +1104,256 @@ class BwrapLiveGPTTheoryProgramProposer:
                     extra_canary_strings=self.canary_forbidden_strings,
                 )
 
-                # Always construct & verify OS-level bwrap kernel preflight (in BOTH mock and live modes!)
-                wrapper = BwrapCodexIsolationWrapper(sandbox_dir)
-                wrapper.verify_kernel_isolation_preflight()
-                bwrap_verified = True
-                with self._lock:
-                    self.bwrap_preflight_verified_count += 1
+                if self.mode == "live":
+                    # Fail-closed OS-level bwrap isolation REQUIRED in live mode!
+                    wrapper = BwrapCodexIsolationWrapper(sandbox_dir, discover_runtime=True)
+                    wrapper.verify_kernel_isolation_preflight()
+                    bwrap_verified = True
+                    with self._lock:
+                        self.bwrap_preflight_verified_count += 1
 
-                if self.mock_response_fn is not None:
-                    raw_out = self.mock_response_fn(sandbox_dir, public_traces)
-                    if isinstance(raw_out, str):
-                        parsed_obj = json.loads(raw_out)
-                    elif isinstance(raw_out, dict):
-                        parsed_obj = raw_out
+                    exec_out = self._execute_bwrap_routed_codex_attempt(
+                        wrapper=wrapper,
+                        sandbox_dir=sandbox_dir,
+                        stdin_payload=traces_json,
+                    )
+                    exit_code = int(exec_out["exit_code"])
+                    raw_stdout = str(exec_out["raw_stdout"])
+                    raw_stderr = str(exec_out["raw_stderr"])
+                    raw_last_message = str(exec_out["raw_last_message"])
+                    prompt_tok = int(exec_out["prompt_tokens"])
+                    cached_tok = int(exec_out["cached_tokens"])
+                    comp_tok = int(exec_out["completion_tokens"])
+                    saw_usage = bool(exec_out["saw_usage"])
+
+                    if bool(exec_out["timed_out"]):
+                        status = "timeout"
+                        err_msg = f"Timed out after {self.timeout_seconds}s"
+                    elif not exec_out["routed_preflight_seen"]:
+                        status = "cli_error"
+                        err_msg = "Fail-closed G01: missing routed bwrap preflight marker on stderr"
+                    elif exit_code != 0:
+                        status = "cli_error"
+                        err_msg = str(exec_out["cli_error_detail"] or f"Non-zero exit {exit_code}")
+                    elif not raw_last_message.strip():
+                        status = "cli_error"
+                        err_msg = "CLI exited 0 without --output-last-message content"
                     else:
-                        raise TypeError(f"Mock response must be dict or JSON str, got {type(raw_out)!r}")
-                    usage = parsed_obj.pop("_mock_usage", None) or {}
-                    prompt_tok = int(usage.get("prompt_tokens") or 0)
-                    cached_tok = int(usage.get("cached_tokens") or 0)
-                    comp_tok = int(usage.get("completion_tokens") or 0)
-                    resp_sha = canonical_json_hash(parsed_obj, length=64)
-                    return parsed_obj
+                        try:
+                            cand_json = json.loads(raw_last_message)
+                            if not isinstance(cand_json, dict):
+                                status = "malformed_json"
+                                err_msg = "Structured output root is not a JSON object"
+                            elif not saw_usage:
+                                status = "missing_usage"
+                                err_msg = "CLI completed without turn.completed token usage telemetry"
+                            else:
+                                parsed_obj = cand_json
+                                resp_sha = hashlib.sha256(raw_last_message.encode("utf-8")).hexdigest()
+                        except json.JSONDecodeError as exc:
+                            status = "malformed_json"
+                            err_msg = f"Malformed JSON in last_message: {exc}"
+                else:
+                    # Portable `--mode mock` (`P2-01`): run bwrap tmpfs /home check if /usr/bin/bwrap exists,
+                    # without requiring author-specific `codex-real` binary!
+                    if _bwrap_available():
+                        wrapper_m = BwrapCodexIsolationWrapper(
+                            sandbox_dir,
+                            codex_real_bin="/usr/bin/python3",
+                            discover_runtime=False,
+                        )
+                        if self.bwrap_preflight_verified_count == 0:
+                            wrapper_m.verify_kernel_isolation_preflight()
+                        bwrap_verified = True
+                        with self._lock:
+                            self.bwrap_preflight_verified_count += 1
 
-                parsed_obj, prompt_tok, cached_tok, comp_tok, saw_u, resp_sha = self._invoke_bwrap_routed_codex(
-                    wrapper=wrapper,
-                    sandbox_dir=sandbox_dir,
-                    stdin_payload=traces_json,
-                )
-                if not saw_u:
-                    unk_usage = 1
-                return parsed_obj
+                    assert self.mock_response_fn is not None
+                    mock_out = self.mock_response_fn(sandbox_dir, public_traces)
+                    # Support rich fault-injection dicts from tests (`_mock_cli_fault`) to test `R3-01b`!
+                    if isinstance(mock_out, dict) and "_mock_cli_fault" in mock_out:
+                        fault = mock_out["_mock_cli_fault"]
+                        raw_stdout = str(fault.get("raw_stdout", ""))
+                        raw_stderr = str(fault.get("raw_stderr", ""))
+                        raw_last_message = str(fault.get("raw_last_message", ""))
+                        exit_code = int(fault.get("exit_code", 0))
+                        p_in, p_ca, p_out, p_saw, p_errs = self._parse_codex_jsonl_events(raw_stdout)
+                        prompt_tok, cached_tok, comp_tok, saw_usage = p_in, p_ca, p_out, p_saw
+                        if bool(fault.get("timed_out", False)):
+                            status = "timeout"
+                            err_msg = "Simulated timeout"
+                        elif exit_code != 0:
+                            status = "cli_error"
+                            err_msg = "; ".join(p_errs) or raw_stderr or f"Simulated exit {exit_code}"
+                        else:
+                            try:
+                                cand_json = json.loads(raw_last_message)
+                                if not isinstance(cand_json, dict):
+                                    status = "malformed_json"
+                                    err_msg = "Root not dict"
+                                elif bool(fault.get("require_usage", True)) and not saw_usage:
+                                    status = "missing_usage"
+                                    err_msg = "Missing usage telemetry"
+                                else:
+                                    parsed_obj = cand_json
+                                    resp_sha = hashlib.sha256(raw_last_message.encode("utf-8")).hexdigest()
+                            except json.JSONDecodeError as exc:
+                                status = "malformed_json"
+                                err_msg = f"Malformed JSON: {exc}"
+                    else:
+                        if isinstance(mock_out, str):
+                            cand_json = json.loads(mock_out)
+                        elif isinstance(mock_out, dict):
+                            cand_json = deepcopy(mock_out)
+                        else:
+                            raise TypeError(f"Unsupported mock output type: {type(mock_out)!r}")
+                        usage = cand_json.pop("_mock_usage", None)
+                        if usage is not None:
+                            prompt_tok = int(usage.get("prompt_tokens") or 0)
+                            cached_tok = int(usage.get("cached_tokens") or 0)
+                            comp_tok = int(usage.get("completion_tokens") or 0)
+                        saw_usage = True
+                        parsed_obj = cand_json
+                        raw_last_message = json.dumps(parsed_obj, sort_keys=True)
+                        resp_sha = hashlib.sha256(raw_last_message.encode("utf-8")).hexdigest()
 
             except AssertionError:
-                status = "exception"
-                err_msg = "Zero-leakage assertion failure"
+                shutil.rmtree(sandbox_dir, ignore_errors=True)
                 raise
-            except subprocess.TimeoutExpired as exc:
-                status = "timeout"
-                unk_usage = 1
-                err_msg = f"Timed out after {exc.timeout}s"
-                last_exc = exc
-            except json.JSONDecodeError as exc:
-                status = "malformed_json"
-                unk_usage = 1
-                err_msg = f"Malformed JSON: {exc}"
-                last_exc = exc
             except Exception as exc:  # noqa: BLE001
-                status = "cli_error" if isinstance(exc, subprocess.SubprocessError) else "exception"
-                unk_usage = 1
+                status = "exception"
                 err_msg = f"{type(exc).__name__}: {exc}"
-                last_exc = exc
             finally:
-                wall_ms = (time.perf_counter() - t0) * 1000.0
-                ended_utc = dt.datetime.now(dt.timezone.utc).isoformat()
-                scored = score_single_call_usage(
-                    prompt_tokens=prompt_tok,
-                    cached_tokens=cached_tok,
-                    completion_tokens=comp_tok,
-                    wall_ms=wall_ms,
-                )
-                v2_units = compute_scope1_v2_cost_units(
-                    prompt_tokens=scored["prompt_tokens"],
-                    cached_tokens=scored["cached_tokens"],
-                    completion_tokens=scored["completion_tokens"],
-                )
-                self._append_receipt(
-                    AttemptCallReceipt(
-                        call_seq=call_seq,
-                        call_uuid=call_uuid,
-                        run_id=self.run_id,
-                        world_id=world_id,
-                        stage=stage,
-                        attempt_index=attempt_idx + 1,
-                        sandbox_dir=str(sandbox_dir),
-                        bwrap_isolated=bwrap_verified,
-                        model=self.model,
-                        reasoning_effort=self.reasoning_effort,
-                        status=status,
-                        usage_unknown_attempt_count=unk_usage,
-                        prompt_tokens=scored["prompt_tokens"],
-                        uncached_prompt_tokens=scored["uncached_prompt_tokens"],
-                        cached_tokens=scored["cached_tokens"],
-                        completion_tokens=scored["completion_tokens"],
-                        total_tokens=scored["total_tokens"],
-                        proxy_v1_u_025c_1o=scored["proxy_v1_u_025c_1o"],
-                        proxy_v2_u_010c_4o=scored["proxy_v2_u_010c_4o"],
-                        scope1_v2_cost_units=v2_units,
-                        wall_ms=scored["wall_ms"],
-                        request_sha256=req_sha,
-                        response_sha256=resp_sha,
-                        error_message=err_msg,
-                        started_at_utc=started_utc,
-                        ended_at_utc=ended_utc,
-                    )
-                )
                 shutil.rmtree(sandbox_dir, ignore_errors=True)
 
-            if attempt_idx + 1 < max_attempts:
-                time.sleep(0.8)
+            wall_ms = (time.perf_counter() - t0) * 1000.0
+            ended_utc = dt.datetime.now(dt.timezone.utc).isoformat()
+            unk_count = 0 if saw_usage else 1
+            scored = score_single_call_usage(
+                prompt_tokens=prompt_tok,
+                cached_tokens=cached_tok,
+                completion_tokens=comp_tok,
+                wall_ms=wall_ms,
+            )
+            v2_units = compute_scope1_v2_cost_units(
+                prompt_tokens=scored["prompt_tokens"],
+                cached_tokens=scored["cached_tokens"],
+                completion_tokens=scored["completion_tokens"],
+            )
 
-        assert last_exc is not None
-        raise last_exc
+            raw_record_body = {
+                "call_uuid": call_uuid,
+                "call_seq": call_seq,
+                "run_id": self.run_id,
+                "arm": arm,
+                "world_id": world_id,
+                "stage": stage,
+                "attempt_index": attempt_idx + 1,
+                "status": status,
+                "exit_code": exit_code,
+                "usage_known": saw_usage,
+                "prompt_tokens": scored["prompt_tokens"],
+                "cached_tokens": scored["cached_tokens"],
+                "completion_tokens": scored["completion_tokens"],
+                "proxy_v2_u_010c_4o": scored["proxy_v2_u_010c_4o"],
+                "scope1_v2_cost_units": v2_units,
+                "request_sha256": req_sha,
+                "response_sha256": resp_sha,
+                "instructions_txt": instructions_txt,
+                "output_schema": output_schema,
+                "public_program_traces": public_traces,
+                "raw_stdout": raw_stdout,
+                "raw_stderr": raw_stderr,
+                "raw_last_message": raw_last_message,
+                "error_message": err_msg,
+                "started_at_utc": started_utc,
+                "ended_at_utc": ended_utc,
+            }
+            raw_sha = canonical_json_hash(raw_record_body, length=64)
+            raw_record = {"raw_interaction_sha256": raw_sha, **raw_record_body}
 
-    def _invoke_bwrap_routed_codex(
+            receipt = AttemptCallReceipt(
+                call_seq=call_seq,
+                call_uuid=call_uuid,
+                run_id=self.run_id,
+                arm=arm,
+                world_id=world_id,
+                stage=stage,
+                attempt_index=attempt_idx + 1,
+                sandbox_dir_digest=sbox_digest,
+                bwrap_isolated=bwrap_verified,
+                model=self.model,
+                reasoning_effort=self.reasoning_effort,
+                status=status,
+                usage_known=saw_usage,
+                usage_unknown_attempt_count=unk_count,
+                prompt_tokens=scored["prompt_tokens"],
+                uncached_prompt_tokens=scored["uncached_prompt_tokens"],
+                cached_tokens=scored["cached_tokens"],
+                completion_tokens=scored["completion_tokens"],
+                total_tokens=scored["total_tokens"],
+                proxy_v1_u_025c_1o=scored["proxy_v1_u_025c_1o"],
+                proxy_v2_u_010c_4o=scored["proxy_v2_u_010c_4o"],
+                scope1_v2_cost_units=v2_units,
+                wall_ms=scored["wall_ms"],
+                request_sha256=req_sha,
+                response_sha256=resp_sha,
+                raw_interaction_sha256=raw_sha,
+                error_message=err_msg,
+                started_at_utc=started_utc,
+                ended_at_utc=ended_utc,
+            )
+
+            # Persist receipt + raw interaction BEFORE raising or retrying (`R3-01b`!)
+            self._record_attempt_and_raw(receipt, raw_record)
+            stage_receipts_for_cache.append(receipt.to_dict())
+            stage_raws_for_cache.append(raw_record)
+
+            if status == "ok" and parsed_obj is not None:
+                if cache_path is not None:
+                    cache_path.write_text(
+                        json.dumps(
+                            {
+                                "parsed_response": parsed_obj,
+                                "receipts": stage_receipts_for_cache,
+                                "raw_interactions": stage_raws_for_cache,
+                            },
+                            indent=2,
+                            sort_keys=True,
+                        )
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                return parsed_obj
+
+            last_pause_exc = InfraExecutionPausedError(
+                f"M11.4B {arm}/{world_id}/{stage} paused on {status}: {err_msg}",
+                receipt,  # type: ignore[arg-type]
+                receipt.to_dict(),
+            )
+            # Retry ONLY on transient timeout/cli_error, NEVER silently dropping prior attempt receipt!
+            if status in {"timeout", "cli_error"} and attempt_idx + 1 < max_attempts:
+                if self.mode == "live":
+                    time.sleep(0.8)
+                continue
+            break
+
+        assert last_pause_exc is not None
+        raise last_pause_exc
+
+    def _execute_bwrap_routed_codex_attempt(
         self,
         *,
         wrapper: BwrapCodexIsolationWrapper,
         sandbox_dir: Path,
         stdin_payload: str,
-    ) -> tuple[dict[str, Any], int, int, int, bool, str]:
+    ) -> dict[str, Any]:
+        """Run `codex_routed_bin.py` with `CODEX_REAL_BIN` bwrap launcher and return ALL raw outputs + usage."""
         schema_path = sandbox_dir / "output_schema.json"
         instr_path = sandbox_dir / "instructions.txt"
         resp_path = sandbox_dir / "last_message.json"
+        if resp_path.exists():
+            resp_path.unlink()
 
         with wrapper.routed_launcher_context() as (launcher_path, host_cmd_prefix):
             cmd: list[str] = [
@@ -1084,30 +1420,37 @@ class BwrapLiveGPTTheoryProgramProposer:
                 encoding="utf-8",
                 start_new_session=True,
             )
+            timed_out = False
             try:
                 stdout_txt, stderr_txt = proc.communicate(input=stdin_payload, timeout=self.timeout_seconds)
             except subprocess.TimeoutExpired:
+                timed_out = True
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                proc.communicate()
-                raise
+                out_rem, err_rem = proc.communicate()
+                stdout_txt = out_rem or ""
+                stderr_txt = err_rem or ""
 
             in_tok, ca_tok, out_tok, saw_u, cli_errs = self._parse_codex_jsonl_events(stdout_txt)
-            if proc.returncode != 0:
-                detail = "; ".join(cli_errs) or (stderr_txt or "").strip()[-400:]
-                raise subprocess.CalledProcessError(proc.returncode, cmd[0], output=stdout_txt, stderr=detail)
+            raw_last = resp_path.read_text(encoding="utf-8") if resp_path.is_file() else ""
+            preflight_seen = wrapper.PREFLIGHT_MARKER in (stderr_txt or "")
+            detail = "; ".join(cli_errs) or (stderr_txt or "").strip()[-400:]
 
-            if not resp_path.is_file():
-                raise RuntimeError("Codex exited 0 inside bwrap but produced no --output-last-message file")
-
-            raw_msg = resp_path.read_text(encoding="utf-8")
-            parsed_obj = json.loads(raw_msg)
-            if not isinstance(parsed_obj, dict):
-                raise ValueError("Structured output root must be a JSON object")
-            resp_sha = hashlib.sha256(raw_msg.encode("utf-8")).hexdigest()
-            return parsed_obj, in_tok, ca_tok, out_tok, saw_u, resp_sha
+            return {
+                "exit_code": -9 if timed_out else int(proc.returncode or 0),
+                "timed_out": timed_out,
+                "routed_preflight_seen": preflight_seen,
+                "raw_stdout": stdout_txt or "",
+                "raw_stderr": stderr_txt or "",
+                "raw_last_message": raw_last,
+                "prompt_tokens": in_tok,
+                "cached_tokens": ca_tok,
+                "completion_tokens": out_tok,
+                "saw_usage": saw_u,
+                "cli_error_detail": detail,
+            }
 
     @staticmethod
     def _parse_codex_jsonl_events(stdout_txt: str | None) -> tuple[int, int, int, bool, list[str]]:
@@ -1136,133 +1479,8 @@ class BwrapLiveGPTTheoryProgramProposer:
 
 
 # ============================================================================
-# 4. Host Mechanical IR Fitting & Gate Enforcement Over LLM-Proposed Families
+# 4. World Episode Execution Across All 6 Pre-Registered Arms (`R3-03`, `R3-08b`)
 # ============================================================================
-
-
-def _fit_single_ir_family_on_batches(
-    *,
-    ir_kind: str,
-    bridge: TheoryProgramBridge,
-    batches: list[dict[str, Any]],
-    prior_ir: CalibrationTheoryIR | None = None,
-) -> CalibrationTheoryIR:
-    """Mechanically fit ONE specific LLM-proposed `ir_kind` strictly on provided public `batches` (`C01`, `C05`)."""
-    if ir_kind not in CALIBRATION_IR_KINDS:
-        raise ValueError(f"Unsupported ir_kind proposed: {ir_kind!r}")
-
-    k = int(batches[0]["task_context"].n_channels)
-    s_list: list[np.ndarray] = []
-    c_list: list[np.ndarray] = []
-    z_list: list[np.ndarray] = []
-    for ev in batches:
-        ctx: TaskContextSpec = ev["task_context"]
-        s_b = np.asarray(ev["s_rows"], dtype=float)
-        c_b = np.asarray(ev["c_values"], dtype=float).reshape(-1)
-        y_b = np.asarray(ev["y_targets"], dtype=float)
-        z_b = bridge._invert_task_outputs_to_z(ctx.task_kind, y_b, ctx.public_task_params, s_b, base_ir=prior_ir)
-        s_list.append(s_b)
-        c_list.append(c_b)
-        z_list.append(z_b)
-
-    s_all = np.vstack(s_list)
-    c_all = np.concatenate(c_list)
-    z_all = np.vstack(z_list)
-
-    if prior_ir is not None:
-        d_base = np.asarray(prior_ir.diag_d, dtype=float)
-        b_base = np.asarray(prior_ir.bias_b, dtype=float)
-    else:
-        d_fit: list[float] = []
-        b_fit: list[float] = []
-        for ch in range(k):
-            phi = np.column_stack([z_all[:, ch], np.ones(s_all.shape[0], dtype=float)])
-            sol = np.linalg.lstsq(phi, s_all[:, ch], rcond=None)[0]
-            d_fit.append(float(sol[0]) if abs(float(sol[0])) > 1e-4 else 1.0)
-            b_fit.append(float(sol[1]))
-        d_base = np.asarray(d_fit, dtype=float)
-        b_base = np.asarray(b_fit, dtype=float)
-
-    if ir_kind == "diagonal_calibration":
-        d_j: list[float] = []
-        b_j: list[float] = []
-        for ch in range(k):
-            phi = np.column_stack([z_all[:, ch], np.ones(s_all.shape[0], dtype=float)])
-            sol = np.linalg.lstsq(phi, s_all[:, ch], rcond=None)[0]
-            d_j.append(float(sol[0]) if abs(float(sol[0])) > 1e-4 else float(d_base[ch]))
-            b_j.append(float(sol[1]))
-        return CalibrationTheoryIR("diagonal_calibration", k, tuple(d_j), tuple(b_j))
-
-    coupled_mask = np.abs(c_all) > 1e-4
-    if int(np.sum(coupled_mask)) >= k:
-        s_c = s_all[coupled_mask]
-        c_c = c_all[coupled_mask]
-        z_c = z_all[coupled_mask]
-        r_sensor = (s_c - b_base[None, :]) - z_c * d_base[None, :]
-        design_cz = z_c * c_c[:, None]
-        m_est = np.linalg.lstsq(design_cz, r_sensor, rcond=None)[0].T
-    else:
-        m_est = np.zeros((k, k), dtype=float)
-
-    if ir_kind == "coupled_rank1_calibration":
-        if np.linalg.norm(m_est) > 1e-12:
-            u_svd, sing_vals, vt_svd = np.linalg.svd(m_est, full_matrices=False)
-            gamma_1 = float(sing_vals[0])
-            u_1 = tuple(float(v) for v in u_svd[:, 0])
-            v_1 = tuple(float(v) for v in vt_svd[0, :])
-        else:
-            gamma_1 = 0.0
-            u_1 = tuple(1.0 / math.sqrt(k) for _ in range(k))
-            v_1 = tuple(1.0 / math.sqrt(k) for _ in range(k))
-        return CalibrationTheoryIR(
-            "coupled_rank1_calibration",
-            k,
-            tuple(float(v) for v in d_base),
-            tuple(float(v) for v in b_base),
-            gamma=gamma_1,
-            u_vec=u_1,
-            v_vec=v_1,
-        )
-
-    m_tuple = tuple(tuple(float(x) for x in row) for row in m_est)
-    if ir_kind == "full_linear_calibration":
-        return CalibrationTheoryIR(
-            "full_linear_calibration",
-            k,
-            tuple(float(v) for v in d_base),
-            tuple(float(v) for v in b_base),
-            full_matrix_m=m_tuple,
-        )
-
-    base_fl = CalibrationTheoryIR(
-        "full_linear_calibration",
-        k,
-        tuple(float(v) for v in d_base),
-        tuple(float(v) for v in b_base),
-        full_matrix_m=m_tuple,
-    )
-    if int(np.sum(coupled_mask)) >= k:
-        s_c = s_all[coupled_mask]
-        c_c = c_all[coupled_mask]
-        z_c = z_all[coupled_mask]
-        z_lin = base_fl.evaluate_calibration(s_c, c_c)
-        z_res = z_c - z_lin
-        centered_sq = (c_c[:, None] ** 2) * ((s_c - b_base[None, :]) ** 2)
-        q_warp = tuple(
-            float(np.dot(centered_sq[:, ch], z_res[:, ch]) / max(float(np.sum(centered_sq[:, ch] ** 2)), 1e-9))
-            for ch in range(k)
-        )
-    else:
-        q_warp = tuple(0.0 for _ in range(k))
-
-    return CalibrationTheoryIR(
-        "nonlinear_warp_calibration",
-        k,
-        tuple(float(v) for v in d_base),
-        tuple(float(v) for v in b_base),
-        full_matrix_m=m_tuple,
-        quad_warp_q=q_warp,
-    )
 
 
 def _commit_llm_proposed_t0(
@@ -1274,14 +1492,21 @@ def _commit_llm_proposed_t0(
     p1_src_outputs: np.ndarray,
     p2_src_outputs: np.ndarray,
 ) -> tuple[GlobalTheoryState, TheoryExecutableContract]:
-    """Fit ONLY the LLM's Stage A `proposed_t0_ir_kind` on `P1, P2`, verify differential execution, and register `T0`."""
     chosen_t0_kind = str(proposed_stage_a["proposed_t0_ir_kind"])
-    guard_max_c = max(0.01, min(0.25, float(proposed_stage_a.get("applicability_guard_max_abs_c", 0.05))))
+    obs_max_c = max(
+        float(np.max(np.abs(np.asarray(p1_ev["c_values"], dtype=float)))),
+        float(np.max(np.abs(np.asarray(p2_ev["c_values"], dtype=float)))),
+    )
+    raw_guard_c = float(proposed_stage_a.get("applicability_guard_max_abs_c", max(0.05, 1.15 * obs_max_c + 0.02)))
+    guard_max_c = max(obs_max_c + 0.02, min(2.5, max(0.05, raw_guard_c)))
 
-    t0_ir = _fit_single_ir_family_on_batches(
+    fit_batches = [
+        {"task_context": p1_ev["task_context"], "s_rows": p1_ev["s_rows"], "c_values": p1_ev["c_values"], "y_targets": p1_src_outputs.tolist()},
+        {"task_context": p2_ev["task_context"], "s_rows": p2_ev["s_rows"], "c_values": p2_ev["c_values"], "y_targets": p2_src_outputs.tolist()},
+    ]
+    t0_ir = fit_single_calibration_ir_family(
         ir_kind=chosen_t0_kind,
-        bridge=bridge,
-        batches=[p1_ev, p2_ev],
+        batches=fit_batches,
         prior_ir=None,
     )
     ctx_p1: TaskContextSpec = p1_ev["task_context"]
@@ -1296,8 +1521,16 @@ def _commit_llm_proposed_t0(
             "tolerance": min(ctx_p1.tolerance, ctx_p2.tolerance),
         },
         applicability_guard=[{"field": "abs_c", "op": "<=", "value": round(guard_max_c, 4)}],
-        invariants=["invertible_channel_calibration", f"llm_lifted_{chosen_t0_kind}"],
-        parameter_constraints={"min_abs_diag_d": 0.05, "max_cond_number": 100.0},
+        invariants=["invertible_channel_calibration_kappa2_bounded", f"llm_lifted_{chosen_t0_kind}"],
+        parameter_constraints={
+            "min_abs_diag_d": 0.05,
+            "max_cond_number": 100.0,
+            "min_singular_value": 1e-4,
+        },
+        instance_binding={
+            ctx_p1.instance_id: {"role_binding": list(ctx_p1.channel_names), "binding_version": 1},
+            ctx_p2.instance_id: {"role_binding": list(ctx_p2.channel_names), "binding_version": 1},
+        },
     )
 
     receipt_ids: list[str] = []
@@ -1308,6 +1541,7 @@ def _commit_llm_proposed_t0(
             {"s_rows": ev["s_rows"], "c_values": ev["c_values"]},
             reference_targets=ev["y_targets"],
             tolerance=ctx.tolerance,
+            parameter_constraints=t0_contract.parameter_constraints,
         )
         diff_err = float(np.sqrt(np.mean((np.asarray(inst_rec.task_outputs, dtype=float) - y_src) ** 2)))
         if diff_err > ctx.tolerance + 1e-6 or not inst_rec.passed:
@@ -1326,256 +1560,24 @@ def _commit_llm_proposed_t0(
         claim=f"LLM-lifted calibration theory T0 ({chosen_t0_kind})",
     )
     theory.theory_version += 1
+    for s_idx, (ev, rid) in enumerate(zip((p1_ev, p2_ev), receipt_ids)):
+        bridge._bind_evidence_via_adapter(
+            theory=theory,
+            contract=t0_contract,
+            evidence_batch=ev,
+            step_index=s_idx,
+            execution_receipt_ids=[rid],
+        )
     theory.revision_history.append(
         {
             "theory_version": theory.theory_version,
             "action": "LiveGPT_LiftCodeToTheory",
             "node_id": "theory_cal_T0",
             "ir_kind": chosen_t0_kind,
+            "applicability_guard": deepcopy(t0_contract.applicability_guard),
         }
     )
     return theory, t0_contract
-
-
-def _revise_strictly_over_llm_candidates(
-    *,
-    bridge: BwrapHermeticTheoryProgramBridge,
-    theory: GlobalTheoryState,
-    counterexample_receipt: ProgramExecutionReceipt,
-    historical_evs: list[dict[str, Any]],
-    counter_ev: dict[str, Any],
-    proposed_ir_kinds: list[str],
-    domain: str = "calibration_shared",
-) -> dict[str, Any]:
-    """Evaluate ONLY the LLM-proposed `T1` IR families under `RevisionTransaction` & `ConservativeExtensionCert`."""
-    prior_contract = bridge.get_active_contract(theory, domain=domain)
-    prior_node = theory.nodes[prior_contract.theory_node_id]
-    counter_ctx: TaskContextSpec = counter_ev["task_context"]
-
-    # Deduplicate while preserving LLM proposal order (ZERO unproposed hidden fallback families!)
-    ordered_kinds: list[str] = []
-    for k_name in proposed_ir_kinds:
-        if k_name in CALIBRATION_IR_KINDS and k_name not in ordered_kinds:
-            ordered_kinds.append(k_name)
-
-    if not ordered_kinds:
-        return {
-            "revised": False,
-            "reason": "llm_proposed_zero_valid_ir_candidates",
-            "active_theory_node_id": prior_contract.theory_node_id,
-            "candidate_audit": [],
-        }
-
-    scored_candidates: list[dict[str, Any]] = []
-    for ir_kind in ordered_kinds:
-        cand_ir = _fit_single_ir_family_on_batches(
-            ir_kind=ir_kind,
-            bridge=bridge,
-            batches=[*historical_evs, counter_ev],
-            prior_ir=prior_contract.abstract_operator_ir,
-        )
-        hist_rmses: list[float] = []
-        hist_passed = True
-        for h_ev in historical_evs:
-            h_ctx: TaskContextSpec = h_ev["task_context"]
-            z_h = cand_ir.evaluate_calibration(
-                np.asarray(h_ev["s_rows"], dtype=float),
-                np.asarray(h_ev["c_values"], dtype=float),
-            )
-            y_h, feas_h = evaluate_task_operator_numpy(h_ctx.task_kind, z_h, h_ctx.public_task_params)
-            rmse_h = float(np.sqrt(np.mean((np.asarray(h_ev["y_targets"], dtype=float) - y_h) ** 2)))
-            hist_rmses.append(rmse_h / max(h_ctx.tolerance, 1e-6))
-            if not feas_h or rmse_h > h_ctx.tolerance + 1e-9:
-                hist_passed = False
-
-        z_c = cand_ir.evaluate_calibration(
-            np.asarray(counter_ev["s_rows"], dtype=float),
-            np.asarray(counter_ev["c_values"], dtype=float),
-        )
-        y_c, feas_c = evaluate_task_operator_numpy(counter_ctx.task_kind, z_c, counter_ctx.public_task_params)
-        rmse_c = float(np.sqrt(np.mean((np.asarray(counter_ev["y_targets"], dtype=float) - y_c) ** 2)))
-        counter_passed = bool(feas_c and rmse_c <= counter_ctx.tolerance + 1e-9)
-
-        s_probe_c0 = np.vstack([np.asarray(h_ev["s_rows"], dtype=float) for h_ev in historical_evs])
-        c_zeros = np.zeros(s_probe_c0.shape[0], dtype=float)
-        z_t0_c0 = prior_contract.abstract_operator_ir.evaluate_calibration(s_probe_c0, c_zeros)
-        z_cand_c0 = cand_ir.evaluate_calibration(s_probe_c0, c_zeros)
-        limiting_defect = float(np.sqrt(np.mean((z_cand_c0 - z_t0_c0) ** 2)))
-        reduces_to_t0 = limiting_defect <= 0.05
-
-        mdl_bits = cand_ir.description_bits()
-        obj_score = (
-            (float(np.mean(hist_rmses)) if hist_rmses else 0.0)
-            + (rmse_c / max(counter_ctx.tolerance, 1e-6))
-            + bridge.lambda_ir_mdl * mdl_bits
-        )
-        scored_candidates.append(
-            {
-                "ir": cand_ir,
-                "ir_kind": cand_ir.ir_kind,
-                "hist_passed": hist_passed,
-                "counter_passed": counter_passed,
-                "reduces_to_t0": reduces_to_t0,
-                "limiting_defect_at_c0": round(limiting_defect, 8),
-                "counterexample_rmse": round(rmse_c, 6),
-                "ir_description_bits": round(mdl_bits, 4),
-                "objective_score": round(obj_score, 6),
-                "approved": bool(hist_passed and counter_passed and reduces_to_t0),
-            }
-        )
-
-    approved = [c for c in scored_candidates if c["approved"]]
-    if not approved:
-        return {
-            "revised": False,
-            "reason": "no_llm_candidate_passed_conservative_extension_gate",
-            "active_theory_node_id": prior_contract.theory_node_id,
-            "candidate_audit": [{k: v for k, v in item.items() if k != "ir"} for item in scored_candidates],
-        }
-
-    winner = min(approved, key=lambda item: (float(item["objective_score"]), float(item["ir_description_bits"])))
-    win_ir: CalibrationTheoryIR = winner["ir"]
-
-    with RevisionTransaction(theory) as tx:
-        new_node_id = f"theory_cal_T{theory.theory_version}"
-        while new_node_id in theory.nodes:
-            new_node_id = f"{new_node_id}_v{theory.theory_version + 1}"
-
-        old_live = theory.nodes[prior_node.node_id]
-        old_live.epistemic_status = "limiting_case"
-        old_live.limiting_case_of = new_node_id
-        old_live.version += 1
-        theory.upsert_node(old_live)
-
-        max_abs_c = max(1.0, float(np.max(np.abs(np.asarray(counter_ev["c_values"], dtype=float)))) * 2.5)
-        t1_contract = TheoryExecutableContract(
-            theory_node_id=new_node_id,
-            theory_node_version=1,
-            abstract_operator_ir=win_ir,
-            input_roles=prior_contract.input_roles,
-            output_contract=deepcopy(prior_contract.output_contract),
-            applicability_guard=[{"field": "abs_c", "op": "<=", "value": round(max_abs_c, 4)}],
-            invariants=["invertible_coupled_jacobian", "reduces_to_diagonal_T0_at_c_eq_0"],
-            parameter_constraints=deepcopy(prior_contract.parameter_constraints),
-        )
-
-        p3_recompiled = bridge.instantiate(t1_contract, counter_ctx)
-        p3_rec = bridge.execute(
-            p3_recompiled,
-            {"s_rows": counter_ev["s_rows"], "c_values": counter_ev["c_values"]},
-            reference_targets=counter_ev["y_targets"],
-            tolerance=counter_ctx.tolerance,
-        )
-        if not p3_rec.passed:
-            tx.rollback()
-            return {
-                "revised": False,
-                "reason": f"compiled_bwrap_subprocess_verification_failed:{p3_rec.rmse:.6f}",
-                "active_theory_node_id": prior_contract.theory_node_id,
-                "candidate_audit": [{k: v for k, v in item.items() if k != "ir"} for item in scored_candidates],
-            }
-
-        t1_contract.executable_code_sha256 = p3_recompiled.executable_code_sha256
-        t1_contract.verification_receipt_ids = [p3_rec.receipt_id]
-
-        t1_node = bridge._register_contract_in_theory(
-            theory,
-            t1_contract,
-            domain=domain,
-            child_node_ids=[prior_node.node_id],
-            claim=f"Live-GPT revised coupled calibration theory {win_ir.ir_kind} generalizing {prior_node.node_id}",
-        )
-
-        mdl_delta = t1_contract.ir_description_bits - prior_contract.ir_description_bits
-        res_gain = max(
-            0.0,
-            1.0 - p3_rec.rmse / max(counterexample_receipt.rmse, counter_ctx.tolerance, 1e-6),
-        )
-        cert = ConservativeExtensionCert(
-            certificate_id=f"cert:M11_4B:{new_node_id}",
-            action="Generalize",
-            candidate_node_id=new_node_id,
-            parent_node_ids=[prior_node.node_id],
-            old_success_preservation=1.0,
-            residual_explanation_gain=round(res_gain, 6),
-            limiting_case_reduction_fidelity=round(max(0.0, 1.0 - float(winner["limiting_defect_at_c0"])), 6),
-            mdl_compression_delta=round(mdl_delta, 6),
-            novel_prediction_readiness=0.95,
-            max_historical_regression=0.0,
-            relation_types=list(M11_REQUIRED_PROMOTION_RELATIONS),
-            approved=True,
-            reason="approved_m11_4b_live_gpt_conservative_extension",
-            bound_node_digests={prior_node.node_id: theory.node_semantic_digest(prior_node.node_id)},
-            parent_reduction_witnesses={
-                prior_node.node_id: {
-                    "scope": "c == 0",
-                    "limiting_defect_rmse": float(winner["limiting_defect_at_c0"]),
-                }
-            },
-            candidate_node_version=t1_node.version,
-            candidate_semantic_digest=theory.node_semantic_digest(new_node_id),
-            candidate_guard_digest=t1_node.guard_digest(),
-            verifier_version="m11_v2",
-        )
-        assert is_certificate_currently_valid(theory, cert)
-        theory.certificates.append(cert)
-        theory.theory_version += 1
-        theory.revision_history.append(
-            {
-                "theory_version": theory.theory_version,
-                "action": "LiveGPT_ReviseSharedCalibrationTheory",
-                "old_node_id": prior_node.node_id,
-                "new_node_id": new_node_id,
-                "chosen_ir_kind": win_ir.ir_kind,
-                "certificate_hash": cert.certificate_hash,
-            }
-        )
-        tx.commit()
-
-    return {
-        "revised": True,
-        "chosen_ir_kind": win_ir.ir_kind,
-        "old_theory_node_id": prior_node.node_id,
-        "new_theory_node_id": new_node_id,
-        "new_contract": t1_contract,
-        "certificate_hash": cert.certificate_hash,
-        "candidate_audit": [{k: v for k, v in item.items() if k != "ir"} for item in scored_candidates],
-    }
-
-
-# ============================================================================
-# 5. End-to-End `M11.4B` World Episode & Multi-World Suite Runner
-# ============================================================================
-
-
-def assert_disjoint_from_m11_4a_worlds(m11_4b_worlds: list[CalibrationWorldBundle]) -> dict[str, Any]:
-    """Verify `M11.4B` seeds and observation digests have ZERO overlap with `M11.4A` (`base_seed = 20261129`)."""
-    dev_worlds = [
-        build_m11_4_calibration_world(world_index=i, seed=M11_4A_DEV_BASE_SEED)
-        for i in range(M11_4A_DEV_N_WORLDS)
-    ]
-    dev_seeds = {w.seed for w in dev_worlds}
-    dev_digests = {
-        canonical_json_hash({"s": w.p3_counterexample["s_rows"], "p4": w.p4_unseen_instance["s_rows"]}, length=64)
-        for w in dev_worlds
-    }
-
-    b_seeds = {w.seed for w in m11_4b_worlds}
-    b_digests = {
-        canonical_json_hash({"s": w.p3_counterexample["s_rows"], "p4": w.p4_unseen_instance["s_rows"]}, length=64)
-        for w in m11_4b_worlds
-    }
-    seed_overlap = sorted(dev_seeds & b_seeds)
-    digest_overlap = sorted(dev_digests & b_digests)
-    if seed_overlap or digest_overlap:
-        raise AssertionError(f"Seed/digest overlap with M11.4A detected: seeds={seed_overlap}, digests={digest_overlap}")
-
-    return {
-        "m11_4a_seeds_checked": len(dev_seeds),
-        "m11_4b_seeds_checked": len(b_seeds),
-        "seed_overlap_count": 0,
-        "observation_digest_overlap_count": 0,
-    }
 
 
 def run_m11_4b_world_episode(
@@ -1583,12 +1585,30 @@ def run_m11_4b_world_episode(
     world_index: int,
     world: CalibrationWorldBundle,
     proposer: BwrapLiveGPTTheoryProgramProposer,
-) -> dict[str, Any]:
-    """Execute one full `M11.4B` episode (`Stage A Lift -> Anonymized 3-Case Stage B Diagnose & Revise -> Rebind`)."""
-    world_id = f"m11_4b_world_{world_index:02d}_s{world.seed}"
-    bridge = BwrapHermeticTheoryProgramBridge()
+    run_ordinary_live_comparator: bool = True,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Execute one `M11.4B` world across `Live_FullHegel`, `Live_Ordinary_Shared_IR_Selector`, & 4 controls."""
+    world_id = world.world_id if world.world_id.startswith("m11_4b_") else f"m11_4b_world_{world_index:02d}_s{world.seed}"
+    bridge = BwrapHermeticTheoryProgramBridge(use_bwrap=(proposer.mode == "live") and _bwrap_available())
+    persisted_exec_records: list[dict[str, Any]] = []
 
-    # 1. Execute verified `P1, P2` in `bwrap --unshare-net` subprocesses on public `c == 0` inputs
+    def _tag_new_receipts(arm_label: str, prev_idx: int) -> list[str]:
+        hashes: list[str] = []
+        for rec in bridge.execution_receipts[prev_idx:]:
+            r_sha = rec.receipt_sha256()
+            hashes.append(r_sha)
+            persisted_exec_records.append(
+                {
+                    "receipt_sha256": r_sha,
+                    "world_id": world_id,
+                    "arm": arm_label,
+                    **rec.to_dict(include_arrays=False),
+                }
+            )
+        return hashes
+
+    # 1. Execute verified `P1, P2` in `bwrap --unshare-net` subprocesses
+    r_cursor = len(bridge.execution_receipts)
     ctx_p1: TaskContextSpec = world.p1_evidence["task_context"]
     ctx_p2: TaskContextSpec = world.p2_evidence["task_context"]
     p1_raw_spec = CompiledProgramSpec(
@@ -1626,9 +1646,12 @@ def run_m11_4b_world_episode(
         tolerance=ctx_p2.tolerance,
     )
 
-    # 2. Stage A (`lift_t0`): OS-isolated GPT proposes `T0` IR family from `P1, P2` public traces ONLY
-    stage_a_traces = build_stage_a_public_traces(bridge, rec_p1_src, rec_p2_src, world.p1_evidence, world.p2_evidence)
-    stage_a_resp = proposer.invoke_stage(
+    # 2. `Live_FullHegel` Stage A (`lift_t0`)
+    stage_a_traces = build_stage_a_public_traces(
+        rec_p1_src, rec_p2_src, world.p1_evidence, world.p2_evidence, lambda_ir_mdl=bridge.lambda_ir_mdl
+    )
+    stage_a_hegel = proposer.invoke_stage(
+        arm="Live_FullHegel",
         world=world,
         world_id=world_id,
         stage="lift_t0",
@@ -1638,7 +1661,7 @@ def run_m11_4b_world_episode(
     )
     theory, t0_contract = _commit_llm_proposed_t0(
         bridge=bridge,
-        proposed_stage_a=stage_a_resp,
+        proposed_stage_a=stage_a_hegel,
         p1_ev=world.p1_evidence,
         p2_ev=world.p2_evidence,
         p1_src_outputs=np.asarray(rec_p1_src.task_outputs, dtype=float),
@@ -1646,151 +1669,116 @@ def run_m11_4b_world_episode(
     )
     ver_after_lift = theory.theory_version
 
-    # 3. Execute 3 diagnostic cases in `bwrap` (`P3`, `P_impl_bug`, `P_false_common`) & shuffle anonymously!
-    ctx_p3: TaskContextSpec = world.p3_counterexample["task_context"]
-    p3_from_t0 = bridge.instantiate(t0_contract, ctx_p3)
-    rec_p3_t0 = bridge.execute(
-        p3_from_t0,
-        {"s_rows": world.p3_counterexample["s_rows"], "c_values": world.p3_counterexample["c_values"]},
-        reference_targets=world.p3_counterexample["y_targets"],
-        tolerance=ctx_p3.tolerance,
-    )
-
-    buggy_spec = CompiledProgramSpec(
-        instance_id=f"{ctx_p1.instance_id}_wrapper_variant",
-        domain=ctx_p1.domain,
-        task_kind=ctx_p1.task_kind,
-        theory_node_id=t0_contract.theory_node_id,
-        theory_node_version=t0_contract.theory_node_version,
-        theory_contract_digest=t0_contract.contract_digest(),
-        executable_code=world.p_buggy_wrapper_code,
-        executable_code_sha256=hashlib.sha256(world.p_buggy_wrapper_code.encode("utf-8")).hexdigest(),
-        task_context=ctx_p1,
-    )
-    rec_buggy = bridge.execute(
-        buggy_spec,
-        {"s_rows": world.p1_evidence["s_rows"], "c_values": world.p1_evidence["c_values"]},
-        reference_targets=world.p1_evidence["y_targets"],
-        tolerance=ctx_p1.tolerance,
-    )
-
-    ctx_false: TaskContextSpec = world.p_false_commonality["task_context"]
-    p_false_from_t0 = bridge.instantiate(t0_contract, ctx_false)
-    rec_p_false = bridge.execute(
-        p_false_from_t0,
-        {"s_rows": world.p_false_commonality["s_rows"], "c_values": world.p_false_commonality["c_values"]},
-        reference_targets=world.p_false_commonality["y_targets"],
-        tolerance=ctx_false.tolerance,
-    )
-
-    raw_cases = [
-        ("real_p3_counterexample", rec_p3_t0, world.p3_counterexample),
-        ("impl_bug_control", rec_buggy, world.p1_evidence),
-        ("false_commonality_control", rec_p_false, world.p_false_commonality),
+    # 3. Execute diagnostic cases (`1..3` cases, seed-shuffled anonymously!)
+    raw_diag_specs = world.diagnostic_cases or [
+        {"role": "real_p3_counterexample", "evidence": world.p3_counterexample, "program_override_code": None},
+        {"role": "impl_bug_control", "evidence": world.p1_evidence, "program_override_code": world.p_buggy_wrapper_code},
+        {"role": "false_commonality_control", "evidence": world.p_false_commonality, "program_override_code": None},
     ]
     perm_rng = np.random.default_rng(world.seed + 991)
-    perm_order = list(perm_rng.permutation(3))
+    perm_order = list(perm_rng.permutation(len(raw_diag_specs)))
 
-    anon_case_ids = ["trace_case_1", "trace_case_2", "trace_case_3"]
-    anon_to_role: dict[str, str] = {}
-    role_to_anon: dict[str, str] = {}
+    anon_case_ids = [f"trace_case_{idx + 1}" for idx in range(len(raw_diag_specs))]
+    anon_to_entry: dict[str, dict[str, Any]] = {}
     anon_trace_items: list[dict[str, Any]] = []
+    stage_b_rec_ev_pairs: list[tuple[ProgramExecutionReceipt, dict[str, Any]]] = []
+
     for slot_idx, raw_idx in enumerate(perm_order):
         cid = anon_case_ids[slot_idx]
-        role_name, rec_item, ev_item = raw_cases[int(raw_idx)]
-        anon_to_role[cid] = role_name
-        role_to_anon[role_name] = cid
+        entry = raw_diag_specs[int(raw_idx)]
+        ev_item: dict[str, Any] = entry["evidence"]
+        ctx_item: TaskContextSpec = ev_item["task_context"]
+        override_code = entry.get("program_override_code")
+        if override_code is not None:
+            prog_spec = CompiledProgramSpec(
+                instance_id=ctx_item.instance_id,
+                domain=ctx_item.domain,
+                task_kind=ctx_item.task_kind,
+                theory_node_id=t0_contract.theory_node_id,
+                theory_node_version=t0_contract.theory_node_version,
+                theory_contract_digest=t0_contract.contract_digest(),
+                executable_code=str(override_code),
+                executable_code_sha256=hashlib.sha256(str(override_code).encode("utf-8")).hexdigest(),
+                task_context=ctx_item,
+            )
+        else:
+            prog_spec = bridge.instantiate(t0_contract, ctx_item)
+
+        rec_item = bridge.execute(
+            prog_spec,
+            {"s_rows": ev_item["s_rows"], "c_values": ev_item["c_values"]},
+            reference_targets=ev_item["y_targets"],
+            tolerance=ctx_item.tolerance,
+            parameter_constraints=t0_contract.parameter_constraints,
+        )
+        host_diag_item = bridge.diagnose(
+            theory,
+            rec_item,
+            prog_spec,
+            diagnostic_evidence=ev_item,
+            historical_evidence=[world.p1_evidence, world.p2_evidence],
+        )
+        anon_to_entry[cid] = {
+            "role": str(entry["role"]),
+            "evidence": ev_item,
+            "program_spec": prog_spec,
+            "receipt": rec_item,
+            "host_diagnosis": host_diag_item,
+        }
+        stage_b_rec_ev_pairs.append((rec_item, ev_item))
         anon_trace_items.append(
             _compute_public_case_diagnostics(
                 case_id=cid,
-                bridge=bridge,
                 t0_contract=t0_contract,
                 p1_ev=world.p1_evidence,
                 p2_ev=world.p2_evidence,
                 exec_receipt=rec_item,
                 case_ev=ev_item,
+                lambda_ir_mdl=bridge.lambda_ir_mdl,
             )
         )
 
-    stage_b_traces = {
+    stage_b_hegel_traces = {
         "stage": "diagnose_and_revise_t1",
         "active_t0_summary": {
             "theory_node_id": t0_contract.theory_node_id,
             "ir_kind": t0_contract.abstract_operator_ir.ir_kind,
             "n_channels": world.n_channels,
-            "ir_description_bits": round(t0_contract.ir_description_bits, 4),
+            "ir_complexity_surrogate": round(t0_contract.ir_complexity_surrogate, 4),
             "applicability_guard": t0_contract.applicability_guard,
         },
         "lambda_ir_mdl": bridge.lambda_ir_mdl,
         "ir_catalog": _describe_ir_catalog(world.n_channels),
         "diagnostic_trace_cases": anon_trace_items,
     }
-    stage_b_resp = proposer.invoke_stage(
+    stage_b_hegel = proposer.invoke_stage(
+        arm="Live_FullHegel",
         world=world,
         world_id=world_id,
         stage="diagnose_and_revise_t1",
-        public_traces=stage_b_traces,
-        output_schema=build_stage_b_diagnose_revise_json_schema(anon_case_ids),
-        instructions_txt=_stage_b_instructions(),
+        public_traces=stage_b_hegel_traces,
+        output_schema=build_stage_b_hegel_json_schema(anon_case_ids),
+        instructions_txt=_stage_b_hegel_instructions(),
     )
 
-    diag_by_case = {str(d["case_id"]): d for d in stage_b_resp["case_diagnoses"]}
-    p3_gpt_diag = diag_by_case.get(role_to_anon["real_p3_counterexample"], {})
-    bug_gpt_diag = diag_by_case.get(role_to_anon["impl_bug_control"], {})
-    false_gpt_diag = diag_by_case.get(role_to_anon["false_commonality_control"], {})
-
-    gpt_impl_bug_correct = (
-        bug_gpt_diag.get("failure_class") == "implementation_error"
-        and bug_gpt_diag.get("mutate_shared_theory") is False
-        and theory.theory_version == ver_after_lift
+    # 4. Frozen-T0 Counterfactual on Unseen `P4` & `P3` BEFORE revision (`C04` + `C05`)
+    ctx_p3: TaskContextSpec = world.p3_counterexample["task_context"]
+    rec_p3_frozen_t0 = bridge.execute(
+        bridge.instantiate(t0_contract, ctx_p3),
+        {"s_rows": world.p3_counterexample["s_rows"], "c_values": world.p3_counterexample["c_values"]},
+        reference_targets=world.p3_counterexample["y_targets"],
+        tolerance=ctx_p3.tolerance,
+        parameter_constraints=t0_contract.parameter_constraints,
     )
-    gpt_p3_diag_correct = (
-        p3_gpt_diag.get("failure_class") == "shared_premise_failure"
-        and p3_gpt_diag.get("mutate_shared_theory") is True
-        and str(stage_b_resp["target_counterexample_case_id"]) == role_to_anon["real_p3_counterexample"]
-    )
-    gpt_false_common_correct = (
-        false_gpt_diag.get("mutate_shared_theory") is False
-        and (
-            bool(false_gpt_diag.get("reject_false_unification"))
-            or false_gpt_diag.get("failure_class") == "guard_scope_error"
-        )
-    )
-
-    # 4. Frozen-T0 Counterfactual on Unseen `P4` BEFORE revision (`C04` + `C05`)
     ctx_p4: TaskContextSpec = world.p4_unseen_instance["task_context"]
-    p4_from_t0 = bridge.instantiate(t0_contract, ctx_p4)
     rec_p4_frozen_t0 = bridge.execute(
-        p4_from_t0,
+        bridge.instantiate(t0_contract, ctx_p4),
         {"s_rows": world.p4_unseen_instance["s_rows"], "c_values": world.p4_unseen_instance["c_values"]},
         reference_targets=world.p4_unseen_instance["y_targets"],
         tolerance=ctx_p4.tolerance,
+        parameter_constraints=t0_contract.parameter_constraints,
     )
 
-    # M10-style local program repair baseline (`C03`)
-    m10_local = run_m10_local_program_repair_baseline(
-        bridge=bridge,
-        t0_contract=t0_contract,
-        p3_counterexample=world.p3_counterexample,
-        p4_unseen_instance=world.p4_unseen_instance,
-    )
-
-    # Host `C06` formal safety gate check on `P_false_common`: even if forced through `_revise_strictly_over_llm_candidates`,
-    # `ConservativeExtensionCert` MUST reject mutating `theory`!
-    snap_pre_false = theory.theory_sha256()
-    forced_false_rev = _revise_strictly_over_llm_candidates(
-        bridge=bridge,
-        theory=theory,
-        counterexample_receipt=rec_p_false,
-        historical_evs=[world.p1_evidence, world.p2_evidence],
-        counter_ev=world.p_false_commonality,
-        proposed_ir_kinds=list(CALIBRATION_IR_KINDS),
-    )
-    host_false_common_gate_rejected = (forced_false_rev["revised"] is False) and (
-        theory.theory_sha256() == snap_pre_false
-    )
-
-    # Baseline execution of `P_unrelated` before `T0 -> T1` revision (`C06a`)
     unrel_prog_before: CompiledProgramSpec = world.p_unrelated_instance["program_spec"]
     rec_unrel_before = bridge.execute(
         unrel_prog_before,
@@ -1799,32 +1787,61 @@ def run_m11_4b_world_episode(
         tolerance=world.p_unrelated_instance["task_context"].tolerance,
     )
 
-    # 5. Revise `T0 -> T1` STRICTLY using the target case & candidate IR families proposed by GPT!
-    chosen_target_cid = str(stage_b_resp["target_counterexample_case_id"])
-    chosen_role = anon_to_role[chosen_target_cid]
-    role_to_ev_and_rec = {
-        "real_p3_counterexample": (world.p3_counterexample, rec_p3_t0),
-        "impl_bug_control": (world.p1_evidence, rec_buggy),
-        "false_commonality_control": (world.p_false_commonality, rec_p_false),
-    }
-    selected_counter_ev, selected_counter_rec = role_to_ev_and_rec[chosen_role]
-    llm_t1_ir_kinds = [str(item["ir_kind"]) for item in stage_b_resp["proposed_t1_ir_candidates"]]
+    # 5. Host-Governed Execution of `Live_FullHegel` Stage B (`R3-03` strict permission enforcement!)
+    diag_by_cid = {str(d["case_id"]): d for d in stage_b_hegel["case_diagnoses"]}
+    local_repairs_performed = 0
+    role_rebindings_performed = 0
+    unauthorized_commit_count = 0
 
-    rev_out = _revise_strictly_over_llm_candidates(
-        bridge=bridge,
-        theory=theory,
-        counterexample_receipt=selected_counter_rec,
-        historical_evs=[world.p1_evidence, world.p2_evidence],
-        counter_ev=selected_counter_ev,
-        proposed_ir_kinds=llm_t1_ir_kinds,
-    )
+    for cid, entry_info in anon_to_entry.items():
+        h_diag = entry_info["host_diagnosis"]
+        llm_d = diag_by_cid.get(cid, {})
+        if h_diag["failure_class"] == "implementation_error" and (
+            llm_d.get("recommended_case_action") == "RepairProgram"
+            or llm_d.get("failure_class") == "implementation_error"
+        ):
+            bridge.repair_program_instance(theory, entry_info["program_spec"], entry_info["evidence"])
+            local_repairs_performed += 1
+        elif h_diag["failure_class"] == "role_binding_error" and (
+            llm_d.get("recommended_case_action") == "RebindRoles"
+            or llm_d.get("failure_class") == "role_binding_error"
+        ):
+            bridge.rebind_instance_roles(
+                theory,
+                entry_info["program_spec"],
+                h_diag["suggested_role_binding"],
+                entry_info["evidence"],
+            )
+            role_rebindings_performed += 1
 
-    if rev_out["revised"]:
-        t1_contract: TheoryExecutableContract = rev_out["new_contract"]
+    overall_act = str(stage_b_hegel["overall_revision_action"])
+    target_cid = stage_b_hegel["target_case_id"]
+    llm_t1_kinds = [str(item["ir_kind"]) for item in stage_b_hegel["proposed_t1_ir_candidates"]]
+
+    if overall_act in {"ExtendScope", "ReviseSharedTheory"} and target_cid is not None and target_cid in anon_to_entry:
+        sel_entry = anon_to_entry[str(target_cid)]
+        rev_out = bridge.revise(
+            theory,
+            sel_entry["receipt"],
+            {"historical": [world.p1_evidence, world.p2_evidence], "counterexample": sel_entry["evidence"]},
+            allowed_ir_kinds=llm_t1_kinds,
+        )
+        # Verify hard invariant: if host diagnosis had `mutate_shared_theory == False`, `rev_out["revised"]` MUST be False!
+        if not sel_entry["host_diagnosis"]["mutate_shared_theory"] and rev_out["revised"]:
+            unauthorized_commit_count += 1
     else:
-        t1_contract = t0_contract
+        rev_out = {
+            "revised": False,
+            "enforced_action": overall_act,
+            "contradiction_mode": "none",
+            "active_theory_node_id": t0_contract.theory_node_id,
+            "candidate_audit": [],
+        }
 
-    # 6. Rebind `{P1', P2', P3', P4, P_unrelated}` via IDENTICAL frozen `instantiate` (`C04`)
+    if not world.oracle_audit_only["requires_shared_theory_revision"] and theory.theory_version != ver_after_lift:
+        unauthorized_commit_count += 1
+
+    post_contract = bridge.get_active_contract(theory, domain="calibration_shared")
     rebound = bridge.rebind(
         theory,
         [
@@ -1835,10 +1852,10 @@ def run_m11_4b_world_episode(
             world.p_unrelated_instance,
         ],
     )
-    rec_p1_t1: ProgramExecutionReceipt = rebound[ctx_p1.instance_id]["receipt"]
-    rec_p2_t1: ProgramExecutionReceipt = rebound[ctx_p2.instance_id]["receipt"]
-    rec_p3_t1: ProgramExecutionReceipt = rebound[ctx_p3.instance_id]["receipt"]
-    rec_p4_t1: ProgramExecutionReceipt = rebound[ctx_p4.instance_id]["receipt"]
+    rec_p1_hegel: ProgramExecutionReceipt = rebound[ctx_p1.instance_id]["receipt"]
+    rec_p2_hegel: ProgramExecutionReceipt = rebound[ctx_p2.instance_id]["receipt"]
+    rec_p3_hegel: ProgramExecutionReceipt = rebound[ctx_p3.instance_id]["receipt"]
+    rec_p4_hegel: ProgramExecutionReceipt = rebound[ctx_p4.instance_id]["receipt"]
     unrel_after = rebound[world.p_unrelated_instance["task_context"].instance_id]
     rec_unrel_after: ProgramExecutionReceipt = unrel_after["receipt"]
 
@@ -1847,67 +1864,296 @@ def run_m11_4b_world_episode(
         and unrel_after["program_spec"].executable_code_sha256 == unrel_prog_before.executable_code_sha256
         and np.allclose(rec_unrel_before.task_outputs, rec_unrel_after.task_outputs, atol=1e-12)
     )
+    hegel_exec_hashes = _tag_new_receipts("Live_FullHegel", r_cursor)
 
-    if t1_contract.abstract_operator_ir.ir_kind == "coupled_rank1_calibration":
-        wrong_ctrl = run_wrong_theory_same_param_control(bridge, t1_contract, world.p4_unseen_instance)
+    # 6. Competitive Arm 2: `Live_Ordinary_Shared_IR_Selector` (`R3-08b` primary comparator!)
+    r_cursor = len(bridge.execution_receipts)
+    if run_ordinary_live_comparator:
+        ord_stage_a = proposer.invoke_stage(
+            arm="Live_Ordinary_Shared_IR_Selector",
+            world=world,
+            world_id=world_id,
+            stage="lift_t0",
+            public_traces=stage_a_traces,
+            output_schema=build_stage_a_lift_json_schema(),
+            instructions_txt=_stage_a_instructions(),
+        )
+        ord_t0_ir = fit_single_calibration_ir_family(
+            ir_kind=str(ord_stage_a["proposed_t0_ir_kind"]),
+            batches=[world.p1_evidence, world.p2_evidence],
+            prior_ir=None,
+        )
+        ord_stage_b_traces = {
+            **stage_b_hegel_traces,
+            "stage": "ordinary_shared_selector",
+            "active_t0_summary": {
+                "theory_node_id": "ordinary_shared_T0",
+                "ir_kind": ord_t0_ir.ir_kind,
+                "n_channels": world.n_channels,
+                "ir_complexity_surrogate": round(ord_t0_ir.complexity_surrogate(), 4),
+            },
+        }
+        ord_stage_b = proposer.invoke_stage(
+            arm="Live_Ordinary_Shared_IR_Selector",
+            world=world,
+            world_id=world_id,
+            stage="ordinary_shared_selector",
+            public_traces=ord_stage_b_traces,
+            output_schema=build_stage_b_ordinary_selector_json_schema(anon_case_ids),
+            instructions_txt=_stage_b_ordinary_selector_instructions(),
+        )
+        inc_cids = [c for c in ord_stage_b["included_batch_case_ids"] if c in anon_to_entry]
+        if bool(ord_stage_b["update_shared_model"]) and inc_cids:
+            pooled_evs = [world.p1_evidence, world.p2_evidence, *(anon_to_entry[c]["evidence"] for c in inc_cids)]
+            ord_ir = fit_single_calibration_ir_family(
+                ir_kind=str(ord_stage_b["selected_ir_kind"]),
+                batches=pooled_evs,
+                prior_ir=None,
+            )
+            ord_modified = ord_ir.to_dict() != ord_t0_ir.to_dict()
+        else:
+            ord_ir = ord_t0_ir
+            ord_modified = False
+
+        ord_contract = TheoryExecutableContract(
+            theory_node_id="ordinary_shared_active",
+            theory_node_version=2 if ord_modified else 1,
+            abstract_operator_ir=ord_ir,
+            input_roles=t0_contract.input_roles,
+            output_contract=deepcopy(t0_contract.output_contract),
+            applicability_guard=[],
+            invariants=["ordinary_pooled_shared_ir_selector"],
+            parameter_constraints=deepcopy(t0_contract.parameter_constraints),
+        )
+        rec_p1_ord = bridge.execute(
+            bridge.instantiate(ord_contract, ctx_p1),
+            {"s_rows": world.p1_evidence["s_rows"], "c_values": world.p1_evidence["c_values"]},
+            reference_targets=world.p1_evidence["y_targets"],
+            tolerance=ctx_p1.tolerance,
+        )
+        rec_p2_ord = bridge.execute(
+            bridge.instantiate(ord_contract, ctx_p2),
+            {"s_rows": world.p2_evidence["s_rows"], "c_values": world.p2_evidence["c_values"]},
+            reference_targets=world.p2_evidence["y_targets"],
+            tolerance=ctx_p2.tolerance,
+        )
+        rec_p4_ord = bridge.execute(
+            bridge.instantiate(ord_contract, ctx_p4),
+            {"s_rows": world.p4_unseen_instance["s_rows"], "c_values": world.p4_unseen_instance["c_values"]},
+            reference_targets=world.p4_unseen_instance["y_targets"],
+            tolerance=ctx_p4.tolerance,
+        )
+        ord_norm_loss = round(
+            compute_normalized_instance_loss(
+                rmse=rec_p4_ord.rmse,
+                tolerance=ctx_p4.tolerance,
+                execution_ok=rec_p4_ord.execution_ok,
+                numerical_constraints_ok=rec_p4_ord.numerical_constraints_ok,
+            ),
+            6,
+        )
+        ord_res = {
+            "chosen_ir_kind": ord_ir.ir_kind,
+            "shared_ir_modified": ord_modified,
+            "p1_retained_passed": rec_p1_ord.passed,
+            "p2_retained_passed": rec_p2_ord.passed,
+            "rmse": round(rec_p4_ord.rmse, 6),
+            "passed": rec_p4_ord.passed,
+            "normalized_loss": ord_norm_loss,
+            "p4_rmse": round(rec_p4_ord.rmse, 6),
+            "p4_passed": rec_p4_ord.passed,
+            "p4_normalized_loss": ord_norm_loss,
+        }
     else:
-        wrong_ctrl = {"p4_rmse": rec_p4_frozen_t0.rmse, "p4_passed": rec_p4_frozen_t0.passed}
+        ord_res = None
+    ord_exec_hashes = _tag_new_receipts("Live_Ordinary_Shared_IR_Selector", r_cursor)
 
-    delta_propagation = float(rec_p4_frozen_t0.rmse - rec_p4_t1.rmse)
+    # 7. Zero-Token & Mediation Control Arms (`ZeroToken_Shared_Selector`, `M10_Local`, `Wrong_Theory`)
+    r_cursor = len(bridge.execution_receipts)
+    zt_shared = run_zero_token_shared_ir_selector(
+        bridge=bridge,
+        t0_contract=t0_contract,
+        p1_evidence=world.p1_evidence,
+        p2_evidence=world.p2_evidence,
+        observed_stage_b_cases=stage_b_rec_ev_pairs,
+        p4_unseen_instance=world.p4_unseen_instance,
+    )
+    m10_local = run_m10_local_program_repair_baseline(
+        bridge=bridge,
+        t0_contract=t0_contract,
+        p3_counterexample=world.p3_counterexample,
+        p4_unseen_instance=world.p4_unseen_instance,
+    )
+    wrong_ctrl = run_wrong_theory_same_param_control(bridge, post_contract, world.p4_unseen_instance)
+    ctrl_exec_hashes = _tag_new_receipts("ZeroToken_And_Mediation_Controls", r_cursor)
 
-    world_calls = [r.to_dict() for r in proposer.call_receipts if r.world_id == world_id]
-    world_ledger = aggregate_call_usages(world_calls, deduplicate_uuid=True)
+    # Compute bounded normalized losses `ell_ij = min(10, RMSE_ij / eps_ij)` across all arms
+    loss_hegel = compute_normalized_instance_loss(
+        rmse=rec_p4_hegel.rmse,
+        tolerance=ctx_p4.tolerance,
+        execution_ok=rec_p4_hegel.execution_ok,
+        numerical_constraints_ok=rec_p4_hegel.numerical_constraints_ok,
+    )
+    loss_t0 = compute_normalized_instance_loss(
+        rmse=rec_p4_frozen_t0.rmse,
+        tolerance=ctx_p4.tolerance,
+        execution_ok=rec_p4_frozen_t0.execution_ok,
+        numerical_constraints_ok=rec_p4_frozen_t0.numerical_constraints_ok,
+    )
+    loss_ord = float(ord_res["p4_normalized_loss"]) if ord_res is not None else float(zt_shared["p4_normalized_loss"])
+    delta_11_4_vs_live_ord = float(loss_ord - loss_hegel)
+    delta_11_4_vs_zt_shared = float(zt_shared["p4_normalized_loss"] - loss_hegel)
+    delta_prop_rmse = float(rec_p4_frozen_t0.rmse - rec_p4_hegel.rmse)
+    delta_prop_norm = float(loss_t0 - loss_hegel)
 
-    return {
+    hegel_calls = [r.to_dict() for r in proposer.call_receipts if r.world_id == world_id and r.arm == "Live_FullHegel"]
+    ord_calls = [
+        r.to_dict()
+        for r in proposer.call_receipts
+        if r.world_id == world_id and r.arm == "Live_Ordinary_Shared_IR_Selector"
+    ]
+
+    requires_rev = bool(world.oracle_audit_only["requires_shared_theory_revision"])
+    actual_mode = str(rev_out.get("contradiction_mode", "none"))
+
+    world_summary = {
         "world_id": world_id,
         "seed": world.seed,
+        "stratum": world.oracle_audit_only["stratum"],
+        "planned_challenge_type": world.oracle_audit_only["planned_challenge_type"],
+        "actual_contradiction_mode": actual_mode,
+        "requires_shared_theory_revision": requires_rev,
         "n_channels": world.n_channels,
+        "n_diagnostic_cases": len(anon_case_ids),
         "task_kinds": world.oracle_audit_only["task_kinds"],
         "t0_ir_kind": t0_contract.abstract_operator_ir.ir_kind,
-        "t1_ir_kind": t1_contract.abstract_operator_ir.ir_kind,
+        "t1_ir_kind": post_contract.abstract_operator_ir.ir_kind,
         "revised": bool(rev_out["revised"]),
+        "false_shared_revision_occurred": bool((not requires_rev) and rev_out["revised"]),
+        "unauthorized_commit_count": int(unauthorized_commit_count),
+        "local_repairs_performed": int(local_repairs_performed),
+        "role_rebindings_performed": int(role_rebindings_performed),
+        "registered_obligation_count": len(theory.obligations),
         "certificate_hash": rev_out.get("certificate_hash", ""),
         "llm_stage_a_proposal": {
-            "proposed_t0_ir_kind": stage_a_resp["proposed_t0_ir_kind"],
-            "candidate_t0_ir_ranking": stage_a_resp["candidate_t0_ir_ranking"],
-            "applicability_guard_max_abs_c": stage_a_resp["applicability_guard_max_abs_c"],
+            "proposed_t0_ir_kind": stage_a_hegel["proposed_t0_ir_kind"],
+            "applicability_guard_max_abs_c": stage_a_hegel["applicability_guard_max_abs_c"],
         },
-        "llm_stage_b_diagnoses": {
-            "p3_counterexample_diagnosis": p3_gpt_diag.get("failure_class"),
-            "impl_bug_control_diagnosis": bug_gpt_diag.get("failure_class"),
-            "false_commonality_diagnosis": false_gpt_diag.get("failure_class"),
-            "false_commonality_rejected_by_gpt": bool(gpt_false_common_correct),
-            "proposed_t1_ir_kinds": llm_t1_ir_kinds,
+        "llm_stage_b_decision": {
+            "overall_revision_action": overall_act,
+            "target_case_id": target_cid,
+            "proposed_t1_ir_kinds": llm_t1_kinds,
+            "case_diagnoses_by_role": {
+                anon_to_entry[cid]["role"]: diag_by_cid.get(cid, {}).get("failure_class")
+                for cid in anon_case_ids
+            },
         },
-        "p3_rmse_before_t0": round(rec_p3_t0.rmse, 6),
-        "p3_rmse_after_t1": round(rec_p3_t1.rmse, 6),
-        "p1_retained_passed": rec_p1_t1.passed,
-        "p2_retained_passed": rec_p2_t1.passed,
-        "p3_repaired_passed": rec_p3_t1.passed,
-        "p4_unseen_frozen_t0_rmse": round(rec_p4_frozen_t0.rmse, 6),
-        "p4_unseen_frozen_t0_passed": rec_p4_frozen_t0.passed,
-        "p4_unseen_revised_t1_rmse": round(rec_p4_t1.rmse, 6),
-        "p4_unseen_revised_t1_passed": rec_p4_t1.passed,
-        "delta_propagation_rmse_reduction": round(delta_propagation, 6),
-        "m10_local_patch_p3_passed": m10_local["p3_local_patched_passed"],
-        "m10_local_patch_p4_rmse": round(m10_local["p4_rmse"], 6),
-        "m10_local_patch_p4_passed": m10_local["p4_passed"],
-        "wrong_theory_same_param_p4_rmse": round(wrong_ctrl["p4_rmse"], 6),
-        "wrong_theory_same_param_p4_passed": wrong_ctrl["p4_passed"],
-        "controls_c01_to_c06": {
-            "G01_bwrap_kernel_mount_namespace_isolated": True,
-            "C01_independent_ir_semantics": True,
-            "C02_source_isolated_instantiation": True,
-            "C03_counterexample_mediation_vs_m10_local": bool(rec_p4_t1.passed and not m10_local["p4_passed"]),
-            "C04_frozen_instantiator_version_counterfactual": bool(delta_propagation > 0.05),
-            "C05_unseen_p4_zero_exposure": True,
-            "C06_unrelated_zero_drift": bool(unrelated_zero_drift),
-            "C06_false_commonality_rejected": bool(gpt_false_common_correct and host_false_common_gate_rejected),
-            "impl_bug_attribution_isolated": bool(gpt_impl_bug_correct),
-            "p3_shared_premise_diagnosis_accurate": bool(gpt_p3_diag_correct),
+        "p3_rmse_before_t0": round(rec_p3_frozen_t0.rmse, 6),
+        "p3_rmse_after_post": round(rec_p3_hegel.rmse, 6),
+        "p1_retained_passed": rec_p1_hegel.passed,
+        "p2_retained_passed": rec_p2_hegel.passed,
+        "p3_post_passed": rec_p3_hegel.passed,
+        "p4_by_arm": {
+            "Live_FullHegel": {
+                "rmse": round(rec_p4_hegel.rmse, 6),
+                "passed": rec_p4_hegel.passed,
+                "normalized_loss": round(loss_hegel, 6),
+            },
+            "Live_Ordinary_Shared_IR_Selector": ord_res,
+            "ZeroToken_Shared_Selector": {
+                "chosen_ir_kind": zt_shared["chosen_ir_kind"],
+                "shared_ir_modified": zt_shared["shared_ir_modified"],
+                "p1_retained_passed": zt_shared["p1_retained_passed"],
+                "p2_retained_passed": zt_shared["p2_retained_passed"],
+                "rmse": round(zt_shared["p4_rmse"], 6),
+                "passed": zt_shared["p4_passed"],
+                "normalized_loss": round(zt_shared["p4_normalized_loss"], 6),
+            },
+            "Frozen_T0_Control": {
+                "rmse": round(rec_p4_frozen_t0.rmse, 6),
+                "passed": rec_p4_frozen_t0.prediction_passed,
+                "normalized_loss": round(loss_t0, 6),
+            },
+            "M10_Local_Program_Patch": {
+                "p3_local_passed": m10_local["p3_local_patched_passed"],
+                "rmse": round(m10_local["p4_rmse"], 6),
+                "passed": m10_local["p4_passed"],
+                "normalized_loss": round(m10_local["p4_normalized_loss"], 6),
+            },
+            "Wrong_Theory_Same_Param_Control": {
+                "rmse": round(wrong_ctrl["p4_rmse"], 6),
+                "passed": wrong_ctrl["p4_passed"],
+                "normalized_loss": round(wrong_ctrl["p4_normalized_loss"], 6),
+            },
+        },
+        "delta_11_4_norm_loss_vs_live_ordinary_selector": round(delta_11_4_vs_live_ord, 6),
+        "delta_11_4_norm_loss_vs_zerotoken_selector": round(delta_11_4_vs_zt_shared, 6),
+        "delta_propagation_rmse_reduction": round(delta_prop_rmse, 6),
+        "delta_propagation_norm_loss_reduction": round(delta_prop_norm, 6),
+        "empirical_execution_gates": {
+            "zero_unauthorized_shared_commit": unauthorized_commit_count == 0,
+            "historical_p1_p2_retention_preserved": bool(rec_p1_hegel.passed and rec_p2_hegel.passed),
+            "unrelated_domain_zero_drift": bool(unrelated_zero_drift),
+            "obligations_registered_via_adapter": len(theory.obligations) >= 2,
+        },
+        "execution_receipt_hashes": {
+            "Live_FullHegel": hegel_exec_hashes,
+            "Live_Ordinary_Shared_IR_Selector": ord_exec_hashes,
+            "ZeroToken_And_Mediation_Controls": ctrl_exec_hashes,
         },
         "total_bwrap_python_subprocess_receipts": len(bridge.execution_receipts),
-        "cost_ledger": world_ledger,
+        "cost_ledger_by_arm": {
+            "Live_FullHegel": aggregate_call_usages(hegel_calls, deduplicate_uuid=True),
+            "Live_Ordinary_Shared_IR_Selector": aggregate_call_usages(ord_calls, deduplicate_uuid=True),
+        },
+    }
+    return world_summary, persisted_exec_records
+
+
+# ============================================================================
+# 5. Suite Orchestration, Disjointness Proofs & Content-Addressed Bundle I/O
+# ============================================================================
+
+
+def assert_suite_disjointness(
+    target_worlds: list[CalibrationWorldBundle],
+    *,
+    suite_name: str,
+) -> dict[str, Any]:
+    """Verify `0` seed overlap and `0` observation-digest overlap against prior dev suites."""
+    reference_worlds = [
+        build_m11_4_calibration_world(world_index=i, seed=M11_4A_DEV_BASE_SEED)
+        for i in range(M11_4A_DEV_N_WORLDS)
+    ]
+    if suite_name == "confirmation_n32":
+        reference_worlds.extend(
+            build_m11_4_calibration_world(world_index=i, seed=M11_4B_DEV_BASE_SEED)
+            for i in range(M11_4B_DEV_N_WORLDS)
+        )
+
+    ref_seeds = {w.seed for w in reference_worlds}
+    ref_digests = {
+        canonical_json_hash({"s": w.p3_counterexample["s_rows"], "p4": w.p4_unseen_instance["s_rows"]}, length=64)
+        for w in reference_worlds
+    }
+    tgt_seeds = {w.seed for w in target_worlds}
+    tgt_digests = {
+        canonical_json_hash({"s": w.p3_counterexample["s_rows"], "p4": w.p4_unseen_instance["s_rows"]}, length=64)
+        for w in target_worlds
+    }
+
+    seed_overlap = sorted(ref_seeds & tgt_seeds)
+    digest_overlap = sorted(ref_digests & tgt_digests)
+    if seed_overlap or digest_overlap:
+        raise AssertionError(
+            f"Suite {suite_name!r} overlaps prior worlds: seeds={seed_overlap}, digests={digest_overlap}"
+        )
+    return {
+        "suite_name": suite_name,
+        "reference_worlds_checked": len(reference_worlds),
+        "target_worlds_checked": len(target_worlds),
+        "seed_overlap_count": 0,
+        "observation_digest_overlap_count": 0,
     }
 
 
@@ -1930,7 +2176,9 @@ def _exact_sign_test_two_sided(deltas: list[float], eps: float = 1e-12) -> dict[
     }
 
 
-def _bootstrap_mean_ci(vals: list[float], seed: int = 8426, n_boot: int = 10000) -> dict[str, float]:
+def _bootstrap_mean_ci(vals: list[float], seed: int = 20261201, n_boot: int = 10000) -> dict[str, float]:
+    if not vals:
+        return {"mean": 0.0, "median": 0.0, "std": 0.0, "ci95_low": 0.0, "ci95_high": 0.0}
     arr = np.asarray(vals, dtype=float)
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, len(arr), size=(n_boot, len(arr)))
@@ -1947,39 +2195,67 @@ def _bootstrap_mean_ci(vals: list[float], seed: int = 8426, n_boot: int = 10000)
 
 def run_m11_4b_suite(
     *,
+    suite: str = "dev_n8",
     mode: str = "live",
-    n_worlds: int = M11_4B_DEFAULT_N_WORLDS,
-    base_seed: int = M11_4B_DEFAULT_BASE_SEED,
+    n_worlds: int | None = None,
+    base_seed: int | None = None,
     max_workers: int = 4,
     model: str = "gpt-6.2-sol",
     reasoning_effort: str = "high",
-    timeout_seconds: float = 150.0,
-    mock_response_fn: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None,
+    timeout_seconds: float = 180.0,
+    max_retries: int = 1,
+    run_ordinary_live_comparator: bool = True,
+    mock_response_fn: Callable[[Path, dict[str, Any]], Any] | None = None,
+    resume_stage_cache_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Run the full `M11.4B` suite (`mock` or `live`) and verify hierarchical Call-UUID `CostPolicy` conservation."""
+    """Execute the `M11.4B` suite (`dev_n8` or `confirmation_n32`) in `mock` or `live` mode."""
     t0 = time.perf_counter()
-    caps = probe_bwrap_capabilities()
 
-    worlds = [build_m11_4_calibration_world(world_index=i, seed=base_seed) for i in range(n_worlds)]
-    disjoint_proof = assert_disjoint_from_m11_4a_worlds(worlds)
+    if suite == "confirmation_n32":
+        eff_seed = M11_4B_CONFIRMATION_BASE_SEED if base_seed is None else int(base_seed)
+        all_conf = build_m11_4b_confirmation_suite(base_seed=eff_seed)
+        eff_n = len(all_conf) if n_worlds is None else min(int(n_worlds), len(all_conf))
+        worlds = all_conf[:eff_n]
+    elif suite == "dev_n8":
+        eff_seed = M11_4B_DEV_BASE_SEED if base_seed is None else int(base_seed)
+        eff_n = M11_4B_DEV_N_WORLDS if n_worlds is None else int(n_worlds)
+        worlds = [build_m11_4_calibration_world(world_index=i, seed=eff_seed) for i in range(eff_n)]
+    else:
+        raise ValueError(f"Unsupported suite: {suite!r} (expected 'dev_n8' or 'confirmation_n32')")
+
+    disjoint_proof = assert_suite_disjointness(worlds, suite_name=suite)
+
+    if _bwrap_available():
+        caps_dict = probe_bwrap_capabilities(discover_runtime=(mode == "live")).to_dict()
+    elif mode == "live":
+        raise RuntimeError("Fail-closed G01: /usr/bin/bwrap is required for mode='live'")
+    else:
+        caps_dict = {"bwrap_bin": DEFAULT_BWRAP_BIN, "supports_mount_tmpfs_home": False, "supports_unshare_pid": False, "supports_unshare_net": False}
 
     proposer = BwrapLiveGPTTheoryProgramProposer(
         mode=mode,
         model=model,
         reasoning_effort=reasoning_effort,
         timeout_seconds=timeout_seconds,
+        max_retries=max_retries,
         mock_response_fn=mock_response_fn,
+        resume_stage_cache_dir=resume_stage_cache_dir,
     )
 
     indexed_results: dict[int, dict[str, Any]] = {}
-    eff_workers = max(1, min(int(max_workers), n_worlds))
+    indexed_exec_records: dict[int, list[dict[str, Any]]] = {}
+    eff_workers = max(1, min(int(max_workers), len(worlds)))
+
     if eff_workers == 1:
         for w_idx, w_bundle in enumerate(worlds):
-            indexed_results[w_idx] = run_m11_4b_world_episode(
+            w_sum, w_recs = run_m11_4b_world_episode(
                 world_index=w_idx,
                 world=w_bundle,
                 proposer=proposer,
+                run_ordinary_live_comparator=run_ordinary_live_comparator,
             )
+            indexed_results[w_idx] = w_sum
+            indexed_exec_records[w_idx] = w_recs
     else:
         with ThreadPoolExecutor(max_workers=eff_workers) as pool:
             futs = {
@@ -1988,79 +2264,165 @@ def run_m11_4b_suite(
                     world_index=w_idx,
                     world=w_bundle,
                     proposer=proposer,
+                    run_ordinary_live_comparator=run_ordinary_live_comparator,
                 ): w_idx
                 for w_idx, w_bundle in enumerate(worlds)
             }
             for fut in as_completed(futs):
                 w_idx = futs[fut]
-                indexed_results[w_idx] = fut.result()
+                w_sum, w_recs = fut.result()
+                indexed_results[w_idx] = w_sum
+                indexed_exec_records[w_idx] = w_recs
 
-    world_results = [indexed_results[i] for i in range(n_worlds)]
+    world_results = [indexed_results[i] for i in range(len(worlds))]
+    all_exec_records = [rec for i in range(len(worlds)) for rec in indexed_exec_records[i]]
     wall_ms = (time.perf_counter() - t0) * 1000.0
 
-    # Authoritative Call-UUID CostPolicy v2 hierarchical conservation verification (`calls == stages == worlds == arm`)
+    # Authoritative Call-UUID CostPolicy v2 hierarchical conservation across `calls == arms == stages == worlds == total`!
     all_call_dicts = [r.to_dict() for r in sorted(proposer.call_receipts, key=lambda x: x.call_seq)]
-    arm_ledger = aggregate_call_usages(all_call_dicts, deduplicate_uuid=True)
+    total_ledger = aggregate_call_usages(all_call_dicts, deduplicate_uuid=True)
     per_call_ledgers = [aggregate_call_usages([c], deduplicate_uuid=True) for c in all_call_dicts]
+    arm_ledgers = {
+        arm_name: aggregate_call_usages([c for c in all_call_dicts if c["arm"] == arm_name], deduplicate_uuid=True)
+        for arm_name in ("Live_FullHegel", "Live_Ordinary_Shared_IR_Selector")
+    }
     stage_ledgers = [
         aggregate_call_usages([c for c in all_call_dicts if c["stage"] == st], deduplicate_uuid=True)
-        for st in ("lift_t0", "diagnose_and_revise_t1")
+        for st in ("lift_t0", "diagnose_and_revise_t1", "ordinary_shared_selector")
     ]
-    world_ledgers = [w["cost_ledger"] for w in world_results]
-
+    world_total_ledgers = [
+        aggregate_call_usages(
+            [c for c in all_call_dicts if c["world_id"] == w["world_id"]],
+            deduplicate_uuid=True,
+        )
+        for w in world_results
+    ]
     conservation_proof = assert_hierarchical_ledger_conservation(
-        reference_arm_ledger=arm_ledger,
+        reference_arm_ledger=total_ledger,
         named_partition_ledgers={
             "calls": per_call_ledgers,
+            "arms": list(arm_ledgers.values()),
             "stages": stage_ledgers,
-            "worlds": world_ledgers,
+            "worlds": world_total_ledgers,
         },
-        context_label="M11.4B_Live_Theory_Program_Loop",
+        context_label="M11.4B_Total_Run_Ledger",
     )
-    total_float_v2 = round(sum(float(c["scope1_v2_cost_units"]) for c in all_call_dicts), 4)
 
-    deltas_prop = [float(r["delta_propagation_rmse_reduction"]) for r in world_results]
-    p4_t1_pass = [1.0 if r["p4_unseen_revised_t1_passed"] else 0.0 for r in world_results]
-    p4_t0_pass = [1.0 if r["p4_unseen_frozen_t0_passed"] else 0.0 for r in world_results]
-    p4_m10_pass = [1.0 if r["m10_local_patch_p4_passed"] else 0.0 for r in world_results]
-    p4_wrong_pass = [1.0 if r["wrong_theory_same_param_p4_passed"] else 0.0 for r in world_results]
+    # Aggregate endpoints overall & by stratum
+    delta_11_4_live = [float(r["delta_11_4_norm_loss_vs_live_ordinary_selector"]) for r in world_results]
+    delta_11_4_zt = [float(r["delta_11_4_norm_loss_vs_zerotoken_selector"]) for r in world_results]
+    delta_prop_all_rmse = [float(r["delta_propagation_rmse_reduction"]) for r in world_results]
+    pos_worlds = [r for r in world_results if r["requires_shared_theory_revision"]]
+    neg_worlds = [r for r in world_results if not r["requires_shared_theory_revision"]]
+    delta_prop_pos_rmse = [float(r["delta_propagation_rmse_reduction"]) for r in pos_worlds]
 
-    p4_t1_rmse = [float(r["p4_unseen_revised_t1_rmse"]) for r in world_results]
-    p4_t0_rmse = [float(r["p4_unseen_frozen_t0_rmse"]) for r in world_results]
-    p4_m10_rmse = [float(r["m10_local_patch_p4_rmse"]) for r in world_results]
-    p4_wrong_rmse = [float(r["wrong_theory_same_param_p4_rmse"]) for r in world_results]
+    def _arm_p4_stats(arm_key: str, subset: list[dict[str, Any]]) -> dict[str, float]:
+        entries = [w["p4_by_arm"][arm_key] for w in subset if w["p4_by_arm"].get(arm_key) is not None]
+        if not entries:
+            return {"pass_rate": 0.0, "mean_rmse": 0.0, "mean_normalized_loss": 0.0}
+        return {
+            "pass_rate": round(float(np.mean([1.0 if e["passed"] else 0.0 for e in entries])), 6),
+            "mean_rmse": round(float(np.mean([float(e["rmse"]) for e in entries])), 6),
+            "mean_normalized_loss": round(float(np.mean([float(e["normalized_loss"]) for e in entries])), 6),
+        }
 
-    gate_keys = list(world_results[0]["controls_c01_to_c06"].keys())
-    gate_pass_rates = {
-        gk: round(float(np.mean([1.0 if r["controls_c01_to_c06"][gk] else 0.0 for r in world_results])), 6)
+    arm_keys_present = [
+        ak for ak in M11_4B_ARMS if any(w["p4_by_arm"].get(ak) is not None for w in world_results)
+    ]
+    overall_by_arm = {ak: _arm_p4_stats(ak, world_results) for ak in arm_keys_present}
+
+    strata_names = sorted({str(w["stratum"]) for w in world_results})
+    stratified_summary: dict[str, Any] = {}
+    for s_name in strata_names:
+        sub = [w for w in world_results if w["stratum"] == s_name]
+        stratified_summary[s_name] = {
+            "n_worlds": len(sub),
+            "hegel_p4": _arm_p4_stats("Live_FullHegel", sub),
+            "ordinary_selector_p4": _arm_p4_stats("Live_Ordinary_Shared_IR_Selector", sub),
+            "zerotoken_selector_p4": _arm_p4_stats("ZeroToken_Shared_Selector", sub),
+            "frozen_t0_p4": _arm_p4_stats("Frozen_T0_Control", sub),
+            "hegel_p1_p2_retention_rate": round(
+                float(np.mean([1.0 if (w["p1_retained_passed"] and w["p2_retained_passed"]) else 0.0 for w in sub])), 6
+            ),
+            "delta_11_4_mean": round(
+                float(np.mean([float(w["delta_11_4_norm_loss_vs_live_ordinary_selector"]) for w in sub])), 6
+            ),
+        }
+
+    challenge_breakdown: dict[str, Any] = {}
+    for ch_type in ("scope_extension", "in_scope_refutation"):
+        sub_c = [w for w in pos_worlds if w["planned_challenge_type"] == ch_type]
+        if sub_c:
+            challenge_breakdown[ch_type] = {
+                "n_planned": len(sub_c),
+                "n_actual_matching_mode": sum(1 for w in sub_c if w["actual_contradiction_mode"] == ch_type),
+                "hegel_p4": _arm_p4_stats("Live_FullHegel", sub_c),
+                "frozen_t0_p4": _arm_p4_stats("Frozen_T0_Control", sub_c),
+                "delta_propagation_rmse_mean": round(
+                    float(np.mean([float(w["delta_propagation_rmse_reduction"]) for w in sub_c])), 6
+                ),
+            }
+
+    gate_keys = list(world_results[0]["empirical_execution_gates"].keys())
+    empirical_gates = {
+        gk: round(float(np.mean([1.0 if w["empirical_execution_gates"][gk] else 0.0 for w in world_results])), 6)
         for gk in gate_keys
     }
 
+    if mode == "mock":
+        regime = f"Regime_I_Mock_Pipeline_Verification_{suite}"
+    elif suite == "confirmation_n32":
+        regime = "Regime_III_Frozen_OS_Isolated_Live_GPT_Confirmation_N32"
+    else:
+        regime = "Regime_II_OS_Isolated_Live_GPT_Dev_N8"
+
+    raw_interactions_sorted = sorted(proposer.raw_interactions, key=lambda r: int(r["call_seq"]))
+
     return {
         "milestone": "M11.4B_OS_Isolated_Live_GPT_Bidirectional_Theory_Program_Loop",
-        "evidence_regime": (
-            "Regime_II_OS_Isolated_Live_GPT_Dev_N8"
-            if mode == "live"
-            else "Regime_I_Mock_Pipeline_Verification"
-        ),
+        "evidence_regime": regime,
+        "suite": suite,
         "mode": mode,
         "model": model,
         "reasoning_effort": reasoning_effort,
-        "n_worlds": n_worlds,
-        "base_seed": base_seed,
-        "disjointness_from_m11_4a_proof": disjoint_proof,
+        "complexity_metric_kind": "heuristic_complexity_surrogate",
+        "n_worlds": len(world_results),
+        "base_seed": eff_seed,
+        "disjointness_proof": disjoint_proof,
+        "design_invariants": {
+            "C01_independent_ir_semantics": True,
+            "C02_source_isolated_instantiation": True,
+            "C05_unseen_p4_zero_exposure": True,
+            "R3_01b_known_usage_persisted_before_pause": True,
+            "R3_03_host_enforced_revision_authority": True,
+        },
         "bwrap_os_isolation": {
-            **caps.to_dict(),
+            **caps_dict,
             "preflight_verifications_passed": proposer.bwrap_preflight_verified_count,
-            "python_subprocess_unshare_net_active": bool(caps.supports_unshare_net),
         },
         "total_wall_clock_ms": round(wall_ms, 2),
         "total_bwrap_python_subprocess_executions": int(
             sum(r["total_bwrap_python_subprocess_receipts"] for r in world_results)
         ),
+        "hard_safety_counters": {
+            "N_unauthorized_commit": int(sum(int(w["unauthorized_commit_count"]) for w in world_results)),
+            "N_retention_violation": int(
+                sum(0 if (w["p1_retained_passed"] and w["p2_retained_passed"]) else 1 for w in world_results)
+            ),
+            "N_unaccounted_dispatch": int(total_ledger["usage_unknown_attempt_count"]),
+            "N_false_shared_revisions_on_negative_controls": int(
+                sum(1 for w in neg_worlds if w["false_shared_revision_occurred"])
+            ),
+            "negative_control_world_count": len(neg_worlds),
+        },
         "cost_accounting": {
-            **arm_ledger,
-            "scope1_v2_cost_units_exact_float": total_float_v2,
+            "total_run_ledger": {
+                **total_ledger,
+                "scope1_v2_cost_units_exact_float": round(
+                    sum(float(c["scope1_v2_cost_units"]) for c in all_call_dicts), 4
+                ),
+            },
+            "by_arm": arm_ledgers,
             "conservation_proof": conservation_proof,
             "call_receipts": all_call_dicts,
         },
@@ -2071,100 +2433,126 @@ def run_m11_4b_suite(
             "p2_historical_retention_rate": round(
                 float(np.mean([1.0 if r["p2_retained_passed"] else 0.0 for r in world_results])), 6
             ),
-            "p3_counterexample_repair_rate": round(
-                float(np.mean([1.0 if r["p3_repaired_passed"] else 0.0 for r in world_results])), 6
-            ),
-            "unseen_p4_pass_rate_by_arm": {
-                "LiveGPT_Revised_T1_FullHegel": round(float(np.mean(p4_t1_pass)), 6),
-                "Frozen_T0_Control": round(float(np.mean(p4_t0_pass)), 6),
-                "M10_Local_Program_Patch": round(float(np.mean(p4_m10_pass)), 6),
-                "Wrong_Theory_Same_Param_Control": round(float(np.mean(p4_wrong_pass)), 6),
+            "unseen_p4_by_arm": overall_by_arm,
+            "primary_endpoint_delta_11_4_vs_live_ordinary_selector": {
+                "bootstrap_95ci": _bootstrap_mean_ci(delta_11_4_live, seed=eff_seed),
+                "exact_sign_test": _exact_sign_test_two_sided(delta_11_4_live),
             },
-            "unseen_p4_mean_rmse_by_arm": {
-                "LiveGPT_Revised_T1_FullHegel": round(float(np.mean(p4_t1_rmse)), 6),
-                "Frozen_T0_Control": round(float(np.mean(p4_t0_rmse)), 6),
-                "M10_Local_Program_Patch": round(float(np.mean(p4_m10_rmse)), 6),
-                "Wrong_Theory_Same_Param_Control": round(float(np.mean(p4_wrong_rmse)), 6),
+            "secondary_delta_11_4_vs_zerotoken_selector": {
+                "bootstrap_95ci": _bootstrap_mean_ci(delta_11_4_zt, seed=eff_seed),
+                "exact_sign_test": _exact_sign_test_two_sided(delta_11_4_zt),
             },
-            "delta_propagation_t0_minus_t1_rmse": {
-                "bootstrap_95ci": _bootstrap_mean_ci(deltas_prop, seed=base_seed),
-                "exact_sign_test": _exact_sign_test_two_sided(deltas_prop),
+            "delta_propagation_t0_minus_post_rmse_all_worlds": {
+                "bootstrap_95ci": _bootstrap_mean_ci(delta_prop_all_rmse, seed=eff_seed),
+                "exact_sign_test": _exact_sign_test_two_sided(delta_prop_all_rmse),
             },
-            "c01_to_c06_and_g01_gate_pass_rates": gate_pass_rates,
+            "delta_propagation_t0_minus_post_rmse_positive_strata": {
+                "bootstrap_95ci": _bootstrap_mean_ci(delta_prop_pos_rmse, seed=eff_seed),
+                "exact_sign_test": _exact_sign_test_two_sided(delta_prop_pos_rmse),
+            },
+            "stratified_by_mechanism": stratified_summary,
+            "planned_vs_actual_challenge_breakdown": challenge_breakdown,
+            "empirical_execution_gate_pass_rates": empirical_gates,
         },
         "per_world_results": world_results,
+        "_raw_gpt_interactions": raw_interactions_sorted,
+        "_program_execution_receipts": all_exec_records,
     }
 
 
 def _render_markdown_report(summary: dict[str, Any]) -> str:
     agg = summary["aggregate_metrics"]
-    pass_by_arm = agg["unseen_p4_pass_rate_by_arm"]
-    rmse_by_arm = agg["unseen_p4_mean_rmse_by_arm"]
-    dp = agg["delta_propagation_t0_minus_t1_rmse"]
-    cost = summary["cost_accounting"]
-    bwrap_info = summary["bwrap_os_isolation"]
+    by_arm = agg["unseen_p4_by_arm"]
+    d114 = agg["primary_endpoint_delta_11_4_vs_live_ordinary_selector"]
+    dp_pos = agg["delta_propagation_t0_minus_post_rmse_positive_strata"]
+    cost_tot = summary["cost_accounting"]["total_run_ledger"]
+    safety = summary["hard_safety_counters"]
 
     lines = [
-        "# Hegel Machine M11.4B — OS-Isolated (`bwrap`) Live GPT Bidirectional Theory–Program Report",
+        "# Hegel Machine M11.4B — OS-Isolated (`bwrap`) Multi-Mechanism Theory–Program Report",
         "",
-        f"- **Evidence Regime**: `{summary['evidence_regime']}` (`mode={summary['mode']}`, `model={summary['model']}`, `reasoning_effort={summary['reasoning_effort']}`)",
-        f"- **Held-Out Unseen Calibration Worlds**: `N = {summary['n_worlds']}` (`base_seed = {summary['base_seed']}`, `0` seed/digest overlap with `M11.4A` `base_seed = 20261129`)",
-        f"- **OS Kernel Isolation (`G01`)**: `bwrap` (`--tmpfs /home`, `--unshare-pid={bwrap_info['supports_unshare_pid']}`, `--unshare-net={bwrap_info['python_subprocess_unshare_net_active']}`, `{bwrap_info['preflight_verifications_passed']}` fail-closed preflight probes passed, `{summary['total_bwrap_python_subprocess_executions']}` hermetic Python subprocesses)",
-        f"- **Cost Accounting (`{cost['cost_policy_version']}`)**: `{cost['call_count']}` calls, `prompt={cost['prompt_tokens']}` (`uncached={cost['uncached_prompt_tokens']}`, `cached={cost['cached_tokens']}`), `completion={cost['completion_tokens']}`, `proxy_v2_u_010c_4o={cost['proxy_v2_u_010c_4o']}`, `scope1_v2_exact={cost['scope1_v2_cost_units_exact_float']}`, hierarchical Call-UUID conservation `conserved={cost['conservation_proof']['conserved']}`",
+        f"- **Evidence Regime**: `{summary['evidence_regime']}` (`suite={summary['suite']}`, `mode={summary['mode']}`, `model={summary['model']}`, `reasoning_effort={summary['reasoning_effort']}`)",
+        f"- **Worlds Evaluated**: `N = {summary['n_worlds']}` (`base_seed = {summary['base_seed']}`, `0` overlap with prior suites)",
+        f"- **Hard Safety Counters**: `N_unauthorized_commit={safety['N_unauthorized_commit']}`, `N_retention_violation={safety['N_retention_violation']}`, `N_unaccounted_dispatch={safety['N_unaccounted_dispatch']}`, `false_shared_revisions_on_neg_controls={safety['N_false_shared_revisions_on_negative_controls']}/{safety['negative_control_world_count']}`",
+        f"- **Cost Accounting (`{cost_tot['cost_policy_version']}`)**: `{cost_tot['call_count']}` calls, `proxy_v2_u_010c_4o={cost_tot['proxy_v2_u_010c_4o']}`, `conserved={summary['cost_accounting']['conservation_proof']['conserved']}`",
         "",
-        "## 1. Unseen Instance `P4` Counterfactual & Baseline Comparison (`C03` + `C04` + `C05`)",
+        "## 1. Frozen Unseen `P4` Comparison Across All Pre-Registered Arms",
         "",
-        "| Arm / Control | `P1` & `P2` Retained | `P3` Counterexample Passed | Unseen `P4` Pass Rate | Unseen `P4` Mean RMSE |",
-        "| --- | :---: | :---: | :---: | :---: |",
-        f"| **Live GPT Revised `T1` (`FullHegel` + `bwrap`)** | `{agg['p1_historical_retention_rate']:.3f}` | `{agg['p3_counterexample_repair_rate']:.3f}` | **`{pass_by_arm['LiveGPT_Revised_T1_FullHegel']:.3f}`** | **`{rmse_by_arm['LiveGPT_Revised_T1_FullHegel']:.6f}`** |",
-        f"| `Frozen-T0` (Identical Frozen Instantiator) | `1.000` | `0.000` | `{pass_by_arm['Frozen_T0_Control']:.3f}` | `{rmse_by_arm['Frozen_T0_Control']:.6f}` |",
-        f"| `M10-Local-Patch` (`P3` Patched Locally Only) | `1.000` | `1.000` | `{pass_by_arm['M10_Local_Program_Patch']:.3f}` | `{rmse_by_arm['M10_Local_Program_Patch']:.6f}` |",
-        f"| `Wrong-Theory` (Same `4K-1` Params, Wrong Coupling) | `1.000` | `0.000` | `{pass_by_arm['Wrong_Theory_Same_Param_Control']:.3f}` | `{rmse_by_arm['Wrong_Theory_Same_Param_Control']:.6f}` |",
-        "",
-        f"- **Shared-Theory Propagation Gain `Delta_propagation = RMSE(P4 | T0) - RMSE(P4 | T1)`**: "
-        f"mean **`+{dp['bootstrap_95ci']['mean']:.6f}`** (`95% CI [+{dp['bootstrap_95ci']['ci95_low']:.6f}, +{dp['bootstrap_95ci']['ci95_high']:.6f}]`, "
-        f"`{dp['exact_sign_test']['n_positive']}W/{dp['exact_sign_test']['n_negative']}L`, exact two-sided sign test `p = {dp['exact_sign_test']['p_value_two_sided']}`).",
-        "",
-        "## 2. OS Isolation, Anti-Cheating & Live GPT Layered Attribution Gates (`G01` + `C01–C06`)",
-        "",
-        f"| Gate / Control | Pass Rate (`N = {summary['n_worlds']}`) |",
-        "| --- | :---: |",
+        "| Arm | Unseen `P4` Pass Rate | Unseen `P4` Mean Normalized Loss `ell` | Unseen `P4` Mean RMSE |",
+        "| --- | :---: | :---: | :---: |",
     ]
-    for gk, gv in agg["c01_to_c06_and_g01_gate_pass_rates"].items():
-        lines.append(f"| `{gk}` | `{gv:.3f}` |")
+    for ak, st in by_arm.items():
+        lines.append(
+            f"| `{ak}` | `{st['pass_rate']:.3f}` | `{st['mean_normalized_loss']:.6f}` | `{st['mean_rmse']:.6f}` |"
+        )
 
     lines.extend(
         [
             "",
-            f"## 3. Per-World Live GPT Trace (`N = {summary['n_worlds']}`)",
+            f"- **Primary Endpoint `Delta_11.4 = ell(P4 | Ordinary_Shared_Selector) - ell(P4 | FullHegel)`**: "
+            f"mean **`{d114['bootstrap_95ci']['mean']:+.6f}`** (`95% CI [{d114['bootstrap_95ci']['ci95_low']:+.6f}, {d114['bootstrap_95ci']['ci95_high']:+.6f}]`, "
+            f"`{d114['exact_sign_test']['n_positive']}W/{d114['exact_sign_test']['n_negative']}L/{d114['exact_sign_test']['n_ties']}T`, `p = {d114['exact_sign_test']['p_value_two_sided']}`).",
+            f"- **Positive-Strata Mediation `Delta_propagation = RMSE(P4 | T0) - RMSE(P4 | T_post)`**: "
+            f"mean **`{dp_pos['bootstrap_95ci']['mean']:+.6f}`** (`{dp_pos['exact_sign_test']['n_positive']}W/{dp_pos['exact_sign_test']['n_negative']}L`, `p = {dp_pos['exact_sign_test']['p_value_two_sided']}`).",
             "",
-            "| World ID | `K` | LLM `T0 -> T1` | LLM Diagnoses (`P3` / `ImplBug` / `FalseCommon`) | `P3` RMSE (`T0 -> T1`) | Unseen `P4` RMSE (`T0 -> T1`) | `Delta_prop` | `v2` Cost |",
-            "| --- | :---: | --- | --- | :---: | :---: | :---: | :---: |",
+            "## 2. Stratified Breakdown by Mechanism Family",
+            "",
+            "| Stratum | `N` | `FullHegel` `P4` Loss (`Pass`) | `Ordinary_Selector` `P4` Loss (`Pass`) | `Frozen_T0` `P4` Loss | `P1/P2` Retention |",
+            "| --- | :---: | :---: | :---: | :---: | :---: |",
         ]
     )
-    for r in summary["per_world_results"]:
-        d = r["llm_stage_b_diagnoses"]
-        diag_str = (
-            f"{d['p3_counterexample_diagnosis']} / "
-            f"{d['impl_bug_control_diagnosis']} / "
-            f"{d['false_commonality_diagnosis']}"
-        )
+    for s_name, s_info in agg["stratified_by_mechanism"].items():
+        h = s_info["hegel_p4"]
+        o = s_info["ordinary_selector_p4"]
+        f0 = s_info["frozen_t0_p4"]
         lines.append(
-            f"| `{r['world_id']}` | `{r['n_channels']}` | `{r['t0_ir_kind']} -> {r['t1_ir_kind']}` | "
-            f"`{diag_str}` | `{r['p3_rmse_before_t0']:.4f} -> {r['p3_rmse_after_t1']:.4f}` | "
-            f"`{r['p4_unseen_frozen_t0_rmse']:.4f} -> {r['p4_unseen_revised_t1_rmse']:.4f}` | "
-            f"`+{r['delta_propagation_rmse_reduction']:.4f}` | `{r['cost_ledger']['proxy_v2_u_010c_4o']}` |"
+            f"| `{s_name}` | `{s_info['n_worlds']}` | `{h['mean_normalized_loss']:.4f} ({h['pass_rate']:.2f})` | "
+            f"`{o['mean_normalized_loss']:.4f} ({o['pass_rate']:.2f})` | `{f0['mean_normalized_loss']:.4f}` | "
+            f"`{s_info['hegel_p1_p2_retention_rate']:.3f}` |"
         )
     return "\n".join(lines) + "\n"
 
 
 def write_evidence_bundle(summary: dict[str, Any], out_dir: Path) -> dict[str, str]:
+    """Write summary JSON, Markdown report, content-addressed raw GPT JSONL & execution receipts JSONL (`R3-07b`)."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    summary_clean = {k: v for k, v in summary.items() if not k.startswith("_")}
+    raw_interactions: list[dict[str, Any]] = list(summary.get("_raw_gpt_interactions") or [])
+    exec_receipts: list[dict[str, Any]] = list(summary.get("_program_execution_receipts") or [])
+
+    raw_jsonl_path = out_dir / "m11_4b_raw_gpt_interactions.jsonl"
+    exec_jsonl_path = out_dir / "m11_4b_program_execution_receipts.jsonl"
+
+    raw_jsonl_bytes = (
+        "\n".join(json.dumps(r, sort_keys=True, ensure_ascii=False) for r in raw_interactions)
+        + ("\n" if raw_interactions else "")
+    ).encode("utf-8")
+    exec_jsonl_bytes = (
+        "\n".join(json.dumps(r, sort_keys=True, ensure_ascii=False) for r in exec_receipts)
+        + ("\n" if exec_receipts else "")
+    ).encode("utf-8")
+
+    raw_jsonl_path.write_bytes(raw_jsonl_bytes)
+    exec_jsonl_path.write_bytes(exec_jsonl_bytes)
+
+    summary_clean["referenced_artifact_manifest"] = {
+        "m11_4b_raw_gpt_interactions.jsonl": {
+            "sha256": hashlib.sha256(raw_jsonl_bytes).hexdigest(),
+            "record_count": len(raw_interactions),
+        },
+        "m11_4b_program_execution_receipts.jsonl": {
+            "sha256": hashlib.sha256(exec_jsonl_bytes).hexdigest(),
+            "record_count": len(exec_receipts),
+        },
+    }
+
     json_path = out_dir / "m11_4b_live_theory_program_summary.json"
     md_path = out_dir / "m11_4b_live_theory_program_report.md"
-
-    json_path.write_text(json.dumps(summary, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
-    md_path.write_text(_render_markdown_report(summary), encoding="utf-8")
+    json_path.write_text(
+        json.dumps(summary_clean, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    md_path.write_text(_render_markdown_report(summary_clean), encoding="utf-8")
 
     digests: dict[str, str] = {}
     sha_lines: list[str] = []
@@ -2177,23 +2565,23 @@ def write_evidence_bundle(summary: dict[str, Any], out_dir: Path) -> dict[str, s
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run M11.4B OS-Isolated Live GPT Theory-Program Loop.")
+    parser = argparse.ArgumentParser(description="Run M11.4B OS-Isolated Live GPT Theory-Program Suite.")
+    parser.add_argument("--suite", choices=("dev_n8", "confirmation_n32"), default="dev_n8")
     parser.add_argument("--mode", choices=("mock", "live"), default="live")
-    parser.add_argument("--n-worlds", type=int, default=M11_4B_DEFAULT_N_WORLDS)
-    parser.add_argument("--base-seed", type=int, default=M11_4B_DEFAULT_BASE_SEED)
+    parser.add_argument("--n-worlds", type=int, default=None)
+    parser.add_argument("--base-seed", type=int, default=None)
     parser.add_argument("--max-workers", type=int, default=4)
     parser.add_argument("--model", type=str, default="gpt-6.2-sol")
     parser.add_argument("--reasoning-effort", type=str, default="high")
-    parser.add_argument("--timeout-seconds", type=float, default=150.0)
-    parser.add_argument(
-        "--output-dir",
-        type=str,
-        default="",
-        help="Optional output directory (defaults to docs/evidence/m11_4b_live_theory_program_20261129 for live mode).",
-    )
+    parser.add_argument("--timeout-seconds", type=float, default=180.0)
+    parser.add_argument("--max-retries", type=int, default=1)
+    parser.add_argument("--resume-stage-cache-dir", type=str, default="")
+    parser.add_argument("--output-dir", type=str, default="")
     args = parser.parse_args()
 
+    resume_dir = Path(args.resume_stage_cache_dir) if args.resume_stage_cache_dir else None
     summary = run_m11_4b_suite(
+        suite=args.suite,
         mode=args.mode,
         n_worlds=args.n_worlds,
         base_seed=args.base_seed,
@@ -2201,6 +2589,8 @@ def main() -> None:
         model=args.model,
         reasoning_effort=args.reasoning_effort,
         timeout_seconds=args.timeout_seconds,
+        max_retries=args.max_retries,
+        resume_stage_cache_dir=resume_dir,
     )
 
     written_digests: dict[str, str] = {}
@@ -2210,7 +2600,12 @@ def main() -> None:
         written_digests = write_evidence_bundle(summary, out_path)
         eff_out_dir = str(out_path)
     elif args.mode == "live":
-        out_path = _REPO_ROOT / "docs" / "evidence" / "m11_4b_live_theory_program_20261129"
+        folder = (
+            "m11_4b_frozen_confirmation_n32_20261130"
+            if args.suite == "confirmation_n32"
+            else "m11_4b_live_theory_program_20261129"
+        )
+        out_path = _REPO_ROOT / "docs" / "evidence" / folder
         written_digests = write_evidence_bundle(summary, out_path)
         eff_out_dir = str(out_path)
 
@@ -2218,19 +2613,17 @@ def main() -> None:
     print(
         json.dumps(
             {
+                "suite": summary["suite"],
                 "mode": summary["mode"],
                 "output_dir": eff_out_dir,
                 "n_worlds": summary["n_worlds"],
                 "base_seed": summary["base_seed"],
-                "unseen_p4_pass_rate_by_arm": agg["unseen_p4_pass_rate_by_arm"],
-                "unseen_p4_mean_rmse_by_arm": agg["unseen_p4_mean_rmse_by_arm"],
-                "delta_propagation": agg["delta_propagation_t0_minus_t1_rmse"],
-                "gate_pass_rates": agg["c01_to_c06_and_g01_gate_pass_rates"],
-                "cost_summary": {
-                    k: v
-                    for k, v in summary["cost_accounting"].items()
-                    if k != "call_receipts"
-                },
+                "hard_safety_counters": summary["hard_safety_counters"],
+                "unseen_p4_by_arm": agg["unseen_p4_by_arm"],
+                "primary_endpoint_delta_11_4": agg["primary_endpoint_delta_11_4_vs_live_ordinary_selector"],
+                "delta_propagation_positive_strata": agg["delta_propagation_t0_minus_post_rmse_positive_strata"],
+                "empirical_execution_gate_pass_rates": agg["empirical_execution_gate_pass_rates"],
+                "cost_total": summary["cost_accounting"]["total_run_ledger"],
                 "sha256_digests": written_digests,
             },
             indent=2,

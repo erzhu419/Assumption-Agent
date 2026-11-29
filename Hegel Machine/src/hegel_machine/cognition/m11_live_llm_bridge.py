@@ -24,8 +24,9 @@ Architectural & Anti-Leakage Guarantees (`G01–G08`):
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Sequence
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field, fields
 import datetime as dt
 import hashlib
 import json
@@ -34,6 +35,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -42,6 +44,7 @@ import uuid
 
 import numpy as np
 
+from .checkpoint_storage import write_json_checkpoint, write_text_incrementally
 from .cost_policy import (
     COST_POLICY_VERSION,
     aggregate_call_usages,
@@ -66,7 +69,7 @@ from .m11_contracts import (
     VerificationReceiptStore,
     WorldObservation,
 )
-from .m11_os_isolation import BwrapCodexIsolationWrapper, DEFAULT_BWRAP_BIN
+from .m11_os_isolation import BwrapCodexIsolationWrapper
 from .m11_revision_blanket import ConflictDiagnosis
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -107,6 +110,13 @@ _DISABLED_CODEX_FEATURES: tuple[str, ...] = (
 _EXPECTED_SANDBOX_FILES: frozenset[str] = frozenset(
     {"public_context.json", "patch_schema.json", "instructions.txt"}
 )
+
+
+class _DefaultMode(str):
+    """Distinguish the default value from an explicit mode="live"."""
+
+
+_DEFAULT_MODE = _DefaultMode("live")
 
 
 def resolve_m11_3_arm_spec(arm_label: str) -> dict[str, Any]:
@@ -170,7 +180,7 @@ class ProposerCallReceipt:
     sandbox_dir: str
     model: str
     reasoning_effort: str
-    status: str  # "ok" | "timeout" | "cli_error" | "malformed_json" | "exception"
+    status: str
     attempt_count: int
     usage_unknown_attempt_count: int = 0
     prompt_tokens: int = 0
@@ -192,6 +202,10 @@ class ProposerCallReceipt:
     request_sha256: str = ""
     started_at_utc: str = ""
     ended_at_utc: str = ""
+    usage_known: bool = False
+    attempt_receipts: list[dict[str, Any]] = field(default_factory=list)
+    observation_digest: str = ""
+    mode: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -211,6 +225,10 @@ class ProposerCallReceipt:
             "status": self.status,
             "attempt_count": self.attempt_count,
             "usage_unknown_attempt_count": self.usage_unknown_attempt_count,
+            "usage_known": self.usage_known,
+            "attempt_receipts": deepcopy(self.attempt_receipts),
+            "observation_digest": self.observation_digest,
+            "mode": self.mode,
             "prompt_tokens": self.prompt_tokens,
             "uncached_prompt_tokens": self.uncached_prompt_tokens,
             "cached_tokens": self.cached_tokens,
@@ -231,6 +249,51 @@ class ProposerCallReceipt:
             "started_at_utc": self.started_at_utc,
             "ended_at_utc": self.ended_at_utc,
         }
+
+
+class InfraExecutionPausedError(RuntimeError):
+    """A paid proposal attempt interrupted the scientific transaction."""
+
+    def __init__(self, reason: str, receipt: ProposerCallReceipt, attempt: dict[str, Any] | None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.receipt = receipt
+        self.call_uuid = receipt.call_uuid
+        self.attempt_uuid = attempt["attempt_uuid"] if attempt else None
+        self.known_usage = deepcopy(attempt["known_usage"]) if attempt else None
+        self.raw_event_path = attempt.get("raw_event_path") if attempt else None
+
+
+@dataclass
+class _CliAttemptOutput:
+    returncode: int | None = None
+    stdout: str = ""
+    stderr: str = ""
+    response: str | None = None
+    timed_out: bool = False
+    response_read_error: str = ""
+    bwrap_kernel_isolated: bool = False
+
+
+def _matches_output_schema(value: Any, schema: dict[str, Any]) -> bool:
+    """Check the schema keywords emitted by build_patch_output_json_schema."""
+    kind = {
+        dict: "object", list: "array", str: "string", type(None): "null",
+        int: "number", float: "number",
+    }.get(type(value))
+    allowed = schema["type"]
+    if kind not in ([allowed] if isinstance(allowed, str) else allowed):
+        return False
+    if kind == "object":
+        properties = schema["properties"]
+        return value.keys() == properties.keys() and all(
+            _matches_output_schema(item, properties[name]) for name, item in value.items()
+        )
+    if kind == "array":
+        return all(_matches_output_schema(item, schema["items"]) for item in value)
+    if kind == "number" and isinstance(value, float) and not math.isfinite(value):
+        return False
+    return "enum" not in schema or value in schema["enum"]
 
 
 def build_patch_output_json_schema(allowed_operations: tuple[str, ...] | list[str]) -> dict[str, Any]:
@@ -625,7 +688,13 @@ def _normalize_raw_patch_dict(raw: dict[str, Any], base_theory_sha256: str, defa
 
 
 class IsolatedGPTTheoryProposer:
-    """Zero-leakage external `TheoryPatch` proposer running `codex exec` in an empty `/tmp` sandbox."""
+    """Run live Codex in a per-call sandbox, or use an explicitly supplied mock.
+
+    Live infrastructure failures pause the scientific step. Set
+    `pause_on_infra_failure=False` only to exercise legacy fault tolerance.
+    Pass saved receipts as `prior_call_receipts` to restore costs and replay
+    completed calls when resuming the same episode.
+    """
 
     def __init__(
         self,
@@ -644,7 +713,14 @@ class IsolatedGPTTheoryProposer:
         use_bwrap_isolation: bool = True,
         canary_forbidden_strings: tuple[str, ...] = (),
         mock_response_fn: Callable[[Path, dict[str, Any]], Any] | None = None,
+        mode: str = _DEFAULT_MODE,
+        pause_on_infra_failure: bool | None = None,
+        raw_events_dir: str | Path | None = None,
+        prior_call_receipts: Sequence[ProposerCallReceipt | dict[str, Any]] = (),
     ) -> None:
+        self.mode = "mock" if mode is _DEFAULT_MODE and mock_response_fn is not None else str(mode)
+        if self.mode not in {"live", "mock"} or (self.mode == "mock") != (mock_response_fn is not None):
+            raise ValueError("Select live mode without a mock or mock mode with mock_response_fn")
         self.arm = str(arm)
         self.allowed_operations = (
             tuple(allowed_operations)
@@ -653,21 +729,36 @@ class IsolatedGPTTheoryProposer:
         )
         self.model = str(model)
         self.reasoning_effort = str(reasoning_effort)
+        self._custom_executable = executable is not None
         self.executable = executable or self._discover_codex_executable()
-        self.use_bwrap_isolation = bool(
-            use_bwrap_isolation and executable is None and Path(DEFAULT_BWRAP_BIN).is_file()
-        )
+        self.use_bwrap_isolation = bool(use_bwrap_isolation)
+        self.pause_on_infra_failure = True if pause_on_infra_failure is None else bool(pause_on_infra_failure)
+        self.raw_events_dir = Path(raw_events_dir).resolve() if raw_events_dir is not None else None
         self.timeout_seconds = float(timeout_seconds)
         self.max_retries = max(0, int(max_retries))
         self.max_patches = int(max_patches)
-        self.run_id = str(run_id or uuid.uuid4().hex[:10])
+        saved_receipts = []
+        for saved in prior_call_receipts:
+            data = saved.to_dict() if isinstance(saved, ProposerCallReceipt) else saved
+            saved_receipts.append(ProposerCallReceipt(**{
+                spec.name: deepcopy(data[spec.name]) for spec in fields(ProposerCallReceipt) if spec.name in data
+            }))
+        self.run_id = str(run_id or (saved_receipts[0].run_id if saved_receipts else uuid.uuid4().hex[:10]))
         self.keep_sandbox_for_audit = bool(keep_sandbox_for_audit)
         self.fail_closed_on_error = bool(fail_closed_on_error)
         self.canary_forbidden_strings = tuple(canary_forbidden_strings)
         self.mock_response_fn = mock_response_fn
 
-        self._call_seq = 0
-        self.call_receipts: list[ProposerCallReceipt] = []
+        self.call_receipts: list[ProposerCallReceipt] = saved_receipts
+        self.attempt_receipts: list[dict[str, Any]] = [
+            attempt for call in self.call_receipts for attempt in call.attempt_receipts
+        ]
+        self._call_seq = max((call.call_seq for call in self.call_receipts), default=0)
+        self._completed_calls = {
+            (call.evidence_id, call.base_theory_sha256): call for call in self.call_receipts
+            if call.status == "ok" and call.usage_known and call.usage_unknown_attempt_count == 0
+            and (call.run_id, call.arm, call.mode) == (self.run_id, self.arm, self.mode)
+        }
         self.verification_receipts = VerificationReceiptStore()
         self.last_sandbox_dir: Path | None = None
 
@@ -681,7 +772,17 @@ class IsolatedGPTTheoryProposer:
 
     def cost_ledger(self) -> dict[str, Any]:
         """Authoritative `cost_policy` ledger over all `call_receipts` (`deduplicate_uuid=True`)."""
-        return aggregate_call_usages([r.to_dict() for r in self.call_receipts], deduplicate_uuid=True)
+        return aggregate_call_usages((
+            {
+                "call_uuid": receipt.call_uuid,
+                "prompt_tokens": receipt.prompt_tokens,
+                "cached_tokens": receipt.cached_tokens,
+                "completion_tokens": receipt.completion_tokens,
+                "wall_ms": receipt.wall_ms,
+                "usage_unknown_attempt_count": receipt.usage_unknown_attempt_count,
+            }
+            for receipt in self.call_receipts
+        ), deduplicate_uuid=True)
 
     def usage_summary(self) -> dict[str, Any]:
         """Aggregate `cost_policy` ledger + attempt/status breakdown across ALL calls."""
@@ -713,13 +814,20 @@ class IsolatedGPTTheoryProposer:
         blanket: RevisionBlanketResult | None = None,
     ) -> list[TheoryPatch]:
         """Compatible directly with `DialecticalRevisionEngine(..., external_proposer=proposer)`."""
+        base_sha = str(public_state.theory_sha256())
+        cache_key = (obs.evidence_id, base_sha)
+        completed = self._completed_calls.get(cache_key)
+        if completed is not None:
+            if completed.observation_digest != obs.observation_digest():
+                raise ValueError(f"Conflicting observation for completed evidence_id {obs.evidence_id!r}")
+            return [TheoryPatch.from_dict(deepcopy(patch)) for patch in completed.proposed_patches]
+
         self._call_seq += 1
         call_seq = self._call_seq
         call_uuid = uuid.uuid4().hex
         started_utc = dt.datetime.now(dt.timezone.utc).isoformat()
         t0 = time.perf_counter()
 
-        base_sha = str(public_state.theory_sha256())
         receipt_stores = [self.verification_receipts]
         pub_store = getattr(public_state, "verification_receipts", None)
         if pub_store is not None and pub_store is not self.verification_receipts:
@@ -737,11 +845,8 @@ class IsolatedGPTTheoryProposer:
         )
         self.last_sandbox_dir = sandbox_dir
 
-        prompt_tok = 0
-        cached_tok = 0
-        comp_tok = 0
-        attempts_executed = 0
-        unk_usage_attempts = 0
+        call_attempts: list[dict[str, Any]] = []
+        call_error: Exception | None = None
         status = "ok"
         err_msg = ""
         raw_count = 0
@@ -749,8 +854,6 @@ class IsolatedGPTTheoryProposer:
         valid_patches: list[TheoryPatch] = []
         rationale_txt = ""
         req_sha = ""
-        self._last_scientific_rationale = ""
-        self._last_bwrap_isolated = False
 
         try:
             public_context = build_public_proposer_context(
@@ -767,7 +870,7 @@ class IsolatedGPTTheoryProposer:
             ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
             schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)
 
-            (sandbox_dir / "public_context.json").write_text(ctx_json + "\n", encoding="utf-8")
+            write_text_incrementally(sandbox_dir / "public_context.json", ctx_json + "\n")
             (sandbox_dir / "patch_schema.json").write_text(schema_json + "\n", encoding="utf-8")
             (sandbox_dir / "instructions.txt").write_text(instructions_txt + "\n", encoding="utf-8")
 
@@ -782,54 +885,106 @@ class IsolatedGPTTheoryProposer:
             ).hexdigest()
 
             max_total_attempts = 1 + self.max_retries
-            raw_patches_list: list[Any] = []
-            last_exc: Exception | None = None
-
             for attempt_idx in range(max_total_attempts):
-                attempts_executed += 1
+                attempt_uuid = uuid.uuid4().hex
+                transport_error = None
+                output = _CliAttemptOutput()
+                usage = None
+                raw_mock = None
                 try:
                     if self.mock_response_fn is not None:
-                        raw_resp = self.mock_response_fn(sandbox_dir, public_context)
-                        raw_patches_list, a_in, a_ca, a_out = self._unpack_mock_response(raw_resp)
-                        prompt_tok += a_in
-                        cached_tok += a_ca
-                        comp_tok += a_out
+                        raw_mock = self.mock_response_fn(sandbox_dir, public_context)
                     else:
-                        # Clean any leftover response file before retry while keeping sandbox strict pre-flight files
-                        resp_file = sandbox_dir / "last_message.json"
-                        if resp_file.exists():
-                            resp_file.unlink()
-                        raw_patches_list, a_in, a_ca, a_out, saw_usage = self._invoke_codex_sandbox(
-                            sandbox_dir=sandbox_dir,
-                            stdin_payload=ctx_json,
+                        (sandbox_dir / "last_message.json").unlink(missing_ok=True)
+                        output = self._invoke_codex_sandbox(sandbox_dir=sandbox_dir, stdin_payload=ctx_json)
+                        a_in, a_ca, a_out, saw_usage, cli_errors = self._parse_codex_jsonl_events(output.stdout)
+                        if saw_usage:
+                            usage = self._usage_fields(a_in, a_ca, a_out)
+                except Exception as exc:
+                    transport_error = exc
+
+                attempt = {
+                    "call_uuid": call_uuid,
+                    "attempt_uuid": attempt_uuid,
+                    "attempt_index": attempt_idx + 1,
+                    "evidence_id": obs.evidence_id,
+                    "base_theory_sha256": base_sha,
+                    "request_sha256": req_sha,
+                    "known_usage": usage,
+                    "usage_known": usage is not None,
+                    "scope1_v2_cost_units": usage["scope1_v2_cost_units"] if usage else 0.0,
+                    "returncode": output.returncode,
+                    "timed_out": output.timed_out,
+                    "bwrap_kernel_isolated": output.bwrap_kernel_isolated,
+                }
+                call_attempts.append(attempt)
+                self.attempt_receipts.append(attempt)
+                raw_event = {
+                    **attempt,
+                    **asdict(output),
+                    "transport_error": repr(transport_error) if transport_error else "",
+                }
+                if self.mode == "mock" and raw_mock is not None:
+                    raw_event["mock_response"] = repr(raw_mock)
+                self._persist_attempt_event(attempt, raw_event)
+
+                if isinstance(transport_error, AssertionError):
+                    status, err_msg = "exception", str(transport_error)
+                    attempt.update(status=status, error_message=err_msg)
+                    raise transport_error
+
+                status, err_msg = "ok", ""
+                try:
+                    if transport_error is not None:
+                        raise transport_error
+                    if self.mode == "mock":
+                        raw_patches_list, a_in, a_ca, a_out = self._unpack_mock_response(raw_mock)
+                        usage = self._usage_fields(a_in, a_ca, a_out)
+                        attempt.update(
+                            known_usage=usage, usage_known=True,
+                            scope1_v2_cost_units=usage["scope1_v2_cost_units"],
                         )
-                        prompt_tok += a_in
-                        cached_tok += a_ca
-                        comp_tok += a_out
-                        if not saw_usage:
-                            unk_usage_attempts += 1
-                    last_exc = None
-                    break
-                except AssertionError:
-                    raise
-                except json.JSONDecodeError as exc:
-                    # Do NOT retry deterministic malformed JSON from mock; on live CLI output-schema prevents this,
-                    # but if it occurs, fail closed cleanly after bounded check.
-                    unk_usage_attempts += 1
-                    last_exc = exc
-                    break
-                except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError, RuntimeError) as exc:
-                    unk_usage_attempts += 1
-                    last_exc = exc
-                    if attempt_idx + 1 < max_total_attempts and self.mock_response_fn is None:
+                    else:
+                        if output.timed_out:
+                            raise subprocess.TimeoutExpired("codex", self.timeout_seconds)
+                        if output.returncode:
+                            detail = "; ".join(cli_errors) or output.stderr.strip()[-400:]
+                            raise subprocess.CalledProcessError(output.returncode, "codex", stderr=detail)
+                        if output.response_read_error:
+                            raise ValueError(output.response_read_error)
+                        if output.response is None:
+                            raise ValueError("Codex produced no --output-last-message file")
+                        parsed = json.loads(output.response)
+                        if not _matches_output_schema(parsed, output_schema):
+                            raise ValueError("Codex response does not match the structured output schema")
+                        if usage is None:
+                            status = "unknown_usage"
+                            raise ValueError("Codex returned no parseable usage")
+                        raw_patches_list = parsed["patches"]
+                        rationale_txt = parsed["scientific_rationale"]
+                except Exception as exc:
+                    call_error = exc
+                    if status != "unknown_usage":
+                        status = self._failure_status(exc)
+                    err_msg = f"{type(exc).__name__}: {exc}"
+                    attempt.update(status=status, error_message=err_msg)
+                    if (
+                        self.mode == "live"
+                        and attempt_idx + 1 < max_total_attempts
+                        and status in {"timeout", "cli_error", "exception"}
+                        and (usage is not None or not self.pause_on_infra_failure)
+                    ):
                         time.sleep(0.5)
                         continue
                     break
+                else:
+                    call_error = None
+                    attempt.update(status="ok", error_message="")
+                    break
 
-            if last_exc is not None:
-                raise last_exc
+            if call_error is not None:
+                raise call_error
 
-            rationale_txt = self._last_scientific_rationale
             raw_count = len(raw_patches_list)
             for item in raw_patches_list[: self.max_patches]:
                 try:
@@ -849,42 +1004,24 @@ class IsolatedGPTTheoryProposer:
                         reason=str(exc),
                     )
 
-        except subprocess.TimeoutExpired as exc:
-            status = "timeout"
-            err_msg = f"Proposer timed out after {exc.timeout}s"
-            _record_receipt(
-                "rejected_candidate_work",
-                evidence_id=obs.evidence_id,
-                stage="proposer_timeout",
-                reason=err_msg,
-            )
-            if not self.fail_closed_on_error:
-                raise
-        except json.JSONDecodeError as exc:
-            status = "malformed_json"
-            err_msg = f"Malformed JSON from proposer: {exc}"
-            _record_receipt(
-                "rejected_candidate_work",
-                evidence_id=obs.evidence_id,
-                stage="proposer_malformed_json",
-                reason=err_msg,
-            )
-            if not self.fail_closed_on_error:
-                raise
         except AssertionError:
             raise
-        except Exception as exc:  # noqa: BLE001
-            status = "cli_error" if isinstance(exc, subprocess.SubprocessError) else "exception"
-            err_msg = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:
+            call_error = exc
+            if status == "ok":
+                status = self._failure_status(exc)
+                err_msg = f"{type(exc).__name__}: {exc}"
             _record_receipt(
-                "rejected_candidate_work",
+                "proposer_infra_failure" if self.mode == "live" else "rejected_candidate_work",
                 evidence_id=obs.evidence_id,
-                stage="proposer_exception",
+                stage=f"proposer_{status}",
                 reason=err_msg,
             )
-            if not self.fail_closed_on_error:
-                raise
         finally:
+            known = [attempt["known_usage"] for attempt in call_attempts if attempt["usage_known"]]
+            prompt_tok = sum(usage["input_tokens"] for usage in known)
+            cached_tok = sum(usage["cached_input_tokens"] for usage in known)
+            comp_tok = sum(usage["output_tokens"] for usage in known)
             wall_ms = (time.perf_counter() - t0) * 1000.0
             ended_utc = dt.datetime.now(dt.timezone.utc).isoformat()
             scored = score_single_call_usage(
@@ -911,8 +1048,12 @@ class IsolatedGPTTheoryProposer:
                 model=self.model,
                 reasoning_effort=self.reasoning_effort,
                 status=status,
-                attempt_count=max(1, attempts_executed),
-                usage_unknown_attempt_count=unk_usage_attempts,
+                attempt_count=len(call_attempts),
+                usage_known=bool(known),
+                usage_unknown_attempt_count=len(call_attempts) - len(known),
+                attempt_receipts=call_attempts,
+                observation_digest=obs.observation_digest(),
+                mode=self.mode,
                 prompt_tokens=scored["prompt_tokens"],
                 uncached_prompt_tokens=scored["uncached_prompt_tokens"],
                 cached_tokens=scored["cached_tokens"],
@@ -927,7 +1068,7 @@ class IsolatedGPTTheoryProposer:
                 rejected_patches_count=rejected_count,
                 scientific_rationale=rationale_txt,
                 proposed_patches=tuple(asdict(p) for p in valid_patches),
-                bwrap_kernel_isolated=bool(self._last_bwrap_isolated),
+                bwrap_kernel_isolated=any(a["bwrap_kernel_isolated"] for a in call_attempts),
                 error_message=err_msg,
                 request_sha256=req_sha,
                 started_at_utc=started_utc,
@@ -948,7 +1089,49 @@ class IsolatedGPTTheoryProposer:
             if not self.keep_sandbox_for_audit and sandbox_dir.exists():
                 shutil.rmtree(sandbox_dir, ignore_errors=True)
 
+        if call_error is not None:
+            if self.pause_on_infra_failure:
+                raise InfraExecutionPausedError(err_msg, receipt, call_attempts[-1] if call_attempts else None) from call_error
+            if not self.fail_closed_on_error:
+                raise call_error
+            return []
+
+        if receipt.usage_known and receipt.usage_unknown_attempt_count == 0:
+            self._completed_calls[cache_key] = receipt
         return valid_patches
+
+    @staticmethod
+    def _failure_status(exc: Exception) -> str:
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return "timeout"
+        if isinstance(exc, subprocess.CalledProcessError):
+            return "cli_error"
+        if isinstance(exc, (json.JSONDecodeError, ValueError)):
+            return "malformed_json"
+        return "exception"
+
+    @staticmethod
+    def _usage_fields(input_tokens: int, cached_input_tokens: int, output_tokens: int) -> dict[str, Any]:
+        return {
+            "input_tokens": input_tokens,
+            "cached_input_tokens": cached_input_tokens,
+            "output_tokens": output_tokens,
+            "scope1_v2_cost_units": compute_scope1_v2_cost_units(
+                prompt_tokens=input_tokens, cached_tokens=cached_input_tokens, completion_tokens=output_tokens,
+            ),
+        }
+
+    def _persist_attempt_event(self, attempt: dict[str, Any], raw_event: dict[str, Any]) -> None:
+        encoded = (json.dumps(raw_event, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+        digest = hashlib.sha256(encoded).hexdigest()
+        attempt["raw_event_sha256"] = digest
+        attempt["raw_event_path"] = None
+        attempt["raw_event"] = raw_event
+        if self.raw_events_dir is not None:
+            path = self.raw_events_dir / f"{digest}.json"
+            write_json_checkpoint(path, json.loads(encoded), indent=None, separators=(",", ":"))
+            attempt["raw_event_path"] = str(path)
+            del attempt["raw_event"]
 
     @staticmethod
     def _unpack_mock_response(raw_resp: Any) -> tuple[list[Any], int, int, int]:
@@ -992,7 +1175,7 @@ class IsolatedGPTTheoryProposer:
         *,
         sandbox_dir: Path,
         stdin_payload: str,
-    ) -> tuple[list[Any], int, int, int, bool]:
+    ) -> _CliAttemptOutput:
         schema_path = sandbox_dir / "patch_schema.json"
         instr_path = sandbox_dir / "instructions.txt"
         resp_path = sandbox_dir / "last_message.json"
@@ -1048,59 +1231,79 @@ class IsolatedGPTTheoryProposer:
         }
         clean_env["PWD"] = str(sandbox_dir)
 
-        def _spawn_and_wait(full_cmd: list[str], run_env: dict[str, str]) -> tuple[int, str, str]:
-            proc = subprocess.Popen(
-                full_cmd,
-                cwd=str(sandbox_dir),
-                env=run_env,
+        def spawn_and_wait(cmd: list[str], env: dict[str, str]) -> _CliAttemptOutput:
+            timed_out = False
+            with subprocess.Popen(
+                cmd,
+                cwd=sandbox_dir,
+                env=env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
                 start_new_session=True,
-            )
-            try:
-                out_t, err_t = proc.communicate(input=stdin_payload, timeout=self.timeout_seconds)
-            except subprocess.TimeoutExpired:
+            ) as proc:
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.communicate()
-                raise
-            return int(proc.returncode), out_t, err_t
-
-        if self.use_bwrap_isolation:
+                    out, err = proc.communicate(input=stdin_payload.encode("utf-8"), timeout=self.timeout_seconds)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                    # The host router forwards SIGTERM to its separately supervised child group.
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        out, err = proc.communicate(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        try:
+                            out, err = proc.communicate(timeout=1.0)
+                        except subprocess.TimeoutExpired as exc:
+                            out, err = exc.output or b"", exc.stderr or b""
+                result = _CliAttemptOutput(
+                    proc.returncode, out.decode("utf-8", "surrogateescape"),
+                    err.decode("utf-8", "surrogateescape"), timed_out=timed_out,
+                )
             try:
-                bwrap_wrapper = BwrapCodexIsolationWrapper(sandbox_dir)
-                bwrap_wrapper.verify_kernel_isolation_preflight()
-            except Exception as exc:  # noqa: BLE001
-                raise AssertionError(f"Fail-closed G01 bwrap preflight failed: {exc}") from exc
-            with bwrap_wrapper.routed_launcher_context() as (launcher_path, host_cmd_prefix):
-                bwrap_env = dict(clean_env)
-                bwrap_env["CODEX_REAL_BIN"] = str(launcher_path)
-                cmd = [*host_cmd_prefix, *codex_tail]
-                returncode, stdout_txt, stderr_txt = _spawn_and_wait(cmd, bwrap_env)
-            self._last_bwrap_isolated = True
-        else:
-            cmd = [self.executable, *codex_tail]
-            returncode, stdout_txt, stderr_txt = _spawn_and_wait(cmd, clean_env)
+                fd = os.open(resp_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, "rb") as response:
+                    if not stat.S_ISREG(os.fstat(response.fileno()).st_mode):
+                        raise OSError("Codex response is not a regular file")
+                    raw_response = response.read()
+                try:
+                    result.response = raw_response.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    result.response = raw_response.decode("utf-8", "surrogateescape")
+                    result.response_read_error = f"Cannot decode Codex response: {exc}"
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                result.response_read_error = f"Cannot read Codex response: {exc}"
+            return result
 
-        in_tok, ca_tok, out_tok, saw_usage, cli_errs = self._parse_codex_jsonl_events(stdout_txt)
-        if returncode != 0:
-            detail = "; ".join(cli_errs) or (stderr_txt or "").strip()[-400:]
-            raise subprocess.CalledProcessError(returncode, cmd[0], output=stdout_txt, stderr=detail)
+        if not self.use_bwrap_isolation:
+            return spawn_and_wait([self.executable, *codex_tail], clean_env)
 
-        if not resp_path.is_file():
-            raise RuntimeError("Codex completed with exit code 0 but wrote no --output-last-message file")
+        wrapper = BwrapCodexIsolationWrapper(
+            sandbox_dir,
+            codex_real_bin=self.executable if self._custom_executable else None,
+            discover_runtime=not self._custom_executable,
+        )
+        if self._custom_executable:
+            account = clean_env.get("CODEX_HOME") or Path.home() / ".codex"
+            with wrapper.verified_codex_argv(codex_tail, codex_home=account) as cmd:
+                result = spawn_and_wait(cmd, clean_env)
+                result.bwrap_kernel_isolated = True
+                return result
 
-        raw_msg = resp_path.read_text(encoding="utf-8")
-        parsed_obj = json.loads(raw_msg)
-        if not isinstance(parsed_obj, dict) or not isinstance(parsed_obj.get("patches"), list):
-            raise ValueError("Structured output missing 'patches' array")
-        self._last_scientific_rationale = str(parsed_obj.get("scientific_rationale") or "")
-        return list(parsed_obj["patches"]), in_tok, ca_tok, out_tok, saw_usage
+        with wrapper.routed_launcher_context() as (launcher_path, host_cmd_prefix):
+            result = spawn_and_wait(
+                [*host_cmd_prefix, *codex_tail], {**clean_env, "CODEX_REAL_BIN": str(launcher_path)},
+            )
+        result.bwrap_kernel_isolated = wrapper.PREFLIGHT_MARKER in result.stderr.splitlines()
+        return result
 
     @staticmethod
     def _parse_codex_jsonl_events(stdout_txt: str | None) -> tuple[int, int, int, bool, list[str]]:
@@ -1115,13 +1318,22 @@ class IsolatedGPTTheoryProposer:
                 continue
             try:
                 ev = json.loads(s)
-            except json.JSONDecodeError:
+            except ValueError:
+                continue
+            if not isinstance(ev, dict):
                 continue
             if ev.get("type") == "turn.completed" and isinstance(ev.get("usage"), dict):
                 u = ev["usage"]
-                in_t += int(u.get("input_tokens") or 0)
-                ca_t += int(u.get("cached_input_tokens") or 0)
-                out_t += int(u.get("output_tokens") or 0)
+                input_tokens = u.get("input_tokens")
+                cached_tokens = u.get("cached_input_tokens")
+                output_tokens = u.get("output_tokens")
+                if not all(type(value) is int and value >= 0 for value in (input_tokens, cached_tokens, output_tokens)):
+                    continue
+                if cached_tokens > input_tokens:
+                    continue
+                in_t += input_tokens
+                ca_t += cached_tokens
+                out_t += output_tokens
                 saw_u = True
             elif ev.get("type") in {"error", "turn.failed"}:
                 errs.append(str(ev.get("message") or ev.get("error") or ""))
@@ -2010,6 +2222,7 @@ def _build_d6_negative_control_noise_and_false_commonality(seed: int) -> HiddenW
 
 __all__ = [
     "COST_POLICY_VERSION",
+    "InfraExecutionPausedError",
     "IsolatedGPTTheoryProposer",
     "M11_3_DEV_ARMS",
     "ProposerCallReceipt",

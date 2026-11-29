@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -22,6 +24,7 @@ from hegel_machine.cognition.m11_benchmark_worlds import (
 from hegel_machine.cognition.m11_contracts import TheoryNode, TheoryPatch, WorldObservation
 from hegel_machine.cognition.m11_dialectical_engine import DialecticalRevisionEngine
 from hegel_machine.cognition.m11_live_llm_bridge import (
+    InfraExecutionPausedError,
     IsolatedGPTTheoryProposer,
     M11_3_DEV_ARMS,
     allowed_operations_for_engine_arm,
@@ -32,6 +35,8 @@ from hegel_machine.cognition.m11_live_llm_bridge import (
     resolve_m11_3_arm_spec,
     verify_sandbox_isolation,
 )
+from hegel_machine.cognition.m11_os_isolation import BwrapCodexIsolationWrapper
+from hegel_machine.cognition.m11_revision_blanket import ContradictionEngine
 from hegel_machine.cognition.m11_theory_state import GlobalTheoryState
 
 
@@ -184,7 +189,9 @@ def test_g03_g04_g05_timeout_exception_and_malformed_json_fault_injection(fault_
             raise RuntimeError("Simulated CLI transport failure")
         return "{malformed_json_payload: [unterminated!!"
 
-    proposer = IsolatedGPTTheoryProposer(arm="FullHegel", mock_response_fn=faulty_mock)
+    proposer = IsolatedGPTTheoryProposer(
+        arm="FullHegel", mock_response_fn=faulty_mock, pause_on_infra_failure=False,
+    )
     engine = DialecticalRevisionEngine(arm="FullHegel", external_proposer=proposer)
 
     x1 = np.linspace(0.2, 6.0, 40)
@@ -218,42 +225,196 @@ def test_g03_g04_g05_timeout_exception_and_malformed_json_fault_injection(fault_
     assert proposer.last_sandbox_dir is not None and not proposer.last_sandbox_dir.exists()
 
 
-def test_bounded_retry_recovers_from_transient_cli_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify `max_retries=1` retries once on transient CLI error and meters BOTH attempts in `attempt_count`."""
-    proposer = IsolatedGPTTheoryProposer(arm="FullHegel", max_retries=1)
+@pytest.fixture
+def synthetic_cli(tmp_path, monkeypatch):
+    profile = tmp_path / "host_profile"
+    profile.mkdir()
+    (profile / "auth.json").write_text('{"synthetic": true}', encoding="utf-8")
+    (profile / "history.jsonl").write_text("prior private history", encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(profile))
+
+    def create(behavior):
+        executable = tmp_path / f"codex-{behavior}"
+        executable.write_text(
+            "#!/usr/bin/python3\n"
+            "import errno, json, os, sys, time\n"
+            "from pathlib import Path\n"
+            f"behavior = {behavior!r}\n"
+            "try:\n"
+            "    os.stat('/home/erzhu419/mine_code')\n"
+            "except FileNotFoundError as exc:\n"
+            "    assert exc.errno == errno.ENOENT\n"
+            "else:\n"
+            "    raise SystemExit('host repository is visible')\n"
+            "assert sorted(os.listdir(os.environ['CODEX_HOME'])) == ['auth.json', 'config.toml']\n"
+            "print(json.dumps({'type': 'checked', 'repository_errno': errno.ENOENT}), flush=True)\n"
+            "context = json.load(sys.stdin)\n"
+            "marker = Path('synthetic_attempt_one')\n"
+            "if behavior == 'retry' and not marker.exists():\n"
+            "    marker.touch()\n"
+            "    behavior = 'exit_2'\n"
+            "if behavior not in {'no_usage', 'timeout'}:\n"
+            "    tokens = (180, 0, 5) if behavior == 'retry' else (100, 40, 13)\n"
+            "    usage = dict(zip(('input_tokens', 'cached_input_tokens', 'output_tokens'), tokens))\n"
+            "    print(json.dumps({'type': 'turn.completed', 'usage': usage}), flush=True)\n"
+            "if behavior == 'exit_2':\n"
+            "    sys.exit(2)\n"
+            "if behavior in {'timeout', 'known_timeout'}:\n"
+            "    time.sleep(30)\n"
+            "if behavior == 'missing_response':\n"
+            "    sys.exit(0)\n"
+            "path = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
+            "patch = dict(operation='Specialize', target_node_ids=[],\n"
+            "    domain=context['current_observation']['domain'], proposed_expression='A * x',\n"
+            "    linear_parameters=['A'], nonlinear_parameters=[], parameter_constraints=[], basis_terms=[],\n"
+            "    proposed_guard=[{'field': 'x', 'op': '>=', 'value': 0}],\n"
+            "    requested_dependencies=['missing'] if behavior == 'rejected' else [],\n"
+            "    feature_role_map=[], claim='Synthetic slope', falsifiable_predictions=[])\n"
+            "payload = dict(scientific_rationale='synthetic', patches=[patch])\n"
+            "if behavior == 'invalid_schema':\n"
+            "    del payload['scientific_rationale']\n"
+            "path.write_text('{truncated' if behavior == 'malformed_json' else json.dumps(payload))\n",
+            encoding="utf-8",
+        )
+        executable.chmod(0o700)
+        return executable
+
+    return create
+
+
+def _live_observation(evidence_id="live_fault", domain="d", step_index=0):
+    return WorldObservation(evidence_id, step_index, domain, ("x",), ((1.0,), (2.0,), (3.0,)), (2.0, 4.0, 6.0), 0.01)
+
+
+@pytest.mark.parametrize(("behavior", "status", "cost"), [
+    ("exit_2", "cli_error", 116.0),
+    ("malformed_json", "malformed_json", 116.0),
+    ("no_usage", "unknown_usage", 0.0),
+    ("timeout", "timeout", 0.0),
+    ("known_timeout", "timeout", 116.0),
+    ("missing_response", "malformed_json", 116.0),
+    ("invalid_schema", "malformed_json", 116.0),
+])
+def test_live_cli_pauses_science_and_preserves_attempt_cost(synthetic_cli, tmp_path, behavior, status, cost):
+    proposer = IsolatedGPTTheoryProposer(
+        executable=str(synthetic_cli(behavior)), mode="live", max_retries=0,
+        timeout_seconds=0.4 if "timeout" in behavior else 5.0, raw_events_dir=tmp_path / "raw",
+    )
+    theory = GlobalTheoryState()
+    before = theory.theory_sha256()
+    obs = _live_observation()
+    engine = DialecticalRevisionEngine(arm="FullHegel", external_proposer=proposer)
+    with pytest.raises(InfraExecutionPausedError) as paused:
+        engine.hegel_step(theory, obs)
+    assert theory.theory_sha256() == before
+    assert theory.theory_version == 0 and theory.revision_history == []
+    assert theory.obligations[obs.evidence_id].epistemic_status == "unresolved"
+    error = paused.value
+    receipt, = proposer.call_receipts
+    attempt, = proposer.attempt_receipts
+    assert error.receipt is receipt and error.call_uuid == receipt.call_uuid
+    assert error.attempt_uuid == attempt["attempt_uuid"] and attempt in receipt.attempt_receipts
+    assert receipt.bwrap_kernel_isolated and receipt.status == attempt["status"] == status
+    assert receipt.usage_known is (cost > 0) and receipt.usage_unknown_attempt_count == int(cost == 0)
+    assert receipt.scope1_v2_cost_units == attempt["scope1_v2_cost_units"] == cost
+    assert proposer.usage_summary()["scope1_v2_cost_units"] == cost
+    assert error.known_usage == ({"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 13,
+                                  "scope1_v2_cost_units": cost} if cost else None)
+    raw_file = Path(error.raw_event_path)
+    assert hashlib.sha256(raw_file.read_bytes()).hexdigest() == raw_file.stem == attempt["raw_event_sha256"]
+    raw = json.loads(raw_file.read_bytes())
+    assert raw["attempt_uuid"] == error.attempt_uuid
+    assert json.loads(raw["stdout"].splitlines()[0])["repository_errno"] == errno.ENOENT
+    if "timeout" in behavior:
+        assert raw["timed_out"] is True
+
+
+def test_bounded_retry_recovers_from_transient_cli_failure(synthetic_cli, tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("time.sleep", lambda _s: None)
-
-    calls_seen = 0
-
-    def fake_invoke(*, sandbox_dir: Path, stdin_payload: str):
-        nonlocal calls_seen
-        del sandbox_dir, stdin_payload
-        calls_seen += 1
-        if calls_seen == 1:
-            raise subprocess.CalledProcessError(1, "codex", stderr="transient router 502")
-        return ([], 900, 300, 80, True)
-
-    monkeypatch.setattr(proposer, "_invoke_codex_sandbox", fake_invoke)
-
+    proposer = IsolatedGPTTheoryProposer(
+        executable=str(synthetic_cli("retry")), max_retries=1, raw_events_dir=tmp_path / "raw",
+    )
     theory = GlobalTheoryState()
     engine = DialecticalRevisionEngine(arm="FullHegel", external_proposer=proposer)
-    obs = WorldObservation(
-        evidence_id="retry_obs",
-        step_index=0,
-        domain="d",
-        feature_names=("x",),
-        x_rows=((1.0,), (2.0,), (3.0,)),
-        y_values=(2.0, 4.0, 6.0),
-        tolerance=0.05,
+    assert engine.hegel_step(theory, _live_observation()).contradiction_resolved
+    receipt, = proposer.call_receipts
+    first, second = proposer.attempt_receipts
+    assert receipt.attempt_receipts == [first, second]
+    assert first["attempt_uuid"] != second["attempt_uuid"]
+    assert first["call_uuid"] == second["call_uuid"] == receipt.call_uuid
+    assert [attempt["scope1_v2_cost_units"] for attempt in (first, second)] == [116.0, 200.0]
+    assert [attempt["status"] for attempt in (first, second)] == ["cli_error", "ok"]
+    assert receipt.status == "ok" and receipt.attempt_count == 2 and receipt.usage_unknown_attempt_count == 0
+    assert receipt.scope1_v2_cost_units == proposer.usage_summary()["scope1_v2_cost_units"] == 316.0
+    assert len(list((tmp_path / "raw").glob("*.json"))) == 2
+
+
+def test_live_known_usage_with_host_rejected_patch_continues(synthetic_cli):
+    proposer = IsolatedGPTTheoryProposer(executable=str(synthetic_cli("rejected")), max_retries=0)
+    theory = GlobalTheoryState()
+    engine = DialecticalRevisionEngine(arm="FullHegel", external_proposer=proposer)
+    report = engine.hegel_step(theory, _live_observation())
+    assert report.chosen_action == "LocalRefit" and report.contradiction_resolved
+    receipt, = proposer.call_receipts
+    assert receipt.status == "ok" and receipt.scope1_v2_cost_units == 116.0
+    assert theory.verification_receipts.counts()["rejected_candidate_work"] >= 1
+    assert proposer.attempt_receipts[0]["raw_event"]["known_usage"]["input_tokens"] == 100
+
+
+def test_live_same_episode_resume_replays_completed_calls_and_keeps_prior_costs(synthetic_cli, tmp_path, monkeypatch):
+    proposer = IsolatedGPTTheoryProposer(executable=str(synthetic_cli("success")), max_retries=0)
+    theory = GlobalTheoryState()
+    obs = _live_observation()
+    paused_obs = _live_observation("second", "other", 1)
+    diagnosis = ContradictionEngine.diagnose(theory, obs)
+    patches = proposer(theory, obs, diagnosis)
+    assert len(patches) == 1
+    proposer.executable = str(synthetic_cli("exit_2"))
+    with pytest.raises(InfraExecutionPausedError):
+        DialecticalRevisionEngine(arm="FullHegel", external_proposer=proposer).hegel_step(theory, paused_obs)
+    saved_receipts = json.loads(json.dumps([receipt.to_dict() for receipt in proposer.call_receipts]))
+    theory = GlobalTheoryState.load_checkpoint(theory.save_checkpoint(tmp_path / "paused.json"))
+    resumed = IsolatedGPTTheoryProposer(
+        executable=str(synthetic_cli("success")), max_retries=0, prior_call_receipts=saved_receipts,
     )
-    engine.hegel_step(theory, obs)
-    assert calls_seen == 2
-    assert len(proposer.call_receipts) == 1
-    rec = proposer.call_receipts[0]
-    assert rec.status == "ok"
-    assert rec.attempt_count == 2
-    assert rec.usage_unknown_attempt_count == 1
-    assert rec.prompt_tokens == 900
+
+    with monkeypatch.context() as replay_context:
+        replay_context.setenv("HEGEL_BWRAP_BIN", str(tmp_path / "must-not-dispatch"))
+        assert resumed(theory, obs, diagnosis) == patches
+    assert len(resumed.call_receipts) == 2
+    report = DialecticalRevisionEngine(arm="FullHegel", external_proposer=resumed).hegel_step(theory, paused_obs)
+    assert report.contradiction_resolved
+    assert [receipt.call_seq for receipt in resumed.call_receipts] == [1, 2, 3]
+    assert resumed.usage_summary()["scope1_v2_cost_units"] == 348.0
+
+
+@pytest.mark.parametrize("blocker", ["bwrap", "preflight"])
+def test_live_custom_cli_refuses_dispatch_without_verified_isolation(synthetic_cli, tmp_path, monkeypatch, blocker):
+    if blocker == "bwrap":
+        monkeypatch.setenv("HEGEL_BWRAP_BIN", str(tmp_path / "absent-bwrap"))
+    else:
+        def reject(*args, **kwargs):
+            raise RuntimeError("forced preflight failure")
+
+        monkeypatch.setattr(BwrapCodexIsolationWrapper, "verify_kernel_isolation_preflight", reject)
+
+    proposer = IsolatedGPTTheoryProposer(executable=str(synthetic_cli("success")), max_retries=0)
+    theory = GlobalTheoryState()
+    with pytest.raises(InfraExecutionPausedError, match="unavailable|forced preflight failure"):
+        DialecticalRevisionEngine(arm="FullHegel", external_proposer=proposer).hegel_step(theory, _live_observation())
+    assert proposer.use_bwrap_isolation
+    attempt, = proposer.attempt_receipts
+    assert attempt["raw_event"]["stdout"] == "" and attempt["returncode"] is None
+    assert not theory.nodes
+
+
+def test_explicit_live_mode_rejects_mock_callback():
+    def mock(*_args):
+        return []
+
+    assert IsolatedGPTTheoryProposer(mock_response_fn=mock).mode == "mock"
+    with pytest.raises(ValueError, match="live mode"):
+        IsolatedGPTTheoryProposer(mode="live", mock_response_fn=mock)
 
 
 def test_g06_g07_g08_arms_smuggling_and_d1_to_d6_dev_suite_integrity() -> None:

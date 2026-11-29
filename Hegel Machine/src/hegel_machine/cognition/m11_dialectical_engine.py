@@ -1060,7 +1060,7 @@ class DialecticalRevisionEngine:
         # Case 2: Refit weights of active leaf node in `explanation_path` keeping `basis_terms` fixed!
         target_id = explanation_path[-1] if explanation_path else active_dom[0].node_id
         target_nd = cand_th.nodes.get(target_id)
-        if target_nd is None or not target_nd.basis_terms:
+        if target_nd is None or not (target_nd.basis_terms or target_nd.metadata.get("symbolic_mechanism")):
             return []
         if target_nd.metadata.get("symbolic_mechanism") and target_nd.domain == obs.domain:
             try:
@@ -1072,8 +1072,12 @@ class DialecticalRevisionEngine:
         # fork a domain-local `mid_mechanism` for `obs.domain` so local parameter shift doesn't corrupt peer domains!
         if target_nd.domain in {"*", "global"} and len(target_nd.metadata.get("domain_role_maps") or {}) >= 2:
             dmaps = dict(target_nd.metadata.get("domain_role_maps") or {})
-            local_rmap = dict(dmaps.pop(obs.domain, {}))
+            local_rmap = cand_th._effective_role_map(target_nd, obs.domain)
+            dmaps.pop(obs.domain, None)
             target_nd.metadata["domain_role_maps"] = dmaps
+            target_nd.metadata["excluded_routing_domains"] = sorted(
+                {*target_nd.metadata.get("excluded_routing_domains", ()), obs.domain}
+            )
             target_nd.version += 1
             cand_th.upsert_node(target_nd)
 
@@ -1084,7 +1088,23 @@ class DialecticalRevisionEngine:
                 and obl.domain == obs.domain
                 and obl.epistemic_status in {"explained", "reinterpreted"}
             ]
-            local_w, _, _ = _fit_basis_across_batches(target_nd.basis_terms, [*dom_hist, obs], feature_role_map=local_rmap)
+            local_metadata = {"tolerance": obs.tolerance, "created_step": obs.step_index}
+            symbolic = target_nd.metadata.get("symbolic_mechanism")
+            if symbolic:
+                try:
+                    forked = self._fit_symbolic_on_batches(
+                        SymbolicMechanism.from_dict(symbolic), [*dom_hist, obs], local_rmap,
+                    )
+                except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError, np.linalg.LinAlgError):
+                    return []
+                local_metadata["symbolic_mechanism"] = forked.to_dict()
+                variables = _symbolic_input_roles(forked)
+                local_w = []
+            else:
+                local_w, _, _ = _fit_basis_across_batches(
+                    target_nd.basis_terms, [*dom_hist, obs], feature_role_map=local_rmap,
+                )
+                variables = extract_basis_variables(target_nd.basis_terms)
             fork_id = self._next_node_id(theory, f"local_{obs.domain}")
             fork_nd = TheoryNode(
                 node_id=fork_id,
@@ -1094,11 +1114,12 @@ class DialecticalRevisionEngine:
                 basis_terms=list(target_nd.basis_terms),
                 weights=local_w,
                 feature_role_map=local_rmap,
-                causal_parents=[local_rmap.get(v, v) for v in extract_basis_variables(target_nd.basis_terms)],
+                scope_guard=deepcopy(target_nd.scope_guard),
+                causal_parents=[local_rmap.get(v, v) for v in variables],
                 parent_node_ids=[target_id],
                 version=1,
                 epistemic_status="active",
-                metadata={"tolerance": obs.tolerance, "created_step": obs.step_index},
+                metadata=local_metadata,
             )
             fork_nd.lipschitz_bound = estimate_node_lipschitz_bound(
                 fork_nd, np.asarray(obs.x_rows, dtype=float), obs.feature_names, role_map=local_rmap
@@ -1219,13 +1240,11 @@ class DialecticalRevisionEngine:
             if (
                 anc is None or anc.epistemic_status != "active"
                 or anc.metadata.get("structural_equations")
+                or (self.arm == "WormholeDAG" and anc.domain in {"*", "global", "abstract"})
             ):
                 continue
             symbolic = anc.metadata.get("symbolic_mechanism")
-            if symbolic:
-                if not _is_shared_symbolic_node(anc):
-                    continue
-            elif not anc.basis_terms or len(anc.basis_terms) != len(anc.weights):
+            if not symbolic and (not anc.basis_terms or len(anc.basis_terms) != len(anc.weights)):
                 continue
 
             dep_obls = [
@@ -1235,26 +1254,10 @@ class DialecticalRevisionEngine:
                 and anc_id in obl.explanation_path
                 and obl.epistemic_status in {"explained", "reinterpreted"}
             ]
-            if symbolic:
-                try:
-                    mechanism = SymbolicMechanism.from_dict(symbolic)
-                    roles = tuple(_symbolic_input_roles(mechanism))
-                    x_blocks, y_blocks_symbolic = [], []
-                    for batch in [obs, *dep_obls]:
-                        role_map = theory._effective_role_map(anc, batch.domain)
-                        x_blocks.append(_observation_columns(batch, tuple(role_map.get(role, role) for role in roles)))
-                        y_blocks_symbolic.append(np.asarray(batch.y_values, dtype=float))
-                    refitted = fit_symbolic_mechanism(
-                        mechanism, roles, np.vstack(x_blocks), np.concatenate(y_blocks_symbolic),
-                    )
-                except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError, np.linalg.LinAlgError):
-                    continue
-                cand_th = theory.clone()
-                anc_new = cand_th.nodes[anc_id]
-                anc_new.metadata["symbolic_mechanism"] = refitted.to_dict()
-                anc_new.version += 1
-                cand_th.upsert_node(anc_new)
-                proposals.append(CandidateProposal("AncestorReweight", cand_th, anc_id))
+            try:
+                mechanism = SymbolicMechanism.from_dict(symbolic) if symbolic else None
+                roles = tuple(_symbolic_input_roles(mechanism)) if mechanism else ()
+            except (TypeError, ValueError, SyntaxError):
                 continue
 
             counts: dict[str, int] = {}
@@ -1296,37 +1299,51 @@ class DialecticalRevisionEngine:
 
                 xb = np.asarray(b.x_rows, dtype=float)[affected]
                 rmap = theory._effective_role_map(anc, b.domain)
+                scale = multiplicities[affected]
                 try:
-                    design = evaluate_basis_matrix(anc.basis_terms, b.feature_names, xb, feature_role_map=rmap)
                     with np.errstate(over="raise", invalid="raise"):
-                        design *= multiplicities[affected, None]
-                        fixed = np.asarray(prediction.values)[affected] - design @ np.asarray(anc.weights, dtype=float)
+                        if mechanism:
+                            env = build_feature_env(b.feature_names, xb, rmap)
+                            design = np.column_stack([env[role] for role in roles]) if roles else xb[:, :0]
+                            old = evaluate_basis_term(mechanism.expression, {**env, **mechanism.parameter_values})
+                            old_contribution = scale * old
+                        else:
+                            design = evaluate_basis_matrix(
+                                anc.basis_terms, b.feature_names, xb, feature_role_map=rmap,
+                            ) * scale[:, None]
+                            old_contribution = design @ np.asarray(anc.weights, dtype=float)
+                        fixed = np.asarray(prediction.values)[affected] - old_contribution
                         target = np.asarray(b.y_values, dtype=float)[affected] - fixed
                 except (ArithmeticError, KeyError, ValueError, SyntaxError):
                     fit_ok = False
                     break
                 tol_b = max(float(b.tolerance), 1e-5)
                 design_blocks.append(design)
-                y_blocks.append(target)
-                w_blocks.append(np.full(xb.shape[0], 1.0 / (tol_b**2 * len(b.x_rows)), dtype=float))
+                y_blocks.append(target / scale if mechanism else target)
+                w_blocks.append(
+                    scale if mechanism else np.full(xb.shape[0], 1.0 / (tol_b**2 * len(b.x_rows)), dtype=float)
+                )
 
             if not fit_ok or not design_blocks:
                 continue
 
-            new_w = _weighted_ridge_solve(
-                np.vstack(design_blocks),
-                np.concatenate(y_blocks),
-                sample_weights=np.concatenate(w_blocks),
-            )
+            design_matrix = np.vstack(design_blocks)
+            targets = np.concatenate(y_blocks)
+            weights = np.concatenate(w_blocks)
             cand_th = theory.clone()
             anc = cand_th.nodes[anc_id]
-            anc.weights = [float(v) for v in new_w]
+            if mechanism:
+                try:
+                    fitted = fit_symbolic_mechanism(mechanism, roles, design_matrix, targets, residual_scale=weights)
+                except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError, np.linalg.LinAlgError):
+                    continue
+                anc.metadata["symbolic_mechanism"] = fitted.to_dict()
+            else:
+                anc.weights = list(map(float, _weighted_ridge_solve(design_matrix, targets, sample_weights=weights)))
+                anc.lipschitz_bound = estimate_node_lipschitz_bound(
+                    anc, np.asarray(obs.x_rows, dtype=float), obs.feature_names,
+                )
             anc.version += 1
-            anc.lipschitz_bound = estimate_node_lipschitz_bound(
-                anc,
-                np.asarray(obs.x_rows, dtype=float),
-                obs.feature_names,
-            )
             cand_th.upsert_node(anc)
             proposals.append(
                 CandidateProposal(
@@ -1772,10 +1789,7 @@ class DialecticalRevisionEngine:
 
     @staticmethod
     def _fit_symbolic_transfer(
-        theory: GlobalTheoryState,
-        source: TheoryNode,
         mechanism: SymbolicMechanism,
-        source_features: tuple[str, ...],
         role_map: dict[str, str],
         target_batches: list[WorldObservation],
         extend_shared: bool,
@@ -1789,14 +1803,6 @@ class DialecticalRevisionEngine:
             raise ValueError("Invalid symbolic transfer parameter bindings")
         x_target_all = np.vstack([_observation_columns(batch, features) for batch in batches])
         y_target_all = np.concatenate([batch.y_values for batch in batches])
-        if source.scope_guard:
-            if extend_shared:
-                in_scope = evaluate_scope_guard_mask(source.scope_guard, features, x_target_all, role_map)
-            else:
-                in_scope = theory._routing_guard_mask(source, source.domain, source_features, x_target_all)
-            if not np.all(in_scope):
-                raise ValueError("Symbolic donor guard does not cover the mapped target evidence")
-
         env = build_feature_env(features, x_target_all, role_map)
         offsets = np.cumsum([len(batch.x_rows) for batch in batches[:-1]])
 
@@ -1862,11 +1868,16 @@ class DialecticalRevisionEngine:
             if nd.domain != obs.domain
             and (not source_node_ids or nd.node_id in source_node_ids)
             and (
-                nd.layer_role in transfer_layers | {"scoped_branch"}
-                and not theory._executable_parent_ids(nd)
-                if nd.metadata.get("symbolic_mechanism")
-                else not symbolic_only and nd.basis_terms and not nd.scope_guard and nd.layer_role in transfer_layers
+                nd.layer_role in transfer_layers
+                or nd.layer_role == "scoped_branch" and (nd.scope_guard or nd.metadata.get("symbolic_mechanism"))
             )
+            and (not nd.scope_guard or not theory._executable_parent_ids(nd))
+            and (
+                not theory._executable_parent_ids(nd)
+                if nd.metadata.get("symbolic_mechanism")
+                else not symbolic_only and nd.basis_terms
+            )
+            and obs.domain not in nd.metadata.get("excluded_routing_domains", ())
             and (
                 nd.domain not in shared_domains
                 or obs.domain not in (nd.metadata.get("domain_role_maps") or {})
@@ -1883,7 +1894,6 @@ class DialecticalRevisionEngine:
             and obl.epistemic_status in {"explained", "reinterpreted"}
         ]
         target_batches = [obl.observation for obl in domain_obls] + [obs]
-        x_target_all = None
         local_terms, _ = _select_initial_linear_basis(obs)
         _, _, local_ratio = _fit_basis_across_batches(local_terms, target_batches)
         local_adequate = local_ratio <= 1.0
@@ -1904,7 +1914,7 @@ class DialecticalRevisionEngine:
         )
 
         for src_nd in ranked_sources:
-            extend_shared = src_nd.domain in shared_domains
+            extend_shared = src_nd.domain in shared_domains and not src_nd.scope_guard
             symbolic = src_nd.metadata.get("symbolic_mechanism")
             transfer_mechanism = None
             if symbolic:
@@ -1935,39 +1945,67 @@ class DialecticalRevisionEngine:
                     "linear_parameters": transfer_mechanism.linear_parameters,
                     "nonlinear_parameters": transfer_mechanism.nonlinear_parameters,
                 })
-                source_binding = theory._effective_role_map(src_nd, src_nd.domain)
-                source_features = tuple(source_binding.get(role, role) for role in src_vars)
             else:
-                if x_target_all is None:
-                    x_target_all = np.vstack([np.asarray(b.x_rows, dtype=float) for b in target_batches if b.x_rows])
                 transfer_terms = src_nd.basis_terms if extend_shared else abstract_terms
                 is_sat, sat_has_intercept = _is_rational_saturation_skeleton(abstract_terms)
-            if not extend_shared and skel_digest in seen_skeletons:
+            if not extend_shared and not src_nd.scope_guard and skel_digest in seen_skeletons:
                 continue
-            if not extend_shared and transfer_mechanism is None:
+            if not extend_shared and not src_nd.scope_guard and transfer_mechanism is None:
                 seen_skeletons.add(skel_digest)
 
             best_transfer: tuple[float, dict[str, str], list[str], list[float], bool] | None = None
             win_symbolic = None
+            win_guard: list[dict[str, Any]] = []
+            source_binding = theory._effective_role_map(src_nd, src_nd.domain)
 
             for perm in permutations(obs.feature_names, k):
                 role_map = dict(zip(role_names, perm))
+                guard = []
+                fit_batches = target_batches
+                if src_nd.scope_guard:
+                    donor_to_target = dict(zip(src_vars, perm))
+                    donor_to_target.update({source_binding.get(role, role): target for role, target in zip(src_vars, perm)})
+                    try:
+                        for rule in src_nd.scope_guard:
+                            field = rule["field"]
+                            variables = extract_basis_variables([field])
+                            if not set(variables) <= donor_to_target.keys():
+                                raise ValueError("Guard contains an unmapped donor variable")
+                            mapped = ast.unparse(_rewrite_ast_names(ast.parse(field, mode="eval"), donor_to_target))
+                            guard.append({**rule, "field": mapped})
+                        fit_batches = []
+                        for batch in target_batches:
+                            rows = np.asarray(batch.x_rows, dtype=float).reshape(-1, len(batch.feature_names))
+                            mask = evaluate_scope_guard_mask(guard, batch.feature_names, rows)
+                            if batch is obs and not np.all(mask):
+                                raise ValueError("Transported guard excludes incoming observations")
+                            selected = np.flatnonzero(mask)
+                            if selected.size:
+                                fit_batches.append(replace(
+                                    batch,
+                                    x_rows=tuple(batch.x_rows[i] for i in selected),
+                                    y_values=tuple(batch.y_values[i] for i in selected),
+                                ))
+                    except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                        continue
                 if transfer_mechanism is not None:
                     try:
                         ratio, fitted, is_universal = self._fit_symbolic_transfer(
-                            theory, src_nd, transfer_mechanism, source_features, role_map, target_batches, extend_shared,
+                            transfer_mechanism, role_map, fit_batches, extend_shared,
                         )
                     except (ArithmeticError, KeyError, ValueError, SyntaxError):
                         continue
                     if best_transfer is None or ratio < best_transfer[0]:
                         best_transfer = (ratio, role_map, transfer_terms, [], is_universal)
                         win_symbolic = fitted
+                        win_guard = guard
                     continue
 
+                total_fit_rows = sum(len(batch.x_rows) for batch in fit_batches)
                 # Check if exact universal weights from `src_nd` already satisfy target domain!
                 try:
                     univ_ratios = []
-                    for tb in target_batches:
+                    for tb in fit_batches:
                         phi_tb = evaluate_basis_matrix(
                             transfer_terms,
                             tb.feature_names,
@@ -1990,16 +2028,16 @@ class DialecticalRevisionEngine:
                 # Scale-covariant / family isomorphism: fit calibrated parameters on target domain using transferred skeleton
                 if is_sat and k == 1:
                     # First evaluate inherited saturation denominator scale (`abstract_terms`) with refitted linear amplitude
-                    ridge_inh = 1e-3 if x_target_all.shape[0] <= len(abstract_terms) else 1e-8
+                    ridge_inh = 1e-3 if total_fit_rows <= len(abstract_terms) else 1e-8
                     w_inh, _, mr_inh = _fit_basis_across_batches(
                         abstract_terms,
-                        target_batches,
+                        fit_batches,
                         feature_role_map=role_map,
                         ridge=ridge_inh,
                     )
-                    mapped_col = x_target_all[:, obs.feature_names.index(perm[0])]
+                    mapped_col = np.concatenate([_observation_columns(b, (perm[0],))[:, 0] for b in fit_batches])
                     t_grid, w_grid, mr_grid = _fit_saturation_basis(
-                        target_batches,
+                        fit_batches,
                         "__r0",
                         use_abs=float(np.min(mapped_col)) < -1e-6,
                         leading_terms=("1",) if sat_has_intercept else (),
@@ -2012,10 +2050,10 @@ class DialecticalRevisionEngine:
                         t_cal, w_cal, mr_cal = t_grid, w_grid, mr_grid
                 else:
                     # Regularize weakly when target samples are ultra-sparse (`n <= len(abstract_terms)`)
-                    ridge_reg = 1e-3 if x_target_all.shape[0] <= len(abstract_terms) else 1e-8
+                    ridge_reg = 1e-3 if total_fit_rows <= len(abstract_terms) else 1e-8
                     w_cal, _, mr_cal = _fit_basis_across_batches(
                         abstract_terms,
-                        target_batches,
+                        fit_batches,
                         feature_role_map=role_map,
                         ridge=ridge_reg,
                     )
@@ -2029,12 +2067,13 @@ class DialecticalRevisionEngine:
 
                 if best_transfer is None or cand_tuple[0] < best_transfer[0]:
                     best_transfer = cand_tuple
+                    win_guard = guard
 
             if best_transfer is None or best_transfer[0] > 1.0:
                 continue
 
             _, win_role_map, win_terms, win_weights, is_universal = best_transfer
-            promote_shared = not extend_shared and is_universal and self.arm == "FullHegel"
+            promote_shared = not extend_shared and not win_guard and is_universal and self.arm == "FullHegel"
             if (
                 win_symbolic is None and not extend_shared and local_adequate
                 and set(win_role_map.values()) != set(extract_basis_variables(local_terms))
@@ -2042,7 +2081,7 @@ class DialecticalRevisionEngine:
                 continue
             cand_th = theory.clone()
             demoted_target_nodes: list[TheoryNode] = []
-            for old_t in cand_th.active_nodes(obs.domain):
+            for old_t in ([] if win_guard else cand_th.active_nodes(obs.domain)):
                 old_t.epistemic_status = "limiting_case"
                 old_t.version += 1
                 cand_th.upsert_node(old_t)
@@ -2068,7 +2107,7 @@ class DialecticalRevisionEngine:
                 src_role_map = {f"__r{idx}": src_nd.feature_role_map.get(vname, vname)
                                 for idx, vname in enumerate(src_vars)}
                 if win_symbolic is not None:
-                    src_role_map = dict(zip(role_names, source_features))
+                    src_role_map = dict(zip(role_names, (source_binding.get(role, role) for role in src_vars)))
                 abs_id = self._next_node_id(theory, "unified_principle")
                 src_live = cand_th.nodes[src_nd.node_id]
                 src_live.epistemic_status = "limiting_case"
@@ -2104,7 +2143,7 @@ class DialecticalRevisionEngine:
                     abs_node.metadata["symbolic_mechanism"] = win_symbolic.to_dict()
                 abs_node.lipschitz_bound = estimate_node_lipschitz_bound(
                     abs_node,
-                    x_target_all,
+                    np.asarray(obs.x_rows, dtype=float),
                     obs.feature_names,
                     role_map=win_role_map,
                 )
@@ -2122,12 +2161,12 @@ class DialecticalRevisionEngine:
                 target_node = TheoryNode(
                     node_id=target_id,
                     domain=obs.domain,
-                    layer_role="mid_mechanism",
+                    layer_role="scoped_branch" if win_guard else "mid_mechanism",
                     claim=f"Wormhole-unified mechanism from {src_nd.node_id}: {' + '.join(win_terms)}",
                     basis_terms=win_terms,
                     weights=win_weights,
                     feature_role_map=win_role_map,
-                    scope_guard=[],
+                    scope_guard=win_guard,
                     causal_parents=list(win_role_map.values()) if win_symbolic is not None else [
                         win_role_map.get(v, v) for v in extract_basis_variables(win_terms)
                     ],
@@ -2139,6 +2178,7 @@ class DialecticalRevisionEngine:
                         "tolerance": obs.tolerance,
                         "created_step": obs.step_index,
                         "wormhole_skeleton_digest": skel_digest,
+                        **({"require_scope_match": True} if win_guard else {}),
                     },
                 )
                 if win_symbolic is not None:
@@ -2147,7 +2187,7 @@ class DialecticalRevisionEngine:
                     )
                 target_node.lipschitz_bound = estimate_node_lipschitz_bound(
                     target_node,
-                    x_target_all,
+                    np.asarray(obs.x_rows, dtype=float),
                     obs.feature_names,
                 )
                 cand_th.upsert_node(target_node)
@@ -2181,7 +2221,7 @@ class DialecticalRevisionEngine:
                 if _promotion_declined(theory, obs, cert):
                     continue
 
-            if win_symbolic is not None and not extend_shared:
+            if win_symbolic is not None and not extend_shared and not win_guard:
                 seen_skeletons.add(skel_digest)
             proposals.append(
                 CandidateProposal(
@@ -2651,11 +2691,26 @@ class DialecticalRevisionEngine:
     def _fit_symbolic_on_batches(
         mechanism: SymbolicMechanism, batches: list[WorldObservation], role_map: dict[str, str],
     ) -> SymbolicMechanism:
+        roles = tuple(_symbolic_input_roles(mechanism))
+        features = tuple(role_map.get(role, role) for role in roles)
+        present = [batch for batch in batches if batch.x_rows]
+        feature_names = batches[-1].feature_names
+        if all(batch.feature_names == feature_names for batch in present):
+            return fit_symbolic_mechanism(
+                mechanism, feature_names,
+                np.concatenate([np.asarray(batch.x_rows) for batch in present]),
+                np.concatenate([np.asarray(batch.y_values) for batch in present]),
+                feature_role_map=role_map,
+            )
+        parameters = set(mechanism.linear_parameters) | set(mechanism.nonlinear_parameters)
+        if any(
+            parameters.intersection(batch.feature_names) for batch in present
+        ):
+            raise ValueError("Symbolic parameters cannot shadow observed features")
         return fit_symbolic_mechanism(
-            mechanism, batches[-1].feature_names,
-            np.concatenate([np.asarray(batch.x_rows) for batch in batches]),
-            np.concatenate([np.asarray(batch.y_values) for batch in batches]),
-            feature_role_map=role_map,
+            mechanism, roles,
+            np.vstack([_observation_columns(batch, features) for batch in present]),
+            np.concatenate([np.asarray(batch.y_values) for batch in present]),
         )
 
     def _refit_external_target(
@@ -3293,7 +3348,7 @@ class DialecticalRevisionEngine:
 
         win_th.next_candidate_seq = theory.next_candidate_seq
         win_th.validate_graph_integrity()
-        theory.restore(win_th.snapshot())
+        theory.restore(win_th._snapshot_for_revision())
         for cert in list(theory.certificates):
             if cert.candidate_node_id in theory.obligations[obs.evidence_id].explanation_path:
                 self.verify_new_case(theory, cert, obs)

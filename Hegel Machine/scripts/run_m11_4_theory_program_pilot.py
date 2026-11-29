@@ -3,12 +3,8 @@
 
 Executes `Lift -> Instantiate -> Execute -> Diagnose -> Revise -> Rebind` across `N = 8`
 randomized multi-channel calibration worlds (`K in {3, 4, 5}`, rotating `Estimator`, `Optimizer`,
-`Controller`, and `Monitor` downstream tasks) plus all mandatory scientific controls (`C01–C06`):
-  - `Frozen-T0` Counterfactual on unseen `P4` (identical frozen compiler `C04`, `Delta_propagation`)
-  - `M10-Local-Patch` Baseline (`P3` repaired locally without revising shared `T0`)
-  - `Wrong-Theory` Same-Parameter Control (`4K - 1` parameters with wrong rank-1 coupling structure)
-  - `Negative-Control` (`P_unrelated` zero drift & `P_false` false-commonality rejection)
-  - `Impl-Bug` Attribution Control (`P_buggy` diagnosed as `implementation_error` without mutating `T0`)
+`Controller`, and `Monitor` downstream tasks) with Round 3 mathematical & authority contracts
+(`R3-03`, `R3-06`, `P2-02` `complexity_surrogate`, separated `design_invariants` vs empirical gates).
 
 Emits SHA256-verified artifacts under:
   `docs/evidence/m11_4a_theory_program_pilot_20261129/`
@@ -100,10 +96,12 @@ def run_pilot(n_worlds: int = 8, base_seed: int = 20261129) -> dict[str, Any]:
     return {
         "milestone": "M11.4A_Four_Instance_Bidirectional_Theory_Program_Pilot",
         "evidence_regime": "Regime_I_Controlled_Development_Pilot",
+        "complexity_metric_kind": "heuristic_complexity_surrogate",
         "n_worlds": n_worlds,
         "base_seed": base_seed,
         "total_wall_clock_ms": round(wall_ms, 2),
         "total_hermetic_subprocess_executions": int(sum(r["total_subprocess_receipts"] for r in world_results)),
+        "design_invariants": world_results[0]["design_invariants"],
         "aggregate_metrics": {
             "p1_historical_retention_rate": round(float(np.mean([1.0 if r["p1_retained_passed"] else 0.0 for r in world_results])), 6),
             "p2_historical_retention_rate": round(float(np.mean([1.0 if r["p2_retained_passed"] else 0.0 for r in world_results])), 6),
@@ -124,6 +122,7 @@ def run_pilot(n_worlds: int = 8, base_seed: int = 20261129) -> dict[str, Any]:
                 "bootstrap_95ci": _bootstrap_mean_ci(deltas_prop),
                 "exact_sign_test": _exact_sign_test_two_sided(deltas_prop),
             },
+            "empirical_execution_gate_pass_rates": gate_pass_rates,
             "c01_to_c06_gate_pass_rates": gate_pass_rates,
         },
         "per_world_results": world_results,
@@ -139,8 +138,9 @@ def _render_markdown_report(summary: dict[str, Any]) -> str:
     lines = [
         "# Hegel Machine M11.4A — Bidirectional Theory–Program Closed-Loop Pilot Report",
         "",
-        f"- **Evidence Regime**: `{summary['evidence_regime']}` (`0` paid LLM tokens; hermetic `python -I` subprocess verification)",
+        f"- **Evidence Regime**: `{summary['evidence_regime']}` (`0` paid LLM tokens; hermetic `python -I` subprocess verification; scope-extension mediation pilot)",
         f"- **Calibration Worlds Evaluated**: `N = {summary['n_worlds']}` (`base_seed = {summary['base_seed']}`)",
+        f"- **IR Complexity Penalty**: `{summary['complexity_metric_kind']}` (`structural_overhead + 2.25 * param_count`)",
         f"- **Total Hermetic Subprocess Executions**: `{summary['total_hermetic_subprocess_executions']}` (`{summary['total_wall_clock_ms']} ms`)",
         "",
         "## 1. Unseen Instance `P4` Counterfactual & Baseline Comparison (`C03` + `C04` + `C05`)",
@@ -156,12 +156,12 @@ def _render_markdown_report(summary: dict[str, Any]) -> str:
         f"mean **`+{dp['bootstrap_95ci']['mean']:.6f}`** (`95% CI [+{dp['bootstrap_95ci']['ci95_low']:.6f}, +{dp['bootstrap_95ci']['ci95_high']:.6f}]`, "
         f"`{dp['exact_sign_test']['n_positive']}W/{dp['exact_sign_test']['n_negative']}L`, exact two-sided sign test `p = {dp['exact_sign_test']['p_value_two_sided']}`).",
         "",
-        "## 2. Anti-Cheating & Layered Attribution Gates (`C01–C06`)",
+        "## 2. Empirical Execution Gates (Separated from Architectural Design Invariants `C01, C02, C05`)",
         "",
-        "| Gate / Control | Pass Rate (`N = 8`) |",
+        "| Empirical Execution Gate | Pass Rate (`N = 8`) |",
         "| --- | :---: |",
     ]
-    for gk, gv in agg["c01_to_c06_gate_pass_rates"].items():
+    for gk, gv in agg["empirical_execution_gate_pass_rates"].items():
         lines.append(f"| `{gk}` | `{gv:.3f}` |")
 
     lines.extend(
@@ -169,15 +169,14 @@ def _render_markdown_report(summary: dict[str, Any]) -> str:
             "",
             "## 3. Per-World Trace (`N = 8`)",
             "",
-            "| World ID | `K` | Task Mix (`P1..P4`) | `T1` Chosen IR | `P3` RMSE (`T0 -> T1`) | Unseen `P4` RMSE (`T0 -> T1`) | `Delta_propagation` |",
-            "| --- | :---: | --- | --- | :---: | :---: | :---: |",
+            "| World ID | `K` | Mode | `T1` Chosen IR | `Delta_theory` | `P3` RMSE (`T0 -> T1`) | Unseen `P4` RMSE (`T0 -> T1`) | `Delta_prop` |",
+            "| --- | :---: | :---: | --- | :---: | :---: | :---: | :---: |",
         ]
     )
     for r in summary["per_world_results"]:
-        tasks_s = "/".join(r["task_kinds"])
         lines.append(
-            f"| `{r['world_id']}` | `{r['n_channels']}` | `{tasks_s}` | `{r['t1_ir_kind']}` | "
-            f"`{r['p3_rmse_before_t0']:.4f} -> {r['p3_rmse_after_t1']:.4f}` | "
+            f"| `{r['world_id']}` | `{r['n_channels']}` | `{r['contradiction_mode']}` | `{r['t1_ir_kind']}` | "
+            f"`+{r['delta_theory_ir_improvement']:.4f}` | `{r['p3_rmse_before_t0']:.4f} -> {r['p3_rmse_after_t1']:.4f}` | "
             f"`{r['p4_unseen_frozen_t0_rmse']:.4f} -> {r['p4_unseen_revised_t1_rmse']:.4f}` | "
             f"`+{r['delta_propagation_rmse_reduction']:.4f}` |"
         )
@@ -185,7 +184,7 @@ def _render_markdown_report(summary: dict[str, Any]) -> str:
 
 
 def main() -> None:
-    out_dir = _REPO_ROOT / "docs" / "evidence" / "m11_4a_theory_program_pilot_20261129"
+    out_dir = _REPO_ROOT / "docs" / "evidence" / "m11_4a_round3_pilot_20261130"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     summary = run_pilot(n_worlds=8, base_seed=20261129)
@@ -209,7 +208,7 @@ def main() -> None:
                 "n_worlds": summary["n_worlds"],
                 "unseen_p4_pass_rate_by_arm": agg["unseen_p4_pass_rate_by_arm"],
                 "delta_propagation": agg["delta_propagation_t0_minus_t1_rmse"],
-                "c01_to_c06_gate_pass_rates": agg["c01_to_c06_gate_pass_rates"],
+                "empirical_execution_gate_pass_rates": agg["empirical_execution_gate_pass_rates"],
             },
             indent=2,
         )

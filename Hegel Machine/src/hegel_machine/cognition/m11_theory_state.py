@@ -19,13 +19,12 @@ from functools import lru_cache
 from graphlib import CycleError, TopologicalSorter
 import json
 import math
-import os
 from pathlib import Path
 from typing import Any
-import uuid
 
 import numpy as np
 
+from .checkpoint_storage import read_json_checkpoint, write_json_checkpoint
 from .m11_contracts import (
     ConservativeExtensionCert,
     EXECUTION_ERROR,
@@ -517,6 +516,8 @@ def fit_symbolic_mechanism(
     x_rows: Any,
     y_values: Any,
     feature_role_map: dict[str, str] | None = None,
+    *,
+    residual_scale: np.ndarray | None = None,
 ) -> SymbolicMechanism:
     """Fit a whitelisted expression by projecting out its affine parameters at each nonlinear trial."""
     from scipy.optimize import least_squares, lsq_linear
@@ -527,6 +528,9 @@ def fit_symbolic_mechanism(
         raise ValueError("Symbolic fitting requires a nonempty aligned observation batch")
     _require_finite(x, "symbolic fitting features")
     _require_finite(y, "symbolic fitting targets")
+    row_scale = np.ones_like(y) if residual_scale is None else np.asarray(residual_scale, dtype=float)
+    if row_scale.shape != y.shape or not np.all(np.isfinite(row_scale) & (row_scale > 0)):
+        raise ValueError("Symbolic fitting requires one positive finite residual scale per row")
     features = build_feature_env(feature_names, x, feature_role_map)
     linear = tuple(mechanism.linear_parameters)
     nonlinear = tuple(mechanism.nonlinear_parameters)
@@ -574,7 +578,8 @@ def fit_symbolic_mechanism(
             design = np.column_stack(columns)
             target = y - offset - design[:, ~linear_free] @ linear_params[~linear_free]
             if np.any(linear_free):
-                design_free = design[:, linear_free]
+                design_free = design[:, linear_free] * row_scale[:, None]
+                target = target * row_scale
                 low, high = linear_low[linear_free], linear_high[linear_free]
                 if np.any(np.isfinite(low)) or np.any(np.isfinite(high)):
                     solution = lsq_linear(design_free, target, bounds=(low, high), method="bvls")
@@ -585,7 +590,7 @@ def fit_symbolic_mechanism(
                     linear_params[linear_free] = np.linalg.lstsq(design_free, target, rcond=None)[0]
         fitted.update(zip(linear, map(float, linear_params)))
         prediction = np.broadcast_to(evaluate_basis_term(expression, {**features, **fitted}), y.shape)
-        return _require_finite(prediction - y, "symbolic fit residual"), fitted
+        return _require_finite((prediction - y) * row_scale, "symbolic fit residual"), fitted
 
     if not np.any(nonlinear_free):
         _, fitted = projected_fit(np.empty(0))
@@ -1080,6 +1085,8 @@ class GlobalTheoryState:
             if nd.domain == domain:
                 candidates.append(nd)
             elif nd.domain in {"*", "global", "abstract"}:
+                if domain in nd.metadata.get("excluded_routing_domains", ()):
+                    continue
                 domain_maps = nd.metadata.get("domain_role_maps") or {}
                 symbolic = nd.metadata.get("symbolic_mechanism")
                 terms = nd.basis_terms
@@ -1114,9 +1121,12 @@ class GlobalTheoryState:
                 "rank": self._node_routing_key(node),
                 "is_router_only": bool(node.metadata.get("is_router_only", False)),
                 "scope_guard": node.scope_guard,
+                **({"require_scope_match": True} if node.metadata.get("require_scope_match") else {}),
                 "box_centroid": node.metadata.get("box_centroid"),
                 "feature_role_map": node.feature_role_map,
                 "domain_role_maps": node.metadata.get("domain_role_maps"),
+                **({"excluded_routing_domains": node.metadata["excluded_routing_domains"]}
+                   if node.metadata.get("excluded_routing_domains") else {}),
                 "basis_terms": node.basis_terms,
                 "weights": node.weights,
                 "parent_node_ids": node.parent_node_ids,
@@ -1396,12 +1406,15 @@ class GlobalTheoryState:
 
         # Fallback for uncovered rows (e.g., FlatArchive boxes outside unseen OOD points):
         # route to nearest centroid node if box centers exist, else highest-ranked fallback node.
-        # These rows stay out of scope, including branches excluded by a recursive parent guard.
+        # Guarded transfers require an in-scope match and cannot supply fallback predictions.
         still_unassigned = np.flatnonzero((assigned_node_idx < 0) & finite_input)
         if allow_extrapolation and still_unassigned.size > 0:
+            fallbacks = [
+                (c_idx, nd) for c_idx, nd in enumerate(ranked) if not nd.metadata.get("require_scope_match")
+            ]
             centroid_nodes = [
                 (c_idx, np.asarray(nd.metadata["box_centroid"], dtype=float))
-                for c_idx, nd in enumerate(ranked)
+                for c_idx, nd in fallbacks
                 if "box_centroid" in nd.metadata and len(nd.metadata["box_centroid"]) == x_arr.shape[1]
             ]
             if centroid_nodes:
@@ -1411,8 +1424,8 @@ class GlobalTheoryState:
                             centroid_nodes, key=lambda item: float(np.linalg.norm(x_arr[r_idx] - item[1])),
                         )[0]
                     assigned_node_idx[r_idx] = best_c
-            else:
-                assigned_node_idx[still_unassigned] = 0
+            elif fallbacks:
+                assigned_node_idx[still_unassigned] = fallbacks[0][0]
 
         used_leaf_ids: list[str] = []
         failed_nodes: set[str] = set()
@@ -1686,11 +1699,22 @@ class GlobalTheoryState:
             "forest": self._serialize_forest(),
         }
 
-    def to_dict(self) -> dict[str, Any]:
+    def _snapshot_for_revision(self) -> dict[str, Any]:
         return {
             **self._structure_snapshot(),
             "obligations": {eid: obligation.to_dict() for eid, obligation in self.obligations.items()},
             "obligation_order": list(self.obligations),
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        events = self.verification_receipts.events
+        return {
+            **self._snapshot_for_revision(),
+            "verification_receipts": {
+                "events": events,
+                "counts": self.verification_receipts.counts(),
+                "next_receipt_sequence": len(events) + 1,
+            },
         }
 
     @classmethod
@@ -1713,6 +1737,17 @@ class GlobalTheoryState:
         for evidence_id, saved in obligations.items():
             if "execution_status" not in saved and saved.get("epistemic_status") in {"explained", "reinterpreted"}:
                 state.explain_obligation(state.obligations[evidence_id])
+        receipts = data.get("verification_receipts")
+        if receipts is not None:
+            events = deepcopy(receipts["events"])
+            # The existing store derives its sequence from the append-only event list.
+            if receipts["next_receipt_sequence"] != len(events) + 1 or any(
+                event["receipt_id"] != f"m11v_{index}" for index, event in enumerate(events, 1)
+            ):
+                raise ValueError("Invalid verification receipt sequence")
+            state.verification_receipts._events = events
+            if state.verification_receipts.counts() != receipts["counts"]:
+                raise ValueError("Invalid cumulative verification receipt counts")
         return state
 
     def snapshot(self) -> dict[str, Any]:
@@ -1746,7 +1781,7 @@ class GlobalTheoryState:
         self.next_candidate_seq = recovered.next_candidate_seq
 
     def clone(self) -> "GlobalTheoryState":
-        state = GlobalTheoryState.from_dict(self.to_dict())
+        state = GlobalTheoryState.from_dict(self._snapshot_for_revision())
         state.verification_receipts = self.verification_receipts
         return state
 
@@ -1754,27 +1789,12 @@ class GlobalTheoryState:
         return RevisionTransaction(self)
 
     def save_checkpoint(self, path: str | Path) -> Path:
-        """Atomically persist full `GlobalTheoryState` to disk via sibling temp-file + `os.replace`."""
+        """Atomically persist the full theory and verification ledger."""
         target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = target.parent / f".{target.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
-        payload = json.dumps(self.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-        try:
-            with open(tmp_path, "w", encoding="utf-8") as fh:
-                fh.write(payload)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp_path, target)
-        finally:
-            if tmp_path.exists():
-                try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
+        write_json_checkpoint(target, self.to_dict(), ensure_ascii=False, allow_nan=True)
         return target
 
     @classmethod
     def load_checkpoint(cls, path: str | Path) -> "GlobalTheoryState":
         """Load a persisted `GlobalTheoryState` checkpoint with bit-exact state & prediction recovery."""
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
-        return cls.from_dict(raw)
+        return cls.from_dict(read_json_checkpoint(path))

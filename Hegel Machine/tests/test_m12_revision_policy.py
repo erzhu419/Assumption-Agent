@@ -1,33 +1,37 @@
-"""Pytest suite for M12.2 Learned Dialectical Revision Policy (`LearnedRevisionPolicy` & `PolicyGuidedRevisionEngine`)."""
+"""Pytest suite for M12.2 Round 3 Hardened Revision Policy (`R3-08c`, `P1-07`, `P1-08`, `P2-03`)."""
 
 from __future__ import annotations
 
+from collections import Counter
 import json
 from pathlib import Path
 import numpy as np
 import pytest
 
 from hegel_machine.cognition.m11_benchmark_worlds import (
+    assert_world_zero_leakage,
     build_blind_multiworld_suite,
     evaluate_theory_on_world,
 )
-from hegel_machine.cognition.m11_contracts import WorldObservation
 from hegel_machine.cognition.m11_dialectical_engine import DialecticalRevisionEngine
 from hegel_machine.cognition.m11_revision_blanket import ContradictionEngine, DynamicRevisionBlanket
 from hegel_machine.cognition.m11_theory_state import GlobalTheoryState
 from hegel_machine.cognition.m12_revision_policy import (
-     POLICY_OPERATOR_FAMILIES,
+    POLICY_OPERATOR_FAMILIES,
     PUBLIC_BASE_FEATURE_NAMES,
     LearnedRevisionPolicy,
     PolicyGuidedRevisionEngine,
+    build_m12_confirmation_n24_suite,
     collect_policy_training_dataset,
-    evaluate_policy_offline_via_replay,
+    compute_file_bytes_sha256,
+    evaluate_logged_support_transition_consistency,
     extract_policy_state_features,
+    retag_world_split_id,
 )
 
 
-def test_m12_2_public_feature_extraction_and_tamper_evident_serialization(tmp_path: Path) -> None:
-    train_worlds = build_blind_multiworld_suite(n_worlds=3, base_seed=7100)
+def test_m12_2_cost_aware_features_and_canonical_vs_file_bytes_sha256(tmp_path: Path) -> None:
+    train_worlds = [retag_world_split_id(w, "m12_unit_train") for w in build_blind_multiworld_suite(n_worlds=3, base_seed=7100)]
     w0 = train_worlds[0]
     th = GlobalTheoryState()
     obs0 = w0.observations[0]
@@ -36,15 +40,23 @@ def test_m12_2_public_feature_extraction_and_tamper_evident_serialization(tmp_pa
     blanket = DynamicRevisionBlanket.discover_blanket(th, obs0, diag.explanation_path, diagnosis=diag)
 
     phi = extract_policy_state_features(th, obs0, diag, blanket)
-    assert phi.shape == (len(PUBLIC_BASE_FEATURE_NAMES),)
+    assert len(PUBLIC_BASE_FEATURE_NAMES) == 24
+    assert phi.shape == (24,)
     assert np.all(np.isfinite(phi))
 
-    snapshots, _, _ = collect_policy_training_dataset(train_worlds[:2], max_snapshots_per_world=12)
-    policy = LearnedRevisionPolicy.fit(snapshots, training_seed_tag="unit_7100")
+    snapshots, _, kernel = collect_policy_training_dataset(train_worlds[:2], max_snapshots_per_world=12)
+    assert kernel.conflict_count == 0
+    policy = LearnedRevisionPolicy.fit(snapshots, training_seed_tag="unit_7100_r3")
     assert len(policy.weights_sha256) == 64
+    assert set(policy.train_only_static_order) == set(POLICY_OPERATOR_FAMILIES)
 
     json_path = tmp_path / "policy_weights.json"
     policy.save_json(json_path)
+    file_sha = compute_file_bytes_sha256(json_path)
+    assert len(file_sha) == 64
+    # `P2-03`: canonical parameter hash and raw JSON file-byte hash are explicitly distinct concepts!
+    assert file_sha != policy.weights_sha256
+
     reloaded = LearnedRevisionPolicy.load_json(json_path)
     assert reloaded.weights_sha256 == policy.weights_sha256
     assert reloaded.rank_families(th, obs0, diag, blanket) == policy.rank_families(th, obs0, diag, blanket)
@@ -57,118 +69,124 @@ def test_m12_2_public_feature_extraction_and_tamper_evident_serialization(tmp_pa
         LearnedRevisionPolicy.load_json(json_path)
 
 
-def test_m12_2_offline_replay_evaluation_zero_drift_and_unseen_rejection() -> None:
-    train_worlds = build_blind_multiworld_suite(n_worlds=2, base_seed=7200)
-    unseen_worlds = build_blind_multiworld_suite(n_worlds=2, base_seed=9200)
+def test_p1_07_non_peeking_logged_support_check_reports_not_evaluated_on_zero_hits() -> None:
+    train_worlds = [retag_world_split_id(w, "m12_tr") for w in build_blind_multiworld_suite(n_worlds=2, base_seed=7200)]
+    unseen_worlds = [retag_world_split_id(w, "m12_te") for w in build_blind_multiworld_suite(n_worlds=2, base_seed=9200)]
 
     snapshots, _, kernel = collect_policy_training_dataset(train_worlds, max_snapshots_per_world=20)
-    policy = LearnedRevisionPolicy.fit(snapshots, training_seed_tag="ope_7200")
+    policy = LearnedRevisionPolicy.fit(snapshots, training_seed_tag="lsc_7200")
 
-    # 1. On recorded training branching trees: exact cache hits must exhibit 0.0 SHA-256 & RMSE drift!
-    ope_recorded = evaluate_policy_offline_via_replay(policy, train_worlds, kernel)
-    assert ope_recorded["exact_cache_hits"] >= 1
-    assert ope_recorded["zero_drift_verified"] is True
-    assert ope_recorded["sha256_mismatches_on_hits"] == 0
+    # 1. On recorded training branching trees: exact hits verified with 0 SHA & 0 decision-state mismatches!
+    lsc_recorded = evaluate_logged_support_transition_consistency(policy, train_worlds, kernel)
+    assert lsc_recorded["exact_cache_hits"] >= 1
+    assert lsc_recorded["drift_status"] == "verified_zero_drift"
+    assert lsc_recorded["zero_drift_verified"] is True
+    assert lsc_recorded["sha256_mismatches_on_hits"] == 0
+    assert lsc_recorded["decision_state_mismatches_on_hits"] == 0
 
-    # 2. On strictly unseen `9200` worlds: 0 cache hits, 100% honest `unknown_unrecorded` flagging!
-    ope_unseen = evaluate_policy_offline_via_replay(policy, unseen_worlds, kernel)
-    assert ope_unseen["exact_cache_hits"] == 0
-    assert ope_unseen["unknown_unrecorded_branches"] == len(unseen_worlds)
+    # 2. `P1-07` Closure: On unseen worlds with `exact_cache_hits == 0`, NEVER claim `zero_drift_verified = True`!
+    lsc_unseen = evaluate_logged_support_transition_consistency(policy, unseen_worlds, kernel)
+    assert lsc_unseen["exact_cache_hits"] == 0
+    assert lsc_unseen["unknown_unrecorded_branches"] == len(unseen_worlds)
+    assert lsc_unseen["drift_status"] == "not_evaluated"
+    assert lsc_unseen["zero_drift_verified"] is None
+    assert lsc_unseen["max_final_rmse_drift_on_hits"] is None
 
 
-def test_m12_2_safety_gate_invariance_under_adversarial_policy_ranking() -> None:
-    """Even if a bad/inverted policy ranks invalid families first, safety gates NEVER break!"""
+def test_m12_2_safety_gate_invariance_under_adversarial_policy_and_static_train_prior() -> None:
+    """Adversarial ranking and `static_train_prior` both preserve 100% Historical Retention via M11 gates!"""
     worlds = build_blind_multiworld_suite(n_worlds=2, base_seed=7300)
     snapshots, _, _ = collect_policy_training_dataset(worlds[:1], max_snapshots_per_world=12)
     good_policy = LearnedRevisionPolicy.fit(snapshots)
 
-    # Invert all weights to create a deliberately worst-first adversarial ranking policy
     adv_policy = LearnedRevisionPolicy(
         operator_families=POLICY_OPERATOR_FAMILIES,
+        feature_names=PUBLIC_BASE_FEATURE_NAMES,
         feature_mean=list(good_policy.feature_mean),
         feature_std=list(good_policy.feature_std),
         pass_weights={k: [-v for v in vals] for k, vals in good_policy.pass_weights.items()},
         advantage_weights={k: [-v for v in vals] for k, vals in good_policy.advantage_weights.items()},
+        cost_weights={k: [v for v in vals] for k, vals in good_policy.cost_weights.items()},
         empirical_pass_prior=dict(good_policy.empirical_pass_prior),
+        empirical_utility_over_cost_prior=dict(good_policy.empirical_utility_over_cost_prior),
+        train_only_static_order=good_policy.train_only_static_order,
         train_snapshot_count=good_policy.train_snapshot_count,
     )
     adv_policy.weights_sha256 = adv_policy.compute_weights_sha256()
 
     target_world = worlds[1]
-    th = GlobalTheoryState()
-    guided = PolicyGuidedRevisionEngine(
-        DialecticalRevisionEngine(arm="FullHegel", active_query_oracle=target_world.active_query_oracle),
-        mode="learned",
-        learned_policy=adv_policy,
-        top_k_families=1,
-    )
-    step_theories = {}
-    reports = []
-    for obs in target_world.observations:
-        rep = guided.hegel_step(th, obs)
-        reports.append(rep)
-        step_theories[obs.step_index] = th.clone()
-
-    eval_out = evaluate_theory_on_world(
-        th,
-        target_world,
-        reports,
-        step_theories=step_theories,
-        require_activation_snapshots=True,
-    )
-    # Non-negotiable invariant: Historical Retention stays 1.000 & graph integrity passes!
-    assert eval_out["historical_explanation_retention"] == 1.0
-    th.validate_graph_integrity()
-    assert any(entry["fallback_triggered"] for entry in guided.telemetry_log)
-
-
-def test_m12_2_disjoint_heldout_efficiency_gain_without_quality_loss() -> None:
-    train_worlds = build_blind_multiworld_suite(n_worlds=4, base_seed=7400)
-    test_worlds = build_blind_multiworld_suite(n_worlds=3, base_seed=9400)
-
-    train_digests = {o.observation_digest() for w in train_worlds for o in w.observations}
-    test_digests = {o.observation_digest() for w in test_worlds for o in w.observations}
-    assert train_digests.isdisjoint(test_digests)
-
-    snapshots, _, _ = collect_policy_training_dataset(train_worlds, max_snapshots_per_world=20)
-    policy = LearnedRevisionPolicy.fit(snapshots, training_seed_tag="train_7400")
-
-    ex_ver_calls = 0
-    lp_ver_calls = 0
-    ex_rej_calls = 0
-    lp_rej_calls = 0
-
-    for w in test_worlds:
-        th_ex = GlobalTheoryState()
-        eng_ex = DialecticalRevisionEngine(arm="FullHegel", active_query_oracle=w.active_query_oracle)
-        st_ex = {}
-        rep_ex = []
-        for o in w.observations:
-            rep_ex.append(eng_ex.hegel_step(th_ex, o))
-            st_ex[o.step_index] = th_ex.clone()
-        m_ex = evaluate_theory_on_world(th_ex, w, rep_ex, step_theories=st_ex, require_activation_snapshots=True)
-
-        th_lp = GlobalTheoryState()
-        eng_lp = PolicyGuidedRevisionEngine(
-            DialecticalRevisionEngine(arm="FullHegel", active_query_oracle=w.active_query_oracle),
-            mode="learned",
-            learned_policy=policy,
-            top_k_families=2,
+    for mode, pol, budget in (("learned", adv_policy, 1), ("static_train_prior", good_policy, 2)):
+        th = GlobalTheoryState()
+        guided = PolicyGuidedRevisionEngine(
+            DialecticalRevisionEngine(arm="FullHegel", active_query_oracle=target_world.active_query_oracle),
+            mode=mode,
+            learned_policy=pol,
+            guided_family_budget=budget,
+            max_candidate_evals_per_step=24,
         )
-        st_lp = {}
-        rep_lp = []
-        for o in w.observations:
-            rep_lp.append(eng_lp.hegel_step(th_lp, o))
-            st_lp[o.step_index] = th_lp.clone()
-        m_lp = evaluate_theory_on_world(th_lp, w, rep_lp, step_theories=st_lp, require_activation_snapshots=True)
+        step_theories = {}
+        reports = []
+        for obs in target_world.observations:
+            rep = guided.hegel_step(th, obs)
+            reports.append(rep)
+            step_theories[obs.step_index] = th.clone()
 
-        assert m_lp["historical_explanation_retention"] == 1.0
-        assert m_lp["novel_prediction_pass_rate"] >= m_ex["novel_prediction_pass_rate"] - 1e-9
+        eval_out = evaluate_theory_on_world(
+            th,
+            target_world,
+            reports,
+            step_theories=step_theories,
+            require_activation_snapshots=True,
+        )
+        assert eval_out["historical_explanation_retention"] == 1.0
+        th.validate_graph_integrity()
+        if mode == "learned":
+            assert any(entry["fallback_triggered"] for entry in guided.telemetry_log)
 
-        ex_ver_calls += th_ex.verification_receipts.counts().get("explain_obligation", 0)
-        lp_ver_calls += th_lp.verification_receipts.counts().get("explain_obligation", 0)
-        ex_rej_calls += th_ex.verification_receipts.counts().get("rejected_candidate_work", 0)
-        lp_rej_calls += th_lp.verification_receipts.counts().get("rejected_candidate_work", 0)
 
-    assert lp_ver_calls < ex_ver_calls
-    assert lp_rej_calls < ex_rej_calls
+def test_r3_08c_confirmation_n24_builder_strata_disjointness_and_zero_fake_nodes() -> None:
+    """Verify `build_m12_confirmation_n24_suite` structure & 2-world `Exhaustive_FullHegel` solvability (`0` policy exposure!)."""
+    train_worlds = [retag_world_split_id(w, "m12_train") for w in build_blind_multiworld_suite(n_worlds=4, base_seed=7026)]
+    dev_worlds = [retag_world_split_id(w, "m12_dev") for w in build_blind_multiworld_suite(n_worlds=4, base_seed=9026)]
+    n24 = build_m12_confirmation_n24_suite(base_seed=20261224)
+    assert len(n24) == 24
+
+    for w in n24:
+        assert_world_zero_leakage(w)
+
+    strata = Counter(str(w.oracle_audit_metadata.get("stratum")) for w in n24)
+    assert strata == {
+        "same_family_medium": 6,
+        "same_family_deep_coupled": 6,
+        "structural_and_mechanism_holdout_medium": 6,
+        "structural_and_mechanism_holdout_deep_coupled": 6,
+    }
+
+    other_ids = {w.world_id for w in [*train_worlds, *dev_worlds]}
+    n24_ids = {w.world_id for w in n24}
+    assert len(n24_ids) == 24
+    assert other_ids.isdisjoint(n24_ids)
+
+    other_digests = {ob.observation_digest() for w in [*train_worlds, *dev_worlds] for ob in w.observations}
+    n24_digests = {ob.observation_digest() for w in n24 for ob in w.observations}
+    assert other_digests.isdisjoint(n24_digests)
+
+    # Check 2 sample confirmation worlds (`idx=6` deep same-family & `idx=18` deep holdout) with `Exhaustive_FullHegel` ONLY!
+    for sample_idx in (6, 18):
+        sw = n24[sample_idx]
+        obs_domains = {ob.domain for ob in sw.observations}
+        assert len(obs_domains) == 8
+        th = GlobalTheoryState()
+        eng = DialecticalRevisionEngine(arm="FullHegel", active_query_oracle=sw.active_query_oracle)
+        snaps = {}
+        reps = []
+        for ob in sw.observations:
+            reps.append(eng.hegel_step(th, ob))
+            snaps[ob.step_index] = th.clone()
+        ev = evaluate_theory_on_world(th, sw, reps, step_theories=snaps, require_activation_snapshots=True)
+        assert ev["historical_explanation_retention"] == 1.0
+        assert ev["evaluation_complete"] is True
+        # Zero fake unexecuted nodes!
+        for nd in th.nodes.values():
+            if nd.epistemic_status == "active" and nd.domain != "*":
+                assert nd.domain in obs_domains

@@ -1074,7 +1074,8 @@ def test_m11_unify_extends_a_shared_quadratic_to_a_third_domain() -> None:
         assert checked.bound_node_versions[shared_id] == shared.version
 
 
-def test_symbolic_mechanism_unify_transfers_to_sparse_domain() -> None:
+@pytest.mark.parametrize("arm", ["FullHegel", "WormholeDAG"])
+def test_symbolic_mechanism_unify_transfers_to_sparse_domain(arm: str) -> None:
     expression = "A * exp(-k * u_0) * sin(w * u_0 + phi) + c"
     source_params = {"A": 1.8, "k": 0.19, "w": 2.3, "phi": 0.35, "c": 0.4}
     target_params = {**source_params, "A": 3.1, "c": -0.7}
@@ -1106,13 +1107,17 @@ def test_symbolic_mechanism_unify_transfers_to_sparse_domain() -> None:
     inherited = SymbolicMechanism.from_dict(donor.metadata["symbolic_mechanism"])
     assert inherited.parameter_values == pytest.approx(source_params, abs=1e-7)
     full = local.clone()
-    engine = DialecticalRevisionEngine(arm="FullHegel")
+    engine = DialecticalRevisionEngine(arm=arm)
     report = engine.hegel_step(full, target)
     assert report.chosen_action == "Unify" and report.contradiction_resolved, report.candidate_scores
     transferred, = full.active_nodes("C")
     assert transferred.wormhole_peer_ids == [donor.node_id]
     assert transferred.metadata["transferred_from"] == donor.node_id
     assert transferred.feature_role_map == {"__r0": "q_1"}
+    assert transferred.scope_guard == [{"field": "q_1", "op": ">=", "value": 0.0}]
+    assert not full.active_nodes("*")
+    outside = full.predict_rows_detailed("C", target.feature_names, [[0.3, -0.1]])
+    assert outside.execution_status == "OUT_OF_SCOPE"
     calibrated = SymbolicMechanism.from_dict(transferred.metadata["symbolic_mechanism"])
     assert calibrated.parameter_values == pytest.approx(target_params, abs=1e-7)
     for name in inherited.nonlinear_parameters:
@@ -1137,6 +1142,27 @@ def test_symbolic_mechanism_unify_transfers_to_sparse_domain() -> None:
     confirmation = engine.hegel_step(local.clone(), repeated)
     assert confirmation.initial_rmse <= repeated.tolerance
     assert "Unify" in confirmation.candidate_scores
+
+
+@pytest.mark.parametrize("guard_feature", ["u", "temperature"])
+def test_r3_guarded_basis_donor_requires_a_mapped_guard(guard_feature) -> None:
+    theory = GlobalTheoryState()
+    theory.upsert_node(TheoryNode(
+        "donor", "A", "scoped_branch", "Scoped quadratic",
+        basis_terms=["u**2"], weights=[1.0],
+        scope_guard=[{"field": guard_feature, "op": ">=", "value": 0.0}],
+    ))
+    x = np.array([0.3, 2.0, 3.4, 5.0])
+    obs = _make_obs("sparse_c", 0, "C", ("q0", "q1"), np.column_stack([-np.ones(len(x)), x]), x**2, 0.01)
+    report = DialecticalRevisionEngine(arm="WormholeDAG").hegel_step(theory, obs)
+    if guard_feature == "temperature":
+        assert "Unify" not in report.candidate_scores
+    else:
+        assert report.chosen_action == "Unify" and report.contradiction_resolved
+        transferred, = theory.active_nodes("C")
+        assert transferred.scope_guard == [{"field": "q1", "op": ">=", "value": 0.0}]
+        pred = theory.predict_rows_detailed("C", obs.feature_names, [[-1.0, -0.3]])
+        assert pred.execution_status == "OUT_OF_SCOPE"
 
 
 def test_symbolic_mechanism_unify_promotes_shared_and_extends_third_domain() -> None:
@@ -1235,11 +1261,15 @@ def test_symbolic_mechanism_ancestor_reweight_propagates_to_unseen_fourth_domain
     assert np.sqrt(np.mean((before.values - truth(x_ood[:, 0]))**2)) > 0.1
     wide = np.linspace(0.3, 8.0, 32)
     counterexample = _make_obs("counter_c", 2, "C", ("x_C",), wide, truth(wide), 0.02)
+    control = theory.clone()
+    control_report = DialecticalRevisionEngine(arm="WormholeDAG").hegel_step(control, counterexample)
+    assert control_report.chosen_action != "AncestorReweight"
+    np.testing.assert_array_equal(control.predict_rows_detailed("D", ("x_D",), x_ood).values, before.values)
     refit_rows = []
     fit = m11_dialectical_engine.fit_symbolic_mechanism
 
     def record_fit(mechanism, feature_names, x_rows, y_values, **kwargs):
-        if tuple(feature_names) == ("__r0",):
+        if "residual_scale" in kwargs:
             refit_rows.append(np.column_stack((x_rows, y_values)))
         return fit(mechanism, feature_names, x_rows, y_values, **kwargs)
 
@@ -1261,6 +1291,115 @@ def test_symbolic_mechanism_ancestor_reweight_propagates_to_unseen_fourth_domain
     after = theory.predict_rows_detailed("D", ("x_D",), x_ood)
     assert after.is_valid_in_scope and after.explanation_path == before.explanation_path
     assert np.sqrt(np.mean((after.values - truth(x_ood[:, 0]))**2)) < 0.01
+
+
+@pytest.mark.parametrize("graph", ["one_child", "overlap", "two_paths"])
+def test_r3_symbolic_ancestor_fits_the_executed_residual_rows(graph, monkeypatch) -> None:
+    theory = GlobalTheoryState()
+    mechanism = SymbolicMechanism("A * x", ("A",), parameter_values={"A": 1.0})
+    theory.upsert_node(TheoryNode(
+        "p", "d", "mid_mechanism", "Shared slope", basis_terms=["A * x"],
+        metadata={"symbolic_mechanism": mechanism.to_dict(), "is_router_only": True},
+    ))
+    if graph == "two_paths":
+        for nid, offset in (("left", 2.0), ("right", 5.0)):
+            theory.upsert_node(TheoryNode(
+                nid, "d", "mid_mechanism", nid, basis_terms=["1"], weights=[offset],
+                parent_node_ids=["p"], metadata={"composition_mode": "additive_residual", "is_router_only": True},
+            ))
+    if graph != "one_child":
+        theory.upsert_node(TheoryNode(
+            "a", "d", "scoped_branch", "Ordinary residual path",
+            basis_terms=["z"], weights=[-8.0 if graph == "overlap" else 3.0],
+            parent_node_ids=["p"], metadata={"composition_mode": "additive_residual"},
+        ))
+    theory.upsert_node(TheoryNode(
+        "c", "d", "scoped_branch", "Winning residual path", basis_terms=["z"], weights=[3.0],
+        parent_node_ids=["left", "right"] if graph == "two_paths" else ["p"],
+        scope_guard=[{"field": "z", "op": ">=", "value": 0.0}] if graph != "one_child" else [],
+        metadata={"composition_mode": "additive_residual"},
+    ))
+
+    historical_rows = np.array([[1e-9, 1.0], [2e-9, 4.0]])
+    current_rows = np.array([[1.0, 1.0], [2.0, 4.0], [6.0, 2.0], [3.0, 7.0]])
+    if graph == "two_paths":
+        current_rows[1, 1] *= -1.0
+
+    def observations(eid, step, rows):
+        x, z = rows.T
+        multiplicities = np.where((graph == "two_paths") & (z >= 0), 2, 1)
+        targets = 2 * multiplicities * x + 3 * z + 7 * (multiplicities == 2)
+        return _make_obs(eid, step, "d", ("x", "z"), rows, targets, 0.01), multiplicities
+
+    history, history_counts = observations("old", 0, historical_rows)
+    new, new_counts = observations("new", 1, current_rows)
+    assert theory.explain_obligation(history).is_currently_validated
+    assert theory.explain_obligation(new, update_ledger=False).residual_rmse > new.tolerance
+
+    fitted_scales = []
+    fit = m11_dialectical_engine.fit_symbolic_mechanism
+
+    def record_fit(*args, **kwargs):
+        if "residual_scale" in kwargs:
+            fitted_scales.append(kwargs["residual_scale"])
+        return fit(*args, **kwargs)
+
+    monkeypatch.setattr(m11_dialectical_engine, "fit_symbolic_mechanism", record_fit)
+    report = DialecticalRevisionEngine(arm="FixedGraph").hegel_step(theory, new)
+    assert report.chosen_action == "AncestorReweight" and report.contradiction_resolved
+    assert report.final_rmse < 1e-6
+    assert theory.obligations["old"].is_currently_validated
+    assert theory.nodes["p"].metadata["symbolic_mechanism"]["parameter_values"]["A"] == pytest.approx(2.0)
+    scales, = fitted_scales
+    np.testing.assert_array_equal(scales, np.r_[new_counts, history_counts])
+
+
+def test_r3_shared_symbolic_local_fork_keeps_the_peer_prediction() -> None:
+    theory = GlobalTheoryState()
+    shared = SymbolicMechanism("A * u", ("A",), parameter_constraints={"A": (0.0, 6.0)}, parameter_values={"A": 2.0})
+    theory.upsert_node(TheoryNode(
+        "shared", "*", "abstract_principle", "Shared slope",
+        basis_terms=[shared.expression], feature_role_map={"u": "fallback"},
+        metadata={"symbolic_mechanism": shared.to_dict(), "domain_role_maps": {"a": {"u": "x_a"}, "b": {"u": "x_b"}}},
+    ))
+    a = np.linspace(0.25, 5.0, 16)
+    b_old = np.array([0.0, 1e-9, 2e-9])
+    b_new = np.linspace(0.5, 6.0, 19)
+    old_a = _make_obs("a_old", 0, "a", ("x_a",), a, 2 * a, 0.01)
+    old_b = _make_obs("b_old", 1, "b", ("x_b",), b_old, 2 * b_old, 0.01)
+    new_b = _make_obs("b_new", 2, "b", ("fallback", "x_b"), np.column_stack([np.sin(b_new), b_new]), 4 * b_new, 0.01)
+    for obs in (old_a, old_b):
+        assert theory.explain_obligation(obs).is_currently_validated
+    before = theory.predict_observation_detailed(old_a).values.tobytes()
+    report = DialecticalRevisionEngine(arm="FullHegel").hegel_step(theory, new_b)
+    assert report.chosen_action == "LocalRefit" and report.contradiction_resolved, report.candidate_scores
+    assert report.final_rmse < 1e-6
+    assert theory.predict_observation_detailed(old_a).values.tobytes() == before
+    assert theory.nodes["shared"].metadata["domain_role_maps"] == {"a": {"u": "x_a"}}
+    assert theory.nodes["shared"].metadata["symbolic_mechanism"] == shared.to_dict()
+    fork, = theory.active_nodes("b")
+    assert fork.feature_role_map == {"u": "x_b"}
+    assert [node.node_id for node in theory.routing_candidates_for_domain("b")] == [fork.node_id]
+    fitted = SymbolicMechanism.from_dict(fork.metadata["symbolic_mechanism"])
+    assert fitted.parameter_values == pytest.approx({"A": 4.0})
+    assert replace(fitted, parameter_values={"A": 2.0}) == shared
+
+
+def test_r3_verification_receipts_survive_rollback_and_cold_reload(tmp_path: Path) -> None:
+    theory = GlobalTheoryState()
+    obs = _make_obs("unresolved", 0, "d", ("x",), np.array([1.0, 2.0]), np.array([3.0, 4.0]), 0.01)
+    theory.append_observation(obs)
+    for i in range(6):
+        with theory.transaction():
+            assert not theory.explain_obligation(obs, update_ledger=False).is_currently_validated
+            theory.verification_receipts.record("rejected_candidate_work", evidence_id=obs.evidence_id, candidate_id=str(i))
+    before = theory.verification_receipts.events
+    counts = theory.verification_receipts.counts()
+    loaded = GlobalTheoryState.load_checkpoint(theory.save_checkpoint(tmp_path / "theory.json"))
+    assert len(before) == len(loaded.verification_receipts.events) == 12
+    assert loaded.verification_receipts.events == before
+    assert loaded.verification_receipts.counts() == counts == {"explain_obligation": 6, "rejected_candidate_work": 6}
+    assert loaded.verification_receipts.record("explain_obligation", evidence_id=obs.evidence_id) == "m11v_13"
 
 
 def test_m11_2_wormhole_dag_keeps_good_local_fit_and_repairs_refuted_transfer() -> None:

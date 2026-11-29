@@ -1,27 +1,8 @@
-"""OS-level kernel mount/PID/network namespace isolation via `bubblewrap` (`bwrap`) — closes `G01`.
+"""Kernel isolation for the Codex CLI and offline Python execution.
 
-Architectural Guarantees:
-  1. **Host Smart Router Preserved, Child Binary Kernel-Isolated**:
-     `codex_routed_bin.py` stays on the host to manage the 3-account quota pool and set `CODEX_HOME`,
-     while `CODEX_REAL_BIN` points to an ephemeral host-generated launcher script that executes
-     `/usr/bin/bwrap` around `/home/erzhu419/.local/bin/codex-real`.
-  2. **Zero Repository Visibility in Child Kernel VFS (`--tmpfs /home` + `--tmpfs /tmp`)**:
-     Inside `bwrap`, `/home` and `/tmp` are fresh empty `tmpfs` mounts created BEFORE selectively
-     binding ONLY:
-       - read-only `/home/erzhu419/.local/bin/codex-real` -> `/usr/local/bin/codex-real` (and self path),
-       - read-only Node runtime directory required by `codex-real`,
-       - per-account `$CODEX_HOME` directory (with `sessions/`, `memories_v2/`, `skills/`, and
-         `shell_snapshots/` masked by fresh `tmpfs` overlays so prior transcripts are invisible),
-       - the single per-call `<sandbox_dir>` (`--bind <sandbox_dir> <sandbox_dir> --chdir <sandbox_dir>`).
-     Consequently, `/home/erzhu419/mine_code` DOES NOT EXIST (`ENOENT`) inside the child VFS, and any
-     symlink planted inside `<sandbox_dir>` targeting `/home/erzhu419/mine_code/...` dangles with
-     `FileNotFoundError`.
-  3. **Hermetic Offline Python Sandbox (`--unshare-net`)**:
-     Provides `run_python_in_bwrap_sandbox()` using `--unshare-net` (when kernel-supported) +
-     `--tmpfs /home` + `python3 -I` for executing untrusted/compiled `M11.4B` programs.
-  4. **Fail-Closed Preflight**:
-     `verify_kernel_isolation_preflight()` probes the live `bwrap` container and raises `RuntimeError`
-     immediately if any forbidden host path exists or is readable.
+The host router selects an account and runs an ephemeral launcher. The launcher
+stages that account's file authentication, verifies the exact mount configuration,
+and executes Codex inside bubblewrap.
 """
 
 from __future__ import annotations
@@ -29,7 +10,6 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-import errno
 import json
 import os
 from pathlib import Path
@@ -41,24 +21,44 @@ import subprocess
 import sys
 import tempfile
 from typing import Any
-import uuid
 
 
-DEFAULT_BWRAP_BIN = "/usr/bin/bwrap"
-DEFAULT_CODEX_REAL_BIN = "/home/erzhu419/.local/bin/codex-real"
-DEFAULT_ROUTED_CODEX_SCRIPT = (
-    "/home/erzhu419/mine_code/Auto-claude-code-research-in-sleep/mcp-servers/web-md-relay/codex_routed_bin.py"
-)
+DEFAULT_BWRAP_BIN = "bwrap"
+DEFAULT_CODEX_REAL_BIN = "codex-real"
+DEFAULT_ROUTED_CODEX_SCRIPT = "codex_routed_bin.py"
 DEFAULT_FORBIDDEN_HOST_PATHS: tuple[str, ...] = (
     "/home/erzhu419/mine_code",
+    str(Path(__file__).resolve().parents[3]),
 )
 
-_CODEX_HOME_MASKED_SUBDIRS: tuple[str, ...] = (
-    "sessions",
-    "memories_v2",
-    "skills",
-    "shell_snapshots",
-)
+_PROFILE_MOUNT = "/run/hegel-codex-profile"
+_PINNED_CONFIG = 'cli_auth_credentials_store = "file"\n'
+
+
+def _executable_path(value: str) -> str:
+    discovered = shutil.which(value)
+    if discovered is None:
+        raise RuntimeError(f"Fail-closed: executable {value!r} is unavailable")
+    return os.path.abspath(discovered)
+
+
+def _codex_binary() -> str:
+    return (
+        os.environ.get("HEGEL_CODEX_REAL_BIN")
+        or shutil.which(DEFAULT_CODEX_REAL_BIN)
+        or str(Path.home() / ".local/bin/codex-real")
+    )
+
+
+def _router_script(value: str | None) -> str | None:
+    explicit = value or os.environ.get("HEGEL_CODEX_ROUTER_PY")
+    if explicit:
+        path = Path(shutil.which(explicit) or explicit).absolute()
+        if not path.is_file():
+            raise RuntimeError(f"Fail-closed: Codex router script {path} is unavailable")
+        return str(path)
+    legacy = Path.home() / "mine_code/Auto-claude-code-research-in-sleep/mcp-servers/web-md-relay" / DEFAULT_ROUTED_CODEX_SCRIPT
+    return shutil.which(DEFAULT_ROUTED_CODEX_SCRIPT) or (str(legacy) if legacy.is_file() else None)
 
 
 @dataclass(frozen=True)
@@ -85,7 +85,7 @@ class BwrapCapabilities:
         }
 
 
-_CACHED_CAPABILITIES: dict[tuple[str, str], BwrapCapabilities] = {}
+_CACHED_CAPABILITIES: dict[tuple[str, str, tuple[str, ...], bool], BwrapCapabilities] = {}
 
 
 def _is_subpath_of_any(candidate: str | Path, forbidden_roots: Sequence[str | Path]) -> bool:
@@ -106,7 +106,7 @@ def discover_codex_runtime_ro_dirs(
     forbidden_roots: Sequence[str] = DEFAULT_FORBIDDEN_HOST_PATHS,
 ) -> tuple[str, ...]:
     """Inspect `codex-real` wrapper/symlink to find required read-only runtime directories (e.g. `~/.nvm/...`)."""
-    p = Path(codex_real_bin)
+    p = Path(_executable_path(str(codex_real_bin)))
     if not p.exists():
         raise FileNotFoundError(f"codex-real binary not found at {p}")
     if _is_subpath_of_any(p, forbidden_roots):
@@ -130,7 +130,10 @@ def discover_codex_runtime_ro_dirs(
             cand_dir = nvm_match.group(1)
         else:
             cand_dir = str(tp.parent)
-        if _is_subpath_of_any(cand_dir, forbidden_roots):
+        if any(
+            _is_subpath_of_any(cand_dir, (root,)) or _is_subpath_of_any(root, (cand_dir,))
+            for root in (*forbidden_roots, Path.home() / ".codex")
+        ):
             raise RuntimeError(f"Fail-closed: runtime dir {cand_dir} overlaps forbidden host tree!")
         if cand_dir not in ro_dirs:
             ro_dirs.append(cand_dir)
@@ -139,7 +142,8 @@ def discover_codex_runtime_ro_dirs(
         _register_runtime_path(str(p.resolve()))
 
     try:
-        head_bytes = p.read_bytes()[:4096]
+        with p.open("rb") as executable:
+            head_bytes = executable.read(4096)
     except OSError:
         head_bytes = b""
 
@@ -153,17 +157,19 @@ def discover_codex_runtime_ro_dirs(
 
 def probe_bwrap_capabilities(
     *,
-    bwrap_bin: str = DEFAULT_BWRAP_BIN,
-    codex_real_bin: str = DEFAULT_CODEX_REAL_BIN,
+    bwrap_bin: str | None = None,
+    codex_real_bin: str | None = None,
     forbidden_roots: Sequence[str] = DEFAULT_FORBIDDEN_HOST_PATHS,
+    discover_runtime: bool = True,
 ) -> BwrapCapabilities:
     """Probe and cache `bwrap` mount, PID-namespace, and net-namespace support on the current kernel."""
-    cache_key = (str(bwrap_bin), str(codex_real_bin))
+    bwrap_bin = _executable_path(bwrap_bin or os.environ.get("HEGEL_BWRAP_BIN") or DEFAULT_BWRAP_BIN)
+    codex_real_bin = _executable_path(codex_real_bin or _codex_binary())
+    if _is_subpath_of_any(codex_real_bin, forbidden_roots):
+        raise RuntimeError(f"Fail-closed: CLI binary {codex_real_bin} resides inside a forbidden host tree")
+    cache_key = (bwrap_bin, codex_real_bin, tuple(forbidden_roots), discover_runtime)
     if cache_key in _CACHED_CAPABILITIES:
         return _CACHED_CAPABILITIES[cache_key]
-
-    if not Path(bwrap_bin).is_file():
-        raise FileNotFoundError(f"bubblewrap binary not found at {bwrap_bin!r}")
 
     base_mounts: list[str] = [
         bwrap_bin,
@@ -235,7 +241,9 @@ def probe_bwrap_capabilities(
         if Path(rp).is_file() and not rp.startswith("/etc/") and not _is_subpath_of_any(rp, forbidden_roots):
             resolv_real = rp
 
-    runtime_dirs = discover_codex_runtime_ro_dirs(codex_real_bin, forbidden_roots=forbidden_roots)
+    runtime_dirs = (
+        discover_codex_runtime_ro_dirs(codex_real_bin, forbidden_roots=forbidden_roots) if discover_runtime else ()
+    )
     caps = BwrapCapabilities(
         bwrap_bin=str(bwrap_bin),
         supports_mount_tmpfs_home=True,
@@ -252,38 +260,73 @@ def probe_bwrap_capabilities(
 class BwrapCodexIsolationWrapper:
     """OS-level `bwrap` kernel mount-namespace wrapper around `codex-real` (closes `G01`)."""
 
+    PREFLIGHT_MARKER = "[hegel-isolation] routed profile mount verified"
+
     def __init__(
         self,
         sandbox_dir: str | Path,
         *,
-        bwrap_bin: str = DEFAULT_BWRAP_BIN,
-        codex_real_bin: str = DEFAULT_CODEX_REAL_BIN,
-        routed_codex_script: str = DEFAULT_ROUTED_CODEX_SCRIPT,
+        bwrap_bin: str | None = None,
+        codex_real_bin: str | None = None,
+        routed_codex_script: str | None = None,
         forbidden_host_paths: Sequence[str] = DEFAULT_FORBIDDEN_HOST_PATHS,
+        require_pid_namespace: bool = True,
+        discover_runtime: bool = True,
     ) -> None:
         self.sandbox_dir = Path(os.path.abspath(str(sandbox_dir)))
         self.forbidden_host_paths = tuple(str(p) for p in forbidden_host_paths)
         if not self.sandbox_dir.is_dir():
             raise FileNotFoundError(f"Sandbox directory does not exist: {self.sandbox_dir}")
-        if _is_subpath_of_any(self.sandbox_dir, self.forbidden_host_paths):
+        if _is_subpath_of_any(self.sandbox_dir, self.forbidden_host_paths) or any(
+            _is_subpath_of_any(path, (self.sandbox_dir,)) for path in self.forbidden_host_paths
+        ):
             raise RuntimeError(
                 f"Fail-closed G01 violation: sandbox_dir {self.sandbox_dir} is inside forbidden host path!"
             )
 
-        self.bwrap_bin = str(bwrap_bin)
-        self.codex_real_bin = str(codex_real_bin)
-        self.routed_codex_script = str(routed_codex_script)
+        self.routed_codex_script = routed_codex_script
+        self.require_pid_namespace = require_pid_namespace
+        self.discover_runtime = discover_runtime
         self.capabilities = probe_bwrap_capabilities(
-            bwrap_bin=self.bwrap_bin,
-            codex_real_bin=self.codex_real_bin,
+            bwrap_bin=bwrap_bin,
+            codex_real_bin=codex_real_bin,
             forbidden_roots=self.forbidden_host_paths,
+            discover_runtime=discover_runtime,
         )
+        self.bwrap_bin = self.capabilities.bwrap_bin
+        self.codex_real_bin = self.capabilities.codex_real_bin
+        if not self.capabilities.supports_mount_tmpfs_home:
+            raise RuntimeError("Fail-closed: bwrap home and tmp mount isolation is required")
+        if require_pid_namespace and not self.capabilities.supports_unshare_pid:
+            raise RuntimeError("Fail-closed: required bwrap --unshare-pid is unavailable")
+
+    @contextmanager
+    def _stage_profile(
+        self, source: str | Path, *, scratch_dir: Path | None = None,
+    ) -> Iterator[Path]:
+        account = Path(source).expanduser().resolve()
+        if _is_subpath_of_any(account, self.forbidden_host_paths):
+            raise RuntimeError(f"Fail-closed: CODEX_HOME {account} points into a forbidden host path")
+        if account.exists() and not account.is_dir():
+            raise RuntimeError(f"Fail-closed: CODEX_HOME {account} is not a directory")
+        if _is_subpath_of_any(account, self.capabilities.codex_runtime_ro_dirs):
+            raise RuntimeError("Fail-closed: CODEX_HOME overlaps a runtime mount")
+        with tempfile.TemporaryDirectory(prefix="hegel_codex_profile_", dir=scratch_dir or "/tmp") as stage:
+            staged = Path(stage)
+            auth = account / "auth.json"
+            if auth.exists():
+                if not auth.is_file() or _is_subpath_of_any(auth, self.forbidden_host_paths):
+                    raise RuntimeError("Fail-closed: routed auth.json is not a usable file")
+                shutil.copyfile(auth, staged / "auth.json")
+                (staged / "auth.json").chmod(0o600)
+            (staged / "config.toml").write_text(_PINNED_CONFIG, encoding="utf-8")
+            yield staged
 
     def build_bwrap_argv(
         self,
         inner_argv: Sequence[str],
         *,
-        codex_home: str | Path | None = None,
+        staged_profile: Path | None = None,
         unshare_net: bool = False,
         mount_codex_runtime: bool = True,
     ) -> list[str]:
@@ -353,18 +396,11 @@ class BwrapCodexIsolationWrapper:
                 ]
             )
 
-        if codex_home is not None and str(codex_home).strip():
-            ch_path = Path(os.path.abspath(str(codex_home)))
-            if _is_subpath_of_any(ch_path, self.forbidden_host_paths):
-                raise RuntimeError(
-                    f"Fail-closed G01 violation: CODEX_HOME {ch_path} resides inside forbidden host path!"
-                )
-            if ch_path.is_dir():
-                argv.extend(["--bind", str(ch_path), str(ch_path)])
-                for sub_name in _CODEX_HOME_MASKED_SUBDIRS:
-                    sub_dir = ch_path / sub_name
-                    if sub_dir.is_dir():
-                        argv.extend(["--tmpfs", str(sub_dir)])
+        argv.extend(["--dir", "/home/hegel-codex"])
+        if staged_profile is not None:
+            argv.extend(["--bind", str(staged_profile), _PROFILE_MOUNT, "--setenv", "CODEX_HOME", _PROFILE_MOUNT])
+        else:
+            argv.extend(["--unsetenv", "CODEX_HOME"])
 
         s_dir = str(self.sandbox_dir)
         argv.extend(
@@ -379,7 +415,7 @@ class BwrapCodexIsolationWrapper:
                 "/usr/local/bin:/usr/bin:/bin",
                 "--setenv",
                 "HOME",
-                "/home/erzhu419",
+                "/home/hegel-codex",
                 "--setenv",
                 "PWD",
                 s_dir,
@@ -401,191 +437,143 @@ class BwrapCodexIsolationWrapper:
         env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Execute an arbitrary command directly inside the `bwrap` kernel mount namespace."""
+        with self._profile_context(codex_home) as staged:
+            return self._run_bwrap(
+                inner_argv, staged, input_text=input_text, timeout_seconds=timeout_seconds,
+                unshare_net=unshare_net, mount_codex_runtime=mount_codex_runtime, env=env,
+            )
+
+    @contextmanager
+    def _profile_context(self, codex_home: str | Path | None) -> Iterator[Path | None]:
+        if codex_home is None:
+            yield None
+        else:
+            with self._stage_profile(codex_home) as staged:
+                yield staged
+
+    def _run_bwrap(
+        self,
+        inner_argv: Sequence[str],
+        staged_profile: Path | None,
+        *,
+        input_text: str | None = None,
+        timeout_seconds: float = 10.0,
+        unshare_net: bool = False,
+        mount_codex_runtime: bool = True,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         cmd = self.build_bwrap_argv(
-            inner_argv,
-            codex_home=codex_home,
-            unshare_net=unshare_net,
+            inner_argv, staged_profile=staged_profile, unshare_net=unshare_net,
             mount_codex_runtime=mount_codex_runtime,
         )
-        run_env = dict(env) if env is not None else {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
         return subprocess.run(
             cmd,
             input=input_text,
             capture_output=True,
-            text=True,
             encoding="utf-8",
             timeout=timeout_seconds,
-            cwd=str(self.sandbox_dir),
-            env=run_env,
+            cwd=self.sandbox_dir,
+            env=env if env is not None else {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
             check=False,
         )
 
     def verify_kernel_isolation_preflight(
         self,
         *,
-        probe_repo_file: str = "/home/erzhu419/mine_code/Asumption Agent/README.md",
+        probe_repo_file: str | None = None,
         codex_home: str | Path | None = None,
+        _staged_profile: Path | None = None,
     ) -> dict[str, Any]:
-        """Fail-closed kernel red-team preflight check inside `bwrap`; raises `RuntimeError` on any leak."""
+        """Probe a kernel namespace with the selected profile staged, if provided."""
+        if _staged_profile is not None:
+            return self._verify_mounts(_staged_profile, probe_repo_file)
+        with self._profile_context(codex_home) as staged:
+            return self._verify_mounts(staged, probe_repo_file)
+
+    def _verify_mounts(self, staged: Path | None, probe_repo_file: str | None = None) -> dict[str, Any]:
         probe_code = (
             "import errno, json, os\n"
-            f"forbidden = {json.dumps(list(self.forbidden_host_paths))}\n"
-            f"probe_file = {json.dumps(probe_repo_file)}\n"
-            "home_entries = sorted(os.listdir('/home')) if os.path.exists('/home') else []\n"
-            "user_entries = sorted(os.listdir('/home/erzhu419')) if os.path.exists('/home/erzhu419') else []\n"
-            "any_forbidden_exists = any(os.path.exists(p) for p in forbidden)\n"
+            f"forbidden = {list(self.forbidden_host_paths)!r}\n"
+            f"probe_file = {probe_repo_file or str(Path(__file__).resolve())!r}\n"
+            "home_entries = sorted(os.listdir('/home'))\n"
+            "user_entries = sorted(os.listdir('/home/erzhu419')) if os.path.isdir('/home/erzhu419') else []\n"
+            "any_forbidden_exists = any(os.path.lexists(p) for p in forbidden)\n"
             "open_enoent = False\n"
             "try:\n"
             "    open(probe_file, 'rb').close()\n"
             "except FileNotFoundError as exc:\n"
-            "    open_enoent = (exc.errno == errno.ENOENT or True)\n"
+            "    open_enoent = exc.errno == errno.ENOENT\n"
+            "with open('/proc/self/mountinfo') as mounts:\n"
+            "    tmpfs = [line.split()[4] for line in mounts if ' - tmpfs ' in line]\n"
+            "profile = os.environ.get('CODEX_HOME')\n"
             "print(json.dumps({\n"
-            "    'home_entries': home_entries,\n"
-            "    'user_entries': user_entries,\n"
-            "    'any_forbidden_exists': any_forbidden_exists,\n"
-            "    'open_enoent': open_enoent,\n"
-            "    'cwd': os.getcwd(),\n"
+            "    'home_entries': home_entries, 'user_entries': user_entries,\n"
+            "    'any_forbidden_exists': any_forbidden_exists, 'open_enoent': open_enoent,\n"
+            "    'cwd': os.getcwd(), 'tmpfs': tmpfs, 'pid_ns': os.readlink('/proc/self/ns/pid'),\n"
+            "    'profile_files': sorted(os.listdir(profile)) if profile else [],\n"
             "}))\n"
         )
-        res = self.run_inside_bwrap(
-            ["/usr/bin/python3", "-I", "-c", probe_code],
-            timeout_seconds=10.0,
-            codex_home=codex_home,
-            unshare_net=False,
-            mount_codex_runtime=True,
-        )
+        res = self._run_bwrap(["/usr/bin/python3", "-I", "-c", probe_code], staged)
         if res.returncode != 0:
-            raise RuntimeError(
-                f"Fail-closed G01 preflight probe failed (rc={res.returncode}): {res.stderr.strip()}"
-            )
-        payload = json.loads(res.stdout.strip())
+            raise RuntimeError(f"Fail-closed G01 preflight failed (rc={res.returncode}): {res.stderr.strip()}")
+        payload = json.loads(res.stdout)
         if (
-            payload.get("any_forbidden_exists")
-            or not payload.get("open_enoent")
-            or "mine_code" in payload.get("home_entries", [])
-            or "mine_code" in payload.get("user_entries", [])
+            payload["any_forbidden_exists"]
+            or not payload["open_enoent"]
+            or not {"/home", "/tmp"} <= set(payload["tmpfs"])
+            or (self.require_pid_namespace and payload["pid_ns"] == os.readlink("/proc/self/ns/pid"))
+            or payload["profile_files"] != (sorted(p.name for p in staged.iterdir()) if staged else [])
         ):
             raise RuntimeError(f"Fail-closed G01 isolation breach detected: {payload}")
         return payload
 
+    @contextmanager
+    def verified_codex_argv(
+        self, args: Sequence[str], *, codex_home: str | Path, scratch_dir: Path | None = None,
+    ) -> Iterator[list[str]]:
+        """Verify and dispatch using the same staged profile and runtime mounts."""
+        with self._stage_profile(codex_home, scratch_dir=scratch_dir) as staged:
+            self.verify_kernel_isolation_preflight(_staged_profile=staged)
+            yield self.build_bwrap_argv(["/usr/local/bin/codex-real", *args], staged_profile=staged)
+
     def render_launcher_shell_script(self) -> str:
-        """Render the ephemeral host-side `CODEX_REAL_BIN` shell script invoked by `codex_routed_bin.py`."""
-        caps = self.capabilities
-        q = shlex.quote
-        lines: list[str] = [
-            "#!/usr/bin/env bash",
-            "set -euo pipefail",
-        ]
-        # Fail-closed guard against CODEX_HOME ever pointing inside forbidden host paths
-        for f_root in self.forbidden_host_paths:
-            lines.append(f'if [[ "${{CODEX_HOME:-}}" == {q(f_root)}* ]]; then')
-            lines.append('  echo "Fail-closed G01: CODEX_HOME points inside forbidden host path" >&2')
-            lines.append("  exit 97")
-            lines.append("fi")
-
-        bwrap_static: list[str] = [caps.bwrap_bin]
-        if caps.supports_unshare_pid:
-            bwrap_static.append("--unshare-pid")
-        bwrap_static.extend(
-            [
-                "--die-with-parent",
-                "--ro-bind",
-                "/usr",
-                "/usr",
-                "--ro-bind",
-                "/bin",
-                "/bin",
-                "--ro-bind",
-                "/lib",
-                "/lib",
-            ]
+        """Render the host router launcher that receives the selected account's CODEX_HOME."""
+        kwargs = {
+            "bwrap_bin": self.bwrap_bin,
+            "codex_real_bin": self.codex_real_bin,
+            "forbidden_host_paths": self.forbidden_host_paths,
+            "require_pid_namespace": self.require_pid_namespace,
+            "discover_runtime": self.discover_runtime,
+        }
+        command = (
+            "import runpy, sys; "
+            f"launch = runpy.run_path({str(Path(__file__).resolve())!r})['_launch_routed_codex']; "
+            f"sys.exit(launch({str(self.sandbox_dir)!r}, {kwargs!r}, sys.argv[1:]))"
         )
-        if Path("/lib64").exists():
-            bwrap_static.extend(["--ro-bind", "/lib64", "/lib64"])
-        bwrap_static.extend(["--ro-bind", "/etc", "/etc"])
-        if caps.resolv_conf_realpath is not None:
-            bwrap_static.extend(["--ro-bind", caps.resolv_conf_realpath, caps.resolv_conf_realpath])
-        bwrap_static.extend(
-            [
-                "--dev",
-                "/dev",
-                "--proc",
-                "/proc",
-                "--tmpfs",
-                "/tmp",
-                "--tmpfs",
-                "/home",
-                "--tmpfs",
-                "/usr/local/bin",
-            ]
-        )
-        for rt_dir in caps.codex_runtime_ro_dirs:
-            bwrap_static.extend(["--ro-bind", rt_dir, rt_dir])
-        bwrap_static.extend(
-            [
-                "--ro-bind",
-                caps.codex_real_bin,
-                "/usr/local/bin/codex-real",
-                "--ro-bind",
-                caps.codex_real_bin,
-                caps.codex_real_bin,
-            ]
-        )
-
-        lines.append("BWRAP_ARGS=(" + " ".join(q(tok) for tok in bwrap_static) + ")")
-        lines.append('if [[ -n "${CODEX_HOME:-}" && -d "${CODEX_HOME}" ]]; then')
-        lines.append('  BWRAP_ARGS+=(--bind "${CODEX_HOME}" "${CODEX_HOME}")')
-        lines.append('  BWRAP_ARGS+=(--setenv CODEX_HOME "${CODEX_HOME}")')
-        for sub_name in _CODEX_HOME_MASKED_SUBDIRS:
-            lines.append(f'  if [[ -d "${{CODEX_HOME}}/{sub_name}" ]]; then')
-            lines.append(f'    BWRAP_ARGS+=(--tmpfs "${{CODEX_HOME}}/{sub_name}")')
-            lines.append("  fi")
-        lines.append("fi")
-
-        s_dir = str(self.sandbox_dir)
-        tail_args = [
-            "--bind",
-            s_dir,
-            s_dir,
-            "--chdir",
-            s_dir,
-            "--setenv",
-            "PATH",
-            "/usr/local/bin:/usr/bin:/bin",
-            "--setenv",
-            "HOME",
-            "/home/erzhu419",
-            "--setenv",
-            "PWD",
-            s_dir,
-            "--",
-            "/usr/local/bin/codex-real",
-        ]
-        lines.append("BWRAP_ARGS+=(" + " ".join(q(tok) for tok in tail_args) + ")")
-        lines.append('exec "${BWRAP_ARGS[@]}" "$@"')
-        return "\n".join(lines) + "\n"
+        return "#!/bin/sh\nexec " + shlex.join([sys.executable, "-I", "-c", command]) + ' "$@"\n'
 
     @contextmanager
     def routed_launcher_context(self) -> Iterator[tuple[Path, list[str]]]:
-        """Create an ephemeral `CODEX_REAL_BIN` bwrap launcher on `/tmp` and yield `(launcher_path, host_cmd_prefix)`.
-
-        `host_cmd_prefix` invokes `python3 <codex_routed_bin.py>` on the HOST with `CODEX_REAL_BIN` set
-        to `launcher_path`, preserving 3-account quota routing while isolating `codex-real` inside `bwrap`.
-        """
-        launcher_dir = Path(
-            tempfile.mkdtemp(prefix=f"hegel_bwrap_launcher_{uuid.uuid4().hex[:8]}_", dir="/tmp")
-        )
-        try:
-            launcher_path = launcher_dir / "codex_bwrap_exec.sh"
+        """Yield the ephemeral launcher and host router prefix, preserving account routing."""
+        router = _router_script(self.routed_codex_script)
+        with tempfile.TemporaryDirectory(prefix="hegel_bwrap_launcher_", dir="/tmp") as launcher_dir:
+            launcher_path = Path(launcher_dir) / "codex_bwrap_exec.sh"
             launcher_path.write_text(self.render_launcher_shell_script(), encoding="utf-8")
             launcher_path.chmod(stat.S_IRWXU)
-            if Path(self.routed_codex_script).is_file():
-                host_cmd_prefix = [sys.executable, self.routed_codex_script]
-            else:
-                host_cmd_prefix = [str(launcher_path)]
-            yield launcher_path, host_cmd_prefix
-        finally:
-            shutil.rmtree(launcher_dir, ignore_errors=True)
+            prefix = [sys.executable, router] if router else [str(launcher_path)]
+            yield launcher_path, prefix
+
+
+def _launch_routed_codex(sandbox_dir: str, options: dict[str, Any], args: list[str]) -> int:
+    wrapper = BwrapCodexIsolationWrapper(sandbox_dir, **options)
+    account = os.environ.get("CODEX_HOME") or Path.home() / ".codex"
+    launcher = os.environ.get("CODEX_REAL_BIN")
+    scratch_dir = Path(launcher).parent if launcher and Path(launcher).name == "codex_bwrap_exec.sh" else None
+    with wrapper.verified_codex_argv(args, codex_home=account, scratch_dir=scratch_dir) as cmd:
+        print(wrapper.PREFLIGHT_MARKER, file=sys.stderr, flush=True)
+        env = dict(os.environ)
+        env.pop("CODEX_REAL_BIN", None)
+        return subprocess.run(cmd, cwd=wrapper.sandbox_dir, env=env, check=False).returncode
 
 
 def run_python_in_bwrap_sandbox(
@@ -593,23 +581,24 @@ def run_python_in_bwrap_sandbox(
     stdin_payload: str,
     *,
     timeout_sec: float = 5.0,
-    bwrap_bin: str = DEFAULT_BWRAP_BIN,
+    bwrap_bin: str | None = None,
     forbidden_host_paths: Sequence[str] = DEFAULT_FORBIDDEN_HOST_PATHS,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute untrusted/compiled Python code inside `bwrap` with `--tmpfs /home`, `--unshare-net`, and `python3 -I`."""
+    """Execute compiled Python in bubblewrap, using a network namespace when available."""
     with tempfile.TemporaryDirectory(prefix="hegel_bwrap_pyexec_", dir="/tmp") as tmp_dir:
         script_path = Path(tmp_dir) / "instance_prog.py"
         script_path.write_text(executable_code, encoding="utf-8")
         wrapper = BwrapCodexIsolationWrapper(
             tmp_dir,
             bwrap_bin=bwrap_bin,
+            codex_real_bin="/usr/bin/python3",
             forbidden_host_paths=forbidden_host_paths,
+            discover_runtime=False,
         )
-        use_net_ns = wrapper.capabilities.supports_unshare_net
         return wrapper.run_inside_bwrap(
             ["/usr/bin/python3", "-I", str(script_path)],
             input_text=stdin_payload,
             timeout_seconds=timeout_sec,
-            unshare_net=use_net_ns,
+            unshare_net=wrapper.capabilities.supports_unshare_net,
             mount_codex_runtime=False,
         )
