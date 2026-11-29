@@ -8,8 +8,8 @@ Implements:
      `multi_branch_generalization_opportunity`).
   2. `DynamicRevisionBlanket`: Multi-directional conflict propagation (upward ancestors,
      downward dependents, lateral wormholes) integrating M6 `is_d_separated_dag` with Pearl
-     graph mutilation, Triangle-Inequality Lipschitz boundary certificates, and O(1) incremental
-     obligation certificate reuse with 0% false negatives vs full brute-force re-verification.
+     graph mutilation, aggregate Lipschitz boundary diagnostics, and exact re-verification of
+     obligations affected by changes to their routing or dependencies.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ import math
 from typing import Any
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from .m6_causal_wormhole_sandbox import is_d_separated_dag, partial_corr_xy_given_z
 from .m11_contracts import (
@@ -33,7 +34,6 @@ from .m11_theory_state import (
     GlobalTheoryState,
     canonicalize_basis_skeleton,
     evaluate_basis_matrix,
-    evaluate_scope_guard_mask,
     extract_basis_variables,
 )
 
@@ -109,15 +109,19 @@ class ContradictionEngine:
         if not has_active_model or n < 8:
             return False, {}
 
-        # 1. Plausible noise magnitude ceiling
-        if obs.noise_std_hint is not None:
-            if rmse > max(obs.tolerance, 2.35 * float(obs.noise_std_hint)):
-                return False, {"reason_code": 1.0}
-        elif rmse > 2.60 * obs.tolerance:
-            return False, {"reason_code": 1.0}
-
-        # 2. Zero-mean bias t-statistic
+        # 1. Plausible noise magnitude from local residual variation and fixed tolerance.
         std_r = float(np.std(resid, ddof=1)) if n > 1 else 0.0
+        local_noise = std_r
+        if x_arr.shape[1] and np.all(np.isfinite(x_arr)):
+            scale = np.std(x_arr, axis=0)
+            scaled_x = (x_arr - np.mean(x_arr, axis=0)) / np.where(scale > 1e-12, scale, 1.0)
+            _, neighbors = cKDTree(scaled_x).query(scaled_x, k=min(n, max(5, math.isqrt(n))))
+            local_noise = float(np.median(np.std(resid[neighbors], axis=1, ddof=1)))
+        noise_ceiling = min(2.60 * obs.tolerance, max(obs.tolerance, 2.35 * local_noise))
+        if rmse > noise_ceiling:
+            return False, {"reason_code": 1.0, "local_noise_std": local_noise}
+
+        # 2. Zero-mean bias t-statistic.
         mean_t = abs(float(np.mean(resid))) / (std_r / math.sqrt(n) + 1e-9)
         if mean_t > 2.75:
             return False, {"mean_t_stat": mean_t}
@@ -163,6 +167,7 @@ class ContradictionEngine:
         f_crit = 5.4 if n >= 20 else 6.8
         is_noise = (max_f_stat < f_crit) and (max_split_t < 3.15) and (max_inter_t < 3.0)
         return is_noise, {
+            "local_noise_std": round(local_noise, 4),
             "mean_t_stat": round(mean_t, 4),
             "max_quad_f_stat": round(max_f_stat, 4),
             "max_split_t_stat": round(max_split_t, 4),
@@ -608,7 +613,7 @@ class DynamicRevisionBlanket:
         diagnosis: ConflictDiagnosis | None = None,
         perturbation_bound: float | None = None,
     ) -> RevisionBlanketResult:
-        """Discover pre-revision structural blanket around conflicted `explanation_path`."""
+        """Find possible revision paths around a conflict before candidate-specific verification."""
         if explanation_path is None:
             _, explanation_path, _ = theory.predict_observation(obs)
 
@@ -750,6 +755,83 @@ class DynamicRevisionBlanket:
             d_separated_stopped_nodes=sorted(d_sep_stopped),
         )
 
+    @staticmethod
+    def _additive_boundary_certificate(
+        theory: GlobalTheoryState,
+        candidate_theory: GlobalTheoryState,
+        child: TheoryNode,
+        parent_ids: list[str],
+        obligations: list[ExplanationObligation],
+    ) -> dict[str, Any] | None:
+        """Measure the combined parent perturbation on the child's validated rows."""
+        lipschitz = max(1.0, float(child.lipschitz_bound))
+        max_delta = 0.0
+        min_slack = float("inf")
+        for obl in obligations:
+            obs = obl.observation
+            x_arr = np.asarray(obs.x_rows, dtype=float)
+            delta = 0.0
+            for parent_id in parent_ids:
+                predictions: list[np.ndarray] = []
+                for state in (theory, candidate_theory):
+                    parent = state.nodes.get(parent_id)
+                    if parent is None or parent.epistemic_status != "active":
+                        predictions.append(np.zeros(len(obs.x_rows)))
+                        continue
+                    try:
+                        predictions.append(
+                            state.evaluate_single_node(
+                                parent,
+                                obl.domain,
+                                obs.feature_names,
+                                x_arr,
+                                is_interventional=obs.is_interventional,
+                                intervened_var=obs.intervened_var,
+                            )
+                        )
+                    except (KeyError, ValueError):
+                        return None
+                delta += float(np.max(np.abs(predictions[1] - predictions[0]), initial=0.0))
+
+            slack = obl.tolerance - obl.residual_rmse
+            if not (math.isfinite(delta) and lipschitz * delta < slack):
+                return None
+            max_delta = max(max_delta, delta)
+            min_slack = min(min_slack, slack)
+
+        if lipschitz * max_delta >= min_slack:
+            return None
+        return {
+            "from_node": parent_ids[0],
+            "from_nodes": list(parent_ids),
+            "eps_boundary": round(max_delta, 8),
+            "lipschitz_bound": round(lipschitz, 8),
+            "propagated_error_bound": round(lipschitz * max_delta, 8),
+            "available_slack": round(min_slack, 8),
+            "certified": True,
+        }
+
+    @staticmethod
+    def _routing_rows_need_recheck(
+        obl: ExplanationObligation,
+        theory: GlobalTheoryState,
+        old_predictors: list[TheoryNode],
+        changed_routes: list[tuple[GlobalTheoryState, TheoryNode]],
+    ) -> bool:
+        """Detect changed guard matches and rows currently using fallback routing."""
+        obs = obl.observation
+        x_arr = np.asarray(obs.x_rows, dtype=float).reshape(len(obs.x_rows), len(obs.feature_names))
+        for state, node in changed_routes:
+            if np.any(state._routing_guard_mask(node, obl.domain, obs.feature_names, x_arr)):
+                return True
+
+        covered = np.zeros(len(obs.x_rows), dtype=bool)
+        for node in old_predictors:
+            covered |= theory._routing_guard_mask(node, obl.domain, obs.feature_names, x_arr)
+            if np.all(covered):
+                return False
+        return not bool(np.all(covered))
+
     @classmethod
     def compute_candidate_blanket(
         cls,
@@ -760,281 +842,149 @@ class DynamicRevisionBlanket:
         is_interventional: bool = False,
         intervened_var: str | None = None,
     ) -> RevisionBlanketResult:
-        """Compute exact candidate-specific `RevisionBlanketResult` with zero-false-negative certificate reuse."""
-        old_ids = set(theory.nodes.keys())
-        new_ids = set(candidate_theory.nodes.keys())
-        added_ids = new_ids - old_ids
-        removed_ids = old_ids - new_ids
-
-        # Functional change check (weights, basis, guard, status, role_map, composition)
-        modified_ids: set[str] = set()
+        """Reuse evidence certificates only when their predictions and provenance are unchanged."""
+        old_ids = set(theory.nodes)
+        new_ids = set(candidate_theory.nodes)
+        changed_ids = old_ids ^ new_ids
         for nid in old_ids & new_ids:
-            n_old = theory.nodes[nid]
-            n_new = candidate_theory.nodes[nid]
-            if (
-                n_old.version != n_new.version
-                or n_old.basis_terms != n_new.basis_terms
-                or n_old.weights != n_new.weights
-                or n_old.scope_guard != n_new.scope_guard
-                or n_old.epistemic_status != n_new.epistemic_status
-                or n_old.layer_role != n_new.layer_role
-                or n_old.feature_role_map != n_new.feature_role_map
-                or n_old.parent_node_ids != n_new.parent_node_ids
-                or n_old.metadata.get("domain_role_maps") != n_new.metadata.get("domain_role_maps")
-                or n_old.metadata.get("composition_mode") != n_new.metadata.get("composition_mode")
-                or n_old.metadata.get("structural_equations") != n_new.metadata.get("structural_equations")
-            ):
-                modified_ids.add(nid)
+            if theory.nodes[nid].to_dict() != candidate_theory.nodes[nid].to_dict():
+                changed_ids.add(nid)
 
-        changed_ids = added_ids | removed_ids | modified_ids
-        b_edit_set = set(changed_ids)
-        b_verify_set = set(b_edit_set)
-        b_inspect_set = set(b_edit_set)
-        b_boundary_set: set[str] = set()
+        states = (theory, candidate_theory)
+        children: dict[str, set[str]] = {}
+        for state in states:
+            for node in state.nodes.values():
+                for pid in node.parent_node_ids:
+                    children.setdefault(pid, set()).add(node.node_id)
+
+        b_verify_set = set(changed_ids)
+        b_inspect_set = set(changed_ids)
         d_sep_stopped: set[str] = set()
-        boundary_certs: dict[str, dict[str, Any]] = {}
-
-        # Propagate from changed nodes across child & wormhole edges
-        queue: deque[str] = deque(sorted(b_edit_set))
-        visited: set[str] = set(b_edit_set)
-
+        queue: deque[str] = deque(sorted(changed_ids))
         while queue:
-            cur_id = queue.popleft()
-            cur_old = theory.nodes.get(cur_id)
-            cur_new = candidate_theory.nodes.get(cur_id)
-            ref_nd = cur_new if cur_new is not None else cur_old
-            if ref_nd is None:
+            nid = queue.popleft()
+            for cid in sorted(children.get(nid, ())):
+                if cid not in b_verify_set:
+                    b_verify_set.add(cid)
+                    queue.append(cid)
+
+            # Parent lists are authoritative for prediction. Wormhole links only guide inspection.
+            for state in states:
+                node = state.nodes.get(nid)
+                if node is None:
+                    continue
+                b_inspect_set.update(pid for pid in node.parent_node_ids if pid in state.nodes)
+                b_inspect_set.update(cid for cid in node.child_node_ids if cid in state.nodes)
+                for wid in node.wormhole_peer_ids:
+                    peer = state.nodes.get(wid)
+                    if peer is None:
+                        continue
+                    b_inspect_set.add(wid)
+                    if cls._is_stopped_by_d_separation(
+                        state, node, peer, is_interventional=is_interventional, intervened_var=intervened_var
+                    ):
+                        d_sep_stopped.add(wid)
+
+        d_sep_stopped -= b_verify_set
+        b_inspect_set |= b_verify_set
+
+        # Report small, combined additive perturbations while exactly rechecking affected obligations.
+        # This prevents earlier revisions from spending the same residual slack again.
+        boundary_certs: dict[str, dict[str, Any]] = {}
+        for cid in sorted(b_verify_set - changed_ids):
+            child = candidate_theory.nodes.get(cid)
+            if child is None or child.epistemic_status != "active":
                 continue
+            if child.metadata.get("composition_mode") != "additive_residual":
+                continue
+            parent_ids = [pid for pid in child.parent_node_ids if pid in b_verify_set]
+            child_obligations = [
+                obl
+                for obl in theory.obligations.values()
+                if cid in obl.bound_node_versions and obl.epistemic_status in {"explained", "reinterpreted"}
+            ]
+            if parent_ids and child_obligations:
+                cert = cls._additive_boundary_certificate(theory, candidate_theory, child, parent_ids, child_obligations)
+                if cert is not None:
+                    boundary_certs[cid] = cert
 
-            for pid in ref_nd.parent_node_ids:
-                if pid in candidate_theory.nodes or pid in theory.nodes:
-                    b_inspect_set.add(pid)
-
-            # Check lateral wormhole peers for d-separation cutoff when peer itself was NOT edited
-            for wid in ref_nd.wormhole_peer_ids:
-                peer_nd = candidate_theory.nodes.get(wid) or theory.nodes.get(wid)
-                if peer_nd is None:
-                    continue
-                b_inspect_set.add(wid)
-                if wid in changed_ids or wid in visited:
-                    continue
-                if cls._is_stopped_by_d_separation(
-                    candidate_theory if cur_new is not None else theory,
-                    ref_nd,
-                    peer_nd,
-                    is_interventional=is_interventional,
-                    intervened_var=intervened_var,
-                ):
-                    d_sep_stopped.add(wid)
-                    visited.add(wid)
-                else:
-                    # Notice: if peer_nd itself is NOT in `changed_ids` and does not dynamically call `ref_nd`,
-                    # peer_nd's predictions did not change unless it composes with `ref_nd`.
-                    visited.add(wid)
-
-            # Check downstream children `cid` that were NOT directly edited
-            for cid in ref_nd.child_node_ids:
-                child_new = candidate_theory.nodes.get(cid)
-                child_old = theory.nodes.get(cid)
-                if child_new is None and child_old is None:
-                    continue
-                b_inspect_set.add(cid)
-                if cid in changed_ids or cid in visited:
-                    continue
-
-                # Does `child_new` dynamically depend on `cur_id` at prediction time (e.g. additive_residual)?
-                dynamically_coupled = (
-                    child_new is not None
-                    and child_new.epistemic_status == "active"
-                    and child_new.metadata.get("composition_mode") == "additive_residual"
-                    and cur_id in child_new.parent_node_ids
-                )
-                if not dynamically_coupled:
-                    visited.add(cid)
-                    continue
-
-                # Compute exact interface perturbation `eps_boundary = sup_x |f'_cur(x) - f_cur(x)|` on child's obligations
-                if (
-                    cur_old is not None
-                    and cur_new is not None
-                    and cur_old.epistemic_status == "active"
-                    and cur_new.epistemic_status == "active"
-                    and child_new is not None
-                ):
-                    child_obls = [
-                        obl
-                        for obl in theory.obligations.values()
-                        if cid in obl.bound_node_versions and obl.epistemic_status in {"explained", "reinterpreted"}
-                    ]
-                    if child_obls:
-                        max_delta = 0.0
-                        min_slack = float("inf")
-                        cert_ok = True
-                        lip_c = max(1.0, float(child_new.lipschitz_bound))
-                        for obl in child_obls:
-                            x_obl = np.asarray(obl.observation.x_rows, dtype=float)
-                            p_old = theory.evaluate_single_node(
-                                cur_old,
-                                obl.domain,
-                                obl.observation.feature_names,
-                                x_obl,
-                                is_interventional=obl.observation.is_interventional,
-                                intervened_var=obl.observation.intervened_var,
-                            )
-                            p_new = candidate_theory.evaluate_single_node(
-                                cur_new,
-                                obl.domain,
-                                obl.observation.feature_names,
-                                x_obl,
-                                is_interventional=obl.observation.is_interventional,
-                                intervened_var=obl.observation.intervened_var,
-                            )
-                            # Exact L2 perturbation on `cur` (`additive_residual` has exact sensitivity 1.0, bounded by lip_c)
-                            eps_obl = float(np.max(np.abs(p_new - p_old))) if x_obl.shape[0] > 0 else 0.0
-                            max_delta = max(max_delta, eps_obl)
-                            slack_obl = obl.tolerance - obl.residual_rmse
-                            min_slack = min(min_slack, slack_obl)
-                            if obl.residual_rmse + lip_c * eps_obl > obl.tolerance + 1e-12:
-                                cert_ok = False
-                                break
-                        if cert_ok:
-                            b_boundary_set.add(cid)
-                            boundary_certs[cid] = {
-                                "from_node": cur_id,
-                                "eps_boundary": round(max_delta, 8),
-                                "lipschitz_bound": round(lip_c, 8),
-                                "propagated_error_bound": round(lip_c * max_delta, 8),
-                                "available_slack": round(min_slack, 8),
-                                "certified": True,
-                            }
-                            visited.add(cid)
-                            continue
-
-                visited.add(cid)
-                b_verify_set.add(cid)
-                queue.append(cid)
-
-        b_verify_set |= b_edit_set
-        b_inspect_set |= b_verify_set | b_boundary_set | d_sep_stopped
-
-        # Identify domains touched by `b_verify_set`
         affected_domains: set[str] = set()
+        global_domains = {"*", "global", "abstract"}
         expanded_to_global = False
         for nid in b_verify_set:
-            for st in (theory, candidate_theory):
-                nd = st.nodes.get(nid)
-                if nd is None:
+            for state in states:
+                node = state.nodes.get(nid)
+                if node is None:
                     continue
-                if nd.domain in {"*", "global", "abstract"}:
+                if node.domain in global_domains:
                     expanded_to_global = True
-                    dmaps = nd.metadata.get("domain_role_maps") or {}
-                    affected_domains.update(str(d) for d in dmaps.keys())
+                    affected_domains.update(str(dom) for dom in (node.metadata.get("domain_role_maps") or {}))
                 else:
-                    affected_domains.add(nd.domain)
-        # Also if a shared ancestor has active children in multiple domains
-        for obl in theory.obligations.values():
-            if set(obl.bound_node_versions.keys()) & b_verify_set:
-                affected_domains.add(obl.domain)
-        if len(affected_domains) > 1:
-            expanded_to_global = True
+                    affected_domains.add(node.domain)
 
-        # Precompute changed active routing nodes per affected domain for guard-capture checks
-        changed_active_by_domain: dict[str, list[TheoryNode]] = {}
-        for dom in affected_domains:
-            changed_active_by_domain[dom] = [
-                nd
-                for nd in candidate_theory.routing_candidates_for_domain(dom)
-                if nd.node_id in changed_ids and not nd.metadata.get("is_router_only", False)
-            ]
+        old_digests: dict[str, str] = {}
+        old_predictors: dict[str, list[TheoryNode]] = {}
+        changed_routes: dict[str, list[tuple[GlobalTheoryState, TheoryNode]]] = {}
+        for domain in {obl.domain for obl in theory.obligations.values()}:
+            old_digests[domain] = theory.domain_guard_digest(domain)
+            old_predictors[domain] = theory._predictive_routing_candidates(domain)
+            routes: list[tuple[GlobalTheoryState, TheoryNode]] = []
+            for state, other in ((theory, candidate_theory), (candidate_theory, theory)):
+                eligible_ids = {node.node_id for node in state.routing_candidates_for_domain(domain)}
+                for nid in sorted(changed_ids):
+                    node = state.nodes.get(nid)
+                    if node is None:
+                        continue
+                    other_node = other.nodes.get(nid)
+                    old_guard = other_node.scope_guard if other_node is not None else []
+                    if nid in eligible_ids or (node.domain == domain and node.scope_guard != old_guard):
+                        routes.append((state, node))
+            changed_routes[domain] = routes
 
         to_reverify: list[str] = []
         reused: list[str] = []
-
         for eid, obl in theory.obligations.items():
-            if eid == conflict_evidence_id or not obl.certificate_hash or not obl.explanation_path:
-                to_reverify.append(eid)
-                continue
-
-            # Path 1: Completely untouched domain (O(1) digest & version check -> 0 array evaluations!)
-            new_dom_digest = candidate_theory.domain_guard_digest(obl.domain)
-            bound_unchanged = all(
-                (
-                    nid not in changed_ids
-                    and nid in candidate_theory.nodes
-                    and candidate_theory.nodes[nid].version == ver
-                    and candidate_theory.nodes[nid].epistemic_status == "active"
-                )
-                for nid, ver in obl.bound_node_versions.items()
+            domain = obl.domain
+            bound_changed = bool(set(obl.bound_node_versions) & b_verify_set)
+            if bound_changed:
+                affected_domains.add(domain)
+            versions_match = all(
+                nid in theory.nodes and theory.nodes[nid].version == version
+                for nid, version in obl.bound_node_versions.items()
             )
-            if obl.domain not in affected_domains and bound_unchanged and new_dom_digest == obl.bound_guard_digest:
-                reused.append(eid)
-                continue
-
-            # Path 2: Same domain, bound nodes unchanged, verify no newly added/modified guard captures any row of `obl`
-            if bound_unchanged:
-                captured_by_changed_guard = False
-                x_obl = np.asarray(obl.observation.x_rows, dtype=float)
-                if x_obl.ndim == 1:
-                    x_obl = x_obl.reshape(1, -1)
-                leaf_old = candidate_theory.nodes.get(obl.explanation_path[-1])
-                leaf_key = candidate_theory._node_routing_key(leaf_old) if leaf_old is not None else (-1, -1, -1, -1, "")
-
-                for cand_nd in changed_active_by_domain.get(obl.domain, ()):
-                    if candidate_theory._node_routing_key(cand_nd) < leaf_key:
-                        continue
-                    role_map = candidate_theory._effective_role_map(cand_nd, obl.domain)
-                    try:
-                        mask = evaluate_scope_guard_mask(
-                            cand_nd.scope_guard,
-                            obl.observation.feature_names,
-                            x_obl,
-                            feature_role_map=role_map,
-                        )
-                        if bool(np.any(mask)):
-                            captured_by_changed_guard = True
-                            break
-                    except (KeyError, ValueError):
-                        captured_by_changed_guard = True
-                        break
-
-                if not captured_by_changed_guard:
-                    reused.append(eid)
-                    continue
-
-            # Path 3: Certified Lipschitz boundary on downstream child with unchanged domain routing guards
-            leaf_id = obl.explanation_path[-1]
             if (
-                leaf_id in b_boundary_set
-                and leaf_id not in changed_ids
-                and obl.epistemic_status in {"explained", "reinterpreted"}
-                and boundary_certs.get(leaf_id, {}).get("certified") is True
-                and not changed_active_by_domain.get(obl.domain)
+                eid == conflict_evidence_id
+                or not obl.certificate_hash
+                or not obl.explanation_path
+                or bound_changed
+                or not versions_match
+                or old_digests[domain] != obl.bound_guard_digest
+                or (
+                    changed_routes[domain]
+                    and cls._routing_rows_need_recheck(obl, theory, old_predictors[domain], changed_routes[domain])
+                )
             ):
+                to_reverify.append(eid)
+            else:
                 reused.append(eid)
-                continue
-
-            to_reverify.append(eid)
 
         return RevisionBlanketResult(
             conflict_evidence_id=conflict_evidence_id,
-            b_edit_nodes=sorted(b_edit_set),
+            b_edit_nodes=sorted(changed_ids),
             b_verify_nodes=sorted(b_verify_set),
             b_inspect_nodes=sorted(b_inspect_set),
-            b_boundary_nodes=sorted(b_boundary_set),
+            b_boundary_nodes=sorted(boundary_certs),
             obligations_to_reverify=to_reverify,
             obligations_certificate_reused=reused,
-            expanded_to_global=expanded_to_global,
+            expanded_to_global=expanded_to_global or len(affected_domains) > 1,
             boundary_certificates=boundary_certs,
             d_separated_stopped_nodes=sorted(d_sep_stopped),
         )
 
 
 def _obligation_passes_retention(old_obl: ExplanationObligation, new_rmse: float) -> bool:
-    if old_obl.epistemic_status in {"explained", "reinterpreted"}:
+    if old_obl.epistemic_status in {"explained", "reinterpreted", "noisy_accepted"}:
         return bool(new_rmse <= old_obl.tolerance + 1e-12)
-    if old_obl.epistemic_status == "noisy_accepted":
-        ceil_tol = max(old_obl.tolerance, old_obl.residual_rmse * 1.05 + 1e-6)
-        return bool(new_rmse <= ceil_tol + 1e-12)
     return True
 
 

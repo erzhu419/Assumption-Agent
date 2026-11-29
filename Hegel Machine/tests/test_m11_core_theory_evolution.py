@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+import json
 from pathlib import Path
+
 import numpy as np
 import pytest
 
+from hegel_machine.cognition import m11_dialectical_engine
 from hegel_machine.cognition.m11_contracts import (
     M11_ABLATION_ARMS,
     M11_REQUIRED_PROMOTION_RELATIONS,
+    ConservativeExtensionCert,
     TheoryNode,
     WorldObservation,
 )
 from hegel_machine.cognition.m11_dialectical_engine import (
+    CandidateProposal,
     DialecticalRevisionEngine,
     build_conservative_extension_certificate,
 )
@@ -155,6 +161,97 @@ def test_m11_0_global_theory_state_transactions_and_cold_start_checkpoint(tmp_pa
     assert ver_reloaded == {"mech_drag_lin": 1}
 
 
+def test_m11_0_conflicting_evidence_id_and_nested_context_are_transaction_safe() -> None:
+    theory = GlobalTheoryState()
+    obs = WorldObservation(
+        "evidence", 0, "domain", ("x",), ((1.0,),), (2.0,), 0.1,
+        observable_context={"instrument": {"calibration": [1.0]}},
+    )
+    obligation = theory.append_obligation(obs)
+    assert theory.append_obligation(obs) is obligation
+    before = theory.to_dict()
+    with pytest.raises(ValueError):
+        DialecticalRevisionEngine().hegel_step(theory, replace(obs, y_values=(3.0,)))
+    assert theory.to_dict() == before
+
+    data = obs.to_dict()
+    deserialized = WorldObservation.from_dict(data)
+    data["observable_context"]["instrument"]["calibration"].append(2.0)
+    assert obs.observable_context["instrument"]["calibration"] == [1.0]
+    assert deserialized.observable_context["instrument"]["calibration"] == [1.0]
+
+    with RevisionTransaction(theory):
+        context = theory.obligations[obs.evidence_id].observation.observable_context
+        context["instrument"]["calibration"].append(3.0)
+    assert theory.to_dict() == before
+
+
+def test_m11_0_forest_upsert_refreshes_edges_and_rollback_restores_in_place() -> None:
+    theory = GlobalTheoryState()
+    forest = theory.forest
+    for node_id in ("old_parent", "new_parent"):
+        theory.upsert_node(TheoryNode(node_id, "domain", "mid_mechanism", "Parent"))
+    original_guard = [{"field": "x", "op": "<", "value": 1.0}]
+    child = TheoryNode(
+        "child", "domain", "scoped_branch", "Child", scope_guard=original_guard,
+        parent_node_ids=["old_parent", "new_parent"],
+    )
+    theory.upsert_node(child)
+    before = theory.to_dict()
+    changed_guard = [{"field": "x", "op": "<=", "value": 2.0}]
+    with RevisionTransaction(theory):
+        theory.upsert_node(replace(child, scope_guard=changed_guard, parent_node_ids=["new_parent"]))
+        edges = [edge for edge in forest.local_implication_edges if edge["weaker_node_id"] == "child"]
+        assert [edge["stronger_node_id"] for edge in edges] == ["new_parent"]
+        assert edges[0]["scope"]["guards"] == changed_guard
+        assert edges[0]["weaker_version"] == forest.nodes["child"]["version"]
+    assert theory.forest is forest
+    assert theory.to_dict() == before
+
+
+def test_m11_0_ordered_structural_equations_and_candidate_sequence_resume(tmp_path: Path) -> None:
+    theory = GlobalTheoryState()
+    engine = DialecticalRevisionEngine()
+    equations = {
+        "m": {"basis_terms": ["x"], "weights": [2.0]},
+        "Y": {"basis_terms": ["m"], "weights": [3.0]},
+    }
+    theory.upsert_node(TheoryNode(
+        "scm", "causal", "mid_mechanism", "x -> m -> Y", basis_terms=["x"], weights=[0.0],
+        metadata={"structural_equations": equations},
+    ))
+    causal = _make_obs("causal", 0, "causal", ("x", "m"), np.array([[1.0, 0.0]]), np.array([6.0]), 0.01)
+    theory.explain_obligation(causal)
+    assert np.array_equal(theory.predict_observation(causal)[0], [6.0])
+
+    x_low = np.linspace(0.05, 0.30, 20)
+    low = _make_obs("low", 1, "transition", ("x",), x_low, 1.5 * x_low + 0.8 * x_low**2, 0.06)
+    assert engine.hegel_step(theory, low).chosen_action == "LocalRefit"
+    parent = theory.active_nodes("transition")[0]
+    theory.upsert_node(replace(parent, scope_guard=[{"field": "x", "op": "<", "value": 0.4}]))
+    theory.explain_obligation(low)
+    assert theory.next_candidate_seq > 1
+
+    path = tmp_path / "ordered_m11.json"
+    theory.save_checkpoint(path)
+    saved_equations = json.loads(path.read_text())["nodes"]["scm"]["metadata"]["structural_equations"]
+    assert [pair[0] for pair in saved_equations] == ["m", "Y"]
+    assert all(isinstance(part, str) for pair in saved_equations for part in pair)
+    resumed = GlobalTheoryState.load_checkpoint(path)
+    assert resumed.to_dict() == theory.to_dict()
+    assert np.array_equal(resumed.predict_observation(causal)[0], [6.0])
+
+    x_high = np.linspace(2.6, 4.2, 24)
+    high = _make_obs("high", 2, "transition", ("x",), x_high, 1.5 * x_high + 0.8 * x_high**2, 0.18)
+    warm = engine.hegel_step(theory, high)
+    cold = DialecticalRevisionEngine().hegel_step(resumed, high)
+    assert warm.chosen_action == cold.chosen_action == "Generalize"
+    assert warm.certificate == cold.certificate
+    assert warm.certificate and warm.certificate["certificate_hash"]
+    assert resumed.to_dict() == theory.to_dict()
+    assert np.array_equal(resumed.predict_observation(high)[0], theory.predict_observation(high)[0])
+
+
 # ============================================================================
 # M11.1 — Contradiction Engine & Dynamic Revision Blanket Tests
 # ============================================================================
@@ -268,6 +365,7 @@ def test_m11_1_blanket_parity_d_separation_lipschitz_and_global_expansion() -> N
     b_small = DynamicRevisionBlanket.compute_candidate_blanket(theory_lip, cand_small)
     assert "child_res" in b_small.b_boundary_nodes
     assert b_small.boundary_certificates["child_res"]["certified"] is True
+    assert "ev_lip" in b_small.obligations_to_reverify
     assert verify_blanket_equivalence_with_full_reverify(theory_lip, cand_small, b_small)["equivalent"] is True
 
     # Large perturbation exceeding slack MUST refuse boundary certificate & force re-verification!
@@ -297,6 +395,93 @@ def test_m11_1_blanket_parity_d_separation_lipschitz_and_global_expansion() -> N
     assert verify_blanket_equivalence_with_full_reverify(theory, cand_global, b_global)["equivalent"] is True
 
 
+@pytest.mark.parametrize("edit", ["fallback_guard", "router_only"])
+def test_m11_1_routing_edits_invalidate_previously_unbound_nodes(edit: str) -> None:
+    theory = GlobalTheoryState()
+    theory.upsert_node(TheoryNode(
+        "z_fallback", "domain", "scoped_branch", "Old fallback", basis_terms=["1"], weights=[1.0],
+        scope_guard=[{"field": "x", "op": "<", "value": 0.0}],
+    ))
+    theory.upsert_node(TheoryNode(
+        "a_edited", "domain", "scoped_branch", "Potential fallback", basis_terms=["1"], weights=[9.0],
+        scope_guard=[{"field": "x", "op": ">", "value": 10.0}] if edit == "fallback_guard" else [
+            {"field": "x", "op": ">", "value": 0.0},
+        ],
+        metadata={"is_router_only": edit == "router_only"},
+    ))
+    obs = _make_obs("routing", 0, "domain", ("x",), np.array([1.0]), np.array([1.0]), 0.1)
+    assert theory.explain_obligation(obs).explanation_path == ["z_fallback"]
+
+    candidate = theory.clone()
+    node = candidate.nodes["a_edited"]
+    if edit == "fallback_guard":
+        node.scope_guard.append({"field": "x", "op": "<", "value": 20.0})
+    else:
+        node.metadata["is_router_only"] = False
+    assert np.array_equal(candidate.predict_observation(obs)[0], [9.0])
+    assert theory.domain_guard_digest("domain") != candidate.domain_guard_digest("domain")
+    blanket = DynamicRevisionBlanket.compute_candidate_blanket(theory, candidate)
+    assert "a_edited" in blanket.b_edit_nodes
+    assert obs.evidence_id in blanket.obligations_to_reverify
+    assert obs.evidence_id not in blanket.obligations_certificate_reused
+    parity = verify_blanket_equivalence_with_full_reverify(theory, candidate, blanket)
+    assert parity["equivalent"] is True
+    assert parity["blanket_passed"] is False
+
+
+def _additive_parent_theory() -> tuple[GlobalTheoryState, WorldObservation]:
+    theory = GlobalTheoryState()
+    for node_id in ("left", "right"):
+        theory.upsert_node(TheoryNode(
+            node_id, "domain", "mid_mechanism", "Additive parent", basis_terms=["1"], weights=[0.0],
+            child_node_ids=["child"], metadata={"is_router_only": True},
+        ))
+    theory.upsert_node(TheoryNode(
+        "child", "domain", "scoped_branch", "Composed prediction", basis_terms=["1"], weights=[0.0],
+        parent_node_ids=["left", "right"], metadata={"composition_mode": "additive_residual"},
+    ))
+    obs = _make_obs("baseline", 0, "domain", ("x",), np.array([1.0]), np.array([0.0]), 0.10)
+    assert theory.explain_obligation(obs).epistemic_status == "explained"
+    return theory, obs
+
+
+def test_m11_1_blanket_sums_all_changed_additive_parents() -> None:
+    theory, obs = _additive_parent_theory()
+    candidate = theory.clone()
+    for node_id in ("left", "right"):
+        candidate.nodes[node_id].weights[0] += 0.06
+        candidate.nodes[node_id].version += 1
+    blanket = DynamicRevisionBlanket.compute_candidate_blanket(theory, candidate)
+    assert obs.evidence_id in blanket.obligations_to_reverify
+    assert "child" not in blanket.b_boundary_nodes
+    assert candidate.explain_obligation(obs, update_ledger=False).residual_rmse == pytest.approx(0.12)
+    parity = verify_blanket_equivalence_with_full_reverify(theory, candidate, blanket)
+    assert parity["equivalent"] is True
+    assert parity["blanket_passed"] is False
+
+
+def test_m11_1_ancestor_revisions_cannot_spend_the_same_slack_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    theory, baseline = _additive_parent_theory()
+    engine = DialecticalRevisionEngine()
+
+    def propose(state, *_):
+        candidate = state.clone()
+        candidate.nodes["left"].weights[0] += 0.06
+        candidate.nodes["left"].version += 1
+        return [CandidateProposal("AncestorReweight", candidate, "left")]
+
+    monkeypatch.setattr(engine, "_collect_all_proposals", propose)
+    first = _make_obs("first", 1, "domain", ("x",), np.array([2.0]), np.array([0.06]), 0.10)
+    assert engine.hegel_step(theory, first).chosen_action == "AncestorReweight"
+    assert theory.obligations[baseline.evidence_id].residual_rmse == pytest.approx(0.06)
+
+    second = _make_obs("second", 2, "domain", ("x",), np.array([3.0]), np.array([0.12]), 0.10)
+    report = engine.hegel_step(theory, second)
+    assert report.chosen_action == "NoChange"
+    assert theory.nodes["left"].weights == pytest.approx([0.06])
+    assert theory.obligations[baseline.evidence_id].residual_rmse == pytest.approx(0.06)
+
+
 # ============================================================================
 # M11.2 — Individual Dialectical Operator Proofs
 # ============================================================================
@@ -313,16 +498,17 @@ def test_m11_2_nochange_on_noise_and_local_refit_on_parameter_shift() -> None:
     r0 = engine.hegel_step(theory, _make_obs("s0", 0, "kin", ("v",), v0, y0, tolerance=0.08))
     assert r0.chosen_action == "LocalRefit"
     assert theory.active_node_count() == 1
+    shift_theory = theory.clone()
 
     # Step 1: Pure zero-mean white noise pushing RMSE slightly above tolerance -> MUST pick `NoChange`!
     v1 = np.linspace(0.1, 0.4, 40)
     white_noise = rng.normal(0.0, 0.09, size=v1.size)
     white_noise = white_noise - np.mean(white_noise)  # zero-mean pure white noise
     y1 = 2.00 * v1 + white_noise
-    r1 = engine.hegel_step(
-        theory,
-        _make_obs("s1_noise", 1, "kin", ("v",), v1, y1, tolerance=0.06, noise_std_hint=0.09),
-    )
+    noise_obs = _make_obs("s1_noise", 1, "kin", ("v",), v1, y1, tolerance=0.06)
+    diag = ContradictionEngine.diagnose(theory, noise_obs)
+    assert diag == ContradictionEngine.diagnose(theory, replace(noise_obs, noise_std_hint=0.001))
+    r1 = engine.hegel_step(theory, noise_obs)
     assert r1.chosen_action == "NoChange"
     assert theory.active_node_count() == 1
     assert theory.obligations["s1_noise"].epistemic_status == "noisy_accepted"
@@ -330,10 +516,21 @@ def test_m11_2_nochange_on_noise_and_local_refit_on_parameter_shift() -> None:
     # Step 2: Systematic slope calibration `2.08 * v` compatible with `s0` tolerance -> `LocalRefit`!
     v2 = np.linspace(0.2, 0.8, 25)
     y2 = 2.12 * v2
-    r2 = engine.hegel_step(theory, _make_obs("s2_shift", 2, "kin", ("v",), v2, y2, tolerance=0.05))
+    shift_obs = _make_obs("s2_shift", 2, "kin", ("v",), v2, y2, tolerance=0.05)
+    r2 = engine.hegel_step(shift_theory, shift_obs)
     assert r2.chosen_action == "LocalRefit"
     assert r2.contradiction_resolved is True
-    assert theory.historical_retention_rate() == 1.0
+    assert shift_theory.historical_retention_rate() == 1.0
+
+    parent = shift_theory.active_nodes("kin")[0]
+    candidate = theory.clone()
+    candidate.upsert_node(parent)
+    previous = theory.obligations[noise_obs.evidence_id]
+    revised = candidate.explain_obligation(noise_obs, update_ledger=False)
+    assert previous.tolerance < revised.residual_rmse < 1.05 * previous.residual_rmse
+    evaluated = engine.evaluate_candidate(theory, shift_obs, CandidateProposal("LocalRefit", candidate, parent.node_id))
+    assert not evaluated.gate_passed
+    assert "historical_retention_violated:s1_noise" in evaluated.gate_reason
 
 
 def test_m11_2_ancestor_reweight_updates_shared_parent_across_branches() -> None:
@@ -463,11 +660,16 @@ def test_m11_2_generalize_discovers_dimensionless_ratio_and_saturation() -> None
     # 1. Dimensionless invariant `(rho * v) / mu`
     theory_re = GlobalTheoryState()
     engine = DialecticalRevisionEngine(arm="FullHegel")
+    features = ("rho", "v", "mu")
+    rho_hist = np.linspace(0.4, 0.9, 20)
+    x_hist = np.column_stack([rho_hist, np.ones(20), np.ones(20)])
+    y_hist = 1.0 + 2.5 * rho_hist
+    engine.hegel_step(theory_re, _make_obs("re_0", 0, "pipe", features, x_hist, y_hist, 0.08))
     x1 = np.column_stack([rng.uniform(0.5, 2.0, 25), rng.uniform(0.5, 2.0, 25), rng.uniform(0.5, 2.0, 25)])
     y1 = 1.0 + 2.5 * ((x1[:, 0] * x1[:, 1]) / x1[:, 2])
     rep_re = engine.hegel_step(
         theory_re,
-        _make_obs("re_1", 0, "pipe", ("rho", "v", "mu"), x1, y1, tolerance=0.08),
+        _make_obs("re_1", 1, "pipe", features, x1, y1, tolerance=0.08),
     )
     assert rep_re.contradiction_resolved is True
     x_test = np.column_stack([rng.uniform(1.0, 3.0, 20), rng.uniform(1.0, 3.0, 20), rng.uniform(0.4, 1.5, 20)])
@@ -475,23 +677,108 @@ def test_m11_2_generalize_discovers_dimensionless_ratio_and_saturation() -> None
     y_pred, _, _ = theory_re.predict_rows("pipe", ("rho", "v", "mu"), x_test)
     assert float(np.sqrt(np.mean((y_test - y_pred) ** 2))) < 0.05
 
-    # 2. Michaelis-Menten saturation `3.0 * s / (1.0 + 0.8 * s)`
+    # 2. The continuous saturation rate lies between adjacent search-grid points.
     theory_mm = GlobalTheoryState()
-    s_low = np.linspace(0.02, 0.15, 20)
-    s_high = np.linspace(3.0, 8.0, 20)
+    rate = 1.73
+    s_low = np.linspace(0.01, 0.08, 24)
+    s_high = np.linspace(0.8, 5.0, 30)
     engine.hegel_step(
         theory_mm,
-        _make_obs("mm_low", 0, "enzyme", ("s",), s_low, 3.0 * s_low / (1.0 + 0.8 * s_low), tolerance=0.04),
+        _make_obs("mm_low", 0, "enzyme", ("s",), s_low, 3.0 * s_low / (1.0 + rate * s_low), tolerance=0.035),
     )
     rep_mm = engine.hegel_step(
         theory_mm,
-        _make_obs("mm_high", 1, "enzyme", ("s",), s_high, 3.0 * s_high / (1.0 + 0.8 * s_high), tolerance=0.05),
+        _make_obs("mm_high", 1, "enzyme", ("s",), s_high, 3.0 * s_high / (1.0 + rate * s_high), tolerance=0.012),
     )
     assert rep_mm.chosen_action == "Generalize"
-    s_knee = np.linspace(0.4, 2.0, 20)
-    y_knee_true = 3.0 * s_knee / (1.0 + 0.8 * s_knee)
+    s_knee = np.r_[np.linspace(0.10, 0.75, 20), np.linspace(5.1, 12.0, 20)]
+    y_knee_true = 3.0 * s_knee / (1.0 + rate * s_knee)
     y_knee_pred, _, _ = theory_mm.predict_rows("enzyme", ("s",), s_knee.reshape(-1, 1))
-    assert float(np.sqrt(np.mean((y_knee_true - y_knee_pred) ** 2))) < 0.05
+    assert float(np.sqrt(np.mean((y_knee_true - y_knee_pred) ** 2))) < 1e-4
+
+
+def test_m11_2_promotion_certificate_rejects_empty_and_unimproved_evidence() -> None:
+    prior = GlobalTheoryState()
+    old = TheoryNode("old", "domain", "mid_mechanism", "Prior", basis_terms=["1"], weights=[1.0])
+    prior.upsert_node(old)
+    candidate = GlobalTheoryState()
+    new = TheoryNode("new", "domain", "abstract_principle", "Candidate", basis_terms=["1"], weights=[1.05])
+    candidate.upsert_node(new)
+    empty = WorldObservation("empty", 0, "domain", ("x",), (), (), 0.1)
+    cases = ((empty, float("inf"), 0.0), (replace(empty, x_rows=((1.0,),), y_values=(1.0,)), 0.0, 0.05))
+    for obs, initial_rmse, final_rmse in cases:
+        cert = build_conservative_extension_certificate(
+            action="Reground", prior_theory=prior, candidate_theory=candidate, candidate_node=new,
+            parent_nodes=[old], domain_obligations=[], new_obs=obs,
+            initial_new_rmse=initial_rmse, final_new_rmse=final_rmse,
+            retroactive_projection_passed=True,
+        )
+        assert not cert.approved
+        assert cert.retroactive_projection_passed is None
+        assert cert.residual_explanation_gain == 0.0
+        assert cert.limiting_case_reduction_fidelity == 0.0
+        assert not set(cert.relation_types) & (set(M11_REQUIRED_PROMOTION_RELATIONS) - {"PREDICTS_NEW_CASE"})
+        if not obs.x_rows:
+            assert cert.novel_prediction_readiness == 0.0
+            assert "PREDICTS_NEW_CASE" not in cert.relation_types
+
+
+def test_m11_2_m6_projection_is_never_claimed_for_interventional_only_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    theory = GlobalTheoryState()
+    engine = DialecticalRevisionEngine()
+    theory.upsert_node(TheoryNode(
+        "old", "domain", "mid_mechanism", "Old X premise", basis_terms=["X"], weights=[2.0],
+        causal_parents=["X"],
+    ))
+    rng = np.random.default_rng(405)
+    prior_x = rng.normal(size=20)
+    hist = _make_obs(
+        "interventional_history", 0, "domain", ("X", "Z"), np.column_stack([prior_x, prior_x]),
+        2.0 * prior_x, 0.10, is_interventional=True, intervened_var="Z",
+    )
+    assert theory.explain_obligation(hist).epistemic_status == "explained"
+    intervention = rng.normal(size=(30, 2))
+    current = _make_obs(
+        "do_x", 1, "domain", ("X", "Z"), intervention, 2.0 * intervention[:, 1],
+        0.10, is_interventional=True, intervened_var="X",
+    )
+
+    def unexpected_projection(**_):
+        pytest.fail("M6 projection ran without observational history")
+
+    monkeypatch.setattr(m11_dialectical_engine, "verify_retroactive_projection_certificate", unexpected_projection)
+    build_certificate = m11_dialectical_engine.build_conservative_extension_certificate
+    checked = []
+
+    def record_certificate(**kwargs):
+        cert = build_certificate(**kwargs)
+        checked.append(cert)
+        return cert
+
+    monkeypatch.setattr(m11_dialectical_engine, "build_conservative_extension_certificate", record_certificate)
+    initial = theory.explain_obligation(current, update_ledger=False).residual_rmse
+    assert engine._propose_reground(theory, current, initial) == []
+    assert len(checked) == 1
+    assert checked[0].retroactive_projection_passed is None
+    assert "REDUCES_TO_UNDER_SCOPE" not in checked[0].relation_types
+    assert not checked[0].approved
+
+
+def test_m11_2_certificate_hash_binds_metrics_projection_reason_and_inputs() -> None:
+    cert = ConservativeExtensionCert(
+        "cert", "Generalize", "new", ["old"], 1.0, 0.5, 0.9, -2.0, 0.8, 0.0,
+        list(M11_REQUIRED_PROMOTION_RELATIONS),
+        bound_node_digests={"new": "node-a"}, bound_evidence_digests={"evidence": "digest-a"},
+    )
+    for field, value in (
+        ("novel_prediction_readiness", 0.7),
+        ("max_historical_regression", 0.1),
+        ("retroactive_projection_passed", True),
+        ("reason", "audited"),
+        ("bound_node_digests", {"new": "node-b"}),
+        ("bound_evidence_digests", {"evidence": "digest-b"}),
+    ):
+        assert replace(cert, certificate_hash="", **{field: value}).certificate_hash != cert.certificate_hash
 
 
 def test_m11_2_reground_causal_premise_replacement_with_retroactive_projection() -> None:
@@ -530,6 +817,8 @@ def test_m11_2_reground_causal_premise_replacement_with_retroactive_projection()
     assert r1.contradiction_resolved is True
     assert r1.certificate is not None
     assert r1.certificate["retroactive_projection_passed"] is True
+    projection = theory.nodes[r1.certificate["candidate_node_id"]].metadata["retroactive_projection_certificate"]
+    assert projection["certified"] is True and projection["evaluated_bins"] > 0
 
     # Old observational model is preserved as `limiting_case`, and historical obligation is `reinterpreted`
     assert theory.nodes[init_node.node_id].epistemic_status == "limiting_case"
@@ -557,6 +846,15 @@ def test_m11_2_unify_cross_domain_wormhole_transfer_and_collapse() -> None:
         theory,
         _make_obs("aero_2", 1, "aero", ("v",), v_b, 1.4 * v_b + 0.9 * (v_b**2), tolerance=0.15),
     )
+
+    shared = theory.clone()
+    same_law = _make_obs("same_law", 2, "peer", ("q",), v_b, 1.4 * v_b + 0.9 * v_b**2, 0.10)
+    rep_shared = engine.hegel_step(shared, same_law)
+    assert rep_shared.chosen_action == "Unify"
+    assert rep_shared.certificate and rep_shared.certificate["approved"]
+    shared_node = shared.nodes[rep_shared.certificate["candidate_node_id"]]
+    assert shared_node.domain == "*"
+    assert set(shared_node.metadata["domain_role_maps"]) == {"aero", "peer"}
 
     # Sparse target domain `hydro` with renamed features `(noise_s, flow_q)` obeying `2.1 * flow_q + 0.6 * flow_q**2`!
     q_sparse = np.array([0.2, 0.8, 1.5, 2.4, 3.2, 4.0])
@@ -589,7 +887,7 @@ def test_m11_2_unify_cross_domain_wormhole_transfer_and_collapse() -> None:
     uni_parent = TheoryNode(
         node_id="uni_parent",
         domain="optics",
-        layer_role="abstract_principle",
+        layer_role="mid_mechanism",
         claim="Unified refraction law 1.2 * x + 0.5 * x**2",
         basis_terms=["x", "x**2"],
         weights=[1.2, 0.5],
@@ -599,8 +897,8 @@ def test_m11_2_unify_cross_domain_wormhole_transfer_and_collapse() -> None:
         domain="optics",
         layer_role="scoped_branch",
         claim="Low branch",
-        basis_terms=["1", "x"],
-        weights=[0.0, 1.3],
+        basis_terms=["x", "x**2"],
+        weights=[1.2, 0.5],
         scope_guard=[{"field": "x", "op": "<", "value": 1.0}],
         parent_node_ids=["uni_parent"],
     )
@@ -609,8 +907,8 @@ def test_m11_2_unify_cross_domain_wormhole_transfer_and_collapse() -> None:
         domain="optics",
         layer_role="scoped_branch",
         claim="High branch",
-        basis_terms=["1", "x"],
-        weights=[-1.0, 2.7],
+        basis_terms=["x", "x**2"],
+        weights=[1.2, 0.5],
         scope_guard=[{"field": "x", "op": ">=", "value": 1.0}],
         parent_node_ids=["uni_parent"],
     )
@@ -623,15 +921,61 @@ def test_m11_2_unify_cross_domain_wormhole_transfer_and_collapse() -> None:
 
     x_conf = np.linspace(0.1, 3.0, 30)
     y_conf = 1.2 * x_conf + 0.5 * (x_conf**2)
-    rep_col = engine.hegel_step(
-        collapse_theory,
-        _make_obs("opt_conf", 0, "optics", ("x",), x_conf, y_conf, tolerance=0.08),
-    )
+    confirm = _make_obs("opt_conf", 2, "optics", ("x",), x_conf, y_conf, tolerance=0.08)
+    assert engine.hegel_step(collapse_theory.clone(), confirm).chosen_action != "Collapse"
+    for idx, x_hist in enumerate((np.linspace(0.2, 0.8, 12), np.linspace(1.3, 1.9, 12))):
+        y_hist = 1.2 * x_hist + 0.5 * x_hist**2
+        hist = _make_obs(f"opt_hist_{idx}", idx, "optics", ("x",), x_hist, y_hist, tolerance=0.08)
+        assert collapse_theory.explain_obligation(hist).epistemic_status == "explained"
+    rep_col = engine.hegel_step(collapse_theory, confirm)
     assert rep_col.chosen_action == "Collapse"
+    assert rep_col.certificate and rep_col.certificate["approved"]
+    assert rep_col.certificate["mdl_compression_delta"] < 0.0
+    assert rep_col.historical_retention_rate == 1.0
     assert collapse_theory.active_node_count() == 1
     assert collapse_theory.total_mdl_bits() < mdl_before - 8.0
     assert collapse_theory.nodes["red_b1"].epistemic_status == "collapsed"
     assert collapse_theory.nodes["red_b2"].epistemic_status == "collapsed"
+
+
+def test_m11_2_wormhole_dag_keeps_good_local_fit_and_repairs_refuted_transfer() -> None:
+    initial = GlobalTheoryState()
+    peer = TheoryNode("peer", "source", "mid_mechanism", "Peer law", basis_terms=["v"], weights=[2.2])
+    initial.upsert_node(peer)
+    rng = np.random.default_rng(505)
+    z = rng.normal(size=40)
+    y = 2.2 * z + rng.normal(0.0, 0.04, size=z.size)
+    proxy = y / 2.2 + rng.normal(0.0, 0.01, size=z.size)
+    obs = _make_obs("obs", 0, "target", ("Z", "X"), np.column_stack([z, proxy]), y, tolerance=0.08)
+    do_z = rng.normal(size=40)
+    do_x = rng.uniform(-3.0, 3.0, size=do_z.size)
+    intervention = _make_obs(
+        "do", 1, "target", ("Z", "X"), np.column_stack([do_z, do_x]), 2.2 * do_z, 0.08,
+        is_interventional=True, intervened_var="X",
+    )
+    outcomes = {}
+    for arm in ("GrowingTree", "WormholeDAG"):
+        state = initial.clone()
+        engine = DialecticalRevisionEngine(arm=arm)
+        report = engine.hegel_step(state, obs)
+        assert report.chosen_action == "LocalRefit"
+        assert state.active_nodes("target")[0].causal_parents == ["Z"]
+        outcomes[arm] = engine.hegel_step(state, intervention)
+    assert outcomes["WormholeDAG"].contradiction_resolved
+    assert outcomes["WormholeDAG"].final_rmse == outcomes["GrowingTree"].final_rmse
+
+    initial.upsert_node(TheoryNode(
+        "proxy", "target", "mid_mechanism", "Previously transferred peer law", basis_terms=["__r0"],
+        weights=[2.2], feature_role_map={"__r0": "X"}, causal_parents=["X"],
+        metadata={"wormhole_skeleton_digest": "proxy-skeleton"},
+    ))
+    initial.add_wormhole_link("peer", "proxy", role_map={"__r0": "X"})
+    assert initial.explain_obligation(obs).epistemic_status == "explained"
+    repair = DialecticalRevisionEngine(arm="WormholeDAG").hegel_step(initial, intervention)
+    assert repair.chosen_action in {"LocalRefit", "Specialize"}
+    assert repair.contradiction_resolved
+    assert repair.historical_retention_rate == 1.0
+    assert initial.explain_obligation(obs, update_ledger=False).residual_rmse <= obs.tolerance
 
 
 def test_m11_2_acquire_observation_disambiguates_competing_hypotheses() -> None:
@@ -675,6 +1019,7 @@ def test_m11_2_acquire_observation_disambiguates_competing_hypotheses() -> None:
     )
     assert rep.chosen_action == "AcquireObservation"
     assert rep.active_queries_issued == 1
+    assert rep.query_changed_winner is True
     assert len(queried_batches) == 1
 
     # Disambiguated theory must accurately predict high-x saturation plateau `x in [1.5, 4.0]` (where quadratic collapses!)
@@ -682,6 +1027,58 @@ def test_m11_2_acquire_observation_disambiguates_competing_hypotheses() -> None:
     y_plateau_true = 4.0 * x_plateau / (1.0 + x_plateau)
     y_plateau_pred, _, _ = theory.predict_rows("kinetics", ("x",), x_plateau.reshape(-1, 1))
     assert float(np.sqrt(np.mean((y_plateau_true - y_plateau_pred) ** 2))) < 0.12
+
+
+@pytest.mark.parametrize("outcome", ["rejected", "exception", "still_tied"])
+def test_m11_2_active_query_persists_through_all_candidate_outcomes(
+    monkeypatch: pytest.MonkeyPatch, outcome: str,
+) -> None:
+    queried = []
+    received = []
+
+    def oracle(domain, features, rows, is_interventional, intervened_var):
+        queried.extend(rows)
+        received.extend([2.0 * row[0] for row in rows] if outcome == "still_tied" else [99.0] * len(rows))
+        return received
+
+    theory = GlobalTheoryState()
+    engine = DialecticalRevisionEngine(active_query_oracle=oracle, tie_margin=0.25)
+
+    def propose(state, *_):
+        terms_and_weights = (("x", 1.0), ("x**2", 10.0))
+        if "ambiguous_active_query" in state.obligations:
+            if outcome == "exception":
+                state.upsert_node(TheoryNode("aborted", "domain", "mid_mechanism", "Partial proposal"))
+                raise RuntimeError("proposal failed after query")
+            if outcome == "still_tied":
+                terms_and_weights = (("x", 2.0), ("x + 0.0 * x**2", 2.0))
+        proposals = []
+        for term, weight in terms_and_weights:
+            candidate = state.clone()
+            node = TheoryNode(term, "domain", "mid_mechanism", term, basis_terms=[term], weights=[weight])
+            candidate.upsert_node(node)
+            proposals.append(CandidateProposal("LocalRefit", candidate, node.node_id))
+        return proposals
+
+    monkeypatch.setattr(engine, "_collect_all_proposals", propose)
+    obs = _make_obs("ambiguous", 0, "domain", ("x",), np.zeros(8), np.zeros(8), 0.01)
+    if outcome == "exception":
+        with pytest.raises(RuntimeError, match="proposal failed after query"):
+            engine.hegel_step(theory, obs)
+    else:
+        report = engine.hegel_step(theory, obs)
+        assert report.active_queries_issued == 1
+        assert report.chosen_action == ("LocalRefit" if outcome == "still_tied" else "NoChange")
+        assert report.query_changed_winner is False
+        assert obs.evidence_id in theory.obligations
+        assert report.total_obligations == 2
+    assert "aborted" not in theory.forest.nodes
+    assert queried
+    assert set(theory.nodes) == ({"x"} if outcome == "still_tied" else set())
+    obligation = theory.obligations["ambiguous_active_query"]
+    assert obligation.observation.x_rows == tuple(queried)
+    assert obligation.observation.y_values == tuple(received)
+    assert obligation.epistemic_status == ("explained" if outcome == "still_tied" else "unresolved")
 
 
 def test_m11_2_all_five_ablation_arms_instantiate_and_run_cleanly() -> None:
@@ -697,6 +1094,23 @@ def test_m11_2_all_five_ablation_arms_instantiate_and_run_cleanly() -> None:
         r_b = eng.hegel_step(th, obs_b)
         assert r_a.total_obligations == 1
         assert r_b.total_obligations == 2
+
+
+def test_m11_2_flat_archive_uses_affine_fit_and_retains_validated_cases() -> None:
+    x = np.linspace(0.1, 1.0, 25)
+    old = _make_obs("old", 0, "domain", ("x",), x, 2.0 * x, 0.05)
+    changed = _make_obs("new", 1, "domain", ("x",), x, 3.0 * x, 0.05)
+    archive = GlobalTheoryState()
+    tree = GlobalTheoryState()
+    archive_engine = DialecticalRevisionEngine(arm="FlatArchive")
+    archive_engine.hegel_step(archive, old)
+    DialecticalRevisionEngine(arm="GrowingTree").hegel_step(tree, old)
+    assert archive.active_nodes("domain")[0].basis_terms == tree.active_nodes("domain")[0].basis_terms == ["x"]
+    assert archive.active_nodes("domain")[0].weights == tree.active_nodes("domain")[0].weights
+    report = archive_engine.hegel_step(archive, changed)
+    assert report.chosen_action == "NoChange"
+    assert not report.contradiction_resolved
+    assert archive.explain_obligation(old, update_ledger=False).residual_rmse <= old.tolerance
 
 
 def test_m11_1_all_seven_contradiction_diagnosis_classes() -> None:
@@ -837,8 +1251,11 @@ def test_m11_2_external_proposer_and_blanket_vs_full_stream_parity() -> None:
 
     th_ext = GlobalTheoryState()
     eng_ext = DialecticalRevisionEngine(arm="FullHegel", external_proposer=ext_hook)
+    x_limiting = np.linspace(0.02, 0.25, 20)
+    limiting = _make_obs("wave_limiting", 0, "wave", ("x",), x_limiting, 2.5 * np.sin(x_limiting), tolerance=0.05)
+    assert DialecticalRevisionEngine().hegel_step(th_ext, limiting).chosen_action == "LocalRefit"
     xw = np.linspace(0.1, 3.0, 30)
-    rep_ext = eng_ext.hegel_step(th_ext, _make_obs("wave_0", 0, "wave", ("x",), xw, 2.5 * np.sin(xw), tolerance=0.05))
+    rep_ext = eng_ext.hegel_step(th_ext, _make_obs("wave_0", 1, "wave", ("x",), xw, 2.5 * np.sin(xw), tolerance=0.05))
     assert rep_ext.chosen_action == "Generalize"
     assert th_ext.active_nodes("wave")[0].basis_terms == ["sin(x)"]
 

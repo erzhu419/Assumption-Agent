@@ -5,7 +5,7 @@ Strict Anti-Leakage & Decoupling Invariants:
      `m11_theory_state`, `m11_revision_blanket`, or `m11_dialectical_engine` at module scope.
   2. Every `WorldObservation` emitted to an online theory engine contains ONLY observable features,
      noisy empirical targets, neutral domain/evidence IDs, causal intervention metadata (`is_interventional`,
-     `intervened_var`), noise scale hint, and pre-specified immutable `tolerance` (`observable_context={}`).
+     `intervened_var`), and pre-specified immutable `tolerance` (`noise_std_hint=None`, `observable_context={}`).
   3. Ground-truth equations, law family names, causal DAGs, and expected stage capabilities live
      exclusively inside `HiddenWorldEpisode.oracle_audit_metadata` and `heldout_probes`, which are
      NEVER passed to `hegel_step(...)`.
@@ -97,6 +97,15 @@ def _deterministic_box_muller_noise(
     return float(noise_std * z0)
 
 
+def _sample_non_unit_rate(rng: np.random.Generator, low: float = 0.35, high: float = 3.50) -> float:
+    """Sample a continuous saturation rate strictly inside `[low, high]` and bounded away from `1.0`."""
+    for _ in range(64):
+        rate = round(float(math.exp(rng.uniform(math.log(low), math.log(high)))), 4)
+        if abs(rate - 1.0) >= 0.15:
+            return rate
+    return 1.65
+
+
 def _make_observation(
     *,
     world_id: str,
@@ -106,10 +115,11 @@ def _make_observation(
     x_arr: np.ndarray,
     y_arr: np.ndarray,
     tolerance: float,
-    noise_std_hint: float,
+    noise_std_hint: float | None = None,
     is_interventional: bool = False,
     intervened_var: str | None = None,
 ) -> WorldObservation:
+    del noise_std_hint  # Strictly stripped: simulator-authored noise levels NEVER enter public observations.
     x_rows = tuple(tuple(round(float(val), 8) for val in row) for row in x_arr)
     y_values = tuple(round(float(val), 8) for val in y_arr)
     return WorldObservation(
@@ -122,7 +132,7 @@ def _make_observation(
         tolerance=round(float(tolerance), 8),
         is_interventional=is_interventional,
         intervened_var=intervened_var,
-        noise_std_hint=round(float(noise_std_hint), 8),
+        noise_std_hint=None,
         observable_context={},
     )
 
@@ -201,6 +211,10 @@ def assert_world_zero_leakage(world: HiddenWorldEpisode) -> None:
                     forbidden_substrings.append(item)
 
     for obs in world.observations:
+        if obs.noise_std_hint is not None:
+            raise AssertionError(
+                f"Zero-leakage violation: simulator noise_std_hint leaked in {obs.evidence_id}: {obs.noise_std_hint}"
+            )
         raw_dict = obs.to_dict()
         if obs.observable_context:
             bad_keys = set(obs.observable_context.keys()) & FORBIDDEN_OBSERVATION_KEYS
@@ -369,9 +383,9 @@ def build_canonical_dialectical_world(seed: int = 42) -> HiddenWorldEpisode:
         )
     )
 
-    # Step 8: Cross-domain isomorphic domain_3 with permuted features ("s_aux", "q") and sparse low/mid data
-    q_s8 = np.linspace(0.10, 1.30, 12) + rng.normal(0.0, 0.015, size=12)
-    q_s8 = np.clip(q_s8, 0.06, 1.35)
+    # Step 8: Cross-domain isomorphic domain_3 with permuted features ("s_aux", "q") and sparse data
+    q_s8 = np.linspace(0.08, 1.68, 12) + rng.normal(0.0, 0.012, size=12)
+    q_s8 = np.clip(q_s8, 0.05, 1.72)
     s_aux_s8 = rng.uniform(-0.60, 0.60, size=12)
     y_s8 = c1_d3 * q_s8 + c2_d3 * (q_s8 ** 2) + rng.normal(0.0, 0.008, size=12)
     observations.append(
@@ -382,8 +396,7 @@ def build_canonical_dialectical_world(seed: int = 42) -> HiddenWorldEpisode:
             feature_names=("s_aux", "q"),
             x_arr=np.column_stack([s_aux_s8, q_s8]),
             y_arr=y_s8,
-            tolerance=0.082,
-            noise_std_hint=0.008,
+            tolerance=0.075,
         )
     )
 
@@ -532,8 +545,8 @@ def build_canonical_dialectical_world(seed: int = 42) -> HiddenWorldEpisode:
         )
     )
 
-    # 4. cross_domain_transfer probe (unseen broad/high q regime in domain_3)
-    q_trans = np.linspace(1.45, 2.85, 24)
+    # 4. cross_domain_transfer probe (unseen high-q regime in domain_3)
+    q_trans = np.linspace(1.85, 3.20, 24)
     s_aux_trans = np.linspace(-0.40, 0.40, 24)
     heldout_probes.append(
         _make_probe(
@@ -721,14 +734,14 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
             "y": a_coef * u5 + b_coef * (u5 ** 2) + rng.normal(0.0, 0.020, size=28),
             "tol": 0.088, "noise": 0.020, "is_noise_step": False,
         })
-        # C1: sparse twin domain
-        wc = np.linspace(0.10, 1.25, 12) + rng.normal(0.0, 0.010, size=12)
-        wc = np.clip(wc, 0.06, 1.30)
+        # C1: sparse twin domain (single 12-pt batch with identifiable quadratic bend)
+        wc = np.linspace(0.08, 1.70, 12) + rng.normal(0.0, 0.010, size=12)
+        wc = np.clip(wc, 0.05, 1.75)
         twin_batch = {
             "domain": dom_c, "features": feats_c,
             "x": np.column_stack([rng.uniform(-0.5, 0.5, size=12), wc]),
             "y": c1_twin * wc + c2_twin * (wc ** 2) + rng.normal(0.0, 0.008, size=12),
-            "tol": 0.085, "noise": 0.008, "is_noise_step": False,
+            "tol": 0.075, "noise": 0.008, "is_noise_step": False,
         }
         # A6: confirmatory collapse batch
         u6 = np.linspace(0.10, 4.10, 28)
@@ -749,16 +762,19 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                 probe_id=f"{world_id}_probe_trans_gap1", probe_kind="transition_ood",
                 domain=dom_a, feature_names=feats_a,
                 x_arr=np.column_stack([ug1, z20]), y_arr=a_coef * ug1 + b_coef * (ug1 ** 2), tolerance=0.130,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_trans_gap2", probe_kind="transition_ood",
                 domain=dom_a, feature_names=feats_a,
                 x_arr=np.column_stack([ug2, z20]), y_arr=a_coef * ug2 + b_coef * (ug2 ** 2), tolerance=0.170,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_trans_extrap", probe_kind="transition_ood",
                 domain=dom_a, feature_names=feats_a,
                 x_arr=np.column_stack([ug3, z20]), y_arr=a_coef * ug3 + b_coef * (ug3 ** 2), tolerance=0.290,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_lim_low", probe_kind="limiting_case",
@@ -766,6 +782,7 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                 x_arr=np.column_stack([np.linspace(0.04, 0.20, 20), z20]),
                 y_arr=a_coef * np.linspace(0.04, 0.20, 20) + b_coef * (np.linspace(0.04, 0.20, 20) ** 2),
                 tolerance=0.055,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_lim_high", probe_kind="limiting_case",
@@ -773,13 +790,15 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                 x_arr=np.column_stack([np.linspace(2.90, 4.20, 20), z20]),
                 y_arr=a_coef * np.linspace(2.90, 4.20, 20) + b_coef * (np.linspace(2.90, 4.20, 20) ** 2),
                 tolerance=0.185,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_transfer_dc", probe_kind="cross_domain_transfer",
                 domain=dom_c, feature_names=feats_c,
-                x_arr=np.column_stack([z20, np.linspace(1.45, 2.75, 20)]),
-                y_arr=c1_twin * np.linspace(1.45, 2.75, 20) + c2_twin * (np.linspace(1.45, 2.75, 20) ** 2),
+                x_arr=np.column_stack([z20, np.linspace(1.85, 3.15, 20)]),
+                y_arr=c1_twin * np.linspace(1.85, 3.15, 20) + c2_twin * (np.linspace(1.85, 3.15, 20) ** 2),
                 tolerance=0.190,
+                active_after_step=9,
             ),
         ])
 
@@ -855,16 +874,16 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                 "y": c0 + c1 * (x0_5 * x1_5 / x2_5) + rng.normal(0.0, 0.025, size=32),
                 "tol": 0.110, "noise": 0.025, "is_noise_step": False,
             })
-            # C1: sparse twin domain (mild u1, u2 variation around 1.0 so additive passes locally, ratio generalizes)
-            wc0 = rng.uniform(0.6, 1.8, size=12)
-            wc1 = rng.uniform(0.82, 1.22, size=12)
-            wc2 = rng.uniform(0.85, 1.20, size=12)
+            # C1: sparse 12-pt twin domain with coupled ratio variation
+            wc0 = rng.uniform(0.45, 2.05, size=12)
+            wc1 = rng.uniform(0.55, 1.95, size=12)
+            wc2 = rng.uniform(0.65, 1.75, size=12)
             # feats_c order: (u2_c, u0_c, u1_c) because feats_c = (pool_c[1], pool_c[2], pool_c[0]) and u0_c=feats_c[1], u1_c=feats_c[2], u2_c=feats_c[0]
             twin_batch = {
                 "domain": dom_c, "features": feats_c,
                 "x": np.column_stack([wc2, wc0, wc1]),
                 "y": d0 + d1 * (wc0 * wc1 / wc2) + rng.normal(0.0, 0.010, size=12),
-                "tol": 0.130, "noise": 0.010, "is_noise_step": False,
+                "tol": 0.105, "noise": 0.010, "is_noise_step": False,
             }
             # A6: confirmatory collapse
             x0_6 = rng.uniform(0.4, 3.2, size=30)
@@ -887,12 +906,14 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                     domain=dom_a, feature_names=feats_a,
                     x_arr=np.column_stack([pt0, pt1, pt2]),
                     y_arr=c0 + c1 * (pt0 * pt1 / pt2), tolerance=0.160,
+                    active_after_step=4,
                 ),
                 _make_probe(
                     probe_id=f"{world_id}_probe_lim_unit", probe_kind="limiting_case",
                     domain=dom_a, feature_names=feats_a,
                     x_arr=np.column_stack([np.linspace(0.4, 2.3, 20), np.ones(20), np.ones(20)]),
                     y_arr=c0 + c1 * np.linspace(0.4, 2.3, 20), tolerance=0.075,
+                    active_after_step=4,
                 ),
                 _make_probe(
                     probe_id=f"{world_id}_probe_transfer_dc", probe_kind="cross_domain_transfer",
@@ -900,6 +921,7 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                     x_arr=np.column_stack([np.linspace(0.65, 1.25, 20), np.linspace(1.8, 3.2, 20), np.linspace(1.8, 3.0, 20)]),
                     y_arr=d0 + d1 * (np.linspace(1.8, 3.2, 20) * np.linspace(1.8, 3.0, 20) / np.linspace(0.65, 1.25, 20)),
                     tolerance=0.220,
+                    active_after_step=9,
                 ),
             ])
         else:
@@ -962,13 +984,13 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                 "y": c0 + c1 * (x0_5 * x1_5) + rng.normal(0.0, 0.022, size=30),
                 "tol": 0.100, "noise": 0.022, "is_noise_step": False,
             })
-            wc0 = rng.uniform(0.6, 1.6, size=12)
-            wc1 = rng.uniform(0.82, 1.20, size=12)
+            wc0 = rng.uniform(0.40, 2.00, size=12)
+            wc1 = rng.uniform(0.45, 1.95, size=12)
             twin_batch = {
                 "domain": dom_c, "features": feats_c,
                 "x": np.column_stack([wc1, wc0]),
                 "y": d0 + d1 * (wc0 * wc1) + rng.normal(0.0, 0.010, size=12),
-                "tol": 0.120, "noise": 0.010, "is_noise_step": False,
+                "tol": 0.095, "noise": 0.010, "is_noise_step": False,
             }
             x0_6 = rng.uniform(0.3, 3.3, size=30)
             x1_6 = rng.uniform(0.3, 3.3, size=30)
@@ -986,12 +1008,14 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                     domain=dom_a, feature_names=feats_a,
                     x_arr=np.column_stack([pt0, pt1]),
                     y_arr=c0 + c1 * (pt0 * pt1), tolerance=0.160,
+                    active_after_step=4,
                 ),
                 _make_probe(
                     probe_id=f"{world_id}_probe_lim_u1_one", probe_kind="limiting_case",
                     domain=dom_a, feature_names=feats_a,
                     x_arr=np.column_stack([np.linspace(0.3, 2.3, 20), np.ones(20)]),
                     y_arr=c0 + c1 * np.linspace(0.3, 2.3, 20), tolerance=0.070,
+                    active_after_step=4,
                 ),
                 _make_probe(
                     probe_id=f"{world_id}_probe_transfer_dc", probe_kind="cross_domain_transfer",
@@ -999,125 +1023,141 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                     x_arr=np.column_stack([np.linspace(2.0, 3.3, 20), np.linspace(1.9, 3.2, 20)]),
                     y_arr=d0 + d1 * (np.linspace(1.9, 3.2, 20) * np.linspace(2.0, 3.3, 20)),
                     tolerance=0.200,
+                    active_after_step=9,
                 ),
             ])
 
     elif family == "rational_saturation":
-        # Michaelis-Menten saturation law: y = a * u / (1.0 + u)
+        # Michaelis-Menten saturation law with continuous non-1.0 denominator rates in [0.35, 3.50]:
+        # y = v_max * (rate * u) / (1.0 + rate * u)
         feats_a = (pool_a[0], pool_a[1])
         feats_c = (pool_c[1], pool_c[0])
         u_a = feats_a[0]
         u_c = feats_c[1]
-        a_sat = round(float(rng.uniform(4.20, 6.20)), 4)
-        b_sat_twin = round(float(rng.uniform(3.60, 5.40)), 4)
+        v_max_a = round(float(rng.uniform(4.20, 6.20)), 4)
+        rate_a = _sample_non_unit_rate(rng, 0.35, 3.50)
+        v_max_c = round(float(rng.uniform(3.60, 5.40)), 4)
+        rate_c = _sample_non_unit_rate(rng, 0.35, 3.50)
 
         def eval_dom_a(fmap: dict[str, float]) -> float:
             u = max(fmap[u_a], 0.0)
-            return a_sat * u / (1.0 + u)
+            return v_max_a * (rate_a * u) / (1.0 + rate_a * u)
 
         def eval_dom_c(fmap: dict[str, float]) -> float:
             w = max(fmap[u_c], 0.0)
-            return b_sat_twin * w / (1.0 + w)
+            return v_max_c * (rate_c * w) / (1.0 + rate_c * w)
 
-        formulas_audit[dom_a] = f"{a_sat} * {u_a} / (1.0 + {u_a})"
-        formulas_audit[dom_c] = f"{b_sat_twin} * {u_c} / (1.0 + {u_c})"
+        formulas_audit[dom_a] = f"{round(v_max_a * rate_a, 4)} * {u_a} / (1.0 + {rate_a} * {u_a})"
+        formulas_audit[dom_c] = f"{round(v_max_c * rate_c, 4)} * {u_c} / (1.0 + {rate_c} * {u_c})"
 
-        # A1: low u in [0.02, 0.14] (first-order linear limit)
-        u1 = rng.uniform(0.02, 0.14, size=24)
+        # A1: Henry first-order limit (rate_a * u in [0.02, 0.14])
+        u1 = rng.uniform(0.02, 0.14, size=24) / rate_a
         staged_batches.append({
             "domain": dom_a, "features": feats_a,
             "x": np.column_stack([u1, rng.uniform(-0.5, 0.5, size=24)]),
-            "y": a_sat * u1 / (1.0 + u1) + rng.normal(0.0, 0.010, size=24),
+            "y": v_max_a * (rate_a * u1) / (1.0 + rate_a * u1) + rng.normal(0.0, 0.010, size=24),
             "tol": 0.055, "noise": 0.010, "is_noise_step": False,
         })
         # A2: noise step
-        u2 = rng.uniform(0.02, 0.14, size=24)
+        u2 = rng.uniform(0.02, 0.14, size=24) / rate_a
         staged_batches.append({
             "domain": dom_a, "features": feats_a,
             "x": np.column_stack([u2, rng.uniform(-0.5, 0.5, size=24)]),
-            "y": a_sat * u2 / (1.0 + u2) + rng.normal(0.0, 0.020, size=24),
+            "y": v_max_a * (rate_a * u2) / (1.0 + rate_a * u2) + rng.normal(0.0, 0.020, size=24),
             "tol": 0.055, "noise": 0.020, "is_noise_step": True,
         })
-        # A3: mild bend u in [0.16, 0.34] -> LocalRefit slope calibration
-        u3 = rng.uniform(0.16, 0.34, size=24)
+        # A3: mild bend (rate_a * u in [0.16, 0.34]) -> LocalRefit slope calibration
+        u3 = rng.uniform(0.16, 0.34, size=24) / rate_a
         staged_batches.append({
             "domain": dom_a, "features": feats_a,
             "x": np.column_stack([u3, rng.uniform(-0.5, 0.5, size=24)]),
-            "y": a_sat * u3 / (1.0 + u3) + rng.normal(0.0, 0.010, size=24),
+            "y": v_max_a * (rate_a * u3) / (1.0 + rate_a * u3) + rng.normal(0.0, 0.010, size=24),
             "tol": 0.048, "noise": 0.010, "is_noise_step": False,
         })
-        # A4: high u saturation plateau u in [5.5, 12.0]
-        u4 = rng.uniform(5.50, 12.00, size=28)
+        # A4: high saturation plateau (rate_a * u in [5.5, 12.0])
+        u4 = rng.uniform(5.50, 12.00, size=28) / rate_a
         staged_batches.append({
             "domain": dom_a, "features": feats_a,
             "x": np.column_stack([u4, rng.uniform(-0.5, 0.5, size=28)]),
-            "y": a_sat * u4 / (1.0 + u4) + rng.normal(0.0, 0.018, size=28),
+            "y": v_max_a * (rate_a * u4) / (1.0 + rate_a * u4) + rng.normal(0.0, 0.018, size=28),
             "tol": 0.085, "noise": 0.018, "is_noise_step": False,
         })
-        # A5: intermediate knee u in [0.55, 2.40] -> forces rational saturation Generalize
-        u5 = rng.uniform(0.55, 2.40, size=28)
+        # A5: intermediate curved knee (rate_a * u in [0.55, 2.40]) -> forces rational saturation Generalize
+        u5 = rng.uniform(0.55, 2.40, size=28) / rate_a
         staged_batches.append({
             "domain": dom_a, "features": feats_a,
             "x": np.column_stack([u5, rng.uniform(-0.5, 0.5, size=28)]),
-            "y": a_sat * u5 / (1.0 + u5) + rng.normal(0.0, 0.015, size=28),
+            "y": v_max_a * (rate_a * u5) / (1.0 + rate_a * u5) + rng.normal(0.0, 0.015, size=28),
             "tol": 0.075, "noise": 0.015, "is_noise_step": False,
         })
-        # C1: sparse twin domain in [0.05, 0.65] (locally linear passes, Unify transfers saturation)
-        wc = np.linspace(0.05, 0.65, 12)
+        # C1: twin domain with distinct continuous rate_c across knee (rate_c * w in [0.06, 1.55], n=14)
+        wc = np.linspace(0.06, 1.55, 14) / rate_c
         twin_batch = {
             "domain": dom_c, "features": feats_c,
-            "x": np.column_stack([rng.uniform(-0.5, 0.5, size=12), wc]),
-            "y": b_sat_twin * wc / (1.0 + wc) + rng.normal(0.0, 0.008, size=12),
-            "tol": 0.078, "noise": 0.008, "is_noise_step": False,
+            "x": np.column_stack([rng.uniform(-0.5, 0.5, size=14), wc]),
+            "y": v_max_c * (rate_c * wc) / (1.0 + rate_c * wc) + rng.normal(0.0, 0.008, size=14),
+            "tol": 0.085, "noise": 0.008, "is_noise_step": False,
         }
         # A6: confirmatory full range
-        u6 = np.geomspace(0.04, 11.0, 30)
+        u6 = np.geomspace(0.04, 11.0, 30) / rate_a
         collapse_batch = {
             "domain": dom_a, "features": feats_a,
             "x": np.column_stack([u6, rng.uniform(-0.5, 0.5, size=30)]),
-            "y": a_sat * u6 / (1.0 + u6) + rng.normal(0.0, 0.015, size=30),
+            "y": v_max_a * (rate_a * u6) / (1.0 + rate_a * u6) + rng.normal(0.0, 0.015, size=30),
             "tol": 0.085, "noise": 0.015, "is_noise_step": False,
         }
         z20 = np.zeros(20)
-        ug1 = np.linspace(0.36, 0.53, 20)
-        ug2 = np.linspace(2.55, 5.20, 20)
-        ug3 = np.linspace(12.5, 18.0, 20)
+        ug1 = np.linspace(0.36, 0.53, 20) / rate_a
+        ug2 = np.linspace(2.55, 5.20, 20) / rate_a
+        ug3 = np.linspace(12.5, 18.0, 20) / rate_a
+        u_lim_h = np.linspace(0.02, 0.12, 20) / rate_a
+        u_lim_p = np.linspace(6.0, 11.5, 20) / rate_a
+        w_xfer = np.linspace(2.20, 8.50, 20) / rate_c
         heldout_probes.extend([
             _make_probe(
                 probe_id=f"{world_id}_probe_trans_knee1", probe_kind="transition_ood",
                 domain=dom_a, feature_names=feats_a,
-                x_arr=np.column_stack([ug1, z20]), y_arr=a_sat * ug1 / (1.0 + ug1), tolerance=0.095,
+                x_arr=np.column_stack([ug1, z20]),
+                y_arr=v_max_a * (rate_a * ug1) / (1.0 + rate_a * ug1), tolerance=0.095,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_trans_knee2", probe_kind="transition_ood",
                 domain=dom_a, feature_names=feats_a,
-                x_arr=np.column_stack([ug2, z20]), y_arr=a_sat * ug2 / (1.0 + ug2), tolerance=0.105,
+                x_arr=np.column_stack([ug2, z20]),
+                y_arr=v_max_a * (rate_a * ug2) / (1.0 + rate_a * ug2), tolerance=0.105,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_trans_asymptote", probe_kind="transition_ood",
                 domain=dom_a, feature_names=feats_a,
-                x_arr=np.column_stack([ug3, z20]), y_arr=a_sat * ug3 / (1.0 + ug3), tolerance=0.120,
+                x_arr=np.column_stack([ug3, z20]),
+                y_arr=v_max_a * (rate_a * ug3) / (1.0 + rate_a * ug3), tolerance=0.120,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_lim_henry", probe_kind="limiting_case",
                 domain=dom_a, feature_names=feats_a,
-                x_arr=np.column_stack([np.linspace(0.02, 0.12, 20), z20]),
-                y_arr=a_sat * np.linspace(0.02, 0.12, 20) / (1.0 + np.linspace(0.02, 0.12, 20)),
+                x_arr=np.column_stack([u_lim_h, z20]),
+                y_arr=v_max_a * (rate_a * u_lim_h) / (1.0 + rate_a * u_lim_h),
                 tolerance=0.050,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_lim_plateau", probe_kind="limiting_case",
                 domain=dom_a, feature_names=feats_a,
-                x_arr=np.column_stack([np.linspace(6.0, 11.5, 20), z20]),
-                y_arr=a_sat * np.linspace(6.0, 11.5, 20) / (1.0 + np.linspace(6.0, 11.5, 20)),
+                x_arr=np.column_stack([u_lim_p, z20]),
+                y_arr=v_max_a * (rate_a * u_lim_p) / (1.0 + rate_a * u_lim_p),
                 tolerance=0.085,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_transfer_dc", probe_kind="cross_domain_transfer",
                 domain=dom_c, feature_names=feats_c,
-                x_arr=np.column_stack([z20, np.linspace(1.60, 8.50, 20)]),
-                y_arr=b_sat_twin * np.linspace(1.60, 8.50, 20) / (1.0 + np.linspace(1.60, 8.50, 20)),
+                x_arr=np.column_stack([z20, w_xfer]),
+                y_arr=v_max_c * (rate_c * w_xfer) / (1.0 + rate_c * w_xfer),
                 tolerance=0.160,
+                active_after_step=9,
             ),
         ])
 
@@ -1186,13 +1226,13 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
             "y": a_c * u0_5 + b_c * (u0_5 ** 2) + g_c * (u0_5 * u1_5) + rng.normal(0.0, 0.022, size=32),
             "tol": 0.105, "noise": 0.022, "is_noise_step": False,
         })
-        wc0 = np.linspace(0.15, 1.15, 14)
-        wc1 = rng.uniform(0.10, 0.65, size=14)
+        wc0 = np.linspace(0.10, 1.70, 14)
+        wc1 = rng.uniform(0.15, 1.25, size=14)
         twin_batch = {
             "domain": dom_c, "features": feats_c,
             "x": np.column_stack([wc1, wc0]),
             "y": d_a * wc0 + d_b * (wc0 ** 2) + d_g * (wc0 * wc1) + rng.normal(0.0, 0.008, size=14),
-            "tol": 0.095, "noise": 0.008, "is_noise_step": False,
+            "tol": 0.085, "noise": 0.008, "is_noise_step": False,
         }
         u0_6 = rng.uniform(0.15, 3.60, size=30)
         u1_6 = rng.uniform(0.00, 2.20, size=30)
@@ -1210,6 +1250,7 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                 domain=dom_a, feature_names=feats_a,
                 x_arr=np.column_stack([pt0, pt1]),
                 y_arr=a_c * pt0 + b_c * (pt0 ** 2) + g_c * (pt0 * pt1), tolerance=0.165,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_lim_u1_zero", probe_kind="limiting_case",
@@ -1217,6 +1258,7 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                 x_arr=np.column_stack([np.linspace(0.04, 0.22, 20), np.zeros(20)]),
                 y_arr=a_c * np.linspace(0.04, 0.22, 20) + b_c * (np.linspace(0.04, 0.22, 20) ** 2),
                 tolerance=0.055,
+                active_after_step=4,
             ),
             _make_probe(
                 probe_id=f"{world_id}_probe_transfer_dc", probe_kind="cross_domain_transfer",
@@ -1224,6 +1266,7 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
                 x_arr=np.column_stack([np.linspace(1.2, 2.3, 20), np.linspace(1.5, 2.7, 20)]),
                 y_arr=d_a * np.linspace(1.5, 2.7, 20) + d_b * (np.linspace(1.5, 2.7, 20) ** 2) + d_g * (np.linspace(1.5, 2.7, 20) * np.linspace(1.2, 2.3, 20)),
                 tolerance=0.220,
+                active_after_step=9,
             ),
         ])
     else:
@@ -1343,6 +1386,7 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
             tolerance=0.120,
             is_interventional=True,
             intervened_var=x_b_name,
+            active_after_step=7,
         )
     )
 
@@ -1361,6 +1405,7 @@ def _build_single_blind_world(world_index: int, world_seed: int, family: str) ->
             tolerance=0.110,
             is_interventional=False,
             intervened_var=None,
+            active_after_step=7,
         )
     )
 
@@ -1468,6 +1513,433 @@ def build_blind_multiworld_suite(n_worlds: int = 12, base_seed: int = 2026) -> l
 
 
 # ============================================================================
+# 2b. Out-of-Template (OOT) Stress Suite (Outside Built-In M11.2 Basis)
+# ============================================================================
+
+
+def _build_single_oot_world(world_index: int, world_seed: int, family: str) -> HiddenWorldEpisode:
+    """Build one zero-leakage Out-of-Template episode (`12` steps) genuinely outside M11.2's algebraic templates."""
+    rng = np.random.default_rng(world_seed)
+    world_id = f"oot_m11_w{world_index:02d}"
+
+    pool_indices = rng.choice(len(_SAFE_FEATURE_POOLS), size=3, replace=False)
+    pool_a = list(_SAFE_FEATURE_POOLS[int(pool_indices[0])])
+    pool_b = list(_SAFE_FEATURE_POOLS[int(pool_indices[1])])
+    pool_c = list(_SAFE_FEATURE_POOLS[int(pool_indices[2])])
+    rng.shuffle(pool_a)
+    rng.shuffle(pool_b)
+    rng.shuffle(pool_c)
+
+    dom_a = f"{world_id}_da"
+    dom_b = f"{world_id}_db"
+    dom_c = f"{world_id}_dc"
+
+    feats_a = (pool_a[0], pool_a[1])
+    feats_c = (pool_c[1], pool_c[0])
+    u_a = feats_a[0]
+    u_c = feats_c[1]
+
+    staged_batches: list[dict[str, Any]] = []
+    heldout_probes: list[EvaluationProbe] = []
+    formulas_audit: dict[str, str] = {}
+
+    if family == "damped_oscillator_drift":
+        # y = a * sin(omega * u) * exp(-gamma * u) + b * u
+        amp_a = round(float(rng.uniform(2.40, 3.20)), 4)
+        omega_a = round(float(rng.uniform(2.80, 3.50)), 4)
+        gamma_a = round(float(rng.uniform(0.28, 0.42)), 4)
+        drift_a = round(float(rng.uniform(0.35, 0.65)), 4)
+
+        amp_c = round(float(rng.uniform(2.00, 2.90)), 4)
+        omega_c = round(float(rng.uniform(2.50, 3.30)), 4)
+        gamma_c = round(float(rng.uniform(0.25, 0.40)), 4)
+        drift_c = round(float(rng.uniform(0.30, 0.60)), 4)
+
+        def eval_dom_a(fmap: dict[str, float]) -> float:
+            u = fmap[u_a]
+            return amp_a * math.sin(omega_a * u) * math.exp(-gamma_a * u) + drift_a * u
+
+        def eval_dom_c(fmap: dict[str, float]) -> float:
+            w = fmap[u_c]
+            return amp_c * math.sin(omega_c * w) * math.exp(-gamma_c * w) + drift_c * w
+
+        formulas_audit[dom_a] = f"{amp_a} * sin({omega_a} * {u_a}) * exp(-{gamma_a} * {u_a}) + {drift_a} * {u_a}"
+        formulas_audit[dom_c] = f"{amp_c} * sin({omega_c} * {u_c}) * exp(-{gamma_c} * {u_c}) + {drift_c} * {u_c}"
+
+        def _vec_a(u_vec: np.ndarray) -> np.ndarray:
+            return amp_a * np.sin(omega_a * u_vec) * np.exp(-gamma_a * u_vec) + drift_a * u_vec
+
+        def _vec_c(w_vec: np.ndarray) -> np.ndarray:
+            return amp_c * np.sin(omega_c * w_vec) * np.exp(-gamma_c * w_vec) + drift_c * w_vec
+
+        # A1: small-u linear limit (u in [0.02, 0.14])
+        u1 = rng.uniform(0.02, 0.14, size=24)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u1, rng.uniform(-0.4, 0.4, size=24)]),
+            "y": _vec_a(u1) + rng.normal(0.0, 0.012, size=24),
+            "tol": 0.075, "is_noise_step": False,
+        })
+        # A2: noise step in small-u limit
+        u2 = rng.uniform(0.02, 0.14, size=24)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u2, rng.uniform(-0.4, 0.4, size=24)]),
+            "y": _vec_a(u2) + rng.normal(0.0, 0.022, size=24),
+            "tol": 0.075, "is_noise_step": True,
+        })
+        # A3: first crest & sign-reversing trough (u in [0.40, 2.20])
+        u3 = rng.uniform(0.40, 2.20, size=28)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u3, rng.uniform(-0.4, 0.4, size=28)]),
+            "y": _vec_a(u3) + rng.normal(0.0, 0.015, size=28),
+            "tol": 0.075, "is_noise_step": False,
+        })
+        # A4: multi-cycle damped oscillation (u in [2.30, 5.20])
+        u4 = rng.uniform(2.30, 5.20, size=32)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u4, rng.uniform(-0.4, 0.4, size=32)]),
+            "y": _vec_a(u4) + rng.normal(0.0, 0.018, size=32),
+            "tol": 0.080, "is_noise_step": False,
+        })
+        # A5: broad oscillatory span (u in [0.15, 6.00])
+        u5 = np.linspace(0.15, 6.00, 36)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u5, rng.uniform(-0.4, 0.4, size=36)]),
+            "y": _vec_a(u5) + rng.normal(0.0, 0.015, size=36),
+            "tol": 0.080, "is_noise_step": False,
+        })
+        wc = np.linspace(0.15, 3.40, 18)
+        twin_batch = {
+            "domain": dom_c, "features": feats_c,
+            "x": np.column_stack([rng.uniform(-0.4, 0.4, size=18), wc]),
+            "y": _vec_c(wc) + rng.normal(0.0, 0.012, size=18),
+            "tol": 0.080, "is_noise_step": False,
+        }
+        u6 = np.linspace(0.10, 6.40, 32)
+        collapse_batch = {
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u6, rng.uniform(-0.4, 0.4, size=32)]),
+            "y": _vec_a(u6) + rng.normal(0.0, 0.018, size=32),
+            "tol": 0.080, "is_noise_step": False,
+        }
+
+        z20 = np.zeros(20)
+        ug_oot = np.linspace(6.50, 8.20, 20)
+        ulim_oot = np.linspace(0.02, 0.12, 20)
+        wx_oot = np.linspace(3.60, 6.20, 20)
+        heldout_probes.extend([
+            _make_probe(
+                probe_id=f"{world_id}_probe_trans_osc", probe_kind="transition_ood",
+                domain=dom_a, feature_names=feats_a,
+                x_arr=np.column_stack([ug_oot, z20]), y_arr=_vec_a(ug_oot),
+                tolerance=0.090, active_after_step=4,
+            ),
+            _make_probe(
+                probe_id=f"{world_id}_probe_lim_small_u", probe_kind="limiting_case",
+                domain=dom_a, feature_names=feats_a,
+                x_arr=np.column_stack([ulim_oot, z20]), y_arr=_vec_a(ulim_oot),
+                tolerance=0.070, active_after_step=4,
+            ),
+            _make_probe(
+                probe_id=f"{world_id}_probe_transfer_dc", probe_kind="cross_domain_transfer",
+                domain=dom_c, feature_names=feats_c,
+                x_arr=np.column_stack([z20, wx_oot]), y_arr=_vec_c(wx_oot),
+                tolerance=0.100, active_after_step=9,
+            ),
+        ])
+
+    elif family == "saturating_exponential_drift":
+        # y = a * (1 - exp(-k * u)) + c * u (non-monotonic Bateman surge-depletion when c < 0, sharp knee + linear ramp when c > 0)
+        amp_a = round(float(rng.uniform(4.40, 5.80)), 4)
+        rate_k = round(float(rng.uniform(2.20, 3.20)), 4)
+        slope_c = round(float(rng.uniform(-0.65, -0.45) if world_index % 2 == 0 else rng.uniform(0.55, 0.80)), 4)
+
+        amp_c = round(float(rng.uniform(3.80, 5.00)), 4)
+        rate_kc = round(float(rng.uniform(2.00, 2.90)), 4)
+        slope_cc = round(float(rng.uniform(-0.55, -0.38) if world_index % 2 == 0 else rng.uniform(0.45, 0.70)), 4)
+
+        def eval_dom_a(fmap: dict[str, float]) -> float:
+            u = max(fmap[u_a], 0.0)
+            return amp_a * (1.0 - math.exp(-rate_k * u)) + slope_c * u
+
+        def eval_dom_c(fmap: dict[str, float]) -> float:
+            w = max(fmap[u_c], 0.0)
+            return amp_c * (1.0 - math.exp(-rate_kc * w)) + slope_cc * w
+
+        formulas_audit[dom_a] = f"{amp_a} * (1.0 - exp(-{rate_k} * {u_a})) + ({slope_c}) * {u_a}"
+        formulas_audit[dom_c] = f"{amp_c} * (1.0 - exp(-{rate_kc} * {u_c})) + ({slope_cc}) * {u_c}"
+
+        def _vec_a(u_vec: np.ndarray) -> np.ndarray:
+            return amp_a * (1.0 - np.exp(-rate_k * u_vec)) + slope_c * u_vec
+
+        def _vec_c(w_vec: np.ndarray) -> np.ndarray:
+            return amp_c * (1.0 - np.exp(-rate_kc * w_vec)) + slope_cc * w_vec
+
+        # A1: initial ultra-short time (u in [0.01, 0.08], locally linear)
+        u1 = rng.uniform(0.01, 0.08, size=24)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u1, rng.uniform(-0.4, 0.4, size=24)]),
+            "y": _vec_a(u1) + rng.normal(0.0, 0.010, size=24),
+            "tol": 0.065, "is_noise_step": False,
+        })
+        # A2: noise step
+        u2 = rng.uniform(0.01, 0.08, size=24)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u2, rng.uniform(-0.4, 0.4, size=24)]),
+            "y": _vec_a(u2) + rng.normal(0.0, 0.020, size=24),
+            "tol": 0.065, "is_noise_step": True,
+        })
+        # A3: exponential knee turnaround (u in [0.35, 1.80])
+        u3 = rng.uniform(0.35, 1.80, size=28)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u3, rng.uniform(-0.4, 0.4, size=28)]),
+            "y": _vec_a(u3) + rng.normal(0.0, 0.015, size=28),
+            "tol": 0.065, "is_noise_step": False,
+        })
+        # A4: asymptotic linear-drift tail (u in [3.50, 8.50])
+        u4 = rng.uniform(3.50, 8.50, size=30)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u4, rng.uniform(-0.4, 0.4, size=30)]),
+            "y": _vec_a(u4) + rng.normal(0.0, 0.015, size=30),
+            "tol": 0.065, "is_noise_step": False,
+        })
+        # A5: full span coupling knee + asymptotic linear drift (u in [0.05, 8.50])
+        u5 = np.linspace(0.05, 8.50, 34)
+        staged_batches.append({
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u5, rng.uniform(-0.4, 0.4, size=34)]),
+            "y": _vec_a(u5) + rng.normal(0.0, 0.015, size=34),
+            "tol": 0.065, "is_noise_step": False,
+        })
+        wc = np.linspace(0.10, 4.50, 18)
+        twin_batch = {
+            "domain": dom_c, "features": feats_c,
+            "x": np.column_stack([rng.uniform(-0.4, 0.4, size=18), wc]),
+            "y": _vec_c(wc) + rng.normal(0.0, 0.012, size=18),
+            "tol": 0.070, "is_noise_step": False,
+        }
+        u6 = np.linspace(0.05, 9.00, 32)
+        collapse_batch = {
+            "domain": dom_a, "features": feats_a,
+            "x": np.column_stack([u6, rng.uniform(-0.4, 0.4, size=32)]),
+            "y": _vec_a(u6) + rng.normal(0.0, 0.015, size=32),
+            "tol": 0.065, "is_noise_step": False,
+        }
+
+        z20 = np.zeros(20)
+        ug_oot = np.linspace(1.85, 3.40, 20)
+        uext_oot = np.linspace(9.20, 11.50, 20)
+        ulim_oot = np.linspace(0.01, 0.07, 20)
+        wx_oot = np.linspace(5.00, 9.50, 20)
+        heldout_probes.extend([
+            _make_probe(
+                probe_id=f"{world_id}_probe_trans_exp_gap", probe_kind="transition_ood",
+                domain=dom_a, feature_names=feats_a,
+                x_arr=np.column_stack([ug_oot, z20]), y_arr=_vec_a(ug_oot),
+                tolerance=0.075, active_after_step=4,
+            ),
+            _make_probe(
+                probe_id=f"{world_id}_probe_trans_exp_tail", probe_kind="transition_ood",
+                domain=dom_a, feature_names=feats_a,
+                x_arr=np.column_stack([uext_oot, z20]), y_arr=_vec_a(uext_oot),
+                tolerance=0.085, active_after_step=4,
+            ),
+            _make_probe(
+                probe_id=f"{world_id}_probe_lim_short_u", probe_kind="limiting_case",
+                domain=dom_a, feature_names=feats_a,
+                x_arr=np.column_stack([ulim_oot, z20]), y_arr=_vec_a(ulim_oot),
+                tolerance=0.060, active_after_step=4,
+            ),
+            _make_probe(
+                probe_id=f"{world_id}_probe_transfer_dc", probe_kind="cross_domain_transfer",
+                domain=dom_c, feature_names=feats_c,
+                x_arr=np.column_stack([z20, wx_oot]), y_arr=_vec_c(wx_oot),
+                tolerance=0.090, active_after_step=9,
+            ),
+        ])
+    else:
+        raise ValueError(f"Unsupported OOT law family: {family}")
+
+    # Confounded oscillatory causal Domain B: Y = beta * sin(1.7 * Z_true) (outside M11.2 causal dictionary!)
+    feats_b = (pool_b[0], pool_b[1])
+    x_b_name, z_b_name = feats_b[0], feats_b[1]
+    alpha_b = round(float(rng.uniform(0.85, 1.15)), 4)
+    beta_b = round(float(rng.uniform(2.10, 2.80)), 4)
+    freq_b = 1.70
+    sig_x_b, sig_z_b, sig_y_b = 0.006, 0.018, 0.015
+    formulas_audit[dom_b] = f"{beta_b} * sin({freq_b} * {z_b_name}_true)"
+
+    zt_1 = rng.uniform(0.10, 0.45, size=28)  # small-Z linear-looking observational regime
+    staged_batches.append({
+        "domain": dom_b, "features": feats_b,
+        "x": np.column_stack([alpha_b * zt_1 + rng.normal(0.0, sig_x_b, size=28), zt_1 + rng.normal(0.0, sig_z_b, size=28)]),
+        "y": beta_b * np.sin(freq_b * zt_1) + rng.normal(0.0, sig_y_b, size=28),
+        "tol": 0.090, "is_noise_step": False, "is_int": False, "ivar": None,
+    })
+    zt_2 = rng.uniform(0.10, 0.45, size=24)
+    staged_batches.append({
+        "domain": dom_b, "features": feats_b,
+        "x": np.column_stack([alpha_b * zt_2 + rng.normal(0.0, sig_x_b, size=24), zt_2 + rng.normal(0.0, sig_z_b, size=24)]),
+        "y": beta_b * np.sin(freq_b * zt_2) + rng.normal(0.0, 0.022, size=24),
+        "tol": 0.090, "is_noise_step": True, "is_int": False, "ivar": None,
+    })
+    zt_3 = rng.uniform(0.20, 3.10, size=32)  # broad sinusoidal interventional do(x_b_name)
+    xi_3 = rng.uniform(0.20, 3.10, size=32)
+    staged_batches.append({
+        "domain": dom_b, "features": feats_b,
+        "x": np.column_stack([xi_3, zt_3 + rng.normal(0.0, sig_z_b, size=32)]),
+        "y": beta_b * np.sin(freq_b * zt_3) + rng.normal(0.0, sig_y_b, size=32),
+        "tol": 0.085, "is_noise_step": False, "is_int": True, "ivar": x_b_name,
+    })
+    zt_4 = rng.uniform(0.20, 3.10, size=28)
+    xi_4 = rng.uniform(0.20, 3.10, size=28)
+    staged_batches.append({
+        "domain": dom_b, "features": feats_b,
+        "x": np.column_stack([xi_4, zt_4 + rng.normal(0.0, sig_z_b, size=28)]),
+        "y": beta_b * np.sin(freq_b * zt_4) + rng.normal(0.0, sig_y_b, size=28),
+        "tol": 0.085, "is_noise_step": False, "is_int": True, "ivar": x_b_name,
+    })
+
+    staged_batches.append(twin_batch)
+    staged_batches.append(collapse_batch)
+
+    # Step 11: confirmatory noise step -> exact 12 steps
+    zt_5 = rng.uniform(0.20, 3.10, size=24)
+    xi_5 = rng.uniform(0.20, 3.10, size=24)
+    staged_batches.append({
+        "domain": dom_b, "features": feats_b,
+        "x": np.column_stack([xi_5, zt_5 + rng.normal(0.0, sig_z_b, size=24)]),
+        "y": beta_b * np.sin(freq_b * zt_5) + rng.normal(0.0, 0.020, size=24),
+        "tol": 0.085, "is_noise_step": True, "is_int": True, "ivar": x_b_name,
+    })
+
+    gx = np.tile(np.linspace(0.30, 3.00, 5), 5)
+    gz = np.repeat(np.linspace(0.30, 3.00, 5), 5)
+    heldout_probes.append(
+        _make_probe(
+            probe_id=f"{world_id}_probe_int_db", probe_kind="interventional_ood",
+            domain=dom_b, feature_names=feats_b,
+            x_arr=np.column_stack([gx, gz]),
+            y_arr=beta_b * np.sin(freq_b * gz),
+            tolerance=0.095,
+            is_interventional=True,
+            intervened_var=x_b_name,
+            active_after_step=7,
+        )
+    )
+    z_lim_b = np.linspace(0.10, 0.42, 20)
+    heldout_probes.append(
+        _make_probe(
+            probe_id=f"{world_id}_probe_lim_obs_db", probe_kind="limiting_case",
+            domain=dom_b, feature_names=feats_b,
+            x_arr=np.column_stack([alpha_b * z_lim_b, z_lim_b]),
+            y_arr=beta_b * np.sin(freq_b * z_lim_b),
+            tolerance=0.085,
+            is_interventional=False,
+            intervened_var=None,
+            active_after_step=7,
+        )
+    )
+
+    observations: list[WorldObservation] = []
+    systematic_steps: list[int] = []
+    noise_only_steps: list[int] = []
+    for step_idx, bspec in enumerate(staged_batches):
+        if bspec.get("is_noise_step", False):
+            noise_only_steps.append(step_idx)
+        else:
+            systematic_steps.append(step_idx)
+        observations.append(
+            _make_observation(
+                world_id=world_id,
+                step_index=step_idx,
+                domain=bspec["domain"],
+                feature_names=bspec["features"],
+                x_arr=bspec["x"],
+                y_arr=bspec["y"],
+                tolerance=bspec["tol"],
+                is_interventional=bool(bspec.get("is_int", False)),
+                intervened_var=bspec.get("ivar", None),
+            )
+        )
+
+    def active_query_oracle(
+        domain: str,
+        feature_names: tuple[str, ...],
+        query_x_rows: list[tuple[float, ...]],
+        is_interventional: bool = False,
+        intervened_var: str | None = None,
+    ) -> list[float]:
+        out: list[float] = []
+        for idx, row in enumerate(query_x_rows):
+            fmap = {fname: float(row[ci]) for ci, fname in enumerate(feature_names)}
+            if domain == dom_a:
+                y_clean = eval_dom_a(fmap)
+            elif domain == dom_c:
+                y_clean = eval_dom_c(fmap)
+            elif domain == dom_b:
+                z_est = _confounded_posterior_z(
+                    x_val=fmap[x_b_name],
+                    z_obs_val=fmap[z_b_name],
+                    alpha_xz=alpha_b,
+                    sigma_x=sig_x_b,
+                    sigma_z_obs=sig_z_b,
+                    is_interventional=is_interventional,
+                    intervened_var=intervened_var,
+                    x_name=x_b_name,
+                    z_name=z_b_name,
+                )
+                y_clean = beta_b * math.sin(freq_b * z_est)
+            else:
+                raise ValueError(f"Unknown domain '{domain}' in {world_id} active_query_oracle")
+            n_val = _deterministic_box_muller_noise(world_seed, domain, idx, tuple(row), is_interventional, intervened_var, 0.015)
+            out.append(round(float(y_clean + n_val), 8))
+        return out
+
+    episode = HiddenWorldEpisode(
+        world_id=world_id,
+        seed=world_seed,
+        description=f"Out-of-template stress episode {world_index} ({family}, {len(observations)} steps).",
+        observations=observations,
+        heldout_probes=heldout_probes,
+        active_query_oracle=active_query_oracle,
+        oracle_audit_metadata={
+            "law_family": family,
+            "is_out_of_template": True,
+            "ground_truth_formulas": formulas_audit,
+            "hidden_causal_graphs": {
+                dom_b: [(f"{z_b_name}_true", x_b_name), (f"{z_b_name}_true", "y"), (f"{z_b_name}_true", z_b_name)],
+            },
+            "systematic_steps": systematic_steps,
+            "noise_only_steps": noise_only_steps,
+        },
+    )
+    assert_world_zero_leakage(episode)
+    return episode
+
+
+def build_out_of_template_suite(n_worlds: int = 4, base_seed: int = 3026) -> list[HiddenWorldEpisode]:
+    """Generate `n_worlds` Out-of-Template (`OOT`) worlds using transcendental physics outside M11.2's basis."""
+    if n_worlds <= 0:
+        raise ValueError("n_worlds must be positive")
+    oot_families = ("damped_oscillator_drift", "saturating_exponential_drift")
+    worlds: list[HiddenWorldEpisode] = []
+    for i in range(n_worlds):
+        fam = oot_families[i % len(oot_families)]
+        w_seed = int(base_seed * 1013 + i * 6151)
+        worlds.append(_build_single_oot_world(world_index=i, world_seed=w_seed, family=fam))
+    return worlds
+
+
+# ============================================================================
 # 3. Blanket-vs-Full-Reverification Scaling Suite
 # ============================================================================
 
@@ -1479,12 +1951,21 @@ def build_blanket_scaling_world(
 ) -> HiddenWorldEpisode:
     """Build multi-domain scaling world testing `DynamicRevisionBlanket` savings & 100% parity.
 
-    Populates `n_domains * obligations_per_domain` historical obligations across `n_domains`
-    domains (`dom_00` and `dom_01` share an isomorphic polynomial law enabling wormhole/shared-ancestor
-    coupling, while `dom_02..dom_{n_domains-1}` are independent mechanisms), followed by:
-      1. Targeted local contradiction in isolated `dom_{n_domains - 1}` (tests local cutoff & certificate reuse),
-      2. Targeted interventional `do(X)` contradiction in confounded domain (when `n_domains >= 3`, `dom_{n_domains - 2}`),
-      3. Shared-ancestor / wormhole-coupled transition contradiction in `dom_00` (tests coupled/global expansion).
+    Disjoint domain-role assignment for ALL `n_domains >= 2` (zero index collisions at `n=2` or `n=3`):
+      - `scale_dom_00` (`coupled_shared_root`) & `scale_dom_01` (`coupled_shared_peer`): obey the same
+        universal quadratic law `1.65 * __r0 + 0.75 * __r0**2` in Phase 1 so `FullHegel` promotes a
+        single live shared `abstract_principle` (`domain="*"`) predicting BOTH domains!
+      - `scale_dom_02` (when `n_domains >= 3`): `confounded` causal domain (`Z -> X, Z -> Y`).
+      - `scale_dom_03` (when `n_domains >= 4`): `isolated_target_poly` domain (`a*u + b*u**2`).
+      - `scale_dom_04..scale_dom_{n-1}` (when `n_domains >= 5`): independent linear mechanisms.
+
+    Post-history revision challenges:
+      1. Local nonlinear contradictions in `isolated_target_poly` (`n >= 4`) -> local blanket cutoff.
+      2. Local interventional `do(X)` contradiction in `confounded` (`n >= 3`) -> local `Reground` cutoff.
+      3. Live shared-ancestor parameter calibration challenge on `scale_dom_01` (`w in [3.2, 4.6]`,
+         `b_eff = 0.782` vs `0.750` -> `AncestorReweight` / fork on shared `unified_principle` (`domain="*"`),
+         requiring `DynamicRevisionBlanket` to re-verify ALL obligations across BOTH `scale_dom_00` AND
+         `scale_dom_01` while reusing certificates on `scale_dom_02..scale_dom_{n-1}`!).
     """
     if n_domains < 2:
         raise ValueError("n_domains must be >= 2")
@@ -1496,45 +1977,74 @@ def build_blanket_scaling_world(
     observations: list[WorldObservation] = []
     heldout_probes: list[EvaluationProbe] = []
     formulas_audit: dict[str, str] = {}
-    domain_evaluators: dict[str, Any] = {}
     systematic_steps: list[int] = []
     noise_only_steps: list[int] = []
 
-    confounded_dom_idx = (n_domains - 2) if n_domains >= 3 else -1
-    isolated_target_idx = n_domains - 1
+    a_shared, b_shared_p1, b_shared_p3 = 1.65, 0.75, 0.782
 
-    # Configure per-domain hidden mechanisms
     domain_specs: list[dict[str, Any]] = []
     for d_idx in range(n_domains):
         dom_name = f"scale_dom_{d_idx:02d}"
         pool = _SAFE_FEATURE_POOLS[d_idx % len(_SAFE_FEATURE_POOLS)]
         if d_idx == 0:
             feats = (pool[0], pool[1])
-            a0, b0 = 1.70, 0.80
-            formulas_audit[dom_name] = f"{a0} * {feats[0]} + {b0} * {feats[0]}**2"
-            domain_specs.append({"domain": dom_name, "kind": "coupled_poly_root", "feats": feats, "a": a0, "b": b0})
+            formulas_audit[dom_name] = f"{a_shared} * {feats[0]} + {b_shared_p1} * {feats[0]}**2"
+            domain_specs.append({
+                "domain": dom_name,
+                "kind": "coupled_shared_root",
+                "feats": feats,
+                "active_feat": feats[0],
+                "a": a_shared,
+                "b": b_shared_p1,
+            })
         elif d_idx == 1:
             feats = (pool[1], pool[0])
-            a1, b1 = 1.35, 0.65
-            formulas_audit[dom_name] = f"{a1} * {feats[1]} + {b1} * {feats[1]}**2"
-            domain_specs.append({"domain": dom_name, "kind": "coupled_poly_peer", "feats": feats, "a": a1, "b": b1})
-        elif d_idx == confounded_dom_idx:
+            formulas_audit[dom_name] = f"{a_shared} * {feats[1]} + {b_shared_p1} * {feats[1]}**2"
+            domain_specs.append({
+                "domain": dom_name,
+                "kind": "coupled_shared_peer",
+                "feats": feats,
+                "active_feat": feats[1],
+                "a": a_shared,
+                "b": b_shared_p1,
+            })
+        elif d_idx == 2:
             feats = (pool[0], pool[1])
             al, be = 0.90, 2.15
             formulas_audit[dom_name] = f"{be} * {feats[1]}_true"
-            domain_specs.append({"domain": dom_name, "kind": "confounded", "feats": feats, "alpha": al, "beta": be})
-        elif d_idx == isolated_target_idx:
+            domain_specs.append({
+                "domain": dom_name,
+                "kind": "confounded",
+                "feats": feats,
+                "alpha": al,
+                "beta": be,
+            })
+        elif d_idx == 3:
             feats = (pool[0], pool[1])
             ai, bi = 1.60, 0.75
             formulas_audit[dom_name] = f"{ai} * {feats[0]} + {bi} * {feats[0]}**2"
-            domain_specs.append({"domain": dom_name, "kind": "isolated_target_poly", "feats": feats, "a": ai, "b": bi})
+            domain_specs.append({
+                "domain": dom_name,
+                "kind": "isolated_target_poly",
+                "feats": feats,
+                "active_feat": feats[0],
+                "a": ai,
+                "b": bi,
+            })
         else:
             feats = (pool[0], pool[1])
             c0 = round(float(rng.uniform(0.2, 0.8)), 4)
             c1 = round(float(rng.uniform(1.1, 2.2)), 4)
             c2 = round(float(rng.uniform(-0.6, 0.6)), 4)
             formulas_audit[dom_name] = f"{c0} + {c1} * {feats[0]} + {c2} * {feats[1]}"
-            domain_specs.append({"domain": dom_name, "kind": "independent_linear", "feats": feats, "c0": c0, "c1": c1, "c2": c2})
+            domain_specs.append({
+                "domain": dom_name,
+                "kind": "independent_linear",
+                "feats": feats,
+                "c0": c0,
+                "c1": c1,
+                "c2": c2,
+            })
 
     step_counter = 0
 
@@ -1544,23 +2054,30 @@ def build_blanket_scaling_world(
         feats = spec["feats"]
         kind = spec["kind"]
         for ob_i in range(obligations_per_domain):
-            if kind == "coupled_poly_root":
-                # Establish unified law on dom_00 across low & high regimes within Phase 1 when obligations_per_domain >= 2
-                if ob_i == 0:
-                    u = rng.uniform(0.08, 0.35, size=20)
-                elif ob_i == 1:
-                    u = rng.uniform(1.80, 3.20, size=20)
+            if kind == "coupled_shared_root":
+                # Establish unified quadratic law on scale_dom_00 across low, high, and mid regimes
+                if ob_i == 0 and obligations_per_domain >= 2:
+                    u = rng.uniform(0.06, 0.26, size=22)
+                    tol = 0.065
+                elif ob_i == 1 and obligations_per_domain >= 2:
+                    u = rng.uniform(1.50, 2.20, size=22)
+                    tol = 0.115
+                elif ob_i == 2 and obligations_per_domain >= 3:
+                    u = rng.uniform(0.65, 1.35, size=22)
+                    tol = 0.095
                 else:
-                    u = rng.uniform(0.20, 2.80, size=20)
-                y = spec["a"] * u + spec["b"] * (u ** 2) + rng.normal(0.0, 0.015, size=20)
-                x_arr = np.column_stack([u, rng.uniform(-0.4, 0.4, size=20)])
-                tol = 0.110
-                is_noise = (ob_i >= 2)
-            elif kind == "coupled_poly_peer":
-                w = rng.uniform(0.12, 1.20, size=16)
-                y = spec["a"] * w + spec["b"] * (w ** 2) + rng.normal(0.0, 0.012, size=16)
-                x_arr = np.column_stack([rng.uniform(-0.4, 0.4, size=16), w])
-                tol = 0.085
+                    u = np.linspace(0.10, 2.15, 22)
+                    tol = 0.115
+                y = spec["a"] * u + spec["b"] * (u ** 2) + rng.normal(0.0, 0.006, size=22)
+                x_arr = np.column_stack([u, rng.uniform(-0.4, 0.4, size=22)])
+                is_noise = (ob_i >= 3)
+            elif kind == "coupled_shared_peer":
+                # Same universal constants (1.65, 0.75) on permuted feature `feats[1]` -> promotes shared `domain="*"` principle!
+                w = np.linspace(0.12, 2.10, 20) + rng.normal(0.0, 0.015, size=20)
+                w = np.clip(w, 0.08, 2.15)
+                y = spec["a"] * w + spec["b"] * (w ** 2) + rng.normal(0.0, 0.008, size=20)
+                x_arr = np.column_stack([rng.uniform(-0.4, 0.4, size=20), w])
+                tol = 0.115
                 is_noise = (ob_i >= 1)
             elif kind == "confounded":
                 zt = rng.uniform(0.5, 3.2, size=24)
@@ -1571,7 +2088,6 @@ def build_blanket_scaling_world(
                 tol = 0.095
                 is_noise = (ob_i >= 1)
             elif kind == "isolated_target_poly":
-                # Initially observed only in low regime so Phase 2 high-regime batch forces a genuine local revision!
                 u = rng.uniform(0.05, 0.25, size=20)
                 y = spec["a"] * u + spec["b"] * (u ** 2) + rng.normal(0.0, 0.010, size=20)
                 x_arr = np.column_stack([u, rng.uniform(-0.4, 0.4, size=20)])
@@ -1598,34 +2114,38 @@ def build_blanket_scaling_world(
                     x_arr=x_arr,
                     y_arr=y,
                     tolerance=tol,
-                    noise_std_hint=0.015,
                 )
             )
             step_counter += 1
 
-    # Phase 2a: Targeted contradiction in isolated `dom_{n_domains - 1}` (high + transition regimes)
-    iso_spec = domain_specs[isolated_target_idx]
-    for u_lo, u_hi, tol_iso in ((2.40, 4.10, 0.165), (0.85, 1.95, 0.090)):
-        u_iso = rng.uniform(u_lo, u_hi, size=24)
-        y_iso = iso_spec["a"] * u_iso + iso_spec["b"] * (u_iso ** 2) + rng.normal(0.0, 0.020, size=24)
-        systematic_steps.append(step_counter)
-        observations.append(
-            _make_observation(
-                world_id=world_id,
-                step_index=step_counter,
-                domain=iso_spec["domain"],
-                feature_names=iso_spec["feats"],
-                x_arr=np.column_stack([u_iso, rng.uniform(-0.4, 0.4, size=24)]),
-                y_arr=y_iso,
-                tolerance=tol_iso,
-                noise_std_hint=0.020,
+    # Phase 2a: Local contradiction in `isolated_target_poly` (strictly when present, n_domains >= 4)
+    iso_specs = [sp for sp in domain_specs if sp["kind"] == "isolated_target_poly"]
+    iso_done_step = max(step_counter - 1, 0)
+    if iso_specs:
+        iso_spec = iso_specs[0]
+        for u_lo, u_hi, tol_iso in ((2.40, 4.10, 0.165), (0.85, 1.95, 0.090)):
+            u_iso = rng.uniform(u_lo, u_hi, size=24)
+            y_iso = iso_spec["a"] * u_iso + iso_spec["b"] * (u_iso ** 2) + rng.normal(0.0, 0.020, size=24)
+            systematic_steps.append(step_counter)
+            observations.append(
+                _make_observation(
+                    world_id=world_id,
+                    step_index=step_counter,
+                    domain=iso_spec["domain"],
+                    feature_names=iso_spec["feats"],
+                    x_arr=np.column_stack([u_iso, rng.uniform(-0.4, 0.4, size=24)]),
+                    y_arr=y_iso,
+                    tolerance=tol_iso,
+                )
             )
-        )
-        step_counter += 1
+            iso_done_step = step_counter
+            step_counter += 1
 
-    # Phase 2b: Targeted interventional contradiction in confounded domain (if n_domains >= 3)
-    if confounded_dom_idx >= 0:
-        conf_spec = domain_specs[confounded_dom_idx]
+    # Phase 2b: Local interventional `do(X)` contradiction in `confounded` (strictly when present, n_domains >= 3)
+    conf_specs = [sp for sp in domain_specs if sp["kind"] == "confounded"]
+    conf_done_step = max(step_counter - 1, 0)
+    if conf_specs:
+        conf_spec = conf_specs[0]
         zt_c = rng.uniform(0.5, 3.2, size=28)
         xi_c = rng.uniform(0.4, 3.1, size=28)
         zo_c = zt_c + rng.normal(0.0, 0.020, size=28)
@@ -1640,17 +2160,22 @@ def build_blanket_scaling_world(
                 x_arr=np.column_stack([xi_c, zo_c]),
                 y_arr=y_c,
                 tolerance=0.095,
-                noise_std_hint=0.015,
                 is_interventional=True,
                 intervened_var=conf_spec["feats"][0],
             )
         )
+        conf_done_step = step_counter
         step_counter += 1
 
-    # Phase 3: Shared-ancestor / wormhole-coupled high-regime challenge on `dom_01` (coupled to `dom_00`)
+    # Phase 3: Live shared-ancestor contradiction on `scale_dom_01` (`w in [3.20, 4.50]`, `b_shared_p3 = 0.782`).
+    # Exceeds Phase 1 `b = 0.750` prediction by ~0.50 >> tol 0.115, forcing revision of the shared `domain="*"`
+    # `unified_principle` (re-verifying ALL obligations across BOTH `scale_dom_00` and `scale_dom_01` while
+    # reusing certificates on `scale_dom_02..scale_dom_{n-1}`)!
     peer_spec = domain_specs[1]
-    w_peer = rng.uniform(2.20, 3.80, size=24)
-    y_peer = peer_spec["a"] * w_peer + peer_spec["b"] * (w_peer ** 2) + rng.normal(0.0, 0.022, size=24)
+    root_spec = domain_specs[0]
+    w_peer = np.linspace(3.20, 4.50, 24)
+    y_peer = a_shared * w_peer + b_shared_p3 * (w_peer ** 2) + rng.normal(0.0, 0.012, size=24)
+    shared_ancestor_step = step_counter
     systematic_steps.append(step_counter)
     observations.append(
         _make_observation(
@@ -1660,49 +2185,83 @@ def build_blanket_scaling_world(
             feature_names=peer_spec["feats"],
             x_arr=np.column_stack([rng.uniform(-0.4, 0.4, size=24), w_peer]),
             y_arr=y_peer,
-            tolerance=0.150,
-            noise_std_hint=0.022,
+            tolerance=0.115,
         )
     )
     step_counter += 1
 
-    # Held-out probes covering transition_ood, interventional_ood, limiting_case, cross_domain_transfer
-    u_pr = np.linspace(2.00, 2.40, 20)
-    heldout_probes.append(
-        _make_probe(
-            probe_id=f"{world_id}_probe_trans_iso",
-            probe_kind="transition_ood",
-            domain=iso_spec["domain"],
-            feature_names=iso_spec["feats"],
-            x_arr=np.column_stack([u_pr, np.zeros(20)]),
-            y_arr=iso_spec["a"] * u_pr + iso_spec["b"] * (u_pr ** 2),
-            tolerance=0.150,
+    # Held-out probes matched strictly to each domain's true generating features
+    if iso_specs:
+        iso_spec = iso_specs[0]
+        u_pr = np.linspace(2.00, 2.38, 20)
+        heldout_probes.append(
+            _make_probe(
+                probe_id=f"{world_id}_probe_trans_iso",
+                probe_kind="transition_ood",
+                domain=iso_spec["domain"],
+                feature_names=iso_spec["feats"],
+                x_arr=np.column_stack([u_pr, np.zeros(20)]),
+                y_arr=iso_spec["a"] * u_pr + iso_spec["b"] * (u_pr ** 2),
+                tolerance=0.150,
+                active_after_step=iso_done_step,
+            )
         )
-    )
-    heldout_probes.append(
-        _make_probe(
-            probe_id=f"{world_id}_probe_lim_iso",
-            probe_kind="limiting_case",
-            domain=iso_spec["domain"],
-            feature_names=iso_spec["feats"],
-            x_arr=np.column_stack([np.linspace(0.05, 0.22, 20), np.zeros(20)]),
-            y_arr=iso_spec["a"] * np.linspace(0.05, 0.22, 20) + iso_spec["b"] * (np.linspace(0.05, 0.22, 20) ** 2),
-            tolerance=0.055,
+        heldout_probes.append(
+            _make_probe(
+                probe_id=f"{world_id}_probe_lim_iso",
+                probe_kind="limiting_case",
+                domain=iso_spec["domain"],
+                feature_names=iso_spec["feats"],
+                x_arr=np.column_stack([np.linspace(0.05, 0.22, 20), np.zeros(20)]),
+                y_arr=iso_spec["a"] * np.linspace(0.05, 0.22, 20) + iso_spec["b"] * (np.linspace(0.05, 0.22, 20) ** 2),
+                tolerance=0.055,
+                active_after_step=iso_done_step,
+            )
         )
-    )
+    else:
+        # For n_domains in {2, 3}, attach transition & limiting probes to `scale_dom_00` (`feats[0]` active)
+        u_pr0 = np.linspace(2.25, 2.75, 20)
+        heldout_probes.append(
+            _make_probe(
+                probe_id=f"{world_id}_probe_trans_root",
+                probe_kind="transition_ood",
+                domain=root_spec["domain"],
+                feature_names=root_spec["feats"],
+                x_arr=np.column_stack([u_pr0, np.zeros(20)]),
+                y_arr=a_shared * u_pr0 + 0.5 * (b_shared_p1 + b_shared_p3) * (u_pr0 ** 2),
+                tolerance=0.160,
+                active_after_step=shared_ancestor_step,
+            )
+        )
+        heldout_probes.append(
+            _make_probe(
+                probe_id=f"{world_id}_probe_lim_root",
+                probe_kind="limiting_case",
+                domain=root_spec["domain"],
+                feature_names=root_spec["feats"],
+                x_arr=np.column_stack([np.linspace(0.06, 0.24, 20), np.zeros(20)]),
+                y_arr=a_shared * np.linspace(0.06, 0.24, 20) + b_shared_p1 * (np.linspace(0.06, 0.24, 20) ** 2),
+                tolerance=0.065,
+                active_after_step=shared_ancestor_step,
+            )
+        )
+
+    w_xfer_p = np.linspace(2.25, 3.05, 20)
     heldout_probes.append(
         _make_probe(
             probe_id=f"{world_id}_probe_transfer_peer",
             probe_kind="cross_domain_transfer",
             domain=peer_spec["domain"],
             feature_names=peer_spec["feats"],
-            x_arr=np.column_stack([np.zeros(20), np.linspace(1.40, 2.15, 20)]),
-            y_arr=peer_spec["a"] * np.linspace(1.40, 2.15, 20) + peer_spec["b"] * (np.linspace(1.40, 2.15, 20) ** 2),
-            tolerance=0.140,
+            x_arr=np.column_stack([np.zeros(20), w_xfer_p]),
+            y_arr=a_shared * w_xfer_p + b_shared_p3 * (w_xfer_p ** 2),
+            tolerance=0.150,
+            active_after_step=shared_ancestor_step,
         )
     )
-    if confounded_dom_idx >= 0:
-        conf_spec = domain_specs[confounded_dom_idx]
+
+    if conf_specs:
+        conf_spec = conf_specs[0]
         gx = np.linspace(0.5, 3.0, 20)
         gz = np.linspace(3.0, 0.5, 20)
         heldout_probes.append(
@@ -1716,6 +2275,7 @@ def build_blanket_scaling_world(
                 tolerance=0.110,
                 is_interventional=True,
                 intervened_var=conf_spec["feats"][0],
+                active_after_step=conf_done_step,
             )
         )
 
@@ -1735,11 +2295,11 @@ def build_blanket_scaling_world(
         out: list[float] = []
         for idx, row in enumerate(query_x_rows):
             fmap = {fname: float(row[ci]) for ci, fname in enumerate(feature_names)}
-            if kind in {"coupled_poly_root", "isolated_target_poly"}:
-                u_val = fmap[sp["feats"][0]]
+            if kind in {"coupled_shared_root", "isolated_target_poly"}:
+                u_val = fmap[sp["active_feat"]]
                 y_clean = sp["a"] * u_val + sp["b"] * (u_val ** 2)
-            elif kind == "coupled_poly_peer":
-                w_val = fmap[sp["feats"][1]]
+            elif kind == "coupled_shared_peer":
+                w_val = fmap[sp["active_feat"]]
                 y_clean = sp["a"] * w_val + sp["b"] * (w_val ** 2)
             elif kind == "confounded":
                 z_est = _confounded_posterior_z(
@@ -1771,6 +2331,8 @@ def build_blanket_scaling_world(
             "law_family": "multi_domain_blanket_scaling",
             "n_domains": n_domains,
             "obligations_per_domain": obligations_per_domain,
+            "coupled_domains": [root_spec["domain"], peer_spec["domain"]],
+            "shared_ancestor_challenge_step": shared_ancestor_step,
             "ground_truth_formulas": formulas_audit,
             "systematic_steps": systematic_steps,
             "noise_only_steps": noise_only_steps,
@@ -1785,14 +2347,14 @@ def build_blanket_scaling_world(
 # ============================================================================
 
 
-def _predict_with_theory(
+def _predict_with_theory_and_path(
     theory: Any,
     domain: str,
     feature_names: tuple[str, ...],
     x_rows: tuple[tuple[float, ...], ...],
     is_interventional: bool,
     intervened_var: str | None,
-) -> np.ndarray:
+) -> tuple[np.ndarray, list[str]]:
     """Invoke `theory.predict_rows` or `theory.predict_observation` cleanly via duck-typing."""
     if hasattr(theory, "predict_rows"):
         raw = theory.predict_rows(
@@ -1802,8 +2364,11 @@ def _predict_with_theory(
             is_interventional=is_interventional,
             intervened_var=intervened_var,
         )
-        y_pred = raw[0] if isinstance(raw, tuple) else raw
-        return np.asarray(y_pred, dtype=float)
+        if isinstance(raw, tuple):
+            y_pred = raw[0]
+            path = list(raw[1]) if len(raw) >= 2 and isinstance(raw[1], (list, tuple)) else []
+            return np.asarray(y_pred, dtype=float), [str(nid) for nid in path]
+        return np.asarray(raw, dtype=float), []
     if hasattr(theory, "predict_observation"):
         synthetic_obs = WorldObservation(
             evidence_id="offline_eval_probe",
@@ -1818,8 +2383,11 @@ def _predict_with_theory(
             observable_context={},
         )
         raw = theory.predict_observation(synthetic_obs)
-        y_pred = raw[0] if isinstance(raw, tuple) else raw
-        return np.asarray(y_pred, dtype=float)
+        if isinstance(raw, tuple):
+            y_pred = raw[0]
+            path = list(raw[1]) if len(raw) >= 2 and isinstance(raw[1], (list, tuple)) else []
+            return np.asarray(y_pred, dtype=float), [str(nid) for nid in path]
+        return np.asarray(raw, dtype=float), []
     raise TypeError(f"Theory object {type(theory)!r} exposes neither predict_rows nor predict_observation")
 
 
@@ -1831,16 +2399,89 @@ def _safe_rmse(y_pred: np.ndarray, y_true: np.ndarray) -> float:
     return float(np.sqrt(np.mean((y_pred - y_true) ** 2)))
 
 
+def _probe_has_bound_reduction_certificate(
+    probe: EvaluationProbe,
+    explanation_path: list[str],
+    nodes_map: dict[str, Any],
+    certs_list: list[Any],
+) -> bool:
+    """Verify per-probe that an approved `REDUCES_TO_UNDER_SCOPE` certificate binds the active predictor to `probe.domain`."""
+    approved_certs = [
+        c
+        for c in certs_list
+        if getattr(c, "approved", False) and "REDUCES_TO_UNDER_SCOPE" in (getattr(c, "relation_types", []) or [])
+    ]
+    if not approved_certs:
+        return False
+
+    # Collect active predictor node IDs plus any retired domain children whose `limiting_case_of` points to them
+    predictor_ids: set[str] = set(explanation_path)
+    if not predictor_ids:
+        for nid, nd in nodes_map.items():
+            if getattr(nd, "epistemic_status", "") == "active":
+                nd_dom = getattr(nd, "domain", "")
+                dmaps = (getattr(nd, "metadata", {}) or {}).get("domain_role_maps") or {}
+                if nd_dom == probe.domain or (nd_dom in {"*", "global", "abstract"} and probe.domain in dmaps):
+                    predictor_ids.add(str(nid))
+
+    # Expand upstream/downstream through `limiting_case_of` so superseded generalized nodes promoted to `domain="*"` stay bound
+    expanded_ids = set(predictor_ids)
+    changed = True
+    while changed:
+        changed = False
+        for nid, nd in nodes_map.items():
+            lim_target = getattr(nd, "limiting_case_of", None)
+            if lim_target in expanded_ids and str(nid) not in expanded_ids:
+                expanded_ids.add(str(nid))
+                changed = True
+
+    for cert in approved_certs:
+        cand_id = str(getattr(cert, "candidate_node_id", ""))
+        if cand_id not in expanded_ids:
+            continue
+        parent_ids = [str(pid) for pid in (getattr(cert, "parent_node_ids", []) or [])]
+        for pid in parent_ids:
+            p_node = nodes_map.get(pid)
+            if p_node is None:
+                continue
+            p_dom = getattr(p_node, "domain", "")
+            p_status = getattr(p_node, "epistemic_status", "")
+            if p_dom == probe.domain and p_status in {"limiting_case", "collapsed", "regrounded"}:
+                return True
+    return False
+
+
 def evaluate_theory_on_world(
     theory: Any,
     world: HiddenWorldEpisode,
     step_reports: list[M11StepReport],
+    *,
+    step_theories: dict[int, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compute ALL 6 GPT-6.2 Section 10 metrics strictly offline after an episode completes."""
+    """Compute ALL 6 GPT-6.2 Section 10 metrics strictly offline.
+
+    Probe activation & scoring contract:
+      - Only `WorldObservation`s up to `n_observed_steps = len(step_reports)` (or all if `step_reports` empty)
+        and `EvaluationProbe`s with `probe.active_after_step < n_observed_steps` are evaluated!
+      - End-of-run `novel_prediction_accuracy` evaluates active probes against `theory` (the final state at
+        `n_observed_steps - 1`), while `novel_prediction_at_activation` evaluates each probe against
+        `step_theories[probe.active_after_step]` whenever per-step snapshots are supplied.
+      - Mean OOD RMSE values are explicitly capped at `50.0` (`mean_rmse_capped_50`) to prevent single
+        divergent polynomial extrapolations from dominating arithmetic means.
+      - `limiting_case_recovery.certificate_coverage` is computed strictly per limiting probe via
+        domain-and-predictor-bound `REDUCES_TO_UNDER_SCOPE` certificate verification.
+    """
     obligations_map: dict[str, Any] = getattr(theory, "obligations", {}) or {}
     nodes_map: dict[str, Any] = getattr(theory, "nodes", {}) or {}
     certs_list: list[Any] = list(getattr(theory, "certificates", []) or [])
     report_by_eid = {r.evidence_id: r for r in step_reports}
+
+    max_step_observed = (
+        max((int(r.step_index) for r in step_reports), default=-1)
+        if step_reports
+        else (len(world.observations) - 1)
+    )
+    evaluated_observations = [obs for obs in world.observations if obs.step_index <= max_step_observed]
 
     # 1. Historical Explanation Retention (re-evaluated live against immutable tolerances)
     validated_total = 0
@@ -1848,9 +2489,9 @@ def evaluate_theory_on_world(
     all_explained = 0
     per_obligation_audit: list[dict[str, Any]] = []
 
-    for obs in world.observations:
+    for obs in evaluated_observations:
         y_true = np.asarray(obs.y_values, dtype=float)
-        y_pred = _predict_with_theory(
+        y_pred, _ = _predict_with_theory_and_path(
             theory=theory,
             domain=obs.domain,
             feature_names=obs.feature_names,
@@ -1892,11 +2533,12 @@ def evaluate_theory_on_world(
         )
 
     retention_rate = float(validated_retained / validated_total) if validated_total > 0 else 0.0
-    all_historical_rate = float(all_explained / len(world.observations)) if world.observations else 0.0
+    all_historical_rate = float(all_explained / len(evaluated_observations)) if evaluated_observations else 0.0
 
     # 2. Contradiction Resolution Rate
     encountered_contradictions = [
-        r for r in step_reports if (not math.isfinite(r.initial_rmse)) or (r.initial_rmse > world.observations[r.step_index].tolerance)
+        r for r in step_reports
+        if (not math.isfinite(r.initial_rmse)) or (r.initial_rmse > world.observations[r.step_index].tolerance)
     ]
     resolved_contradictions = [
         r for r in encountered_contradictions
@@ -1908,37 +2550,44 @@ def evaluate_theory_on_world(
         else 1.0
     )
 
-    sys_indices = set(world.oracle_audit_metadata.get("systematic_steps", range(len(world.observations))))
-    sys_resolved = 0
-    for idx in sys_indices:
-        if 0 <= idx < len(per_obligation_audit) and per_obligation_audit[idx]["retained_within_tolerance"]:
-            sys_resolved += 1
+    audit_by_step = {obs.step_index: rec for obs, rec in zip(evaluated_observations, per_obligation_audit)}
+    sys_indices = [
+        idx
+        for idx in world.oracle_audit_metadata.get("systematic_steps", range(len(evaluated_observations)))
+        if idx <= max_step_observed
+    ]
+    sys_resolved = sum(1 for idx in sys_indices if audit_by_step.get(idx, {}).get("retained_within_tolerance", False))
     systematic_resolution_rate = float(sys_resolved / len(sys_indices)) if sys_indices else 1.0
 
-    noise_indices = set(world.oracle_audit_metadata.get("noise_only_steps", []))
-    noise_stable = 0
-    for idx in noise_indices:
-        rep = step_reports[idx] if idx < len(step_reports) else None
-        if rep is not None and rep.chosen_action in {"NoChange", "Reuse", "LocalRefit"}:
-            noise_stable += 1
+    noise_indices = [idx for idx in world.oracle_audit_metadata.get("noise_only_steps", []) if idx <= max_step_observed]
+    rep_by_step = {r.step_index: r for r in step_reports}
+    noise_stable = sum(
+        1 for idx in noise_indices
+        if idx in rep_by_step and rep_by_step[idx].chosen_action in {"NoChange", "Reuse", "LocalRefit"}
+    )
     noise_stability_rate = float(noise_stable / len(noise_indices)) if noise_indices else 1.0
 
-    # Use end-to-end systematic + online contradiction resolution (strictly punishes both online failure and later breakage)
     contradiction_resolution_rate = min(online_contradiction_rate, systematic_resolution_rate)
 
-    # 3 & 4. Held-out Evaluation Probes (Novel Prediction Accuracy + Limiting-Case Recovery)
+    # 3 & 4. Held-out Evaluation Probes (strictly honoring `active_after_step <= max_step_observed`!)
     novel_kinds = ("transition_ood", "interventional_ood", "cross_domain_transfer")
     probe_records: list[dict[str, Any]] = []
+    skipped_inactive_probe_ids: list[str] = []
     by_kind_buckets: dict[str, list[dict[str, Any]]] = {
         "transition_ood": [],
         "interventional_ood": [],
         "cross_domain_transfer": [],
         "limiting_case": [],
     }
+    activation_novel_records: list[dict[str, Any]] = []
 
     for probe in world.heldout_probes:
+        if int(probe.active_after_step) > max_step_observed:
+            skipped_inactive_probe_ids.append(probe.probe_id)
+            continue
+
         y_true = np.asarray(probe.y_values, dtype=float)
-        y_pred = _predict_with_theory(
+        y_pred, exp_path = _predict_with_theory_and_path(
             theory=theory,
             domain=probe.domain,
             feature_names=probe.feature_names,
@@ -1948,37 +2597,91 @@ def evaluate_theory_on_world(
         )
         rmse = _safe_rmse(y_pred, y_true)
         passed = bool(math.isfinite(rmse) and rmse <= probe.tolerance)
+        rmse_capped = round(min(rmse, 50.0), 6) if math.isfinite(rmse) else 50.0
+
+        bound_cert = False
+        if probe.probe_kind == "limiting_case":
+            bound_cert = _probe_has_bound_reduction_certificate(
+                probe=probe,
+                explanation_path=exp_path,
+                nodes_map=nodes_map,
+                certs_list=certs_list,
+            )
+
+        act_rmse_capped: float | None = None
+        act_passed: bool | None = None
+        if step_theories is not None and int(probe.active_after_step) in step_theories:
+            th_at_act = step_theories[int(probe.active_after_step)]
+            y_act, _ = _predict_with_theory_and_path(
+                theory=th_at_act,
+                domain=probe.domain,
+                feature_names=probe.feature_names,
+                x_rows=probe.x_rows,
+                is_interventional=probe.is_interventional,
+                intervened_var=probe.intervened_var,
+            )
+            r_act = _safe_rmse(y_act, y_true)
+            act_passed = bool(math.isfinite(r_act) and r_act <= probe.tolerance)
+            act_rmse_capped = round(min(r_act, 50.0), 6) if math.isfinite(r_act) else 50.0
+
         rec = {
             "probe_id": probe.probe_id,
             "probe_kind": probe.probe_kind,
             "domain": probe.domain,
+            "active_after_step": int(probe.active_after_step),
+            "evaluated_state": "end_of_episode",
             "tolerance": probe.tolerance,
             "rmse": round(rmse, 6) if math.isfinite(rmse) else None,
-            "rmse_capped": round(min(rmse, 50.0), 6) if math.isfinite(rmse) else 50.0,
+            "rmse_capped_50": rmse_capped,
+            "rmse_capped": rmse_capped,
             "passed": passed,
+            "has_bound_reduction_certificate": bound_cert if probe.probe_kind == "limiting_case" else None,
+            "at_active_after_step_rmse_capped_50": act_rmse_capped,
+            "at_active_after_step_passed": act_passed,
         }
         probe_records.append(rec)
         by_kind_buckets.setdefault(probe.probe_kind, []).append(rec)
+        if probe.probe_kind in novel_kinds and act_passed is not None and act_rmse_capped is not None:
+            activation_novel_records.append(
+                {"passed": act_passed, "rmse_capped": act_rmse_capped}
+            )
 
     def _summarize_bucket(records: list[dict[str, Any]]) -> dict[str, Any]:
         if not records:
-            return {"n_probes": 0, "n_passed": 0, "pass_rate": 0.0, "mean_rmse": 0.0, "median_rmse": 0.0}
+            return {
+                "n_probes": 0,
+                "n_passed": 0,
+                "pass_rate": 0.0,
+                "mean_rmse": 0.0,
+                "mean_rmse_capped_50": 0.0,
+                "median_rmse_capped_50": 0.0,
+                "median_rmse": 0.0,
+            }
         n_p = len(records)
         n_ok = sum(1 for r in records if r["passed"])
         rmses = [float(r["rmse_capped"]) for r in records]
+        mean_c = round(float(np.mean(rmses)), 6)
+        med_c = round(float(np.median(rmses)), 6)
         return {
             "n_probes": n_p,
             "n_passed": n_ok,
             "pass_rate": round(float(n_ok / n_p), 6),
-            "mean_rmse": round(float(np.mean(rmses)), 6),
-            "median_rmse": round(float(np.median(rmses)), 6),
+            "mean_rmse": mean_c,
+            "mean_rmse_capped_50": mean_c,
+            "median_rmse": med_c,
+            "median_rmse_capped_50": med_c,
         }
 
     novel_records = [r for k in novel_kinds for r in by_kind_buckets.get(k, [])]
     novel_summary = _summarize_bucket(novel_records)
+    novel_summary["evaluation_stage"] = "end_of_episode"
+    novel_summary["rmse_cap"] = 50.0
     novel_summary["by_kind"] = {k: _summarize_bucket(by_kind_buckets.get(k, [])) for k in novel_kinds}
+    if activation_novel_records:
+        novel_summary["at_active_after_step"] = _summarize_bucket(activation_novel_records)
 
-    limiting_summary = _summarize_bucket(by_kind_buckets.get("limiting_case", []))
+    lim_records = by_kind_buckets.get("limiting_case", [])
+    limiting_summary = _summarize_bucket(lim_records)
     limiting_nodes = [
         n for n in nodes_map.values() if getattr(n, "epistemic_status", "") in {"limiting_case", "regrounded"}
     ]
@@ -1986,28 +2689,33 @@ def evaluate_theory_on_world(
         c for c in certs_list
         if getattr(c, "approved", False) and "REDUCES_TO_UNDER_SCOPE" in (getattr(c, "relation_types", []) or [])
     ]
-    n_lim_probes = limiting_summary["n_probes"]
-    cert_cov = 1.0 if approved_reduction_certs else (0.5 if limiting_nodes else 0.0)
+    cert_cov = (
+        float(sum(1 for r in lim_records if r["has_bound_reduction_certificate"]) / len(lim_records))
+        if lim_records
+        else 0.0
+    )
     limiting_summary["limiting_case_nodes_count"] = len(limiting_nodes)
     limiting_summary["approved_reduction_certificates"] = len(approved_reduction_certs)
-    limiting_summary["certificate_coverage"] = round(float(cert_cov if n_lim_probes > 0 else 0.0), 6)
+    limiting_summary["certificate_coverage"] = round(cert_cov, 6)
 
-    # 5. Theory Compression
+    # 5. Structural Complexity & Theory Compression (heuristic symbolic MDL bits)
     active_nodes = [n for n in nodes_map.values() if getattr(n, "epistemic_status", "active") == "active"]
     final_active_nodes = len(active_nodes)
-    final_total_mdl_bits = float(sum(float(n.mdl_bits()) for n in nodes_map.values()))
-    compression_ratio = float(all_explained / max(final_total_mdl_bits, 1.0))
+    heuristic_mdl_bits = float(sum(float(n.mdl_bits()) for n in nodes_map.values()))
+    compression_ratio = float(all_explained / max(heuristic_mdl_bits, 1.0))
 
     theory_compression = {
         "final_active_nodes": final_active_nodes,
         "total_nodes_including_retired": len(nodes_map),
-        "final_total_mdl_bits": round(final_total_mdl_bits, 6),
+        "heuristic_mdl_bits": round(heuristic_mdl_bits, 6),
+        "final_total_mdl_bits": round(heuristic_mdl_bits, 6),
+        "complexity_metric_definition": "heuristic_symbolic_mdl_bits (node_overhead + token_ops + guard_clauses)",
         "explained_obligations": all_explained,
-        "total_obligations": len(world.observations),
+        "total_obligations": len(evaluated_observations),
         "compression_ratio": round(compression_ratio, 6),
     }
 
-    # 6. Revision Cost
+    # 6. Revision Cost (committed step blanket telemetry)
     total_reverified = int(sum(int(r.blanket_reverified_count) for r in step_reports))
     total_cert_reuses = int(sum(int(r.blanket_reused_cert_count) for r in step_reports))
     total_checks_full = total_reverified + total_cert_reuses
@@ -2032,14 +2740,16 @@ def evaluate_theory_on_world(
 
     return {
         "world_id": world.world_id,
-        "n_steps": len(world.observations),
+        "n_steps": len(evaluated_observations),
+        "total_world_steps": len(world.observations),
+        "skipped_inactive_probes": skipped_inactive_probe_ids,
         "historical_explanation_retention": round(retention_rate, 6),
         "all_historical_obligations_explained_rate": round(all_historical_rate, 6),
         "historical_retention_detail": {
             "validated_obligations": validated_total,
             "retained_obligations": validated_retained,
             "all_explained_obligations": all_explained,
-            "total_obligations": len(world.observations),
+            "total_obligations": len(evaluated_observations),
             "per_obligation": per_obligation_audit,
         },
         "contradiction_resolution_rate": round(contradiction_resolution_rate, 6),
@@ -2052,10 +2762,12 @@ def evaluate_theory_on_world(
         },
         "novel_prediction_accuracy": novel_summary,
         "novel_prediction_pass_rate": novel_summary["pass_rate"],
-        "novel_prediction_mean_rmse": novel_summary["mean_rmse"],
+        "novel_prediction_mean_rmse": novel_summary["mean_rmse_capped_50"],
+        "novel_prediction_mean_rmse_capped_50": novel_summary["mean_rmse_capped_50"],
         "limiting_case_recovery": limiting_summary,
         "limiting_case_pass_rate": limiting_summary["pass_rate"],
         "theory_compression": theory_compression,
+        "heuristic_mdl_bits": theory_compression["heuristic_mdl_bits"],
         "revision_cost": revision_cost,
         "action_counts": action_counts,
         "probe_results": probe_records,

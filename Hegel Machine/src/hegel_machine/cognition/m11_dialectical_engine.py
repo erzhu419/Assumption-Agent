@@ -22,13 +22,15 @@ Operators competing in one unified arena (gated cleanly across the 5 ablation ar
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from itertools import combinations, permutations
 import math
 import time
 from typing import Any, Callable
 
 import numpy as np
+from scipy.optimize import minimize_scalar
 
 from .m6_causal_wormhole_sandbox import (
     partial_corr_xy_given_z,
@@ -151,6 +153,7 @@ def _fit_basis_across_batches(
 
     Returns `(weights, per_batch_rmses, max_rmse_to_tol_ratio)`.
     """
+    batches = [batch for batch in batches if batch.x_rows]
     if not batches or not basis_terms:
         return [0.0 for _ in basis_terms], [], float("inf")
 
@@ -163,8 +166,6 @@ def _fit_basis_across_batches(
         if x_b.ndim == 1:
             x_b = x_b.reshape(1, -1)
         y_b = np.asarray(b_obs.y_values, dtype=float)
-        if x_b.shape[0] == 0:
-            continue
         phi_b = evaluate_basis_matrix(basis_terms, b_obs.feature_names, x_b, feature_role_map=feature_role_map)
         tol_b = max(float(b_obs.tolerance), 1e-5)
         # Weight each batch so normalized squared error `(RMSE_b / tol_b)^2` contributes equally
@@ -274,6 +275,32 @@ def _select_initial_linear_basis(obs: WorldObservation) -> tuple[list[str], list
     return cur_terms, cur_w
 
 
+def _fit_saturation_basis(
+    batches: list[WorldObservation],
+    variable: str,
+    *,
+    use_abs: bool,
+    leading_terms: tuple[str, ...] = (),
+    trailing_terms: tuple[str, ...] = (),
+    role_map: dict[str, str] | None = None,
+) -> tuple[list[str], list[float], float]:
+    """Profile out linear weights and refine the best geometric-grid rate."""
+    rates = np.geomspace(0.02, 20.0, 65)
+    denominator_var = f"abs({variable})" if use_abs else variable
+
+    def fit(rate: float) -> tuple[list[str], list[float], float]:
+        term = f"({variable} / (1.0 + {float(rate)} * {denominator_var}))"
+        terms = [*leading_terms, term, *trailing_terms]
+        weights, _, ratio = _fit_basis_across_batches(terms, batches, feature_role_map=role_map)
+        return terms, weights, ratio
+
+    grid_fits = [fit(rate) for rate in rates]
+    best_index = min(range(len(rates)), key=lambda index: grid_fits[index][2])
+    lo, hi = rates[max(0, best_index - 1)], rates[min(len(rates) - 1, best_index + 1)]
+    refined = minimize_scalar(lambda rate: fit(rate)[2], bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
+    return min(grid_fits[best_index], fit(refined.x), key=lambda result: result[2])
+
+
 def _discover_generalized_basis_candidates(
     batches: list[WorldObservation],
     feature_names: tuple[str, ...],
@@ -286,10 +313,11 @@ def _discover_generalized_basis_candidates(
       3. Michaelis-Menten / Hill rational saturation (`a*x / (1 + b*x)`)
       4. Sparse Orthogonal Matching Pursuit (OMP) up to 4 terms
     """
+    batches = [batch for batch in batches if batch.x_rows]
     if not batches or not feature_names:
         return []
 
-    x_all = np.vstack([np.asarray(b.x_rows, dtype=float) for b in batches if len(b.x_rows) > 0])
+    x_all = np.vstack([np.asarray(b.x_rows, dtype=float) for b in batches])
     d = len(feature_names)
     fnames = list(feature_names)
 
@@ -344,29 +372,18 @@ def _discover_generalized_basis_candidates(
     scored: list[tuple[list[str], list[float], float]] = []
 
     # 3. Rational saturation (`a * x / (1 + b * x)` and `c0 + a * x / (1 + b * x)`)
-    b_grid = sorted({1.0, *(round(float(v), 6) for v in np.geomspace(0.02, 20.0, 65))})
-    for i in range(d):
-        fi = fnames[i]
-        xi = x_all[:, i]
-        use_abs = float(np.min(xi)) < -1e-6
-        best_sat_for_feature: tuple[list[str], list[float], float] | None = None
-        for b_val in b_grid:
-            b_lit = round(float(b_val), 6)
-            denom_expr = f"(1.0 + {b_lit} * abs({fi}))" if use_abs else f"(1.0 + {b_lit} * {fi})"
-            sat_term = f"({fi} / {denom_expr})"
-            for t_list in ([sat_term], ["1", sat_term]):
-                w_fit, _, max_ratio = _fit_basis_across_batches(t_list, batches)
-                if best_sat_for_feature is None or max_ratio < best_sat_for_feature[2] - 1e-4:
-                    best_sat_for_feature = (t_list, w_fit, max_ratio)
-            # Coupled saturation + secondary linear factor if d >= 2
-            for j in range(min(d, 3)):
-                if j != i:
-                    t_coupled = [sat_term, fnames[j]]
-                    w_c, _, mr_c = _fit_basis_across_batches(t_coupled, batches)
-                    if best_sat_for_feature is None or mr_c < best_sat_for_feature[2] - 0.08:
-                        best_sat_for_feature = (t_coupled, w_c, mr_c)
-        if best_sat_for_feature is not None:
-            scored.append(best_sat_for_feature)
+    for i, feature in enumerate(fnames):
+        use_abs = float(np.min(x_all[:, i])) < -1e-6
+        best = _fit_saturation_basis(batches, feature, use_abs=use_abs)
+        with_intercept = _fit_saturation_basis(batches, feature, use_abs=use_abs, leading_terms=("1",))
+        if with_intercept[2] < best[2] - 1e-4:
+            best = with_intercept
+        for j, other in enumerate(fnames[:3]):
+            if j != i:
+                coupled = _fit_saturation_basis(batches, feature, use_abs=use_abs, trailing_terms=(other,))
+                if coupled[2] < best[2] - 0.08:
+                    best = coupled
+        scored.append(best)
 
     # Evaluate deterministic polynomial / invariant candidate sets
     seen_keys: set[tuple[str, ...]] = set()
@@ -445,6 +462,114 @@ def _is_rational_saturation_skeleton(basis_terms: list[str]) -> tuple[bool, bool
 # ============================================================================
 
 
+def _boundary_extrapolation_stability(
+    theory: GlobalTheoryState, node: TheoryNode, obs: WorldObservation
+) -> float:
+    """Check new face points just outside the measured feature bounds."""
+    if not obs.x_rows:
+        return 0.0
+    x = np.asarray(obs.x_rows, dtype=float)
+    probes: list[np.ndarray] = []
+    for index, span in enumerate(np.ptp(x, axis=0)):
+        if span <= 0.0:
+            continue
+        low = x[np.argmin(x[:, index])].copy()
+        high = x[np.argmax(x[:, index])].copy()
+        high[index] += 0.10 * span
+        probes.append(high)
+        if low[index] < 0.0 or low[index] >= 0.10 * span:
+            low[index] -= 0.10 * span
+            probes.append(low)
+    if not probes:
+        return 0.0
+
+    if any(
+        not np.all(np.isfinite(theory.nodes[nid].weights))
+        for nid in theory._ancestor_chain(node.node_id)
+    ):
+        return 0.0
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            predicted = theory.evaluate_single_node(
+                node, obs.domain, obs.feature_names, np.asarray(probes),
+                is_interventional=obs.is_interventional, intervened_var=obs.intervened_var,
+            )
+    except (FloatingPointError, KeyError, ValueError):
+        return 0.0
+    envelope = 4.0 * max(np.max(np.abs(obs.y_values)), obs.tolerance, 1e-9)
+    return float(np.mean(np.isfinite(predicted) & (np.abs(predicted) <= envelope)))
+
+
+def _parent_scope_expanded(
+    parent_history: list[ExplanationObligation], obs: WorldObservation
+) -> bool:
+    comparable = [
+        obl.observation.x_rows for obl in parent_history
+        if obl.domain == obs.domain and obl.observation.feature_names == obs.feature_names
+        and (obl.observation.is_interventional, obl.observation.intervened_var)
+        == (obs.is_interventional, obs.intervened_var)
+    ]
+    if not comparable:
+        return bool(parent_history)
+    history = np.concatenate(comparable, axis=0)
+    rows = np.asarray(obs.x_rows, dtype=float)
+    return bool(np.any(rows < np.min(history, axis=0)) or np.any(rows > np.max(history, axis=0)))
+
+
+def _verify_regrounding_projection(
+    prior_theory: GlobalTheoryState,
+    candidate_theory: GlobalTheoryState,
+    candidate_node: TheoryNode,
+    history: list[ExplanationObligation],
+    obs: WorldObservation,
+) -> tuple[bool | None, dict[str, Any]]:
+    """Compare the empirical conditional predictions of the old and new theories through M6."""
+    var = obs.intervened_var
+    observational = [
+        obl for obl in history
+        if obl.domain == obs.domain and obl.observation.x_rows
+        and not obl.observation.is_interventional and var in obl.observation.feature_names
+    ]
+    if not observational:
+        return None, {}
+
+    x_blocks, old_predictions, new_predictions = [], [], []
+    for obl in observational:
+        batch = obl.observation
+        rows = np.asarray(batch.x_rows, dtype=float)
+        try:
+            revised = candidate_theory.evaluate_single_node(
+                candidate_node, batch.domain, batch.feature_names, rows
+            )
+        except (KeyError, ValueError):
+            continue
+        x_blocks.append(rows[:, batch.feature_names.index(var)])
+        old_predictions.append(prior_theory.predict_observation(batch)[0])
+        new_predictions.append(revised)
+    if not x_blocks:
+        return None, {}
+
+    obs_x = np.concatenate(x_blocks)
+    old_pred, new_pred = np.concatenate(old_predictions), np.concatenate(new_predictions)
+    n_bins = max(2, min(8, len(obs_x) // 5))
+    edges = np.quantile(obs_x, np.linspace(0.0, 1.0, n_bins + 1))
+    old_by_bin_center = {}
+    for index, (lo, hi) in enumerate(zip(edges, edges[1:])):
+        in_bin = (obs_x >= lo) & (obs_x <= hi if index == n_bins - 1 else obs_x < hi)
+        if np.count_nonzero(in_bin) >= 5:
+            old_by_bin_center[float(np.mean(obs_x[in_bin]))] = float(np.mean(old_pred[in_bin]))
+
+    projection = verify_retroactive_projection_certificate(
+        obs_x=obs_x,
+        obs_z=new_pred,
+        old_associational_predict_fn=old_by_bin_center.__getitem__,
+        new_causal_predict_fn=lambda _x, prediction: prediction,
+        n_bins=n_bins,
+        tolerance=max(0.12, 2.2 * max(item.tolerance for item in observational)),
+    )
+    return bool(projection.get("certified") and projection.get("evaluated_bins", 0) > 0), projection
+
+
 def build_conservative_extension_certificate(
     *,
     action: str,
@@ -459,141 +584,171 @@ def build_conservative_extension_certificate(
     retroactive_projection_passed: bool | None = None,
 ) -> ConservativeExtensionCert:
     """Compute live, zero-fixture `ConservativeExtensionCert` across all 6 promotion relations."""
+    candidate_node = candidate_theory.nodes.get(candidate_node.node_id, candidate_node)
+    parent_nodes = [prior_theory.nodes[parent.node_id] for parent in parent_nodes if parent.node_id in prior_theory.nodes]
     cert_id = f"cert:{action}:{candidate_node.node_id}:v{candidate_node.version}"
 
-    # Anti-bloat structural complexity check (blocks 10-term polynomial memorization!)
-    if len(candidate_node.basis_terms) > MAX_COMPACT_BASIS_TERMS or candidate_node.mdl_bits() > MAX_COMPACT_NODE_MDL_BITS:
-        return ConservativeExtensionCert(
-            certificate_id=cert_id,
-            action=action,
-            candidate_node_id=candidate_node.node_id,
-            parent_node_ids=[p.node_id for p in parent_nodes],
-            old_success_preservation=0.0,
-            residual_explanation_gain=0.0,
-            limiting_case_reduction_fidelity=0.0,
-            mdl_compression_delta=candidate_theory.total_mdl_bits() - prior_theory.total_mdl_bits(),
-            novel_prediction_readiness=0.0,
-            max_historical_regression=float("inf"),
-            relation_types=[],
-            retroactive_projection_passed=retroactive_projection_passed,
-            approved=False,
-            reason=f"mdl_bloat_rejected:terms={len(candidate_node.basis_terms)},mdl={candidate_node.mdl_bits():.2f}",
-        )
-
-    # 1. Old success preservation & max historical regression
+    checked_history = {
+        obl.evidence_id: obl for obl in domain_obligations
+        if obl.evidence_id != new_obs.evidence_id
+    }
+    checked_history.update(
+        (eid, obl) for eid, obl in prior_theory.obligations.items() if eid != new_obs.evidence_id
+    )
     validated_hist = [
-        obl
-        for obl in domain_obligations
-        if obl.evidence_id != new_obs.evidence_id and obl.epistemic_status in {"explained", "reinterpreted"}
+        obl for obl in checked_history.values()
+        if obl.epistemic_status in {"explained", "reinterpreted"} and obl.observation.x_rows
     ]
+    # Recompute the public projection flag on the certificate's bound evidence.
+    retroactive_projection_passed = None
+    if action == "Reground":
+        retroactive_projection_passed, projection = _verify_regrounding_projection(
+            prior_theory, candidate_theory, candidate_node, list(checked_history.values()), new_obs
+        )
+        candidate_node.metadata["retroactive_projection_certificate"] = projection
+    bound_nodes = {
+        f"{side}:{nid}": canonical_json_hash(TheoryNode.from_dict(node.to_dict()).to_dict())
+        for side, theory in (("prior", prior_theory), ("candidate", candidate_theory))
+        for nid, node in theory.nodes.items()
+    }
+    bound_evidence = {
+        obl.evidence_id: obl.observation.observation_digest() for obl in checked_history.values()
+    }
+    bound_evidence[new_obs.evidence_id] = new_obs.observation_digest()
+    mdl_delta = candidate_theory.total_mdl_bits() - prior_theory.total_mdl_bits()
+    bloat = (
+        len(candidate_node.basis_terms) > MAX_COMPACT_BASIS_TERMS
+        or candidate_node.mdl_bits() > MAX_COMPACT_NODE_MDL_BITS
+    )
+
     preserved_count = 0
     max_reg = 0.0
     for obl in validated_hist:
-        ev = candidate_theory.explain_obligation(obl, update_ledger=False)
-        if ev.residual_rmse <= obl.tolerance + 1e-12:
+        checked = candidate_theory.explain_obligation(obl, update_ledger=False)
+        if checked.explanation_path and checked.residual_rmse <= obl.tolerance:
             preserved_count += 1
-        excess = max(0.0, (ev.residual_rmse - obl.tolerance) / max(obl.tolerance, 1e-6))
+        excess = max(0.0, (checked.residual_rmse - obl.tolerance) / max(obl.tolerance, 1e-6))
         max_reg = max(max_reg, excess)
-    old_preservation = 1.0 if not validated_hist else float(preserved_count) / float(len(validated_hist))
+    old_preservation = preserved_count / len(validated_hist) if validated_hist else 0.0
 
-    # 2. Residual explanation gain on `new_obs`
-    denom_init = max(initial_new_rmse, new_obs.tolerance, 1e-6)
-    res_gain = max(0.0, 1.0 - final_new_rmse / denom_init) if math.isfinite(initial_new_rmse) else (
-        1.0 if final_new_rmse <= new_obs.tolerance else 0.0
-    )
-
-    # 3. Limiting-case reduction fidelity (`REDUCES_TO_UNDER_SCOPE`)
-    reduction_scores: list[float] = []
-    for p_nd in parent_nodes:
-        p_obls = [
-            obl
-            for obl in validated_hist
-            if p_nd.node_id in obl.explanation_path and not obl.observation.is_interventional
-        ]
-        if not p_obls:
-            continue
-        for obl in p_obls:
-            x_o = np.asarray(obl.observation.x_rows, dtype=float)
-            if x_o.shape[0] == 0:
-                continue
-            y_old_branch = prior_theory.evaluate_single_node(
-                p_nd,
-                obl.domain,
-                obl.observation.feature_names,
-                x_o,
-                is_interventional=obl.observation.is_interventional,
-                intervened_var=obl.observation.intervened_var,
-            )
-            y_new_unified, _, _ = candidate_theory.predict_observation(obl.observation)
-            diff_rmse = float(np.sqrt(np.mean((y_new_unified - y_old_branch) ** 2)))
-            fid = max(0.0, 1.0 - diff_rmse / max(2.5 * obl.tolerance, 1e-6))
-            reduction_scores.append(fid)
-
-    if action == "Reground" and retroactive_projection_passed is True:
-        limiting_fidelity = max(0.85, float(np.mean(reduction_scores)) if reduction_scores else 0.90)
-    elif reduction_scores:
-        limiting_fidelity = float(np.mean(reduction_scores))
-    else:
-        limiting_fidelity = 1.0 if old_preservation >= 1.0 else 0.0
-
-    # 4. MDL compression delta
-    mdl_delta = candidate_theory.total_mdl_bits() - prior_theory.total_mdl_bits()
-
-    # 5. Novel prediction readiness (interpolation boundedness across convex hull of same-domain features)
-    same_domain_hist = [
-        obl
-        for obl in validated_hist
-        if obl.domain == new_obs.domain
-        and obl.observation.feature_names == new_obs.feature_names
-        and obl.observation.x_rows
-    ]
-    all_x_blocks = [np.asarray(obl.observation.x_rows, dtype=float) for obl in same_domain_hist]
+    res_gain = 0.0
+    final_new_ok = False
+    new_uses_candidate = False
+    prior_scope_failed = False
     if new_obs.x_rows:
-        all_x_blocks.append(np.asarray(new_obs.x_rows, dtype=float))
-    novel_readiness = 0.85
-    if all_x_blocks:
-        x_cat = np.vstack(all_x_blocks)
-        y_cat = np.concatenate(
-            [np.asarray(obl.observation.y_values, dtype=float) for obl in same_domain_hist]
-            + ([np.asarray(new_obs.y_values, dtype=float)] if new_obs.x_rows else [])
+        old = prior_theory.explain_obligation(new_obs, update_ledger=False)
+        revised = candidate_theory.explain_obligation(new_obs, update_ledger=False)
+        final_new_ok = revised.residual_rmse <= new_obs.tolerance
+        prior_scope_failed = not old.explanation_path or old.residual_rmse > new_obs.tolerance
+        new_uses_candidate = candidate_node.node_id in revised.explanation_path
+        if old.residual_rmse > revised.residual_rmse and initial_new_rmse > final_new_rmse:
+            res_gain = (
+                (old.residual_rmse - revised.residual_rmse) / old.residual_rmse
+                if math.isfinite(old.residual_rmse) else 1.0
+            )
+
+    # Compare the promoted node itself against each applicable historical parent.
+    # The old guard limits the comparison to the parent's supported regime.
+    reduction_scores: list[float] = []
+    limiting_history: list[ExplanationObligation] = []
+    compared_parents: set[str] = set()
+    for parent in parent_nodes:
+        for obl in validated_hist:
+            if parent.node_id not in obl.explanation_path:
+                continue
+            batch = obl.observation
+            if action == "Reground" and batch.is_interventional:
+                continue
+            if candidate_node.node_id not in {
+                node.node_id for node in candidate_theory.routing_candidates_for_domain(obl.domain)
+            }:
+                continue
+            rows = np.asarray(batch.x_rows, dtype=float)
+            try:
+                applicable = evaluate_scope_guard_mask(
+                    parent.scope_guard, batch.feature_names, rows,
+                    feature_role_map=prior_theory._effective_role_map(parent, obl.domain),
+                )
+                applicable &= evaluate_scope_guard_mask(
+                    candidate_node.scope_guard, batch.feature_names, rows,
+                    feature_role_map=candidate_theory._effective_role_map(candidate_node, obl.domain),
+                )
+                if not np.any(applicable):
+                    continue
+                regime = {"is_interventional": batch.is_interventional, "intervened_var": batch.intervened_var}
+                parent_pred = prior_theory.evaluate_single_node(
+                    parent, obl.domain, batch.feature_names, rows[applicable], **regime
+                )
+                candidate_pred = candidate_theory.evaluate_single_node(
+                    candidate_node, obl.domain, batch.feature_names, rows[applicable], **regime
+                )
+            except (KeyError, ValueError):
+                continue
+            defect = float(np.sqrt(np.mean((candidate_pred - parent_pred) ** 2)))
+            reduction_scores.append(max(0.0, 1.0 - defect / max(2.5 * obl.tolerance, 1e-6)))
+            limiting_history.append(obl)
+            compared_parents.add(parent.node_id)
+
+    limiting_fidelity = min(reduction_scores, default=0.0)
+    reduction_verified = bool(reduction_scores) and limiting_fidelity >= 0.60
+    if action == "Reground":
+        reduction_verified &= retroactive_projection_passed is True
+    promoted_parents = [parent for parent in parent_nodes if parent.node_id in compared_parents]
+    revised_guards = {canonical_json_hash(guard) for guard in candidate_node.scope_guard}
+    guards_changed = any(
+        {canonical_json_hash(guard) for guard in parent.scope_guard} != revised_guards
+        for parent in promoted_parents
+    )
+    expanded = bool(
+        final_new_ok and new_uses_candidate and prior_scope_failed
+        and _parent_scope_expanded(limiting_history, new_obs)
+    )
+    if guards_changed and new_obs.x_rows and new_uses_candidate:
+        rows = np.asarray(new_obs.x_rows, dtype=float)
+        candidate_scope = candidate_theory._routing_guard_mask(
+            candidate_node, new_obs.domain, new_obs.feature_names, rows
         )
-        lo = np.min(x_cat, axis=0)
-        hi = np.max(x_cat, axis=0)
-        grid_alphas = np.linspace(0.1, 0.9, 12)[:, None]
-        x_mid_grid = lo[None, :] + grid_alphas * (hi - lo)[None, :]
-        y_grid_pred, _, _ = candidate_theory.predict_rows(
-            new_obs.domain,
-            new_obs.feature_names,
-            x_mid_grid,
-            is_interventional=new_obs.is_interventional,
-            intervened_var=new_obs.intervened_var,
-        )
-        y_span = max(float(np.max(np.abs(y_cat))) * 4.0 + 10.0, 1.0)
-        if np.all(np.isfinite(y_grid_pred)) and float(np.max(np.abs(y_grid_pred))) <= y_span:
-            novel_readiness = 0.92
-        else:
-            novel_readiness = 0.15
+        local_parent_ids = {
+            node.node_id for node in prior_theory.routing_candidates_for_domain(new_obs.domain)
+        }
+        for parent in promoted_parents:
+            if parent.node_id in local_parent_ids:
+                candidate_scope &= ~prior_theory._routing_guard_mask(
+                    parent, new_obs.domain, new_obs.feature_names, rows
+                )
+        expanded |= bool(np.any(candidate_scope))
+    novel_readiness = _boundary_extrapolation_stability(candidate_theory, candidate_node, new_obs)
 
     relations: list[str] = []
-    if old_preservation >= 1.0 - 1e-9 and max_reg <= 1e-9:
+    if preserved_count and preserved_count == len(validated_hist):
         relations.append("PRESERVES_SUCCESS_CASES")
-    if final_new_rmse <= new_obs.tolerance + 1e-12 and res_gain > 0.0:
+    if final_new_ok and res_gain > 0.0:
         relations.append("EXPLAINS_RESIDUAL")
-    if limiting_fidelity >= 0.60:
+    if reduction_verified:
         relations.append("REDUCES_TO_UNDER_SCOPE")
-    if parent_nodes or len(validated_hist) >= 1 or action in {"Generalize", "Unify", "Reground", "Collapse"}:
-        relations.append("GENERALIZES")
+        if final_new_ok and new_uses_candidate and res_gain > 0.0 and (
+            expanded or len(compared_parents) > 1
+        ):
+            relations.append("GENERALIZES")
+    if guards_changed or expanded:
         relations.append("MODIFIES_BOUNDARY_OF")
-    if novel_readiness >= 0.50:
+    if novel_readiness == 1.0:
         relations.append("PREDICTS_NEW_CASE")
 
-    retro_ok = (retroactive_projection_passed is not False)
+    required = set(M11_REQUIRED_PROMOTION_RELATIONS)
+    if action == "Collapse":
+        required -= {"EXPLAINS_RESIDUAL", "GENERALIZES"}
+    missing = sorted(required - set(relations))
     approved = (
-        set(relations) == set(M11_REQUIRED_PROMOTION_RELATIONS)
-        and retro_ok
-        and final_new_rmse <= new_obs.tolerance + 1e-12
+        not bloat and not missing and final_new_ok and new_uses_candidate and old_preservation == 1.0
+        and retroactive_projection_passed is not False
+        and (action != "Collapse" or mdl_delta < 0.0)
     )
-    reason = "approved_conservative_extension" if approved else f"missing_relations_or_gate:{sorted(set(M11_REQUIRED_PROMOTION_RELATIONS) - set(relations))}"
+    if bloat:
+        reason = f"mdl_bloat_rejected:terms={len(candidate_node.basis_terms)},mdl={candidate_node.mdl_bits():.2f}"
+        relations = []
+    else:
+        reason = "approved_conservative_extension" if approved else f"missing_relations_or_gate:{missing}"
 
     return ConservativeExtensionCert(
         certificate_id=cert_id,
@@ -601,15 +756,17 @@ def build_conservative_extension_certificate(
         candidate_node_id=candidate_node.node_id,
         parent_node_ids=[p.node_id for p in parent_nodes],
         old_success_preservation=round(old_preservation, 6),
-        residual_explanation_gain=round(res_gain, 6),
+        residual_explanation_gain=res_gain,
         limiting_case_reduction_fidelity=round(limiting_fidelity, 6),
-        mdl_compression_delta=round(mdl_delta, 6),
-        novel_prediction_readiness=round(novel_readiness, 6),
-        max_historical_regression=round(max_reg, 6),
+        mdl_compression_delta=mdl_delta,
+        novel_prediction_readiness=novel_readiness,
+        max_historical_regression=max_reg,
         relation_types=relations,
         retroactive_projection_passed=retroactive_projection_passed,
         approved=approved,
         reason=reason,
+        bound_node_digests=bound_nodes,
+        bound_evidence_digests=bound_evidence,
     )
 
 
@@ -641,16 +798,13 @@ class DialecticalRevisionEngine:
         self.active_query_oracle = active_query_oracle
         self.external_proposer = external_proposer
         self.tie_margin = float(tie_margin)
-        self._node_seq: int = 0
 
     def _next_node_id(self, theory: GlobalTheoryState, prefix: str) -> str:
-        self._node_seq += 1
-        idx = len(theory.nodes) + self._node_seq
-        cand = f"{prefix}_{idx}"
-        while cand in theory.nodes:
-            self._node_seq += 1
-            cand = f"{prefix}_{len(theory.nodes) + self._node_seq}"
-        return cand
+        while True:
+            candidate_id = f"{prefix}_{theory.next_candidate_seq}"
+            theory.next_candidate_seq += 1
+            if candidate_id not in theory.nodes:
+                return candidate_id
 
     # ------------------------------------------------------------------
     # Candidate Proposal Generators
@@ -695,15 +849,6 @@ class DialecticalRevisionEngine:
         if x_arr.ndim == 1:
             x_arr = x_arr.reshape(1, -1)
         terms, weights = _select_initial_linear_basis(obs)
-        # If linear fit misses within batch, allow local quadratic on batch features only
-        _, rmses, _ = _fit_basis_across_batches(terms, [obs])
-        if rmses and rmses[0] > obs.tolerance and len(obs.feature_names) >= 1:
-            f0 = obs.feature_names[0]
-            q_terms = ["1", f0, f"{f0}**2"]
-            q_w, q_r, _ = _fit_basis_across_batches(q_terms, [obs])
-            if q_r and q_r[0] < rmses[0]:
-                terms, weights = q_terms, q_w
-
         guards: list[dict[str, Any]] = []
         centroid: list[float] = []
         for j, fname in enumerate(obs.feature_names):
@@ -713,7 +858,7 @@ class DialecticalRevisionEngine:
             guards.append({"field": fname, "op": "<=", "value": round(hi, 6)})
             centroid.append(float(np.mean(x_arr[:, j])))
 
-        nid = self._next_node_id(cand_th, f"flat_{obs.domain}")
+        nid = self._next_node_id(theory, f"flat_{obs.domain}")
         node = TheoryNode(
             node_id=nid,
             domain=obs.domain,
@@ -752,7 +897,7 @@ class DialecticalRevisionEngine:
         # Case 1: Brand-new domain -> initialize compact linear mid_mechanism
         if not active_dom and not explanation_path:
             terms, weights = _select_initial_linear_basis(obs)
-            nid = self._next_node_id(cand_th, f"mid_{obs.domain}")
+            nid = self._next_node_id(theory, f"mid_{obs.domain}")
             x_arr = np.asarray(obs.x_rows, dtype=float)
             node = TheoryNode(
                 node_id=nid,
@@ -793,7 +938,7 @@ class DialecticalRevisionEngine:
                 and obl.epistemic_status in {"explained", "reinterpreted"}
             ]
             local_w, _, _ = _fit_basis_across_batches(target_nd.basis_terms, [*dom_hist, obs], feature_role_map=local_rmap)
-            fork_id = self._next_node_id(cand_th, f"local_{obs.domain}")
+            fork_id = self._next_node_id(theory, f"local_{obs.domain}")
             fork_nd = TheoryNode(
                 node_id=fork_id,
                 domain=obs.domain,
@@ -823,6 +968,38 @@ class DialecticalRevisionEngine:
             and target_id in obl.explanation_path
         ]
         all_batches = [*hist_batches, obs]
+        recovery: list[CandidateProposal] = []
+        if obs.is_interventional and target_nd.metadata.get("wormhole_skeleton_digest"):
+            # Refit an ordinary local basis when the intervention breaks a
+            # transferred proxy. Keep the old wormhole as a historical link.
+            local_terms, _ = _select_initial_linear_basis(obs)
+            local_weights, _, local_ratio = _fit_basis_across_batches(local_terms, all_batches)
+            if local_ratio <= 1.0:
+                repaired = theory.clone()
+                local_id = self._next_node_id(theory, f"local_{obs.domain}")
+                transferred = repaired.nodes[target_id]
+                transferred.epistemic_status = "limiting_case"
+                transferred.limiting_case_of = local_id
+                transferred.version += 1
+                repaired.upsert_node(transferred)
+                local_node = TheoryNode(
+                    node_id=local_id,
+                    domain=obs.domain,
+                    layer_role="mid_mechanism",
+                    claim=f"Local affine recovery after intervention on {obs.intervened_var}",
+                    basis_terms=local_terms,
+                    weights=local_weights,
+                    scope_guard=list(target_nd.scope_guard),
+                    causal_parents=extract_basis_variables(local_terms),
+                    version=1,
+                    metadata={"tolerance": obs.tolerance, "created_step": obs.step_index},
+                )
+                local_node.lipschitz_bound = estimate_node_lipschitz_bound(
+                    local_node, np.asarray(obs.x_rows, dtype=float), obs.feature_names
+                )
+                repaired.upsert_node(local_node)
+                recovery.append(CandidateProposal("LocalRefit", repaired, local_id))
+
         role_map = cand_th._effective_role_map(target_nd, obs.domain)
 
         # Handle additive_residual child by subtracting active parent predictions before refitting leaf weights
@@ -867,7 +1044,7 @@ class DialecticalRevisionEngine:
             obs.feature_names,
         )
         cand_th.upsert_node(target_nd)
-        return [CandidateProposal(action="LocalRefit", candidate_theory=cand_th, primary_node_id=target_id)]
+        return [CandidateProposal(action="LocalRefit", candidate_theory=cand_th, primary_node_id=target_id), *recovery]
 
     def _propose_ancestor_reweight(
         self,
@@ -1128,7 +1305,7 @@ class DialecticalRevisionEngine:
             parent_nd.weights = p_refit_w
             parent_nd.version += 1
 
-        child_id = self._next_node_id(cand_th, f"branch_{obs.domain}")
+        child_id = self._next_node_id(theory, f"branch_{obs.domain}")
         if child_id not in cand_th.nodes[root_parent_id].child_node_ids:
             cand_th.nodes[root_parent_id].child_node_ids.append(child_id)
         cand_th.upsert_node(cand_th.nodes[root_parent_id])
@@ -1183,12 +1360,8 @@ class DialecticalRevisionEngine:
         all_batches = [obl.observation for obl in domain_obls] + [obs]
         old_active = theory.active_nodes(obs.domain)
 
-        # Require either prior domain structure (`>=1` existing node) or failure of simple linear hypothesis on `obs`
         if not old_active:
-            lin_t, _ = _select_initial_linear_basis(obs)
-            _, lin_r, _ = _fit_basis_across_batches(lin_t, [obs])
-            if lin_r and lin_r[0] <= obs.tolerance * 0.90:
-                return []
+            return []
 
         discovered = _discover_generalized_basis_candidates(all_batches, obs.feature_names)
         proposals: list[CandidateProposal] = []
@@ -1202,7 +1375,7 @@ class DialecticalRevisionEngine:
                 continue
 
             cand_th = theory.clone()
-            gen_id = self._next_node_id(cand_th, f"gen_{obs.domain}")
+            gen_id = self._next_node_id(theory, f"gen_{obs.domain}")
             demoted_parents: list[TheoryNode] = []
             for old_nd in cand_th.active_nodes(obs.domain):
                 old_nd.epistemic_status = "limiting_case"
@@ -1280,6 +1453,8 @@ class DialecticalRevisionEngine:
             and obl.evidence_id != obs.evidence_id
             and not obl.observation.is_interventional
             and obl.epistemic_status in {"explained", "reinterpreted"}
+            and obl.observation.x_rows
+            and obl.observation.feature_names == obs.feature_names
         ]
         int_hist_obls = [
             obl
@@ -1288,6 +1463,8 @@ class DialecticalRevisionEngine:
             and obl.evidence_id != obs.evidence_id
             and obl.observation.is_interventional
             and obl.epistemic_status in {"explained", "reinterpreted"}
+            and obl.observation.x_rows
+            and obl.observation.feature_names == obs.feature_names
         ]
         all_domain_batches = [obl.observation for obl in [*obs_hist_obls, *int_hist_obls]] + [obs]
 
@@ -1358,63 +1535,8 @@ class DialecticalRevisionEngine:
         c_terms, c_weights, _ = best_causal
         c_vars = extract_basis_variables(c_terms)
 
-        # Verify M6 Hegelian Retroactive Projection Certificate (`E_obs[f_causal | X] == f_old(X)`)
-        retro_passed = True
-        retro_meta: dict[str, Any] = {}
-        primary_old = old_active[0]
-        if obs_hist_obls:
-            x_oh = np.vstack([np.asarray(o.observation.x_rows, dtype=float) for o in obs_hist_obls])
-            obs_x_vec = x_oh[:, int_idx]
-            # Evaluate old associational prediction as 1D function of `x_mid` along historical regression line
-            old_preds_oh = theory.evaluate_single_node(
-                primary_old,
-                obs.domain,
-                obs.feature_names,
-                x_oh,
-                is_interventional=False,
-                intervened_var=None,
-            )
-            slope_old, intercept_old = np.polyfit(obs_x_vec, old_preds_oh, 1) if obs_x_vec.size >= 3 else (0.0, 0.0)
-            old_fn = lambda xv: float(slope_old * xv + intercept_old)
-
-            # Evaluate new causal prediction row-by-row on `x_oh`
-            phi_new_oh = evaluate_basis_matrix(c_terms, obs.feature_names, x_oh)
-            new_preds_oh = phi_new_oh @ np.asarray(c_weights, dtype=float)
-            # Pass `new_preds_oh` as `obs_z` when `int_var` is excluded (`f_causal` depends purely on `Z`),
-            # or primary `Z` column when `f_causal` is univariate in `Z`!
-            if len(c_vars) == 1 and c_vars[0] != int_var:
-                z_col_idx = obs.feature_names.index(c_vars[0])
-                obs_z_vec = x_oh[:, z_col_idx]
-
-                def new_causal_fn(_xv: float, zv: float) -> float:
-                    row_d = {c_vars[0]: np.asarray([zv], dtype=float), int_var: np.asarray([_xv], dtype=float)}
-                    cols = [
-                        float(np.asarray(evaluate_basis_matrix([t], [c_vars[0], int_var], [[zv, _xv]])).item())
-                        for t in c_terms
-                    ]
-                    return float(np.dot(cols, c_weights))
-            else:
-                obs_z_vec = new_preds_oh
-                new_causal_fn = lambda _xv, zv: float(zv)
-
-            n_bins = max(2, min(8, int(obs_x_vec.size // 5)))
-            max_hist_tol = max(o.tolerance for o in obs_hist_obls)
-            proj_tol = max(0.12, 2.2 * max_hist_tol)
-            retro_meta = verify_retroactive_projection_certificate(
-                obs_x=obs_x_vec,
-                obs_z=obs_z_vec,
-                old_associational_predict_fn=old_fn,
-                new_causal_predict_fn=new_causal_fn,
-                n_bins=n_bins,
-                tolerance=proj_tol,
-            )
-            retro_passed = bool(retro_meta.get("certified", False))
-
-        if not retro_passed:
-            return []
-
         cand_th = theory.clone()
-        reg_id = self._next_node_id(cand_th, f"reground_{obs.domain}")
+        reg_id = self._next_node_id(theory, f"reground_{obs.domain}")
         demoted_parents: list[TheoryNode] = []
         for old_nd in cand_th.active_nodes(obs.domain):
             old_nd.epistemic_status = "limiting_case"
@@ -1443,7 +1565,6 @@ class DialecticalRevisionEngine:
             metadata={
                 "tolerance": obs.tolerance,
                 "created_step": obs.step_index,
-                "retroactive_projection_certificate": retro_meta,
             },
         )
         reg_node.lipschitz_bound = estimate_node_lipschitz_bound(reg_node, x_int_batch, obs.feature_names)
@@ -1465,7 +1586,6 @@ class DialecticalRevisionEngine:
             new_obs=obs,
             initial_new_rmse=initial_rmse,
             final_new_rmse=new_eval.residual_rmse,
-            retroactive_projection_passed=True,
         )
         if not cert.approved:
             return []
@@ -1509,6 +1629,11 @@ class DialecticalRevisionEngine:
         ]
         target_batches = [obl.observation for obl in domain_obls] + [obs]
         x_target_all = np.vstack([np.asarray(b.x_rows, dtype=float) for b in target_batches if len(b.x_rows) > 0])
+        local_terms, _ = _select_initial_linear_basis(obs)
+        _, _, local_ratio = _fit_basis_across_batches(local_terms, target_batches)
+        local_adequate = local_ratio <= 1.0
+        if local_adequate and self.arm == "WormholeDAG":
+            return []
         n_target_feats = len(obs.feature_names)
 
         proposals: list[CandidateProposal] = []
@@ -1564,21 +1689,14 @@ class DialecticalRevisionEngine:
                         feature_role_map=role_map,
                         ridge=ridge_inh,
                     )
-                    # Also search finer 65-point rate grid for recalibrated Michaelis-Menten constant `b`
                     mapped_col = x_target_all[:, obs.feature_names.index(perm[0])]
-                    use_abs = float(np.min(mapped_col)) < -1e-6
-                    sat_grid = sorted({1.0, *(round(float(v), 6) for v in np.geomspace(0.02, 20.0, 65))})
-                    best_grid_sat: tuple[float, list[str], list[float]] | None = None
-                    for b_lit in sat_grid:
-                        denom_s = "(1.0 + " + f"{b_lit}" + (" * abs(__r0))" if use_abs else " * __r0)")
-                        s_term = f"(__r0 / {denom_s})"
-                        t_try = ["1", s_term] if sat_has_intercept else [s_term]
-                        w_try, _, mr_try = _fit_basis_across_batches(t_try, target_batches, feature_role_map=role_map)
-                        if best_grid_sat is None or mr_try < best_grid_sat[0]:
-                            best_grid_sat = (mr_try, t_try, w_try)
-
-                    assert best_grid_sat is not None
-                    mr_grid, t_grid, w_grid = best_grid_sat
+                    t_grid, w_grid, mr_grid = _fit_saturation_basis(
+                        target_batches,
+                        "__r0",
+                        use_abs=float(np.min(mapped_col)) < -1e-6,
+                        leading_terms=("1",) if sat_has_intercept else (),
+                        role_map=role_map,
+                    )
                     # Parsimony shrinkage: retain inherited denominator scale unless free nonlinear `b` gives substantial gain
                     if mr_inh <= 0.35 and mr_inh <= 1.25 * max(mr_grid, 1e-4):
                         t_cal, w_cal, mr_cal = abstract_terms, w_inh, mr_inh
@@ -1604,10 +1722,16 @@ class DialecticalRevisionEngine:
                 if best_transfer is None or cand_tuple[0] < best_transfer[0]:
                     best_transfer = cand_tuple
 
-            if best_transfer is None or best_transfer[0] > 1.02:
+            if best_transfer is None or best_transfer[0] > 1.0:
                 continue
 
             _, win_role_map, win_terms, win_weights, is_universal = best_transfer
+            promote_shared = is_universal and self.arm == "FullHegel"
+            if local_adequate and (
+                not promote_shared
+                or set(win_role_map.values()) != set(extract_basis_variables(local_terms))
+            ):
+                continue
             cand_th = theory.clone()
             demoted_target_nodes: list[TheoryNode] = []
             for old_t in cand_th.active_nodes(obs.domain):
@@ -1623,9 +1747,9 @@ class DialecticalRevisionEngine:
                     for role_k, vname in src_role_map.items()
                 }
 
-            if is_universal and self.arm == "FullHegel":
+            if promote_shared:
                 # Universal dimensionless law with identical weights: promote 1 shared `abstract_principle` (`domain="*"`)!
-                abs_id = self._next_node_id(cand_th, "unified_principle")
+                abs_id = self._next_node_id(theory, "unified_principle")
                 src_live = cand_th.nodes[src_nd.node_id]
                 src_live.epistemic_status = "limiting_case"
                 src_live.limiting_case_of = abs_id
@@ -1668,7 +1792,7 @@ class DialecticalRevisionEngine:
                 parents_for_cert = [theory.nodes[src_nd.node_id], *demoted_target_nodes]
             else:
                 # Scale-covariant wormhole lift: calibrated target `mid_mechanism` linked via `HorizontalWormholeEdge`
-                target_id = self._next_node_id(cand_th, f"unify_{obs.domain}")
+                target_id = self._next_node_id(theory, f"unify_{obs.domain}")
                 for dt in demoted_target_nodes:
                     cand_th.nodes[dt.node_id].limiting_case_of = target_id
                     cand_th.upsert_node(cand_th.nodes[dt.node_id])
@@ -1713,22 +1837,23 @@ class DialecticalRevisionEngine:
                     )
                 primary_id = target_id
                 primary_node = target_node
-                parents_for_cert = demoted_target_nodes
 
-            new_eval = cand_th.explain_obligation(obs, update_ledger=False)
-            cert = build_conservative_extension_certificate(
-                action="Unify",
-                prior_theory=theory,
-                candidate_theory=cand_th,
-                candidate_node=primary_node,
-                parent_nodes=parents_for_cert,
-                domain_obligations=list(theory.obligations.values()),
-                new_obs=obs,
-                initial_new_rmse=initial_rmse,
-                final_new_rmse=new_eval.residual_rmse,
-            )
-            if not cert.approved:
-                continue
+            cert = None
+            if promote_shared:
+                new_eval = cand_th.explain_obligation(obs, update_ledger=False)
+                cert = build_conservative_extension_certificate(
+                    action="Unify",
+                    prior_theory=theory,
+                    candidate_theory=cand_th,
+                    candidate_node=primary_node,
+                    parent_nodes=parents_for_cert,
+                    domain_obligations=list(theory.obligations.values()),
+                    new_obs=obs,
+                    initial_new_rmse=initial_rmse,
+                    final_new_rmse=new_eval.residual_rmse,
+                )
+                if not cert.approved:
+                    continue
 
             proposals.append(
                 CandidateProposal(
@@ -1812,16 +1937,18 @@ class DialecticalRevisionEngine:
                 parent_nodes=collapsed_parents,
                 domain_obligations=list(theory.obligations.values()),
                 new_obs=obs,
-                initial_new_rmse=max(initial_rmse, obs.tolerance),
+                initial_new_rmse=initial_rmse,
                 final_new_rmse=new_eval.residual_rmse,
             )
+            if not cert.approved:
+                continue
             proposals.append(
                 CandidateProposal(
                     action="Collapse",
                     candidate_theory=cand_th,
                     primary_node_id=k_live.node_id,
                     parent_node_ids=[p.node_id for p in collapsed_parents],
-                    certificate=cert if cert.approved else None,
+                    certificate=cert,
                 )
             )
 
@@ -1832,7 +1959,7 @@ class DialecticalRevisionEngine:
                 w_fit, _, mr = _fit_basis_across_batches(shared_terms, all_batches)
                 if mr <= 0.98:
                     cand_th = theory.clone()
-                    col_id = self._next_node_id(cand_th, f"collapsed_mid_{obs.domain}")
+                    col_id = self._next_node_id(theory, f"collapsed_mid_{obs.domain}")
                     for br in scoped_branches:
                         br_live = cand_th.nodes[br.node_id]
                         br_live.epistemic_status = "collapsed"
@@ -1854,13 +1981,25 @@ class DialecticalRevisionEngine:
                         metadata={"tolerance": obs.tolerance, "created_step": obs.step_index},
                     )
                     cand_th.upsert_node(col_nd)
-                    if cand_th.total_mdl_bits() < theory.total_mdl_bits() - 1e-6:
+                    cert = build_conservative_extension_certificate(
+                        action="Collapse",
+                        prior_theory=theory,
+                        candidate_theory=cand_th,
+                        candidate_node=col_nd,
+                        parent_nodes=scoped_branches,
+                        domain_obligations=list(theory.obligations.values()),
+                        new_obs=obs,
+                        initial_new_rmse=initial_rmse,
+                        final_new_rmse=cand_th.explain_obligation(obs, update_ledger=False).residual_rmse,
+                    )
+                    if cert.approved:
                         proposals.append(
                             CandidateProposal(
                                 action="Collapse",
                                 candidate_theory=cand_th,
                                 primary_node_id=col_id,
                                 parent_node_ids=[br.node_id for br in scoped_branches],
+                                certificate=cert,
                             )
                         )
         return proposals
@@ -1938,7 +2077,7 @@ class DialecticalRevisionEngine:
                         tolerance=obs.tolerance,
                     )
                     r_terms, r_weights = _select_initial_linear_basis(resid_obs)
-                    rw_id = self._next_node_id(cand_th, f"rewire_{obs.domain}")
+                    rw_id = self._next_node_id(theory, f"rewire_{obs.domain}")
                     cand_th.nodes[base_id].child_node_ids.append(rw_id)
                     cand_th.upsert_node(cand_th.nodes[base_id])
                     rw_node = TheoryNode(
@@ -1981,7 +2120,9 @@ class DialecticalRevisionEngine:
     ) -> list[CandidateProposal]:
         if self.external_proposer is None:
             return []
-        raw_items = self.external_proposer(theory, obs, diagnosis, blanket) or []
+        raw_items = self.external_proposer(
+            theory.clone(), WorldObservation.from_dict(obs.to_dict()), diagnosis, blanket
+        ) or []
         proposals: list[CandidateProposal] = []
         domain_obls = [
             obl.observation
@@ -1995,13 +2136,30 @@ class DialecticalRevisionEngine:
 
         for item in raw_items:
             if isinstance(item, CandidateProposal):
-                if item.action in self.allowed_actions:
-                    proposals.append(item)
+                if item.action not in self.allowed_actions or item.action == "AcquireObservation":
+                    continue
+                item.candidate_theory.obligations = deepcopy(theory.obligations)
+                item.certificate = None
+                if item.action in {"Generalize", "Reground", "Unify", "Collapse"}:
+                    primary = item.candidate_theory.nodes.get(item.primary_node_id)
+                    if primary is None:
+                        continue
+                    parents = [theory.nodes[nid] for nid in item.parent_node_ids if nid in theory.nodes]
+                    item.certificate = build_conservative_extension_certificate(
+                        action=item.action, prior_theory=theory, candidate_theory=item.candidate_theory,
+                        candidate_node=primary, parent_nodes=parents,
+                        domain_obligations=list(theory.obligations.values()), new_obs=obs,
+                        initial_new_rmse=initial_rmse,
+                        final_new_rmse=item.candidate_theory.explain_obligation(obs, update_ledger=False).residual_rmse,
+                    )
+                    if not item.certificate.approved:
+                        continue
+                proposals.append(item)
                 continue
             if not isinstance(item, dict):
                 continue
             act = str(item.get("action", "Generalize"))
-            if act not in self.allowed_actions:
+            if act not in self.allowed_actions or act == "AcquireObservation":
                 continue
             terms = [str(t) for t in (item.get("basis_terms") or [])]
             if not terms:
@@ -2016,11 +2174,11 @@ class DialecticalRevisionEngine:
                 continue
 
             cand_th = theory.clone()
-            nid = str(item.get("node_id") or self._next_node_id(cand_th, f"ext_{obs.domain}"))
+            nid = str(item.get("node_id") or self._next_node_id(theory, f"ext_{obs.domain}"))
             demoted: list[TheoryNode] = []
-            if act in {"Generalize", "Reground", "Unify"}:
+            if act in {"Generalize", "Reground", "Unify", "Collapse"}:
                 for old_nd in cand_th.active_nodes(obs.domain):
-                    old_nd.epistemic_status = "limiting_case"
+                    old_nd.epistemic_status = "collapsed" if act == "Collapse" else "limiting_case"
                     old_nd.limiting_case_of = nid
                     old_nd.version += 1
                     cand_th.upsert_node(old_nd)
@@ -2043,7 +2201,7 @@ class DialecticalRevisionEngine:
             cand_th.upsert_node(ext_node)
             new_ev = cand_th.explain_obligation(obs, update_ledger=False)
             cert: ConservativeExtensionCert | None = None
-            if act in {"Generalize", "Reground", "Unify"}:
+            if act in {"Generalize", "Reground", "Unify", "Collapse"}:
                 cert = build_conservative_extension_certificate(
                     action=act,
                     prior_theory=theory,
@@ -2080,6 +2238,14 @@ class DialecticalRevisionEngine:
     ) -> CandidateProposal:
         """Adjudicate `proposal` through `DynamicRevisionBlanket` + `GlobalConsistencyGate` + MDL objective."""
         cand_th = proposal.candidate_theory
+        if proposal.action == "Collapse" and (
+            proposal.certificate is None or not proposal.certificate.approved
+            or proposal.certificate.mdl_compression_delta >= 0.0
+            or cand_th.total_mdl_bits() >= theory.total_mdl_bits()
+        ):
+            proposal.gate_passed = False
+            proposal.gate_reason = "collapse_requires_certified_compression"
+            return proposal
         if self.use_blanket:
             blanket = DynamicRevisionBlanket.compute_candidate_blanket(
                 theory,
@@ -2121,7 +2287,7 @@ class DialecticalRevisionEngine:
             else:
                 cur_rmse = old_obl.residual_rmse
 
-            if self.arm != "FlatArchive" and not _obligation_passes_retention(old_obl, cur_rmse):
+            if not _obligation_passes_retention(old_obl, cur_rmse):
                 retention_ok = False
                 fail_reason = f"historical_retention_violated:{eid}:{cur_rmse:.6f}>{old_obl.tolerance:.6f}"
                 break
@@ -2171,50 +2337,70 @@ class DialecticalRevisionEngine:
     # Active Disambiguation (`AcquireObservation`)
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _proposal_structure(proposal: CandidateProposal) -> tuple[Any, ...]:
+        node = proposal.candidate_theory.nodes.get(proposal.primary_node_id)
+        if node is None:
+            return (proposal.action,)
+        variables, _, skeleton = canonicalize_basis_skeleton(node.basis_terms)
+        return (
+            proposal.action,
+            node.domain,
+            tuple(variables),
+            skeleton,
+            tuple(node.causal_parents),
+            tuple(node.causal_edges),
+            canonical_json_hash(node.to_dict()["metadata"].get("structural_equations")),
+            node.guard_digest(),
+            canonical_json_hash(node.feature_role_map),
+            canonical_json_hash(node.metadata.get("domain_role_maps", {})),
+        )
+
+    @staticmethod
+    def _winner_key(proposal: CandidateProposal) -> tuple[float, float]:
+        return proposal.objective_score, INTRINSIC_ACTION_COSTS.get(proposal.action, 1.0)
+
+    def _tied_candidate_pair(
+        self, valid_proposals: list[CandidateProposal]
+    ) -> tuple[CandidateProposal, CandidateProposal] | None:
+        if len(valid_proposals) < 2:
+            return None
+        ranked = sorted(valid_proposals, key=self._winner_key)
+        winner = ranked[0]
+        winner_structure = self._proposal_structure(winner)[1:]
+        for other in ranked[1:]:
+            if self._proposal_structure(other)[1:] == winner_structure:
+                continue
+            loss_gap = abs((winner.history_loss + winner.new_loss) - (other.history_loss + other.new_loss))
+            score_gap = abs(winner.objective_score - other.objective_score)
+            if loss_gap < self.tie_margin and score_gap < self.tie_margin * 1.5:
+                return winner, other
+            break
+        return None
+
     def _maybe_disambiguate_tied_candidates(
         self,
         theory: GlobalTheoryState,
         obs: WorldObservation,
         valid_proposals: list[CandidateProposal],
     ) -> tuple[WorldObservation, ExplanationObligation] | None:
-        """If top-2 structurally distinct candidates tie closely on existing data, query maximal disagreement."""
-        if (
-            "AcquireObservation" not in self.allowed_actions
-            or self.active_query_oracle is None
-            or len(valid_proposals) < 2
-        ):
+        """Query maximal disagreement between the two leading distinct explanations."""
+        if "AcquireObservation" not in self.allowed_actions or self.active_query_oracle is None:
             return None
-
-        ranked = sorted(valid_proposals, key=lambda p: p.objective_score)
-        c1 = ranked[0]
-        # Find best structurally distinct runner-up
-        c2: CandidateProposal | None = None
+        tied = self._tied_candidate_pair(valid_proposals)
+        if tied is None:
+            return None
+        c1, c2 = tied
         n1 = c1.candidate_theory.nodes.get(c1.primary_node_id)
-        skel_1 = canonicalize_basis_skeleton(n1.basis_terms)[2] if n1 and n1.basis_terms else c1.action
         vars_1 = tuple(extract_basis_variables(n1.basis_terms)) if n1 else ()
-
-        for alt in ranked[1:]:
-            na = alt.candidate_theory.nodes.get(alt.primary_node_id)
-            skel_a = canonicalize_basis_skeleton(na.basis_terms)[2] if na and na.basis_terms else alt.action
-            vars_a = tuple(extract_basis_variables(na.basis_terms)) if na else ()
-            if (skel_a, vars_a) != (skel_1, vars_1):
-                c2 = alt
-                break
-
-        if c2 is None:
-            return None
-
-        loss_gap = abs((c1.history_loss + c1.new_loss) - (c2.history_loss + c2.new_loss))
-        score_gap = abs(c1.objective_score - c2.objective_score)
-        if loss_gap >= self.tie_margin or score_gap >= self.tie_margin * 1.5:
-            return None
 
         # Construct deterministic query pool spanning and moderately extending observed domain range
         dom_batches = [
             obl.observation
             for obl in theory.obligations.values()
-            if obl.domain == obs.domain and len(obl.observation.x_rows) > 0
-        ] + ([obs] if len(obs.x_rows) > 0 else [])
+            if obl.domain == obs.domain and obl.observation.x_rows
+            and obl.observation.feature_names == obs.feature_names
+        ]
         if not dom_batches:
             return None
 
@@ -2310,7 +2496,6 @@ class DialecticalRevisionEngine:
             observation_digest=q_obs.observation_digest(),
             observation=q_obs,
             tolerance=q_obs.tolerance,
-            epistemic_status="explained",
         )
         return q_obs, q_obl
 
@@ -2359,140 +2544,180 @@ class DialecticalRevisionEngine:
         """Execute one full atomic dialectical theory revision step on `(theory, obs)`."""
         t_start = time.perf_counter()
 
-        # Append immutable historical obligation FIRST, then enter RevisionTransaction for candidate edits
-        theory.append_obligation(obs)
+        acquired: list[WorldObservation] = []
+        try:
+            with RevisionTransaction(theory) as tx:
+                return self._revise_in_transaction(theory, obs, tx, t_start, acquired)
+        finally:
+            for query in acquired:
+                theory.append_obligation(query)
+
+    def _revise_in_transaction(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        tx: RevisionTransaction,
+        t_start: float,
+        acquired: list[WorldObservation],
+    ) -> M11StepReport:
+        obs = theory.append_obligation(obs).observation
         init_obl = theory.explain_obligation(obs, update_ledger=True)
         initial_rmse = init_obl.residual_rmse if init_obl.explanation_path else float("inf")
 
         y_pred_init, exp_path_init, _ = theory.predict_observation(obs)
         diagnosis = ContradictionEngine.diagnose(theory, obs, y_pred=y_pred_init, explanation_path=exp_path_init)
         pre_blanket = DynamicRevisionBlanket.discover_blanket(
-            theory,
-            obs,
-            explanation_path=exp_path_init,
-            diagnosis=diagnosis,
+            theory, obs, explanation_path=exp_path_init, diagnosis=diagnosis,
         )
 
-        active_queries_issued = 0
-        chosen_action_override: str | None = None
-
-        with RevisionTransaction(theory) as tx:
-            raw_proposals = self._collect_all_proposals(theory, obs, diagnosis, pre_blanket, init_obl.residual_rmse)
-            evaluated = [self.evaluate_candidate(theory, obs, p) for p in raw_proposals]
-            valid = [p for p in evaluated if p.gate_passed]
-
-            # Optional `AcquireObservation` active tie-breaking when top-2 distinct theories tie
+        evaluated = [
+            self.evaluate_candidate(theory, obs, proposal)
+            for proposal in self._collect_all_proposals(theory, obs, diagnosis, pre_blanket, init_obl.residual_rmse)
+        ] if obs.x_rows else []
+        valid = [proposal for proposal in evaluated if proposal.gate_passed]
+        pre_query_tie = self._tied_candidate_pair(valid)
+        previous_winner = min(valid, key=self._winner_key) if valid else None
+        existing_query = theory.obligations.get(f"{obs.evidence_id}_active_query")
+        query_obs = existing_query.observation if existing_query is not None else None
+        if query_obs is None:
             query_bundle = self._maybe_disambiguate_tied_candidates(theory, obs, valid)
             if query_bundle is not None:
-                q_obs, _ = query_bundle
-                active_queries_issued += 1
-                theory.append_obligation(q_obs)
-                # Re-propose & re-evaluate with the newly acquired disambiguating observation in `theory.obligations`
-                q_init = theory.explain_obligation(q_obs, update_ledger=True)
-                q_init.epistemic_status = "explained" if q_init.residual_rmse <= q_obs.tolerance else "unresolved"
-                raw_proposals_q = self._collect_all_proposals(theory, obs, diagnosis, pre_blanket, init_obl.residual_rmse)
-                # Ensure all proposals also explain `q_obs` within tolerance!
-                valid_after_q: list[CandidateProposal] = []
-                for pq in raw_proposals_q:
-                    pq.candidate_theory.append_obligation(q_obs)
-                    ev_q_cand = pq.candidate_theory.explain_obligation(q_obs, update_ledger=True)
-                    if ev_q_cand.residual_rmse > q_obs.tolerance + 1e-12:
-                        continue
-                    ev_pq = self.evaluate_candidate(theory, obs, pq)
-                    if ev_pq.gate_passed:
-                        ev_pq.reverified_obligations[q_obs.evidence_id] = ev_q_cand
-                        valid_after_q.append(ev_pq)
-                if valid_after_q:
-                    valid = valid_after_q
-                    evaluated = valid_after_q
-                    chosen_action_override = "AcquireObservation"
+                query_obs, _ = query_bundle
+                acquired.append(query_obs)
+                theory.append_obligation(query_obs)
+                theory.explain_obligation(query_obs, update_ledger=True)
+                evaluated = [
+                    self.evaluate_candidate(theory, obs, proposal)
+                    for proposal in self._collect_all_proposals(
+                        theory, obs, diagnosis, pre_blanket, init_obl.residual_rmse
+                    )
+                ]
 
-            candidate_scores: dict[str, float] = {}
-            for p in evaluated:
-                if p.gate_passed:
-                    prev = candidate_scores.get(p.action)
-                    if prev is None or p.objective_score < prev:
-                        candidate_scores[p.action] = round(p.objective_score, 6)
+        active_queries_issued = len(acquired)
+        if query_obs is not None:
+            checked = []
+            for proposal in evaluated:
+                if not proposal.gate_passed:
+                    continue
+                query_check = proposal.candidate_theory.explain_obligation(query_obs, update_ledger=False)
+                if query_check.explanation_path and query_check.residual_rmse <= query_obs.tolerance:
+                    query_id = query_obs.evidence_id
+                    proposal.reverified_obligations[query_id] = query_check
+                    if proposal.blanket is not None and query_id in proposal.blanket.obligations_certificate_reused:
+                        proposal.blanket.obligations_certificate_reused.remove(query_id)
+                        proposal.blanket.obligations_to_reverify.append(query_id)
+                    checked.append(proposal)
+            evaluated = checked
+        valid = [proposal for proposal in evaluated if proposal.gate_passed]
+        query_changed_winner = False
 
-            if not valid:
-                # Honest unresolved retention: rollback any partial mutations, keep obligation unresolved
-                tx.rollback()
-                theory.append_obligation(obs)
-                unres_obl = theory.explain_obligation(obs, update_ledger=True)
-                unres_obl.epistemic_status = "unresolved"
-                reverified_cnt = len(pre_blanket.obligations_to_reverify) if self.use_blanket else len(theory.obligations)
-                reused_cnt = len(pre_blanket.obligations_certificate_reused) if self.use_blanket else 0
-                elapsed_ms = (time.perf_counter() - t_start) * 1000.0
-                return M11StepReport(
-                    step_index=obs.step_index,
-                    evidence_id=obs.evidence_id,
-                    domain=obs.domain,
-                    initial_rmse=initial_rmse,
-                    final_rmse=unres_obl.residual_rmse,
-                    chosen_action="NoChange",
-                    candidate_scores=candidate_scores,
-                    blanket_reverified_count=reverified_cnt,
-                    blanket_reused_cert_count=reused_cnt,
-                    total_obligations=len(theory.obligations),
-                    active_node_count=theory.active_node_count(),
-                    total_mdl_bits=theory.total_mdl_bits(),
-                    historical_retention_rate=theory.historical_retention_rate(),
-                    contradiction_resolved=False,
-                    certificate=None,
-                    active_queries_issued=active_queries_issued,
-                    elapsed_ms=elapsed_ms,
-                )
+        candidate_scores: dict[str, float] = {}
+        for p in evaluated:
+            if p.gate_passed:
+                prev = candidate_scores.get(p.action)
+                if prev is None or p.objective_score < prev:
+                    candidate_scores[p.action] = round(p.objective_score, 6)
 
-            winner = min(valid, key=lambda p: (p.objective_score, INTRINSIC_ACTION_COSTS.get(p.action, 1.0)))
-            win_th = winner.candidate_theory
-            win_blanket = winner.blanket
-            assert win_blanket is not None
-
-            # Synchronize obligations: update ONLY re-verified obligations, preserving reused certificates untouched!
-            for eid, upd_obl in winner.reverified_obligations.items():
-                win_th.obligations[eid] = upd_obl
-            for eid in win_blanket.obligations_certificate_reused:
-                if eid in theory.obligations:
-                    win_th.obligations[eid] = theory.obligations[eid]
-
-            cert_dict: dict[str, Any] | None = None
-            if winner.certificate is not None:
-                win_th.certificates.append(winner.certificate)
-                cert_dict = {
-                    "certificate_id": winner.certificate.certificate_id,
-                    "action": winner.certificate.action,
-                    "resolved_with_action": winner.action,
-                    "candidate_node_id": winner.certificate.candidate_node_id,
-                    "relation_types": list(winner.certificate.relation_types),
-                    "mdl_compression_delta": winner.certificate.mdl_compression_delta,
-                    "limiting_case_reduction_fidelity": winner.certificate.limiting_case_reduction_fidelity,
-                    "retroactive_projection_passed": winner.certificate.retroactive_projection_passed,
-                    "approved": winner.certificate.approved,
-                    "certificate_hash": winner.certificate.certificate_hash,
-                }
-            elif chosen_action_override == "AcquireObservation":
-                cert_dict = {"action": "AcquireObservation", "resolved_with_action": winner.action}
-
-            reported_action = chosen_action_override or winner.action
-            if winner.action not in {"Reuse", "NoChange"} or active_queries_issued > 0:
-                win_th.theory_version = theory.theory_version + 1
-                win_th.revision_history.append(
-                    {
-                        "theory_version": win_th.theory_version,
-                        "step_index": obs.step_index,
-                        "evidence_id": obs.evidence_id,
-                        "domain": obs.domain,
-                        "diagnosis": diagnosis.conflict_kind,
-                        "chosen_action": reported_action,
-                        "structural_action": winner.action,
-                        "primary_node_id": winner.primary_node_id,
-                        "objective_score": round(winner.objective_score, 6),
-                        "active_queries_issued": active_queries_issued,
-                    }
-                )
-
-            theory.restore(win_th.snapshot())
+        if not valid:
+            # Honest unresolved retention: rollback any partial mutations, keep obligation unresolved
+            tx.rollback()
+            theory.append_obligation(obs)
+            unres_obl = theory.explain_obligation(obs, update_ledger=True)
+            if query_obs is not None:
+                theory.append_obligation(query_obs)
+                theory.explain_obligation(query_obs, update_ledger=True)
             tx.commit()
+            reverified_cnt = len(pre_blanket.obligations_to_reverify) if self.use_blanket else len(theory.obligations)
+            reused_cnt = len(pre_blanket.obligations_certificate_reused) if self.use_blanket else 0
+            elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+            return M11StepReport(
+                step_index=obs.step_index,
+                evidence_id=obs.evidence_id,
+                domain=obs.domain,
+                initial_rmse=initial_rmse,
+                final_rmse=unres_obl.residual_rmse,
+                chosen_action="NoChange",
+                candidate_scores=candidate_scores,
+                blanket_reverified_count=reverified_cnt,
+                blanket_reused_cert_count=reused_cnt,
+                total_obligations=len(theory.obligations),
+                active_node_count=theory.active_node_count(),
+                total_mdl_bits=theory.total_mdl_bits(),
+                historical_retention_rate=theory.historical_retention_rate(),
+                contradiction_resolved=False,
+                certificate=None,
+                active_queries_issued=active_queries_issued,
+                elapsed_ms=elapsed_ms,
+            )
+
+        winner = min(valid, key=self._winner_key)
+        if acquired and query_obs is not None and previous_winner is not None:
+            query_changed_winner = self._proposal_structure(winner)[1:] != self._proposal_structure(previous_winner)[1:]
+            if not query_changed_winner and pre_query_tie is not None:
+                old_winner, old_alternative = pre_query_tie
+                winning_rmse = old_winner.candidate_theory.explain_obligation(query_obs, update_ledger=False).residual_rmse
+                alternative_rmse = old_alternative.candidate_theory.explain_obligation(query_obs, update_ledger=False).residual_rmse
+                query_changed_winner = (
+                    winning_rmse <= query_obs.tolerance
+                    and alternative_rmse - winning_rmse > self.tie_margin * query_obs.tolerance
+                )
+        win_th = winner.candidate_theory
+        win_blanket = winner.blanket
+        assert win_blanket is not None
+
+        # The authoritative ledger supplies every input, including acquired
+        # observations. Only exact rechecks replace their verification records.
+        win_th.obligations = dict(theory.obligations)
+        win_th.obligations.update(winner.reverified_obligations)
+        win_th.certificates = list(theory.certificates)
+        win_th.revision_history = list(theory.revision_history)
+        win_th.theory_version = theory.theory_version
+
+        cert_dict: dict[str, Any] | None = None
+        if winner.certificate is not None:
+            winner.certificate = replace(
+                winner.certificate,
+                certificate_id=self._next_node_id(theory, f"cert:{winner.action}:{winner.primary_node_id}"),
+                certificate_hash="",
+            )
+            win_th.certificates.append(winner.certificate)
+            cert_dict = {
+                "certificate_id": winner.certificate.certificate_id,
+                "action": winner.certificate.action,
+                "resolved_with_action": winner.action,
+                "candidate_node_id": winner.certificate.candidate_node_id,
+                "relation_types": list(winner.certificate.relation_types),
+                "mdl_compression_delta": winner.certificate.mdl_compression_delta,
+                "limiting_case_reduction_fidelity": winner.certificate.limiting_case_reduction_fidelity,
+                "retroactive_projection_passed": winner.certificate.retroactive_projection_passed,
+                "approved": winner.certificate.approved,
+                "certificate_hash": winner.certificate.certificate_hash,
+            }
+        elif query_changed_winner:
+            cert_dict = {"action": "AcquireObservation", "resolved_with_action": winner.action}
+
+        reported_action = "AcquireObservation" if query_changed_winner else winner.action
+        if winner.action not in {"Reuse", "NoChange"} or active_queries_issued > 0:
+            win_th.theory_version = theory.theory_version + 1
+            win_th.revision_history.append(
+                {
+                    "theory_version": win_th.theory_version,
+                    "step_index": obs.step_index,
+                    "evidence_id": obs.evidence_id,
+                    "domain": obs.domain,
+                    "diagnosis": diagnosis.conflict_kind,
+                    "chosen_action": reported_action,
+                    "structural_action": winner.action,
+                    "primary_node_id": winner.primary_node_id,
+                    "objective_score": round(winner.objective_score, 6),
+                    "active_queries_issued": active_queries_issued,
+                    "query_changed_winner": query_changed_winner,
+                }
+            )
+
+        win_th.next_candidate_seq = theory.next_candidate_seq
+        theory.restore(win_th.snapshot())
+        tx.commit()
 
         final_obl = theory.obligations[obs.evidence_id]
         resolved = bool(
@@ -2519,4 +2744,5 @@ class DialecticalRevisionEngine:
             certificate=cert_dict,
             active_queries_issued=active_queries_issued,
             elapsed_ms=elapsed_ms,
+            query_changed_winner=query_changed_winner,
         )

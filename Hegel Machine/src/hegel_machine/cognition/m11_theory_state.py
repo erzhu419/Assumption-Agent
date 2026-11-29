@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 from copy import deepcopy
+from dataclasses import asdict
 import json
 import math
 import os
@@ -398,10 +399,12 @@ class RevisionTransaction:
     def __init__(self, theory: "GlobalTheoryState") -> None:
         self.theory = theory
         self._snapshot: dict[str, Any] | None = None
+        self._forest: PhilosophicalForest | None = None
         self._committed: bool = False
 
     def __enter__(self) -> "RevisionTransaction":
         self._snapshot = self.theory.snapshot()
+        self._forest = self.theory.forest
         self._committed = False
         return self
 
@@ -409,14 +412,14 @@ class RevisionTransaction:
         self._committed = True
 
     def rollback(self) -> None:
-        if self._snapshot is not None:
+        if self._snapshot is not None and self._forest is not None:
+            self.theory.forest = self._forest
             self.theory.restore(self._snapshot)
         self._committed = False
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> bool:
         if exc_type is not None or not self._committed:
-            if self._snapshot is not None:
-                self.theory.restore(self._snapshot)
+            self.rollback()
         return False
 
 
@@ -435,6 +438,7 @@ class GlobalTheoryState:
         *,
         forest: PhilosophicalForest | None = None,
         artifact_root: str | None = None,
+        next_candidate_seq: int = 1,
     ) -> None:
         self.forest: PhilosophicalForest = forest if forest is not None else PhilosophicalForest(artifact_root=artifact_root)
         self.nodes: dict[str, TheoryNode] = {}
@@ -442,6 +446,7 @@ class GlobalTheoryState:
         self.certificates: list[ConservativeExtensionCert] = []
         self.revision_history: list[dict[str, Any]] = []
         self.theory_version: int = 0
+        self.next_candidate_seq: int = next_candidate_seq
 
     # ------------------------------------------------------------------
     # Node & Forest Registry Management
@@ -509,19 +514,45 @@ class GlobalTheoryState:
             claim_contract=cc,
             probe_signatures=[f"sig:{node.domain}:{node.layer_role}"],
         )
-        # Keep intra-tree vertical implication edges synced cleanly without cycles
-        for p_id in node.parent_node_ids:
-            if p_id in self.forest.nodes and self.forest.nodes[p_id]["tree_id"] == tree_id:
-                already = any(
-                    ie.get("stronger_node_id") == p_id and ie.get("weaker_node_id") == node.node_id
-                    for ie in self.forest.local_implication_edges
-                )
-                if not already and not self.forest._can_reach_implication(node.node_id, p_id):
+        self._sync_forest_parent_edges(node)
+
+    def _sync_forest_parent_edges(self, node: TheoryNode) -> None:
+        forest_nodes = self.forest.nodes
+        edges = self.forest.local_implication_edges
+        # Updating a parent also refreshes the versions on its outgoing edges and
+        # connects children that were registered before the parent was available.
+        child_ids = {node.node_id} | {
+            child.node_id for child in self.nodes.values()
+            if node.node_id in child.parent_node_ids and child.node_id in forest_nodes
+        }
+        parents_by_child = {}
+        for child_id in sorted(child_ids):
+            parents_by_child[child_id] = dict.fromkeys(
+                parent_id for parent_id in self.nodes[child_id].parent_node_ids
+                if parent_id in forest_nodes and forest_nodes[parent_id]["tree_id"] == forest_nodes[child_id]["tree_id"]
+            )
+        edges[:] = [
+            edge for edge in edges
+            if edge["weaker_node_id"] not in parents_by_child
+            or edge["stronger_node_id"] in parents_by_child[edge["weaker_node_id"]]
+        ]
+        for edge in edges:
+            child_id = edge["weaker_node_id"]
+            if child_id in parents_by_child:
+                parent_id = edge["stronger_node_id"]
+                edge["stronger_version"] = forest_nodes[parent_id]["version"]
+                edge["weaker_version"] = forest_nodes[child_id]["version"]
+                edge["scope"]["guards"] = deepcopy(self.nodes[child_id].scope_guard)
+                edge["stale_endpoint_revision"] = False
+                parents_by_child[child_id].pop(parent_id, None)
+        for child_id, missing_parents in parents_by_child.items():
+            for parent_id in missing_parents:
+                if not self.forest._can_reach_implication(child_id, parent_id):
                     self.forest.add_local_implication_edge(
-                        stronger_node_id=p_id,
-                        weaker_node_id=node.node_id,
+                        stronger_node_id=parent_id,
+                        weaker_node_id=child_id,
                         preserved_contract={"metric": "rmse"},
-                        scope={"guards": deepcopy(node.scope_guard)},
+                        scope={"guards": deepcopy(self.nodes[child_id].scope_guard)},
                     )
 
     def add_wormhole_link(
@@ -622,32 +653,48 @@ class GlobalTheoryState:
                     candidates.append(nd)
         return candidates
 
+    def _predictive_routing_candidates(self, domain: str) -> list[TheoryNode]:
+        return [
+            node for node in self.routing_candidates_for_domain(domain)
+            if not node.metadata.get("is_router_only", False) and node.basis_terms
+        ]
+
+    def node_routing_digest(self, node: TheoryNode) -> str:
+        equations = node.metadata.get("structural_equations")
+        return canonical_json_hash(
+            {
+                "domain": node.domain,
+                "status": node.epistemic_status,
+                "layer_role": node.layer_role,
+                "rank": self._node_routing_key(node),
+                "is_router_only": bool(node.metadata.get("is_router_only", False)),
+                "scope_guard": node.scope_guard,
+                "box_centroid": node.metadata.get("box_centroid"),
+                "feature_role_map": node.feature_role_map,
+                "domain_role_maps": node.metadata.get("domain_role_maps"),
+                "basis_terms": node.basis_terms,
+                "weights": node.weights,
+                "parent_node_ids": node.parent_node_ids,
+                "composition_mode": node.metadata.get("composition_mode"),
+                "structural_equations": list(equations.items()) if isinstance(equations, dict) else equations,
+            }
+        )
+
     def domain_guard_digest(self, domain: str) -> str:
-        """Canonical digest over all active routing nodes, versions, and guards affecting `domain`."""
+        """Digest routing and prediction inputs for a domain's candidates and their ancestors."""
         cands = self.routing_candidates_for_domain(domain)
-        visited: set[str] = set()
-        tokens: list[tuple[Any, ...]] = []
+        tokens: dict[str, str] = {}
 
         def _collect(nd: TheoryNode) -> None:
-            if nd.node_id in visited:
+            if nd.node_id in tokens:
                 return
-            visited.add(nd.node_id)
+            tokens[nd.node_id] = self.node_routing_digest(nd)
             for pid in nd.parent_node_ids:
                 if pid in self.nodes:
                     _collect(self.nodes[pid])
-            tokens.append(
-                (
-                    nd.node_id,
-                    nd.version,
-                    nd.layer_role,
-                    nd.epistemic_status,
-                    nd.guard_digest(),
-                )
-            )
 
         for c in cands:
             _collect(c)
-        tokens.sort(key=lambda item: str(item[0]))
         return canonical_json_hash(tokens)
 
     def _effective_role_map(self, node: TheoryNode, domain: str) -> dict[str, str]:
@@ -656,6 +703,21 @@ class GlobalTheoryState:
         if isinstance(domain_maps, dict) and domain in domain_maps:
             role_map.update({str(k): str(v) for k, v in domain_maps[domain].items()})
         return role_map
+
+    def _routing_guard_mask(
+        self,
+        node: TheoryNode,
+        domain: str,
+        feature_names: tuple[str, ...] | list[str],
+        x_arr: np.ndarray,
+    ) -> np.ndarray:
+        try:
+            return evaluate_scope_guard_mask(
+                node.scope_guard, feature_names, x_arr,
+                feature_role_map=self._effective_role_map(node, domain),
+            )
+        except (KeyError, ValueError):
+            return np.zeros(x_arr.shape[0], dtype=bool)
 
     def evaluate_single_node(
         self,
@@ -684,15 +746,19 @@ class GlobalTheoryState:
                 if is_interventional and intervened_var is not None and target_var == intervened_var:
                     # Pearl graph mutilation: `do(intervened_var)` keeps observed intervened value!
                     continue
-                eq_terms = list(eq_spec.get("basis_terms") or [])
-                eq_weights = np.asarray(eq_spec.get("weights") or [], dtype=float)
-                if eq_terms and len(eq_terms) == len(eq_weights):
-                    cols = [np.asarray(evaluate_basis_term(t, env), dtype=float).reshape(n_rows) for t in eq_terms]
+                if isinstance(eq_spec, str):
+                    val_vec = np.broadcast_to(evaluate_basis_term(eq_spec, env), (n_rows,))
+                else:
+                    eq_terms = list(eq_spec.get("basis_terms") or [])
+                    eq_weights = np.asarray(eq_spec.get("weights") or [], dtype=float)
+                    if not eq_terms or len(eq_terms) != len(eq_weights):
+                        continue
+                    cols = [np.broadcast_to(evaluate_basis_term(t, env), (n_rows,)) for t in eq_terms]
                     val_vec = np.column_stack(cols) @ eq_weights
-                    env[str(target_var)] = val_vec
-                    if target_var == "Y":
-                        base_pred = val_vec
-                        break
+                env[str(target_var)] = val_vec
+                if target_var == "Y":
+                    base_pred = val_vec
+                    break
             else:
                 design = evaluate_basis_matrix(node.basis_terms, list(env.keys()), np.column_stack(list(env.values())))
                 w = np.asarray(node.weights, dtype=float)
@@ -755,17 +821,13 @@ class GlobalTheoryState:
     ) -> tuple[np.ndarray, list[str], dict[str, int]]:
         """Predict targets row-by-row through active `TheoryNode`s and return `(y_pred, explanation_path, bound_versions)`."""
         x_arr = np.asarray(x_rows, dtype=float)
+        if x_arr.shape[0] == 0:
+            return np.zeros(0, dtype=float), [], {}
         if x_arr.ndim == 1:
             x_arr = x_arr.reshape(1, -1) if len(feature_names) > 0 else x_arr.reshape(-1, 1)
         n_rows = x_arr.shape[0]
-        if n_rows == 0:
-            return np.zeros(0, dtype=float), [], {}
 
-        candidates = [
-            nd
-            for nd in self.routing_candidates_for_domain(domain)
-            if not nd.metadata.get("is_router_only", False) and len(nd.basis_terms) > 0
-        ]
+        candidates = self._predictive_routing_candidates(domain)
         if not candidates:
             return np.zeros(n_rows, dtype=float), [], {}
 
@@ -777,16 +839,7 @@ class GlobalTheoryState:
             unassigned = assigned_node_idx < 0
             if not np.any(unassigned):
                 break
-            role_map = self._effective_role_map(nd, domain)
-            try:
-                sub_mask = evaluate_scope_guard_mask(
-                    nd.scope_guard,
-                    feature_names,
-                    x_arr[unassigned],
-                    feature_role_map=role_map,
-                )
-            except (KeyError, ValueError):
-                continue
+            sub_mask = self._routing_guard_mask(nd, domain, feature_names, x_arr[unassigned])
             unassigned_indices = np.flatnonzero(unassigned)
             matched_rows = unassigned_indices[sub_mask]
             if matched_rows.size > 0:
@@ -856,17 +909,27 @@ class GlobalTheoryState:
 
     def append_obligation(self, obs: WorldObservation) -> ExplanationObligation:
         """Append `obs` to persistent `self.obligations` ledger if not already registered."""
-        if obs.evidence_id in self.obligations:
-            return self.obligations[obs.evidence_id]
+        existing = self._obligation_for_observation(obs)
+        if existing is not None:
+            return existing
         obl = ExplanationObligation(
             evidence_id=obs.evidence_id,
             domain=obs.domain,
             observation_digest=obs.observation_digest(),
-            observation=obs,
+            observation=deepcopy(obs),
             tolerance=obs.tolerance,
         )
         self.obligations[obs.evidence_id] = obl
         return obl
+
+    def _obligation_for_observation(self, obs: WorldObservation) -> ExplanationObligation | None:
+        existing = self.obligations.get(obs.evidence_id)
+        if existing is not None and existing.observation is not obs:
+            # Legacy checkpoints can carry rounded digests. Compare the recovered
+            # evidence itself with the same canonicalization as incoming evidence.
+            if existing.observation.observation_digest() != obs.observation_digest():
+                raise ValueError(f"Conflicting observation for evidence_id {obs.evidence_id!r}")
+        return existing
 
     def explain_obligation(
         self,
@@ -875,12 +938,13 @@ class GlobalTheoryState:
         update_ledger: bool = True,
     ) -> ExplanationObligation:
         """Evaluate active theory on `obs`, compute residual & incremental verification certificate hash."""
-        if isinstance(obs, ExplanationObligation):
-            w_obs = obs.observation
-            existing = self.obligations.get(w_obs.evidence_id, obs)
-        else:
-            w_obs = obs
-            existing = self.obligations.get(w_obs.evidence_id)
+        w_obs = obs.observation if isinstance(obs, ExplanationObligation) else obs
+        existing = self._obligation_for_observation(w_obs)
+        if existing is None and isinstance(obs, ExplanationObligation):
+            existing = obs
+        tolerance = w_obs.tolerance if existing is None else existing.tolerance
+        if existing is not None:
+            w_obs = existing.observation
 
         y_pred, explanation_path, bound_node_versions = self.predict_observation(w_obs)
         y_true = np.asarray(w_obs.y_values, dtype=float)
@@ -894,9 +958,10 @@ class GlobalTheoryState:
 
         bound_guard_digest = self.domain_guard_digest(w_obs.domain)
         sorted_node_versions = sorted(bound_node_versions.items())
+        observation_digest = w_obs.observation_digest()
         cert_hash = canonical_json_hash(
             (
-                w_obs.observation_digest(),
+                observation_digest,
                 sorted_node_versions,
                 bound_guard_digest,
                 "m11_v1",
@@ -904,11 +969,9 @@ class GlobalTheoryState:
         )
 
         prev_status = existing.epistemic_status if existing is not None else "unresolved"
-        if rmse <= w_obs.tolerance + 1e-12 and explanation_path:
+        if y_true.size and rmse <= tolerance and explanation_path:
             status = "reinterpreted" if prev_status == "reinterpreted" else "explained"
-        elif prev_status == "noisy_accepted" and existing is not None and rmse <= max(
-            w_obs.tolerance, existing.residual_rmse * 1.05 + 1e-6
-        ):
+        elif y_true.size and prev_status == "noisy_accepted" and rmse <= tolerance:
             status = "noisy_accepted"
         else:
             status = "unresolved"
@@ -916,9 +979,9 @@ class GlobalTheoryState:
         obl_out = ExplanationObligation(
             evidence_id=w_obs.evidence_id,
             domain=w_obs.domain,
-            observation_digest=w_obs.observation_digest(),
-            observation=w_obs,
-            tolerance=w_obs.tolerance,
+            observation_digest=observation_digest,
+            observation=deepcopy(w_obs) if update_ledger and existing is None else w_obs,
+            tolerance=tolerance,
             explanation_path=explanation_path,
             bound_node_versions=bound_node_versions,
             bound_guard_digest=bound_guard_digest,
@@ -942,7 +1005,7 @@ class GlobalTheoryState:
         ]
         if not relevant:
             return 1.0
-        passed = sum(1 for obl in relevant if obl.residual_rmse <= obl.tolerance + 1e-12)
+        passed = sum(1 for obl in relevant if obl.residual_rmse <= obl.tolerance)
         return float(passed) / float(len(relevant))
 
     # ------------------------------------------------------------------
@@ -987,28 +1050,12 @@ class GlobalTheoryState:
         return {
             "schema_version": "m11_global_theory_state_v1",
             "theory_version": int(self.theory_version),
-            "nodes": {nid: self.nodes[nid].to_dict() for nid in sorted(self.nodes.keys())},
-            "obligations": {eid: self.obligations[eid].to_dict() for eid in self.obligations},
-            "certificates": [
-                {
-                    "certificate_id": c.certificate_id,
-                    "action": c.action,
-                    "candidate_node_id": c.candidate_node_id,
-                    "parent_node_ids": list(c.parent_node_ids),
-                    "old_success_preservation": c.old_success_preservation,
-                    "residual_explanation_gain": c.residual_explanation_gain,
-                    "limiting_case_reduction_fidelity": c.limiting_case_reduction_fidelity,
-                    "mdl_compression_delta": c.mdl_compression_delta,
-                    "novel_prediction_readiness": c.novel_prediction_readiness,
-                    "max_historical_regression": c.max_historical_regression,
-                    "relation_types": list(c.relation_types),
-                    "retroactive_projection_passed": c.retroactive_projection_passed,
-                    "approved": c.approved,
-                    "reason": c.reason,
-                    "certificate_hash": c.certificate_hash,
-                }
-                for c in self.certificates
-            ],
+            "next_candidate_seq": self.next_candidate_seq,
+            "nodes": {nid: node.to_dict() for nid, node in self.nodes.items()},
+            "node_order": list(self.nodes),
+            "obligations": {eid: obligation.to_dict() for eid, obligation in self.obligations.items()},
+            "obligation_order": list(self.obligations),
+            "certificates": [asdict(cert) for cert in self.certificates],
             "revision_history": deepcopy(self.revision_history),
             "forest": self._serialize_forest(),
         }
@@ -1016,15 +1063,17 @@ class GlobalTheoryState:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "GlobalTheoryState":
         forest = cls._deserialize_forest(data.get("forest") or {})
-        state = cls(forest=forest)
+        state = cls(forest=forest, next_candidate_seq=int(data.get("next_candidate_seq", 1)))
         state.theory_version = int(data.get("theory_version", 0))
+        nodes = data.get("nodes") or {}
+        obligations = data.get("obligations") or {}
         state.nodes = {
-            str(nid): TheoryNode.from_dict(nd_dict)
-            for nid, nd_dict in (data.get("nodes") or {}).items()
+            str(nid): TheoryNode.from_dict(nodes[nid])
+            for nid in data.get("node_order", nodes)
         }
         state.obligations = {
-            str(eid): ExplanationObligation.from_dict(obl_dict)
-            for eid, obl_dict in (data.get("obligations") or {}).items()
+            str(eid): ExplanationObligation.from_dict(obligations[eid])
+            for eid in data.get("obligation_order", obligations)
         }
         state.certificates = [
             ConservativeExtensionCert(
@@ -1047,6 +1096,8 @@ class GlobalTheoryState:
                 approved=bool(c.get("approved", False)),
                 reason=str(c.get("reason", "")),
                 certificate_hash=str(c.get("certificate_hash", "")),
+                bound_node_digests=dict(c.get("bound_node_digests") or {}),
+                bound_evidence_digests=dict(c.get("bound_evidence_digests") or {}),
             )
             for c in (data.get("certificates") or [])
         ]
@@ -1058,12 +1109,13 @@ class GlobalTheoryState:
 
     def restore(self, snapshot_data: dict[str, Any]) -> None:
         recovered = GlobalTheoryState.from_dict(snapshot_data)
-        self.forest = recovered.forest
+        vars(self.forest).update(vars(recovered.forest))
         self.nodes = recovered.nodes
         self.obligations = recovered.obligations
         self.certificates = recovered.certificates
         self.revision_history = recovered.revision_history
         self.theory_version = recovered.theory_version
+        self.next_candidate_seq = recovered.next_candidate_seq
 
     def clone(self) -> "GlobalTheoryState":
         return GlobalTheoryState.from_dict(self.to_dict())

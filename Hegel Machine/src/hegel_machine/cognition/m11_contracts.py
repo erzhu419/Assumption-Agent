@@ -15,6 +15,7 @@ Strict invariants:
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
@@ -104,9 +105,9 @@ class WorldObservation:
                 "evidence_id": self.evidence_id,
                 "domain": self.domain,
                 "feature_names": list(self.feature_names),
-                "x_rows": [[round(v, 8) for v in row] for row in self.x_rows],
-                "y_values": [round(v, 8) for v in self.y_values],
-                "tolerance": round(self.tolerance, 8),
+                "x_rows": [[float(v) for v in row] for row in self.x_rows],
+                "y_values": [float(v) for v in self.y_values],
+                "tolerance": float(self.tolerance),
                 "is_interventional": self.is_interventional,
                 "intervened_var": self.intervened_var,
             }
@@ -124,7 +125,7 @@ class WorldObservation:
             "is_interventional": self.is_interventional,
             "intervened_var": self.intervened_var,
             "noise_std_hint": self.noise_std_hint,
-            "observable_context": dict(self.observable_context),
+            "observable_context": deepcopy(self.observable_context),
         }
 
     @classmethod
@@ -140,7 +141,7 @@ class WorldObservation:
             is_interventional=bool(data.get("is_interventional", False)),
             intervened_var=(str(data["intervened_var"]) if data.get("intervened_var") is not None else None),
             noise_std_hint=(float(data["noise_std_hint"]) if data.get("noise_std_hint") is not None else None),
-            observable_context=dict(data.get("observable_context") or {}),
+            observable_context=deepcopy(data.get("observable_context") or {}),
         )
 
 
@@ -270,10 +271,25 @@ class TheoryNode:
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
         out["causal_edges"] = [[u, v] for u, v in self.causal_edges]
+        equations = out["metadata"].get("structural_equations")
+        if isinstance(equations, dict):
+            # JSON key sorting must not change the execution sequence. Encode old
+            # weighted-basis specs as JSON strings alongside symbolic expressions.
+            out["metadata"]["structural_equations"] = [
+                [str(var), spec if isinstance(spec, str) else json.dumps(spec, sort_keys=True)]
+                for var, spec in equations.items()
+            ]
         return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TheoryNode":
+        metadata = deepcopy(data.get("metadata") or {})
+        equations = metadata.get("structural_equations")
+        if isinstance(equations, list):
+            metadata["structural_equations"] = {
+                str(var): json.loads(spec) if isinstance(spec, str) and spec.startswith("{") else spec
+                for var, spec in equations
+            }
         return cls(
             node_id=str(data["node_id"]),
             domain=str(data["domain"]),
@@ -282,7 +298,7 @@ class TheoryNode:
             basis_terms=list(data.get("basis_terms") or []),
             weights=[float(w) for w in (data.get("weights") or [])],
             feature_role_map=dict(data.get("feature_role_map") or {}),
-            scope_guard=list(data.get("scope_guard") or []),
+            scope_guard=deepcopy(data.get("scope_guard") or []),
             causal_parents=list(data.get("causal_parents") or []),
             causal_edges=[(str(u), str(v)) for u, v in (data.get("causal_edges") or [])],
             parent_node_ids=list(data.get("parent_node_ids") or []),
@@ -293,7 +309,7 @@ class TheoryNode:
             version=int(data.get("version", 1)),
             epistemic_status=str(data.get("epistemic_status", "active")),
             limiting_case_of=(str(data["limiting_case_of"]) if data.get("limiting_case_of") is not None else None),
-            metadata=dict(data.get("metadata") or {}),
+            metadata=metadata,
         )
 
 
@@ -332,6 +348,8 @@ class ConservativeExtensionCert:
     approved: bool = False
     reason: str = ""
     certificate_hash: str = ""
+    bound_node_digests: dict[str, str] = field(default_factory=dict)
+    bound_evidence_digests: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.certificate_hash:
@@ -341,12 +359,18 @@ class ConservativeExtensionCert:
                     "action": self.action,
                     "candidate_node_id": self.candidate_node_id,
                     "parent_node_ids": self.parent_node_ids,
-                    "old_success_preservation": round(self.old_success_preservation, 6),
-                    "residual_explanation_gain": round(self.residual_explanation_gain, 6),
-                    "limiting_case_reduction_fidelity": round(self.limiting_case_reduction_fidelity, 6),
-                    "mdl_compression_delta": round(self.mdl_compression_delta, 6),
+                    "old_success_preservation": self.old_success_preservation,
+                    "residual_explanation_gain": self.residual_explanation_gain,
+                    "limiting_case_reduction_fidelity": self.limiting_case_reduction_fidelity,
+                    "mdl_compression_delta": self.mdl_compression_delta,
+                    "novel_prediction_readiness": self.novel_prediction_readiness,
+                    "max_historical_regression": self.max_historical_regression,
+                    "retroactive_projection_passed": self.retroactive_projection_passed,
                     "relation_types": sorted(self.relation_types),
                     "approved": self.approved,
+                    "reason": self.reason,
+                    "bound_node_digests": self.bound_node_digests,
+                    "bound_evidence_digests": self.bound_evidence_digests,
                 }
             )
 
@@ -372,3 +396,4 @@ class M11StepReport:
     certificate: dict[str, Any] | None = None
     active_queries_issued: int = 0
     elapsed_ms: float = 0.0
+    query_changed_winner: bool = False
