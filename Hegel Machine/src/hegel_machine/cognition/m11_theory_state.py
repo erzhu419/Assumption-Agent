@@ -26,6 +26,7 @@ import numpy as np
 
 from .checkpoint_storage import read_json_checkpoint, write_json_checkpoint
 from .m11_contracts import (
+    ConceptContract,
     ConservativeExtensionCert,
     EXECUTION_ERROR,
     EXTRAPOLATED_UNVERIFIED,
@@ -34,6 +35,7 @@ from .m11_contracts import (
     NONFINITE,
     OUT_OF_SCOPE,
     PredictionResult,
+    RESERVED_CONCEPT_IDENTIFIERS,
     SymbolicMechanism,
     TheoryNode,
     UNEXPLAINED,
@@ -141,14 +143,94 @@ def _keep_first_validation(
     return bindings
 
 
-def _eval_ast_node(node: ast.AST, env: dict[str, Any], term_src: str, strict: bool) -> Any:
-    result = _eval_ast_expression(node, env, term_src, strict)
+_MAX_CONCEPT_CALL_DEPTH: int = 6
+
+
+def _eval_concept_guard_on_env(
+    guard_rules: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    c_env: dict[str, Any],
+    concept_id: str,
+) -> None:
+    """Fail-closed evaluation of `ConceptContract.applicability_guard` on local argument frame `c_env`."""
+    if not guard_rules:
+        return
+    n_vec: int | None = None
+    for val in c_env.values():
+        if isinstance(val, np.ndarray) and val.ndim == 1:
+            n_vec = val.shape[0]
+            break
+    if n_vec is None:
+        row_dict: dict[str, Any] = {k: float(v) for k, v in c_env.items() if not isinstance(v, np.ndarray)}
+        for rule in guard_rules:
+            f_expr = str(rule.get("field", ""))
+            if f_expr not in row_dict:
+                row_dict[f_expr] = float(evaluate_basis_term(f_expr, row_dict, strict=True))
+            if evaluate_predicate_rule(rule, row_dict) != "TRUE":
+                raise ValueError(f"Concept {concept_id!r} applicability_guard violated on {rule!r}")
+        return
+    if n_vec == 0:
+        return
+    derived: dict[str, np.ndarray] = {}
+    for rule in guard_rules:
+        f_expr = str(rule.get("field", ""))
+        if f_expr not in c_env and f_expr not in derived:
+            derived[f_expr] = np.broadcast_to(
+                np.asarray(evaluate_basis_term(f_expr, c_env, strict=True), dtype=float),
+                (n_vec,),
+            )
+    for r_i in range(n_vec):
+        row_d: dict[str, Any] = {
+            k: float(v[r_i]) if isinstance(v, np.ndarray) and v.ndim == 1 else float(v)
+            for k, v in c_env.items()
+        }
+        for k_d, col_d in derived.items():
+            row_d[k_d] = float(col_d[r_i])
+        for rule in guard_rules:
+            if evaluate_predicate_rule(rule, row_d) != "TRUE":
+                raise ValueError(f"Concept {concept_id!r} applicability_guard violated at row {r_i}: {rule!r}")
+
+
+def _eval_ast_node(
+    node: ast.AST,
+    env: dict[str, Any],
+    term_src: str,
+    strict: bool,
+    concept_registry: dict[str, ConceptContract] | None = None,
+    executed_concepts: dict[str, int] | None = None,
+    _call_stack: tuple[str, ...] = (),
+) -> Any:
+    result = _eval_ast_expression(
+        node,
+        env,
+        term_src,
+        strict,
+        concept_registry=concept_registry,
+        executed_concepts=executed_concepts,
+        _call_stack=_call_stack,
+    )
     return _require_finite(result, term_src) if strict else result
 
 
-def _eval_ast_expression(node: ast.AST, env: dict[str, Any], term_src: str, strict: bool) -> Any:
+def _eval_ast_expression(
+    node: ast.AST,
+    env: dict[str, Any],
+    term_src: str,
+    strict: bool,
+    *,
+    concept_registry: dict[str, ConceptContract] | None = None,
+    executed_concepts: dict[str, int] | None = None,
+    _call_stack: tuple[str, ...] = (),
+) -> Any:
     if isinstance(node, ast.Expression):
-        return _eval_ast_node(node.body, env, term_src, strict)
+        return _eval_ast_node(
+            node.body,
+            env,
+            term_src,
+            strict,
+            concept_registry=concept_registry,
+            executed_concepts=executed_concepts,
+            _call_stack=_call_stack,
+        )
 
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
@@ -158,14 +240,22 @@ def _eval_ast_expression(node: ast.AST, env: dict[str, Any], term_src: str, stri
     if isinstance(node, ast.Name):
         if not isinstance(node.ctx, ast.Load):
             raise ValueError(f"Unsupported Name context in basis term {term_src!r}")
-        if node.id in _ALLOWED_AST_CALLS:
-            raise ValueError(f"Function identifier {node.id!r} cannot be used as bare variable in {term_src!r}")
+        if node.id in _ALLOWED_AST_CALLS or (concept_registry is not None and node.id in concept_registry):
+            raise ValueError(f"Function/concept identifier {node.id!r} cannot be used as bare variable in {term_src!r}")
         if node.id not in env:
             raise KeyError(f"Unknown feature {node.id!r} in basis term {term_src!r}")
         return env[node.id]
 
     if isinstance(node, ast.UnaryOp):
-        operand = _eval_ast_node(node.operand, env, term_src, strict)
+        operand = _eval_ast_node(
+            node.operand,
+            env,
+            term_src,
+            strict,
+            concept_registry=concept_registry,
+            executed_concepts=executed_concepts,
+            _call_stack=_call_stack,
+        )
         if isinstance(node.op, ast.UAdd):
             return +operand
         if isinstance(node.op, ast.USub):
@@ -173,8 +263,24 @@ def _eval_ast_expression(node: ast.AST, env: dict[str, Any], term_src: str, stri
         raise ValueError(f"Unsupported unary operator {type(node.op).__name__} in {term_src!r}")
 
     if isinstance(node, ast.BinOp):
-        left = _eval_ast_node(node.left, env, term_src, strict)
-        right = _eval_ast_node(node.right, env, term_src, strict)
+        left = _eval_ast_node(
+            node.left,
+            env,
+            term_src,
+            strict,
+            concept_registry=concept_registry,
+            executed_concepts=executed_concepts,
+            _call_stack=_call_stack,
+        )
+        right = _eval_ast_node(
+            node.right,
+            env,
+            term_src,
+            strict,
+            concept_registry=concept_registry,
+            executed_concepts=executed_concepts,
+            _call_stack=_call_stack,
+        )
         if isinstance(node.op, ast.Add):
             res = left + right
         elif isinstance(node.op, ast.Sub):
@@ -198,43 +304,116 @@ def _eval_ast_expression(node: ast.AST, env: dict[str, Any], term_src: str, stri
         return float(max(-_VALUE_CLIP, min(_VALUE_CLIP, float(res))))
 
     if isinstance(node, ast.Call):
-        if not isinstance(node.func, ast.Name) or node.func.id not in _ALLOWED_AST_CALLS:
-            fname = node.func.id if isinstance(node.func, ast.Name) else type(node.func).__name__
-            raise ValueError(f"Disallowed function call {fname!r} in basis term {term_src!r}")
+        if not isinstance(node.func, ast.Name):
+            raise ValueError(f"Disallowed function call {type(node.func).__name__!r} in basis term {term_src!r}")
         if node.keywords:
             raise ValueError(f"Keyword arguments disallowed in basis term {term_src!r}")
         fn = node.func.id
-        args = [_eval_ast_node(a, env, term_src, strict) for a in node.args]
-        if fn in {"maximum", "minimum"}:
-            if len(args) != 2:
-                raise ValueError(f"{fn}() expects exactly 2 arguments in {term_src!r}")
-            out = np.maximum(args[0], args[1]) if fn == "maximum" else np.minimum(args[0], args[1])
-            return out if isinstance(out, np.ndarray) else float(out)
-        if len(args) != 1:
-            raise ValueError(f"{fn}() expects exactly 1 argument in {term_src!r}")
-        x = args[0]
-        is_arr = isinstance(x, np.ndarray)
-        if fn == "abs":
-            out = np.abs(x)
-        elif fn == "sqrt":
-            if strict and np.any(np.asarray(x) < 0.0):
-                raise ValueError(f"sqrt() requires nonnegative input in {term_src!r}")
-            out = np.sqrt(x if strict else np.maximum(x, 0.0))
-        elif fn == "log1p":
-            if strict and np.any(np.asarray(x) <= -1.0):
-                raise ValueError(f"log1p() requires input greater than -1 in {term_src!r}")
-            out = np.log1p(x if strict else np.maximum(x, -1.0 + _DENOM_EPS))
-        elif fn == "exp":
-            out = np.exp(x if strict else np.clip(x, -40.0, 40.0))
-        elif fn == "tanh":
-            out = np.tanh(x)
-        elif fn == "sin":
-            out = np.sin(x)
-        elif fn == "cos":
-            out = np.cos(x)
-        else:
-            raise ValueError(f"Unhandled safe function {fn!r}")
-        return np.asarray(out, dtype=float) if is_arr else float(out)
+        args = [
+            _eval_ast_node(
+                a,
+                env,
+                term_src,
+                strict,
+                concept_registry=concept_registry,
+                executed_concepts=executed_concepts,
+                _call_stack=_call_stack,
+            )
+            for a in node.args
+        ]
+        if fn in _ALLOWED_AST_CALLS:
+            if fn in {"maximum", "minimum"}:
+                if len(args) != 2:
+                    raise ValueError(f"{fn}() expects exactly 2 arguments in {term_src!r}")
+                out = np.maximum(args[0], args[1]) if fn == "maximum" else np.minimum(args[0], args[1])
+                return out if isinstance(out, np.ndarray) else float(out)
+            if len(args) != 1:
+                raise ValueError(f"{fn}() expects exactly 1 argument in {term_src!r}")
+            x = args[0]
+            is_arr = isinstance(x, np.ndarray)
+            if fn == "abs":
+                out = np.abs(x)
+            elif fn == "sqrt":
+                if strict and np.any(np.asarray(x) < 0.0):
+                    raise ValueError(f"sqrt() requires nonnegative input in {term_src!r}")
+                out = np.sqrt(x if strict else np.maximum(x, 0.0))
+            elif fn == "log1p":
+                if strict and np.any(np.asarray(x) <= -1.0):
+                    raise ValueError(f"log1p() requires input greater than -1 in {term_src!r}")
+                out = np.log1p(x if strict else np.maximum(x, -1.0 + _DENOM_EPS))
+            elif fn == "exp":
+                out = np.exp(x if strict else np.clip(x, -40.0, 40.0))
+            elif fn == "tanh":
+                out = np.tanh(x)
+            elif fn == "sin":
+                out = np.sin(x)
+            elif fn == "cos":
+                out = np.cos(x)
+            else:
+                raise ValueError(f"Unhandled safe function {fn!r}")
+            return np.asarray(out, dtype=float) if is_arr else float(out)
+
+        # Executable Concept Call (`U2.0` — recursive tracing with cycle, depth, status, version & guard enforcement)
+        if concept_registry is None or fn not in concept_registry:
+            raise ValueError(f"Disallowed or unknown concept call {fn!r} in basis term {term_src!r}")
+        contract = concept_registry[fn]
+        if fn in _call_stack or len(_call_stack) >= _MAX_CONCEPT_CALL_DEPTH:
+            raise ValueError(f"Concept call cycle or max depth ({_MAX_CONCEPT_CALL_DEPTH}) exceeded: {(*_call_stack, fn)!r}")
+        if contract.epistemic_status in {"refuted", "deprecated"} or (strict and not contract.is_executable):
+            raise ValueError(f"Concept {fn!r} (status={contract.epistemic_status!r}) is not executable")
+        if len(args) != len(contract.input_roles):
+            raise ValueError(
+                f"Concept {fn!r} expects {len(contract.input_roles)} argument(s), got {len(args)} in {term_src!r}"
+            )
+        for dep_cid, req_ver in contract.dependency_concept_versions.items():
+            if dep_cid not in concept_registry:
+                raise ValueError(f"Concept {fn!r} missing required sub-concept {dep_cid!r}")
+            dep_c = concept_registry[dep_cid]
+            if dep_c.epistemic_status in {"refuted", "deprecated"} or (strict and not dep_c.is_executable):
+                raise ValueError(f"Sub-concept {dep_cid!r} of {fn!r} has non-executable status {dep_c.epistemic_status!r}")
+            if int(dep_c.version) != int(req_ver):
+                raise ValueError(
+                    f"Concept {fn!r} requires {dep_cid!r}@v{req_ver}, but live version is v{dep_c.version}"
+                )
+
+        c_env: dict[str, Any] = {}
+        any_arr = False
+        arr_len: int | None = None
+        for r_name, arg_val in zip(contract.input_roles, args):
+            if isinstance(arg_val, np.ndarray):
+                arr_v = np.asarray(arg_val, dtype=float)
+                if arr_v.ndim == 1:
+                    any_arr = True
+                    arr_len = arr_v.shape[0]
+                c_env[r_name] = arr_v
+            else:
+                c_env[r_name] = float(arg_val)
+        for p_name in contract.parameter_names:
+            if p_name not in contract.parameter_values:
+                raise ValueError(f"Concept {fn!r} missing value for parameter {p_name!r}")
+            c_env[p_name] = float(contract.parameter_values[p_name])
+
+        if contract.applicability_guard:
+            _eval_concept_guard_on_env(contract.applicability_guard, c_env, fn)
+
+        if executed_concepts is not None:
+            if fn in executed_concepts and executed_concepts[fn] != int(contract.version):
+                raise ValueError(f"Conflicting executed versions for concept {fn!r}")
+            executed_concepts[fn] = int(contract.version)
+
+        c_tree = _parse_basis_term(contract.body_ir)
+        c_out = _eval_ast_node(
+            c_tree,
+            c_env,
+            f"concept:{fn}:{contract.body_ir}",
+            strict,
+            concept_registry=concept_registry,
+            executed_concepts=executed_concepts,
+            _call_stack=(*_call_stack, fn),
+        )
+        if any_arr and arr_len is not None and not isinstance(c_out, np.ndarray):
+            return np.full(arr_len, float(c_out), dtype=float)
+        return np.asarray(c_out, dtype=float) if any_arr else float(c_out)
 
     raise ValueError(f"Disallowed AST construct {type(node).__name__} in basis term {term_src!r}")
 
@@ -244,10 +423,18 @@ def _parse_basis_term(term: str) -> ast.Expression:
     return ast.parse(term, mode="eval")
 
 
-def evaluate_basis_term(term: str, feature_dict: dict[str, Any], *, strict: bool = True) -> np.ndarray | float:
+def evaluate_basis_term(
+    term: str,
+    feature_dict: dict[str, Any],
+    *,
+    strict: bool = True,
+    concept_registry: dict[str, ConceptContract] | None = None,
+    executed_concepts: dict[str, int] | None = None,
+) -> np.ndarray | float:
     """Safely evaluate one symbolic basis term via strict `ast.parse` whitelist (NEVER raw `eval()`).
 
-    Supports scalar dicts (`dict[str, float]`) -> `float` and array dicts (`dict[str, np.ndarray]`) -> `np.ndarray`.
+    Supports scalar dicts (`dict[str, float]`) -> `float`, array dicts (`dict[str, np.ndarray]`) -> `np.ndarray`,
+    and recursive `ConceptContract` calls recording executed `(concept_id, version)` receipts (`U2.0`).
     """
     if not isinstance(term, str) or not term.strip():
         raise ValueError("Basis term must be a non-empty string")
@@ -270,7 +457,14 @@ def evaluate_basis_term(term: str, feature_dict: dict[str, Any], *, strict: bool
             env[k] = float(v)
 
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
-        raw = _eval_ast_node(parsed, env, term, strict)
+        raw = _eval_ast_node(
+            parsed,
+            env,
+            term,
+            strict,
+            concept_registry=concept_registry,
+            executed_concepts=executed_concepts,
+        )
     if vector_len is not None:
         if isinstance(raw, np.ndarray):
             if strict:
@@ -284,14 +478,72 @@ def evaluate_basis_term(term: str, feature_dict: dict[str, Any], *, strict: bool
 
 
 def extract_basis_variables(basis_terms: list[str]) -> list[str]:
-    """Return ordered unique variable names referenced across `basis_terms`."""
+    """Return ordered unique variable names referenced across `basis_terms` (excluding function/concept call targets)."""
     seen: list[str] = []
+
+    def _visit(node: ast.AST) -> None:
+        if isinstance(node, ast.Call):
+            for arg in node.args:
+                _visit(arg)
+            return
+        if isinstance(node, ast.Name):
+            if node.id not in _ALLOWED_AST_CALLS and node.id not in seen:
+                seen.append(node.id)
+            return
+        for child in ast.iter_child_nodes(node):
+            _visit(child)
+
     for term in basis_terms:
         parsed = ast.parse(term.strip(), mode="eval")
-        for sub in ast.walk(parsed):
-            if isinstance(sub, ast.Name) and sub.id not in _ALLOWED_AST_CALLS and sub.id not in seen:
-                seen.append(sub.id)
+        _visit(parsed)
     return seen
+
+
+def extract_called_concepts(basis_terms: list[str] | tuple[str, ...]) -> list[str]:
+    """Return ordered unique non-primitive `concept_id` call targets referenced across `basis_terms` (`U2.0`)."""
+    seen: list[str] = []
+    for term in basis_terms:
+        if not isinstance(term, str) or not term.strip():
+            continue
+        try:
+            parsed = ast.parse(term.strip(), mode="eval")
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+        for sub in ast.walk(parsed):
+            if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+                fn = sub.func.id
+                if fn not in _ALLOWED_AST_CALLS and fn not in seen:
+                    seen.append(fn)
+    return seen
+
+
+def extract_node_called_concepts(node: TheoryNode) -> list[str]:
+    """Collect all `concept_id`s referenced in `node`'s basis, symbolic mechanism, or structural equations."""
+    if node.layer_role == "concept":
+        raw_cc = node.metadata.get("concept_contract")
+        if isinstance(raw_cc, dict):
+            return sorted(str(k) for k in (raw_cc.get("dependency_concept_versions") or {}).keys())
+        if isinstance(raw_cc, ConceptContract):
+            return sorted(raw_cc.dependency_concept_versions.keys())
+        return []
+    exprs: list[str] = list(node.basis_terms)
+    sym = node.metadata.get("symbolic_mechanism")
+    if isinstance(sym, SymbolicMechanism):
+        exprs.append(sym.expression)
+    elif isinstance(sym, dict) and isinstance(sym.get("expression"), str):
+        exprs.append(sym["expression"])
+    eqs = node.metadata.get("structural_equations")
+    if isinstance(eqs, dict):
+        for spec in eqs.values():
+            if isinstance(spec, str):
+                exprs.append(spec)
+            elif isinstance(spec, dict):
+                exprs.extend(str(t) for t in (spec.get("basis_terms") or ()))
+    called = extract_called_concepts(exprs)
+    for b_cid in (node.metadata.get("bound_concept_versions") or {}).keys():
+        if str(b_cid) not in called:
+            called.append(str(b_cid))
+    return called
 
 
 def _decode_theory_node(data: dict[str, Any]) -> TheoryNode:
@@ -320,6 +572,8 @@ def _execute_structural_equations(
     intervened_var: str | None,
     *,
     strict: bool,
+    concept_registry: dict[str, ConceptContract] | None = None,
+    executed_concepts: dict[str, int] | None = None,
 ) -> np.ndarray | None:
     if isinstance(equations, dict):
         declarations = equations.items()
@@ -396,7 +650,19 @@ def _execute_structural_equations(
             values = observed[target]
         else:
             terms, weights = assignments[target]
-            cols = [np.broadcast_to(evaluate_basis_term(term, env, strict=strict), (n_rows,)) for term in terms]
+            cols = [
+                np.broadcast_to(
+                    evaluate_basis_term(
+                        term,
+                        env,
+                        strict=strict,
+                        concept_registry=concept_registry,
+                        executed_concepts=executed_concepts,
+                    ),
+                    (n_rows,),
+                )
+                for term in terms
+            ]
             values = cols[0] if weights is None else np.column_stack(cols) @ weights
         if strict:
             _require_finite(values, f"structural equation for {target!r}")
@@ -408,9 +674,19 @@ def _execute_structural_equations(
 
 def _rewrite_ast_names(node: ast.AST, var_map: dict[str, str]) -> ast.AST:
     node_copy = deepcopy(node)
-    for sub in ast.walk(node_copy):
+
+    def _visit(sub: ast.AST) -> None:
+        if isinstance(sub, ast.Call):
+            for arg in sub.args:
+                _visit(arg)
+            return
         if isinstance(sub, ast.Name) and sub.id in var_map:
             sub.id = var_map[sub.id]
+            return
+        for child in ast.iter_child_nodes(sub):
+            _visit(child)
+
+    _visit(node_copy)
     return node_copy
 
 
@@ -478,6 +754,8 @@ def evaluate_basis_matrix(
     feature_role_map: dict[str, str] | None = None,
     *,
     strict: bool = True,
+    concept_registry: dict[str, ConceptContract] | None = None,
+    executed_concepts: dict[str, int] | None = None,
 ) -> np.ndarray:
     """Evaluate `basis_terms` on `(N, D)` `x_rows`, returning `(N, M)` design matrix."""
     x_arr = np.asarray(x_rows, dtype=float)
@@ -487,7 +765,19 @@ def evaluate_basis_matrix(
     if not basis_terms or n_rows == 0:
         return np.zeros((n_rows, len(basis_terms)), dtype=float)
     env = build_feature_env(feature_names, x_arr, feature_role_map=feature_role_map)
-    cols = [np.asarray(evaluate_basis_term(t, env, strict=strict), dtype=float).reshape(n_rows) for t in basis_terms]
+    cols = [
+        np.asarray(
+            evaluate_basis_term(
+                t,
+                env,
+                strict=strict,
+                concept_registry=concept_registry,
+                executed_concepts=executed_concepts,
+            ),
+            dtype=float,
+        ).reshape(n_rows)
+        for t in basis_terms
+    ]
     return np.column_stack(cols)
 
 
@@ -520,6 +810,7 @@ def fit_symbolic_mechanism(
     feature_role_map: dict[str, str] | None = None,
     *,
     residual_scale: np.ndarray | None = None,
+    concept_registry: dict[str, ConceptContract] | None = None,
 ) -> SymbolicMechanism:
     """Fit a whitelisted expression by projecting out its affine parameters at each nonlinear trial."""
     from scipy.optimize import least_squares, lsq_linear
@@ -570,11 +861,15 @@ def fit_symbolic_mechanism(
         nonlinear_params[nonlinear_free] = free_params
         fitted = dict(zip(nonlinear, map(float, nonlinear_params)))
         env = {**features, **fitted, **dict.fromkeys(linear, 0.0)}
-        offset = np.broadcast_to(evaluate_basis_term(expression, env), y.shape)
+        offset = np.broadcast_to(evaluate_basis_term(expression, env, concept_registry=concept_registry), y.shape)
         linear_params = linear_low.copy()
         if linear:
             columns = [
-                np.broadcast_to(evaluate_basis_term(expression, {**env, name: 1.0}), y.shape) - offset
+                np.broadcast_to(
+                    evaluate_basis_term(expression, {**env, name: 1.0}, concept_registry=concept_registry),
+                    y.shape,
+                )
+                - offset
                 for name in linear
             ]
             design = np.column_stack(columns)
@@ -591,7 +886,10 @@ def fit_symbolic_mechanism(
                 else:
                     linear_params[linear_free] = np.linalg.lstsq(design_free, target, rcond=None)[0]
         fitted.update(zip(linear, map(float, linear_params)))
-        prediction = np.broadcast_to(evaluate_basis_term(expression, {**features, **fitted}), y.shape)
+        prediction = np.broadcast_to(
+            evaluate_basis_term(expression, {**features, **fitted}, concept_registry=concept_registry),
+            y.shape,
+        )
         return _require_finite((prediction - y) * row_scale, "symbolic fit residual"), fitted
 
     if not np.any(nonlinear_free):
@@ -703,6 +1001,11 @@ def _scope_guard_matches(
 
 def canonical_node_source_roles(node: TheoryNode) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Derive deterministic `(source_vars, canonical_roles)` purely from AST order (`G1` — zero dict-order dependence)."""
+    if node.layer_role == "concept":
+        raw_c = node.metadata.get("concept_contract")
+        if isinstance(raw_c, dict):
+            c_obj = ConceptContract.from_dict(raw_c)
+            return c_obj.input_roles, tuple(f"__r{idx}" for idx in range(len(c_obj.input_roles)))
     symbolic = node.metadata.get("symbolic_mechanism")
     if symbolic is not None:
         mech = symbolic if isinstance(symbolic, SymbolicMechanism) else SymbolicMechanism.from_dict(symbolic)
@@ -993,6 +1296,8 @@ def estimate_node_lipschitz_bound(
     x_reference: np.ndarray | None = None,
     feature_names: tuple[str, ...] | list[str] | None = None,
     role_map: dict[str, str] | None = None,
+    *,
+    concept_registry: dict[str, ConceptContract] | None = None,
 ) -> float:
     """Estimate upper Lipschitz constant `L >= sup ||grad_x f_node(x)||_2` over reference box."""
     has_sym = bool(node.metadata.get("symbolic_mechanism"))
@@ -1022,9 +1327,15 @@ def estimate_node_lipschitz_bound(
         if has_sym:
             sym_raw = node.metadata["symbolic_mechanism"]
             mech = sym_raw if isinstance(sym_raw, SymbolicMechanism) else SymbolicMechanism.from_dict(sym_raw)
-            raw_y = np.broadcast_to(evaluate_basis_term(mech.expression, {**env, **mech.parameter_values}), (n_rows,))
+            raw_y = np.broadcast_to(
+                evaluate_basis_term(mech.expression, {**env, **mech.parameter_values}, concept_registry=concept_registry),
+                (n_rows,),
+            )
         else:
-            cols = [np.broadcast_to(evaluate_basis_term(t, env), (n_rows,)) for t in node.basis_terms]
+            cols = [
+                np.broadcast_to(evaluate_basis_term(t, env, concept_registry=concept_registry), (n_rows,))
+                for t in node.basis_terms
+            ]
             raw_y = np.column_stack(cols) @ np.asarray(node.weights, dtype=float)
         return _apply_wormhole_output_mapping(np.asarray(raw_y, dtype=float), wh_out, node.node_id)
 
@@ -1060,6 +1371,7 @@ class RevisionTransaction:
                 obligation,
                 explanation_path=list(obligation.explanation_path),
                 bound_node_versions=dict(obligation.bound_node_versions),
+                bound_concept_versions=dict(obligation.bound_concept_versions),
                 prediction_result=deepcopy(obligation.prediction_result),
             )
             for evidence_id, obligation in self.theory.obligations.items()
@@ -1182,12 +1494,226 @@ class GlobalTheoryState:
         return wh
 
     # ------------------------------------------------------------------
+    # Derived Views (`WormholeView` & `ConceptView`) and Concept Lifecycle (`U2.0`)
+    # ------------------------------------------------------------------
+
+    def wormhole_view(self) -> dict[str, GeneralizedWormhole]:
+        """Derived read-only view `W_t = WormholeView(H_t)` of non-revoked wormholes in `self.wormholes`."""
+        return {
+            wid: self.wormholes[wid]
+            for wid in sorted(self.wormholes.keys())
+            if self._effective_wormhole_status(self.wormholes[wid]) != "revoked"
+        }
+
+    def concept_node_id_map(self) -> dict[str, str]:
+        """Map `concept_id -> node_id` across all `TheoryNode(layer_role='concept')` entries."""
+        out: dict[str, str] = {}
+        for nid in sorted(self.nodes.keys()):
+            nd = self.nodes[nid]
+            if nd.layer_role != "concept":
+                continue
+            raw_c = nd.metadata.get("concept_contract")
+            if isinstance(raw_c, dict) and raw_c.get("concept_id"):
+                cid = str(raw_c["concept_id"])
+                if cid not in out or nd.epistemic_status == "active":
+                    out[cid] = nid
+        return out
+
+    def all_concept_contracts(self) -> dict[str, ConceptContract]:
+        """Return `{concept_id: ConceptContract}` across all `layer_role == 'concept'` nodes (including refuted/deprecated)."""
+        out: dict[str, ConceptContract] = {}
+        for nid in sorted(self.nodes.keys()):
+            nd = self.nodes[nid]
+            if nd.layer_role != "concept":
+                continue
+            raw_c = nd.metadata.get("concept_contract")
+            if isinstance(raw_c, dict):
+                c_obj = ConceptContract.from_dict(raw_c)
+                if c_obj.concept_id not in out or nd.epistemic_status == "active":
+                    out[c_obj.concept_id] = c_obj
+        return out
+
+    def active_concept_index(self) -> dict[str, ConceptContract]:
+        """Derived read-only index `L_t = ConceptView(H_t)` of active executable `ConceptContract`s."""
+        out: dict[str, ConceptContract] = {}
+        for nid in sorted(self.nodes.keys()):
+            nd = self.nodes[nid]
+            if nd.layer_role != "concept" or nd.epistemic_status != "active":
+                continue
+            raw_c = nd.metadata.get("concept_contract")
+            if isinstance(raw_c, dict):
+                c_obj = ConceptContract.from_dict(raw_c)
+                if c_obj.is_executable:
+                    out[c_obj.concept_id] = c_obj
+        return out
+
+    def concept_view(self) -> dict[str, ConceptContract]:
+        """Alias for `active_concept_index()` (`ConceptView(H_t)`)."""
+        return self.active_concept_index()
+
+    def active_concept_index_digest(self) -> str:
+        """Canonical digest of all concept contracts in `H_t` (`''` when no concept nodes exist -> `0` legacy drift)."""
+        contracts = self.all_concept_contracts()
+        if not contracts:
+            return ""
+        return canonical_json_hash(
+            [[cid, contracts[cid].semantic_digest()] for cid in sorted(contracts.keys())],
+            length=64,
+        )
+
+    def _transitive_called_concepts(self, start_cids: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+        contracts = self.all_concept_contracts()
+        ordered: list[str] = []
+        seen: set[str] = set()
+        queue = [str(c) for c in start_cids]
+        while queue:
+            cid = queue.pop(0)
+            if cid in seen:
+                continue
+            seen.add(cid)
+            ordered.append(cid)
+            c_obj = contracts.get(cid)
+            if c_obj is not None:
+                for sub_cid in (*c_obj.dependency_concept_versions.keys(), *extract_called_concepts([c_obj.body_ir])):
+                    if sub_cid not in seen:
+                        queue.append(str(sub_cid))
+        return tuple(ordered)
+
+    def register_concept_node(
+        self,
+        contract: ConceptContract,
+        *,
+        node_id: str | None = None,
+        parent_node_ids: list[str] | None = None,
+        metadata_extra: dict[str, Any] | None = None,
+        sync_forest: bool = True,
+    ) -> TheoryNode:
+        """Register or update an explicit falsifiable `ConceptContract` inside `self.nodes` (`layer_role='concept'`)."""
+        c_valid = ConceptContract.from_dict(contract.to_dict())
+        nid_map = self.concept_node_id_map()
+        target_nid = node_id or nid_map.get(c_valid.concept_id, f"concept:{c_valid.concept_id}")
+        existing = self.nodes.get(target_nid)
+        node_status = "deprecated" if c_valid.epistemic_status in {"deprecated", "refuted"} else "active"
+        merged_meta: dict[str, Any] = deepcopy(existing.metadata) if existing is not None else {}
+        if metadata_extra:
+            merged_meta.update(deepcopy(metadata_extra))
+        merged_meta["concept_contract"] = c_valid.to_dict()
+        c_node = TheoryNode(
+            node_id=target_nid,
+            domain="concept",
+            layer_role="concept",
+            claim=f"concept {c_valid.concept_id}({', '.join(c_valid.input_roles)}) -> {c_valid.output_role} := {c_valid.body_ir}",
+            scope_guard=list(c_valid.applicability_guard),
+            basis_terms=[],
+            weights=[],
+            parent_node_ids=list(parent_node_ids) if parent_node_ids is not None else (list(existing.parent_node_ids) if existing else []),
+            child_node_ids=list(existing.child_node_ids) if existing is not None else [],
+            wormhole_peer_ids=list(existing.wormhole_peer_ids) if existing is not None else [],
+            version=c_valid.version,
+            epistemic_status=node_status,
+            metadata=merged_meta,
+        )
+        stored = self.upsert_node(c_node, sync_forest=sync_forest)
+        if c_valid.epistemic_status == "refuted":
+            for wid, wh in list(self.wormholes.items()):
+                if wh.source_node_id == stored.node_id and wh.epistemic_status != "revoked":
+                    self.revoke_wormhole(wid)
+        return stored
+
+    def revise_concept_version(
+        self,
+        concept_id: str,
+        new_contract: ConceptContract,
+        *,
+        auto_upgrade_dependents: bool = True,
+        sync_forest: bool = True,
+    ) -> TheoryNode:
+        """Evolve `concept_id` (`v -> v+1`) and optionally cascade version bindings through higher-order concepts & callers."""
+        if new_contract.concept_id != concept_id:
+            raise ValueError(f"Concept ID mismatch: {new_contract.concept_id!r} != {concept_id!r}")
+        contracts_before = self.all_concept_contracts()
+        old_c = contracts_before.get(concept_id)
+        min_ver = (old_c.version + 1) if old_c is not None else max(1, new_contract.version)
+        c_next = replace(new_contract, version=max(min_ver, int(new_contract.version)))
+        stored_root = self.register_concept_node(c_next, sync_forest=sync_forest)
+        if not auto_upgrade_dependents or not c_next.is_executable:
+            return stored_root
+
+        upgraded_cids: set[str] = {concept_id}
+        changed = True
+        while changed:
+            changed = False
+            live_contracts = self.all_concept_contracts()
+            nid_map = self.concept_node_id_map()
+            for cid, c_obj in sorted(live_contracts.items()):
+                if cid in upgraded_cids or not c_obj.is_executable:
+                    continue
+                c_nd = self.nodes.get(nid_map[cid])
+                if c_nd is None or c_nd.epistemic_status != "active":
+                    continue
+                if set(c_obj.dependency_concept_versions.keys()) & upgraded_cids:
+                    new_deps = {
+                        dep_id: live_contracts[dep_id].version
+                        for dep_id in c_obj.dependency_concept_versions.keys()
+                        if dep_id in live_contracts
+                    }
+                    c_up = replace(c_obj, version=c_obj.version + 1, dependency_concept_versions=new_deps)
+                    self.register_concept_node(c_up, node_id=nid_map[cid], sync_forest=sync_forest)
+                    upgraded_cids.add(cid)
+                    changed = True
+
+        live_contracts = self.all_concept_contracts()
+        for nid in sorted(self.nodes.keys()):
+            nd = self.nodes[nid]
+            if nd.layer_role == "concept" or nd.epistemic_status != "active":
+                continue
+            called = extract_node_called_concepts(nd)
+            trans_called = self._transitive_called_concepts(called)
+            bcv = nd.metadata.get("bound_concept_versions") or {}
+            if (set(trans_called) | set(bcv.keys())) & upgraded_cids:
+                new_bcv = {
+                    cid: live_contracts[cid].version
+                    for cid in trans_called
+                    if cid in live_contracts
+                }
+                new_meta = deepcopy(nd.metadata)
+                new_meta["bound_concept_versions"] = new_bcv
+                self.upsert_node(replace(nd, version=nd.version + 1, metadata=new_meta), sync_forest=sync_forest)
+        return self.nodes[stored_root.node_id]
+
+    def refresh_reverified_wormholes(self) -> None:
+        """Promote `stale_requires_reverify` wormholes whose endpoints remain active back to `validated` after blanket pass."""
+        for wid in sorted(self.wormholes.keys()):
+            wh = self.wormholes[wid]
+            if wh.epistemic_status != "stale_requires_reverify":
+                continue
+            src = self.nodes.get(wh.source_node_id)
+            tgt = self.nodes.get(wh.target_node_id)
+            if src is None or tgt is None or src.epistemic_status != "active" or tgt.epistemic_status != "active":
+                continue
+            if src.layer_role == "concept":
+                raw_c = src.metadata.get("concept_contract")
+                if not isinstance(raw_c, dict) or not ConceptContract.from_dict(raw_c).is_executable:
+                    continue
+            if any(self._effective_wormhole_status(self.wormholes[cid]) != "validated" for cid in wh.composed_from_ids if cid in self.wormholes):
+                continue
+            if bool((wh.structure_mapping or {}).get("unresolved_upstream_guard", False)):
+                continue
+            self.wormholes[wid] = replace(
+                wh,
+                source_node_version=src.version,
+                target_node_version=tgt.version,
+                epistemic_status="validated",
+            )
+        self._cascade_wormhole_dependencies()
+
+    # ------------------------------------------------------------------
     # Node & Forest Registry Management
     # ------------------------------------------------------------------
 
     @staticmethod
     def _forest_layer_role(m11_layer_role: str) -> str:
-        if m11_layer_role == "abstract_principle":
+        if m11_layer_role in {"abstract_principle", "concept"}:
             return "root"
         if m11_layer_role == "mid_mechanism":
             return "mid"
@@ -1308,12 +1834,55 @@ class GlobalTheoryState:
                     )
 
     def validate_graph_integrity(self) -> None:
-        """Validate references and acyclicity over the union of theory and forest DAG edges."""
+        """Validate references and acyclicity over the union of theory, concept, and forest DAG edges."""
         edges: dict[str, set[str]] = {node_id: set() for node_id in self.nodes.keys() | self.forest.nodes.keys()}
 
         def check_reference(node_id: str, registry: dict[str, Any]) -> None:
             if not isinstance(node_id, str) or node_id not in registry:
                 raise ValueError(f"Graph references unknown node {node_id!r}")
+
+        concept_nid_by_cid: dict[str, str] = {}
+        concept_contracts: dict[str, ConceptContract] = {}
+        for node_id, node in self.nodes.items():
+            if node.layer_role == "concept":
+                raw_c = node.metadata.get("concept_contract")
+                if not isinstance(raw_c, dict):
+                    raise ValueError(f"Concept TheoryNode {node_id!r} missing valid concept_contract metadata")
+                c_obj = ConceptContract.from_dict(raw_c)
+                if c_obj.version != node.version:
+                    raise ValueError(
+                        f"Concept TheoryNode {node_id!r} version {node.version} != contract version {c_obj.version}"
+                    )
+                if c_obj.concept_id in concept_nid_by_cid:
+                    raise ValueError(
+                        f"Duplicate ConceptContract {c_obj.concept_id!r} on {node_id!r} and {concept_nid_by_cid[c_obj.concept_id]!r}"
+                    )
+                if node.epistemic_status == "active" and c_obj.epistemic_status in {"deprecated", "refuted"}:
+                    raise ValueError(
+                        f"Active concept node {node_id!r} cannot hold {c_obj.epistemic_status!r} ConceptContract"
+                    )
+                concept_nid_by_cid[c_obj.concept_id] = node_id
+                concept_contracts[c_obj.concept_id] = c_obj
+
+        for cid, c_obj in concept_contracts.items():
+            c_nid = concept_nid_by_cid[cid]
+            c_node = self.nodes[c_nid]
+            for dep_cid, dep_ver in c_obj.dependency_concept_versions.items():
+                if dep_cid not in concept_contracts:
+                    raise ValueError(f"Concept {cid!r} depends on missing sub-concept {dep_cid!r}")
+                dep_nid = concept_nid_by_cid[dep_cid]
+                edges[dep_nid].add(c_nid)
+                if c_node.epistemic_status == "active" and c_obj.is_executable:
+                    dep_c = concept_contracts[dep_cid]
+                    dep_nd = self.nodes[dep_nid]
+                    if dep_nd.epistemic_status != "active" or not dep_c.is_executable:
+                        raise ValueError(
+                            f"Executable concept {cid!r} depends on non-executable sub-concept {dep_cid!r}"
+                        )
+                    if dep_c.version != dep_ver:
+                        raise ValueError(
+                            f"Executable concept {cid!r} requires {dep_cid}@v{dep_ver}, found live v{dep_c.version}"
+                        )
 
         for node_id, node in self.nodes.items():
             if node.node_id != node_id:
@@ -1339,6 +1908,42 @@ class GlobalTheoryState:
             if node.limiting_case_of is not None:
                 check_reference(node.limiting_case_of, self.nodes)
                 edges[node.limiting_case_of].add(node_id)
+            if node.layer_role != "concept":
+                called_cids = extract_node_called_concepts(node)
+                bcv = node.metadata.get("bound_concept_versions")
+                for cid in called_cids:
+                    if cid not in concept_nid_by_cid:
+                        if node.epistemic_status == "active":
+                            raise ValueError(f"Active predictor {node_id!r} calls unknown concept {cid!r}")
+                        continue
+                    c_nid = concept_nid_by_cid[cid]
+                    edges[c_nid].add(node_id)
+                    if node.epistemic_status == "active":
+                        c_live = concept_contracts[cid]
+                        if self.nodes[c_nid].epistemic_status != "active" or not c_live.is_executable:
+                            raise ValueError(
+                                f"Active predictor {node_id!r} calls non-executable concept {cid!r} ({c_live.epistemic_status!r})"
+                            )
+                        if isinstance(bcv, dict) and cid in bcv and int(bcv[cid]) != c_live.version:
+                            raise ValueError(
+                                f"Active predictor {node_id!r} bound_concept_versions[{cid!r}]={bcv[cid]} != live v{c_live.version}"
+                            )
+                if node.epistemic_status == "active" and isinstance(bcv, dict):
+                    for b_cid, b_ver in bcv.items():
+                        b_str = str(b_cid)
+                        if b_str not in concept_contracts:
+                            raise ValueError(
+                                f"Active predictor {node_id!r} bound_concept_versions references missing concept {b_str!r}"
+                            )
+                        c_live = concept_contracts[b_str]
+                        if self.nodes[concept_nid_by_cid[b_str]].epistemic_status != "active" or not c_live.is_executable:
+                            raise ValueError(
+                                f"Active predictor {node_id!r} bound to non-executable concept {b_str!r}"
+                            )
+                        if int(b_ver) != c_live.version:
+                            raise ValueError(
+                                f"Active predictor {node_id!r} bound_concept_versions[{b_str!r}]={b_ver} != live v{c_live.version}"
+                            )
             bound_wid = node.metadata.get("bound_wormhole_id")
             if bound_wid is not None and node.epistemic_status == "active":
                 wid_str = str(bound_wid)
@@ -1933,7 +2538,7 @@ class GlobalTheoryState:
         candidates: list[TheoryNode] = []
         for nid in sorted(self.nodes.keys()):
             nd = self.nodes[nid]
-            if nd.epistemic_status != "active":
+            if nd.epistemic_status != "active" or nd.layer_role == "concept":
                 continue
             if nd.domain == domain:
                 candidates.append(nd)
@@ -2018,6 +2623,18 @@ class GlobalTheoryState:
                 extra_wh["wormhole_input_mapping"] = wh_in
             if wh_out is not None:
                 extra_wh["wormhole_output_mapping"] = wh_out
+        direct_cids = list(extract_node_called_concepts(node))
+        if wh is not None and node.metadata.get("wormhole_sync_donor") and wh.source_node_id in self.nodes:
+            src_nd = self.nodes[wh.source_node_id]
+            if src_nd.layer_role != "concept":
+                direct_cids.extend(extract_node_called_concepts(src_nd))
+        if direct_cids:
+            all_c = self.all_concept_contracts()
+            trans_cids = self._transitive_called_concepts(direct_cids)
+            extra_wh["bound_concepts"] = [
+                [cid, all_c[cid].semantic_digest() if cid in all_c else "<missing>"]
+                for cid in trans_cids
+            ]
         return canonical_json_hash(
             {
                 "domain": node.domain,
@@ -2065,8 +2682,9 @@ class GlobalTheoryState:
         return canonical_json_hash(tokens)
 
     def node_semantic_digest(self, node_id: str) -> str:
-        """Bind a certificate to the node and its linked semantic inputs."""
+        """Bind a certificate to the node and its linked semantic inputs (including referenced ConceptContracts)."""
         seen: dict[str, dict[str, Any] | None] = {}
+        c_nid_map = self.concept_node_id_map()
         pending = [node_id]
         while pending:
             current_id = pending.pop()
@@ -2085,10 +2703,20 @@ class GlobalTheoryState:
             pending.extend(node.metadata.get("dependency_node_ids", ()))
             pending.extend(node.metadata.get("requested_dependencies", ()))
             pending.extend(self._executable_parent_ids(node))
+            if node.layer_role == "concept":
+                raw_c = node.metadata.get("concept_contract")
+                if isinstance(raw_c, dict):
+                    for dep_cid in (raw_c.get("dependency_concept_versions") or {}).keys():
+                        if str(dep_cid) in c_nid_map:
+                            pending.append(c_nid_map[str(dep_cid)])
+            else:
+                for cid in extract_node_called_concepts(node):
+                    if cid in c_nid_map:
+                        pending.append(c_nid_map[cid])
         return canonical_json_hash(seen, length=64)
 
     def theory_sha256(self) -> str:
-        """Identity of the structural theory a proposal is authorized to change (`0` legacy drift when `wormholes` empty!)."""
+        """Identity of the structural theory a proposal is authorized to change (`0` legacy drift when `wormholes`/concepts empty!)."""
         payload: dict[str, Any] = {
             "version": self.theory_version,
             "nodes": {node_id: node.to_dict() for node_id, node in self.nodes.items()},
@@ -2101,6 +2729,9 @@ class GlobalTheoryState:
             payload["generalized_wormholes"] = [
                 [wid, self.wormholes[wid].semantic_digest()] for wid in sorted(self.wormholes.keys())
             ]
+        cdig = self.active_concept_index_digest()
+        if cdig:
+            payload["active_concept_index_digest"] = cdig
         return canonical_json_hash(payload, length=64)
 
     def state_digest(self) -> str:
@@ -2180,17 +2811,36 @@ class GlobalTheoryState:
         is_interventional: bool = False,
         intervened_var: str | None = None,
         strict: bool = True,
+        executed_concepts: dict[str, int] | None = None,
         _evaluating: frozenset[str] = frozenset(),
     ) -> np.ndarray:
-        """Evaluate one `TheoryNode`'s prediction on `x_arr` (including canonical wormhole morphisms & Pearl `do()`)."""
-        if node.epistemic_status in _INACTIVE_NODE_STATUSES:
-            raise ValueError(f"Inactive node {node.node_id!r} cannot execute")
+        """Evaluate one `TheoryNode`'s prediction on `x_arr` (including canonical wormhole morphisms, concepts & Pearl `do()`)."""
+        if node.epistemic_status in _INACTIVE_NODE_STATUSES or node.layer_role == "concept":
+            raise ValueError(f"Inactive or raw concept node {node.node_id!r} cannot execute directly as a domain predictor")
         if node.node_id in _evaluating:
             raise ValueError(f"Cycle while evaluating node {node.node_id!r}")
         _evaluating = _evaluating | {node.node_id}
         n_rows = x_arr.shape[0]
         if n_rows == 0:
             return np.zeros(0, dtype=float)
+
+        concept_reg = self.all_concept_contracts()
+        if strict:
+            bcv = node.metadata.get("bound_concept_versions")
+            if isinstance(bcv, dict):
+                for b_cid, b_ver in bcv.items():
+                    b_str = str(b_cid)
+                    if b_str not in concept_reg:
+                        raise ValueError(f"Node {node.node_id!r} bound to missing concept {b_str!r}")
+                    live_c = concept_reg[b_str]
+                    if not live_c.is_executable:
+                        raise ValueError(
+                            f"Node {node.node_id!r} bound to non-executable concept {b_str!r} ({live_c.epistemic_status!r})"
+                        )
+                    if int(b_ver) != live_c.version:
+                        raise ValueError(
+                            f"Node {node.node_id!r} bound_concept_versions[{b_str!r}]={b_ver} != live v{live_c.version}"
+                        )
 
         wh, wh_in, wh_out = self._resolve_node_wormhole_binding(node, strict=True)
         role_map = self._effective_role_map(node, domain)
@@ -2200,8 +2850,10 @@ class GlobalTheoryState:
         mech_node = node
         if wh is not None and node.metadata.get("wormhole_sync_donor") and wh.source_node_id in self.nodes:
             src_candidate = self.nodes[wh.source_node_id]
-            if src_candidate.epistemic_status == "active" and (
-                src_candidate.basis_terms or src_candidate.metadata.get("symbolic_mechanism")
+            if (
+                src_candidate.layer_role != "concept"
+                and src_candidate.epistemic_status == "active"
+                and (src_candidate.basis_terms or src_candidate.metadata.get("symbolic_mechanism"))
             ):
                 mech_node = src_candidate
 
@@ -2235,6 +2887,7 @@ class GlobalTheoryState:
             wh is not None
             and node.metadata.get("wormhole_sync_donor")
             and ref_src_node.node_id != node.node_id
+            and ref_src_node.layer_role != "concept"
             and ("bound_wormhole_id" in ref_src_node.metadata or "wormhole_input_mapping" in ref_src_node.metadata)
             and canonical_binding_spec is not None
             and scm_eqs is None
@@ -2262,6 +2915,7 @@ class GlobalTheoryState:
                 z_mat_src,
                 is_interventional=False,
                 strict=strict,
+                executed_concepts=executed_concepts,
                 _evaluating=_evaluating,
             )
             if isinstance(wh_out, dict) and wh_out:
@@ -2291,12 +2945,27 @@ class GlobalTheoryState:
                 declared = set(mechanism.linear_parameters) | set(mechanism.nonlinear_parameters)
                 if declared != set(mechanism.parameter_values) or declared & set(eval_env):
                     raise ValueError(f"Invalid symbolic parameter bindings for {mech_node.node_id!r}")
-                val = evaluate_basis_term(mechanism.expression, {**eval_env, **mechanism.parameter_values}, strict=strict)
+                val = evaluate_basis_term(
+                    mechanism.expression,
+                    {**eval_env, **mechanism.parameter_values},
+                    strict=strict,
+                    concept_registry=concept_reg,
+                    executed_concepts=executed_concepts,
+                )
                 return np.broadcast_to(val, (n_rows,))
             if not mech_node.basis_terms or len(mech_node.basis_terms) != len(mech_node.weights):
                 raise ValueError(f"Node {mech_node.node_id!r} has no aligned executable basis and weights")
             cols = [
-                np.broadcast_to(evaluate_basis_term(term, eval_env, strict=strict), (n_rows,))
+                np.broadcast_to(
+                    evaluate_basis_term(
+                        term,
+                        eval_env,
+                        strict=strict,
+                        concept_registry=concept_reg,
+                        executed_concepts=executed_concepts,
+                    ),
+                    (n_rows,),
+                )
                 for term in mech_node.basis_terms
             ]
             return np.column_stack(cols) @ np.asarray(mech_node.weights, dtype=float)
@@ -2308,7 +2977,14 @@ class GlobalTheoryState:
             base_pred = None
             if scm_eqs is not None:
                 base_pred = _execute_structural_equations(
-                    scm_eqs, env, role_map, n_rows, intervened_var if is_interventional else None, strict=strict,
+                    scm_eqs,
+                    env,
+                    role_map,
+                    n_rows,
+                    intervened_var if is_interventional else None,
+                    strict=strict,
+                    concept_registry=concept_reg,
+                    executed_concepts=executed_concepts,
                 )
             if base_pred is None:
                 base_pred = evaluate_mechanism(env)
@@ -2320,7 +2996,8 @@ class GlobalTheoryState:
                     raise ValueError(f"missing_parent_node:{pid}")
                 base_pred = base_pred + self.evaluate_single_node(
                     parent, domain, work_names, work_x, is_interventional=is_interventional,
-                    intervened_var=intervened_var, strict=strict, _evaluating=_evaluating,
+                    intervened_var=intervened_var, strict=strict,
+                    executed_concepts=executed_concepts, _evaluating=_evaluating,
                 )
         if strict:
             return _require_finite(np.asarray(base_pred, dtype=float), node.node_id)
@@ -2444,6 +3121,7 @@ class GlobalTheoryState:
 
         used_leaf_ids: list[str] = []
         failed_nodes: set[str] = set()
+        executed_concepts: dict[str, int] = {}
         for c_idx, guard_rows in invalid_guards.items():
             unusable = guard_rows[assigned_node_idx[guard_rows] == c_idx]
             if unusable.size:
@@ -2453,14 +3131,16 @@ class GlobalTheoryState:
                 failures.setdefault(EXECUTION_ERROR, f"Could not evaluate the scope guard for node {node_id!r}")
 
         def evaluate_assigned_rows(node: TheoryNode, row_indices: np.ndarray) -> None:
+            local_concepts: dict[str, int] = {}
             prediction = self.evaluate_single_node(
                 node, domain, feature_names, x_arr[row_indices], is_interventional=is_interventional,
-                intervened_var=intervened_var, strict=True,
+                intervened_var=intervened_var, strict=True, executed_concepts=local_concepts,
             )
             if prediction.shape != (len(row_indices),):
                 raise ValueError(f"Mechanism {node.node_id!r} produced an invalid prediction shape")
             y_pred[row_indices] = _require_finite(prediction, node.node_id)
             valid[row_indices] = True
+            executed_concepts.update(local_concepts)
             if _executed_node_ids is not None:
                 for row_index in row_indices:
                     _executed_node_ids[row_index] = node.node_id
@@ -2510,7 +3190,7 @@ class GlobalTheoryState:
             EXTRAPOLATED_UNVERIFIED: "At least one row used an out-of-scope fallback",
         }.get(status, ""))
         return PredictionResult(y_pred, tuple(map(bool, valid)), tuple(map(bool, in_scope)), explanation_path,
-                                bound_versions, status, reason)
+                                bound_versions, status, reason, executed_concepts)
 
     def predict_rows(
         self,
@@ -2602,16 +3282,26 @@ class GlobalTheoryState:
 
         bound_guard_digest = self.domain_guard_digest(w_obs.domain)
         sorted_node_versions = sorted(bound_node_versions.items())
+        sorted_concept_versions = sorted(prediction.executed_concept_versions.items())
         observation_digest = w_obs.observation_digest()
         passed = prediction.is_valid_in_scope and rmse <= tolerance
-        cert_hash = (
-            canonical_json_hash((
+        cert_payload: tuple[Any, ...] = (
+            (
                 observation_digest,
                 sorted_node_versions,
                 bound_guard_digest,
                 "m11_v2",
-            )) if passed else ""
+            )
+            if not sorted_concept_versions
+            else (
+                observation_digest,
+                sorted_node_versions,
+                sorted_concept_versions,
+                bound_guard_digest,
+                "m11_v2_u2",
+            )
         )
+        cert_hash = canonical_json_hash(cert_payload) if passed else ""
 
         prev_status = existing.epistemic_status if existing is not None else "unresolved"
         prior_validated = bool(existing and existing.ever_validated)
@@ -2645,6 +3335,7 @@ class GlobalTheoryState:
             execution_status=prediction.execution_status,
             failure_reason=prediction.failure_reason,
             prediction_result=prediction,
+            bound_concept_versions=dict(prediction.executed_concept_versions),
         )
         if update_ledger:
             self.obligations[w_obs.evidence_id] = obl_out

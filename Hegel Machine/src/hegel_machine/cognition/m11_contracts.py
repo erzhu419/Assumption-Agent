@@ -58,6 +58,56 @@ GENERALIZED_WORMHOLE_STATUSES: tuple[str, ...] = (
     "revoked",
 )
 
+CONCEPT_EPISTEMIC_STATUSES: tuple[str, ...] = (
+    "candidate",
+    "semantically_verified",
+    "transfer_validated",
+    "active",
+    "deprecated",
+    "refuted",
+)
+
+_ALLOWED_CONCEPT_PRIMITIVES: frozenset[str] = frozenset(
+    {
+        "abs",
+        "sqrt",
+        "log1p",
+        "exp",
+        "tanh",
+        "sin",
+        "cos",
+        "maximum",
+        "minimum",
+    }
+)
+
+RESERVED_CONCEPT_IDENTIFIERS: frozenset[str] = _ALLOWED_CONCEPT_PRIMITIVES | frozenset(
+    {
+        "log",
+        "min",
+        "max",
+        "sum",
+        "pow",
+        "len",
+        "int",
+        "float",
+        "bool",
+        "str",
+        "dict",
+        "list",
+        "tuple",
+        "set",
+        "eval",
+        "exec",
+        "open",
+        "compile",
+        "__import__",
+        "True",
+        "False",
+        "None",
+    }
+)
+
 
 M11_REQUIRED_PROMOTION_RELATIONS: tuple[str, ...] = (
     "GENERALIZES",
@@ -68,7 +118,7 @@ M11_REQUIRED_PROMOTION_RELATIONS: tuple[str, ...] = (
     "PREDICTION_READY",
 )
 
-M11_ACTION_SPACE: tuple[str, ...] = (
+M11_LEGACY_ACTION_SPACE: tuple[str, ...] = (
     "NoChange",
     "Reuse",
     "LocalRefit",
@@ -81,6 +131,11 @@ M11_ACTION_SPACE: tuple[str, ...] = (
     "Rewire",
     "Merge",
     "AcquireObservation",
+)
+
+M11_ACTION_SPACE: tuple[str, ...] = (
+    *M11_LEGACY_ACTION_SPACE,
+    "InventOperator",
 )
 
 M11_ABLATION_ARMS: tuple[str, ...] = (
@@ -133,12 +188,16 @@ class PredictionResult:
     bound_node_versions: dict[str, int]
     execution_status: str
     failure_reason: str = ""
+    executed_concept_versions: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.execution_status not in PREDICTION_STATUSES:
             raise ValueError(f"Unknown prediction execution status: {self.execution_status}")
         if len(self.values) != len(self.valid_mask) or len(self.values) != len(self.in_scope_mask):
             raise ValueError("Prediction values and row masks must have equal lengths")
+        self.executed_concept_versions = {
+            str(k): int(v) for k, v in sorted((self.executed_concept_versions or {}).items(), key=lambda kv: str(kv[0]))
+        }
 
     @property
     def is_valid_in_scope(self) -> bool:
@@ -152,7 +211,7 @@ class PredictionResult:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "values": [float(v) if math.isfinite(v) else None for v in self.values],
             "valid_mask": [bool(value) for value in self.valid_mask],
             "in_scope_mask": [bool(value) for value in self.in_scope_mask],
@@ -161,6 +220,9 @@ class PredictionResult:
             "execution_status": self.execution_status,
             "failure_reason": self.failure_reason,
         }
+        if self.executed_concept_versions:
+            out["executed_concept_versions"] = dict(self.executed_concept_versions)
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> PredictionResult:
@@ -172,6 +234,9 @@ class PredictionResult:
             bound_node_versions=dict(data["bound_node_versions"]),
             execution_status=data["execution_status"],
             failure_reason=data.get("failure_reason", ""),
+            executed_concept_versions={
+                str(k): int(v) for k, v in (data.get("executed_concept_versions") or {}).items()
+            },
         )
 
 
@@ -328,6 +393,7 @@ class ExplanationObligation:
     execution_status: str = UNEXPLAINED
     failure_reason: str = ""
     prediction_result: PredictionResult | None = None
+    bound_concept_versions: dict[str, int] = field(default_factory=dict)
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name in {"evidence_id", "domain", "observation_digest", "observation", "tolerance"} and name in self.__dict__:
@@ -351,10 +417,11 @@ class ExplanationObligation:
             and len(result.values) == len(self.observation.y_values)
             and result.explanation_path == self.explanation_path
             and result.bound_node_versions == self.bound_node_versions
+            and result.executed_concept_versions == self.bound_concept_versions
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "evidence_id": self.evidence_id,
             "domain": self.domain,
             "observation_digest": self.observation_digest,
@@ -373,6 +440,9 @@ class ExplanationObligation:
             "failure_reason": self.failure_reason,
             "prediction_result": self.prediction_result.to_dict() if self.prediction_result is not None else None,
         }
+        if self.bound_concept_versions:
+            out["bound_concept_versions"] = dict(sorted(self.bound_concept_versions.items(), key=lambda kv: str(kv[0])))
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ExplanationObligation":
@@ -389,7 +459,14 @@ class ExplanationObligation:
                 del legacy[key]
             if stored_digest != canonical_json_hash(legacy):
                 raise ValueError(f"Evidence digest mismatch for {observation.evidence_id}")
-        result = data.get("prediction_result")
+        result_obj = PredictionResult.from_dict(data["prediction_result"]) if data.get("prediction_result") is not None else None
+        raw_bcv = data.get("bound_concept_versions")
+        if raw_bcv is not None:
+            bcv = {str(k): int(v) for k, v in raw_bcv.items()}
+        elif result_obj is not None and result_obj.executed_concept_versions:
+            bcv = dict(result_obj.executed_concept_versions)
+        else:
+            bcv = {}
         obligation = cls(
             evidence_id=str(data["evidence_id"]),
             domain=str(data["domain"]),
@@ -407,7 +484,8 @@ class ExplanationObligation:
             first_validated_at=(int(data["first_validated_at"]) if data.get("first_validated_at") is not None else None),
             execution_status=str(data.get("execution_status", UNEXPLAINED)),
             failure_reason=str(data.get("failure_reason", "")),
-            prediction_result=PredictionResult.from_dict(result) if result is not None else None,
+            prediction_result=result_obj,
+            bound_concept_versions=bcv,
         )
         if obligation.epistemic_status == "explained" and not obligation.is_currently_validated:
             obligation.epistemic_status = "unresolved"
@@ -457,24 +535,303 @@ def _dict_records(value: Any, name: str) -> tuple[dict[str, Any], ...]:
     return records
 
 
+def _validate_concept_body_ast(
+    body_ir: str,
+    *,
+    concept_id: str,
+    allowed_vars: set[str],
+    declared_dep_concepts: set[str],
+) -> set[str]:
+    """Validate safe typed `ConceptContract.body_ir` AST and return called sub-concept IDs (`U2.0`)."""
+    if not isinstance(body_ir, str) or not body_ir.strip():
+        raise ValueError("ConceptContract body_ir must be a non-empty expression string")
+    try:
+        tree = ast.parse(body_ir.strip(), mode="eval")
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise ValueError(f"Invalid ConceptContract body_ir syntax {body_ir!r}: {exc}") from exc
+
+    called_concepts: set[str] = set()
+
+    def _walk(node: ast.AST) -> None:
+        if isinstance(node, ast.Expression):
+            _walk(node.body)
+            return
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or not _is_finite_number(node.value):
+                raise ValueError(f"Unsupported constant {node.value!r} in ConceptContract {concept_id!r}")
+            return
+        if isinstance(node, ast.Name):
+            if not isinstance(node.ctx, ast.Load):
+                raise ValueError(f"Invalid Name context in ConceptContract {concept_id!r}")
+            if node.id in RESERVED_CONCEPT_IDENTIFIERS:
+                raise ValueError(f"Reserved identifier {node.id!r} used as variable in ConceptContract {concept_id!r}")
+            if node.id not in allowed_vars:
+                raise ValueError(f"Unbound variable {node.id!r} in ConceptContract {concept_id!r} (allowed: {sorted(allowed_vars)!r})")
+            return
+        if isinstance(node, ast.UnaryOp):
+            if not isinstance(node.op, (ast.UAdd, ast.USub)):
+                raise ValueError(f"Unsupported unary op {type(node.op).__name__} in ConceptContract {concept_id!r}")
+            _walk(node.operand)
+            return
+        if isinstance(node, ast.BinOp):
+            if not isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)):
+                raise ValueError(f"Unsupported binary op {type(node.op).__name__} in ConceptContract {concept_id!r}")
+            _walk(node.left)
+            _walk(node.right)
+            return
+        if isinstance(node, ast.Call):
+            if node.keywords or not isinstance(node.func, ast.Name):
+                raise ValueError(f"Invalid call syntax in ConceptContract {concept_id!r}")
+            fn = node.func.id
+            if fn == concept_id:
+                raise ValueError(f"Direct self-recursive call to {concept_id!r} is forbidden")
+            if fn in _ALLOWED_CONCEPT_PRIMITIVES:
+                expected_arity = 2 if fn in {"maximum", "minimum"} else 1
+                if len(node.args) != expected_arity:
+                    raise ValueError(f"Primitive {fn}() expects {expected_arity} argument(s), got {len(node.args)}")
+            else:
+                if fn in RESERVED_CONCEPT_IDENTIFIERS or not fn.isidentifier() or keyword.iskeyword(fn):
+                    raise ValueError(f"Disallowed function call {fn!r} in ConceptContract {concept_id!r}")
+                if fn not in declared_dep_concepts:
+                    raise ValueError(
+                        f"Concept {concept_id!r} calls {fn!r} without declaring it in dependency_concept_versions"
+                    )
+                if len(node.args) < 1:
+                    raise ValueError(f"Concept call {fn}() requires at least 1 argument")
+                called_concepts.add(fn)
+            for arg in node.args:
+                _walk(arg)
+            return
+        raise ValueError(f"Disallowed AST construct {type(node).__name__} in ConceptContract {concept_id!r}")
+
+    _walk(tree)
+    return called_concepts
+
+
+@dataclass(frozen=True)
+class ConceptContract:
+    """First-class falsifiable, versioned concept contract in `ConceptView(H_t)` (`U2.0`)."""
+
+    concept_id: str
+    version: int = 1
+    input_roles: tuple[str, ...] = ()
+    output_role: str = "y"
+    body_ir: str = ""
+    parameter_names: tuple[str, ...] = ()
+    parameter_values: dict[str, float] = field(default_factory=dict)
+    parameter_constraints: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)
+    dependency_concept_versions: dict[str, int] = field(default_factory=dict)
+    applicability_guard: tuple[dict[str, Any], ...] = ()
+    preservation_contract: dict[str, Any] = field(default_factory=dict)
+    source_evidence_ids: tuple[str, ...] = ()
+    source_wormhole_ids: tuple[str, ...] = ()
+    verification_receipt_ids: tuple[str, ...] = ()
+    epistemic_status: str = "candidate"
+
+    def __post_init__(self) -> None:
+        cid = str(self.concept_id).strip()
+        if (
+            not cid
+            or not cid.isidentifier()
+            or keyword.iskeyword(cid)
+            or cid in RESERVED_CONCEPT_IDENTIFIERS
+            or cid.startswith("__r")
+            or cid.startswith("__a")
+        ):
+            raise ValueError(f"Invalid or reserved concept_id: {self.concept_id!r}")
+        if isinstance(self.version, bool) or not isinstance(self.version, int) or self.version < 1:
+            raise ValueError(f"ConceptContract version must be int >= 1, got {self.version!r}")
+
+        in_roles = _string_tuple(self.input_roles, "input_roles", unique=True)
+        if not in_roles:
+            raise ValueError(f"ConceptContract {cid!r} requires at least one input_role")
+        for r_name in in_roles:
+            if not r_name.isidentifier() or keyword.iskeyword(r_name) or r_name in RESERVED_CONCEPT_IDENTIFIERS or r_name == cid:
+                raise ValueError(f"Invalid input_role {r_name!r} on ConceptContract {cid!r}")
+
+        out_role = str(self.output_role).strip()
+        if not out_role or not out_role.isidentifier() or keyword.iskeyword(out_role):
+            raise ValueError(f"Invalid output_role {self.output_role!r} on ConceptContract {cid!r}")
+
+        p_names, _, p_constraints = _parameter_spec(self.parameter_names, (), self.parameter_constraints)
+        if set(p_names) & set(in_roles) or cid in p_names or any(p in RESERVED_CONCEPT_IDENTIFIERS for p in p_names):
+            raise ValueError(f"ConceptContract {cid!r} parameter_names collide with input_roles or reserved names")
+        if not isinstance(self.parameter_values, dict) or not set(self.parameter_values.keys()) <= set(p_names):
+            raise ValueError(f"ConceptContract {cid!r} parameter_values must be a subset of parameter_names")
+        p_vals: dict[str, float] = {}
+        for pname in p_names:
+            if pname in self.parameter_values:
+                raw_v = self.parameter_values[pname]
+                if not _is_finite_number(raw_v):
+                    raise ValueError(f"Non-finite parameter value for {pname!r} on {cid!r}")
+                fv = float(raw_v)
+                lo, hi = p_constraints.get(pname, (None, None))
+                if (lo is not None and fv < lo - 1e-12) or (hi is not None and fv > hi + 1e-12):
+                    raise ValueError(f"Parameter {pname!r}={fv} violates bounds {(lo, hi)!r} on {cid!r}")
+                p_vals[pname] = fv
+
+        if not isinstance(self.dependency_concept_versions, dict):
+            raise ValueError("dependency_concept_versions must be a dict[str, int]")
+        dep_versions: dict[str, int] = {}
+        for d_cid, d_ver in sorted(self.dependency_concept_versions.items(), key=lambda kv: str(kv[0])):
+            dc = str(d_cid).strip()
+            if not dc or not dc.isidentifier() or keyword.iskeyword(dc) or dc in RESERVED_CONCEPT_IDENTIFIERS:
+                raise ValueError(f"Invalid dependency concept_id {d_cid!r} on {cid!r}")
+            if dc == cid:
+                raise ValueError(f"ConceptContract {cid!r} cannot depend on itself")
+            if isinstance(d_ver, bool) or not isinstance(d_ver, int) or d_ver < 1:
+                raise ValueError(f"Invalid dependency version {d_ver!r} for {dc!r} on {cid!r}")
+            dep_versions[dc] = int(d_ver)
+
+        _validate_concept_body_ast(
+            self.body_ir,
+            concept_id=cid,
+            allowed_vars=set(in_roles) | set(p_names),
+            declared_dep_concepts=set(dep_versions.keys()),
+        )
+
+        guards = _dict_records(self.applicability_guard, "applicability_guard") if self.applicability_guard else ()
+        for rule in guards:
+            if set(rule) - {"field", "op", "value"} or not isinstance(rule.get("field"), str) or not rule["field"].strip():
+                raise ValueError(f"Invalid applicability_guard clause on {cid!r}")
+            op = rule.get("op", "==")
+            val = rule.get("value")
+            if op in ("in", "not_in"):
+                valid = isinstance(val, (list, tuple)) and all(_is_finite_number(x) for x in val)
+            else:
+                valid = op in ("==", "!=", "<", "<=", ">", ">=") and _is_finite_number(val)
+            if not valid:
+                raise ValueError(f"Invalid applicability_guard comparator/value on {cid!r}")
+            # Guard field must only reference `in_roles`
+            _validate_concept_body_ast(
+                str(rule["field"]),
+                concept_id=cid,
+                allowed_vars=set(in_roles),
+                declared_dep_concepts=set(),
+            )
+
+        if self.epistemic_status not in CONCEPT_EPISTEMIC_STATUSES:
+            raise ValueError(f"Unknown ConceptContract epistemic_status: {self.epistemic_status!r}")
+        if not isinstance(self.preservation_contract, dict):
+            raise ValueError("preservation_contract must be a dict")
+        json.dumps(self.preservation_contract, sort_keys=True, allow_nan=False)
+
+        src_ev = tuple(str(x) for x in (self.source_evidence_ids or ()))
+        src_wh = tuple(str(x) for x in (self.source_wormhole_ids or ()))
+        v_recs = tuple(str(x) for x in (self.verification_receipt_ids or ()))
+
+        object.__setattr__(self, "concept_id", cid)
+        object.__setattr__(self, "version", int(self.version))
+        object.__setattr__(self, "input_roles", in_roles)
+        object.__setattr__(self, "output_role", out_role)
+        object.__setattr__(self, "body_ir", self.body_ir.strip())
+        object.__setattr__(self, "parameter_names", p_names)
+        object.__setattr__(self, "parameter_values", p_vals)
+        object.__setattr__(self, "parameter_constraints", p_constraints)
+        object.__setattr__(self, "dependency_concept_versions", dep_versions)
+        object.__setattr__(self, "applicability_guard", guards)
+        object.__setattr__(self, "preservation_contract", deepcopy(self.preservation_contract))
+        object.__setattr__(self, "source_evidence_ids", src_ev)
+        object.__setattr__(self, "source_wormhole_ids", src_wh)
+        object.__setattr__(self, "verification_receipt_ids", v_recs)
+
+    @property
+    def is_executable(self) -> bool:
+        return self.epistemic_status in {"semantically_verified", "transfer_validated", "active"}
+
+    def mdl_bits(self) -> float:
+        if self.epistemic_status in {"deprecated", "refuted"}:
+            return 0.25
+        bits = 1.25 + _expression_description_bits(self.body_ir)
+        bits += 0.5 * len(self.input_roles)
+        for pname in self.parameter_names:
+            bounds = self.parameter_constraints.get(pname)
+            if bounds is not None and bounds[0] is not None and bounds[0] == bounds[1]:
+                continue
+            bits += 1.0
+            if pname in self.parameter_values:
+                bits += _numeric_description_bits(self.parameter_values[pname])
+        for rule in self.applicability_guard:
+            bits += 1.0 + _expression_description_bits(str(rule.get("field", "")))
+            bits += _data_description_bits(rule.get("value"))
+        bits += 0.5 * len(self.dependency_concept_versions)
+        return float(bits)
+
+    def semantic_digest(self) -> str:
+        return canonical_json_hash(self.to_dict(), length=64)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "concept_id": self.concept_id,
+            "version": int(self.version),
+            "input_roles": list(self.input_roles),
+            "output_role": self.output_role,
+            "body_ir": self.body_ir,
+            "parameter_names": list(self.parameter_names),
+            "parameter_values": dict(sorted(self.parameter_values.items(), key=lambda kv: kv[0])),
+            "parameter_constraints": {
+                k: list(v) for k, v in sorted(self.parameter_constraints.items(), key=lambda kv: kv[0])
+            },
+            "dependency_concept_versions": dict(sorted(self.dependency_concept_versions.items(), key=lambda kv: kv[0])),
+            "applicability_guard": [deepcopy(g) for g in self.applicability_guard],
+            "preservation_contract": deepcopy(self.preservation_contract),
+            "source_evidence_ids": list(self.source_evidence_ids),
+            "source_wormhole_ids": list(self.source_wormhole_ids),
+            "verification_receipt_ids": list(self.verification_receipt_ids),
+            "epistemic_status": self.epistemic_status,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ConceptContract":
+        if not isinstance(data, dict):
+            raise ValueError("ConceptContract data must be a dict")
+        return cls(
+            concept_id=str(data["concept_id"]),
+            version=int(data.get("version", 1)),
+            input_roles=tuple(str(x) for x in (data.get("input_roles") or ())),
+            output_role=str(data.get("output_role", "y")),
+            body_ir=str(data["body_ir"]),
+            parameter_names=tuple(str(x) for x in (data.get("parameter_names") or ())),
+            parameter_values={str(k): float(v) for k, v in (data.get("parameter_values") or {}).items()},
+            parameter_constraints={
+                str(k): (
+                    float(v[0]) if v[0] is not None else None,
+                    float(v[1]) if v[1] is not None else None,
+                )
+                for k, v in (data.get("parameter_constraints") or {}).items()
+            },
+            dependency_concept_versions={
+                str(k): int(v) for k, v in (data.get("dependency_concept_versions") or {}).items()
+            },
+            applicability_guard=tuple(deepcopy(g) for g in (data.get("applicability_guard") or ())),
+            preservation_contract=deepcopy(data.get("preservation_contract") or {}),
+            source_evidence_ids=tuple(str(x) for x in (data.get("source_evidence_ids") or ())),
+            source_wormhole_ids=tuple(str(x) for x in (data.get("source_wormhole_ids") or ())),
+            verification_receipt_ids=tuple(str(x) for x in (data.get("verification_receipt_ids") or ())),
+            epistemic_status=str(data.get("epistemic_status", "candidate")),
+        )
+
+
 @dataclass(frozen=True)
 class TheoryPatch:
     """Untrusted proposal structure. The engine owns fitting and verification."""
 
     base_theory_sha256: str
     operation: str
-    target_node_ids: tuple[str, ...]
+    target_node_ids: tuple[str, ...] = ()
     domain: str = ""
     proposed_expression: str | None = None
     linear_parameters: tuple[str, ...] = ()
     nonlinear_parameters: tuple[str, ...] = ()
     parameter_constraints: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)
     basis_terms: tuple[str, ...] = ()
-    proposed_guard: tuple[dict[str, Any], ...] | None = None
+    proposed_guard: tuple[dict[str, Any], ...] = None  # type: ignore[assignment]
     requested_dependencies: tuple[str, ...] = ()
     feature_role_map: dict[str, str] = field(default_factory=dict)
     claim: str = ""
     falsifiable_predictions: tuple[dict[str, Any], ...] = ()
+    concept_spec: dict[str, Any] | None = None
+    wormhole_specs: tuple[dict[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.base_theory_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", self.base_theory_sha256):
@@ -527,6 +884,18 @@ class TheoryPatch:
         object.__setattr__(self, "proposed_guard", guard)
         object.__setattr__(self, "feature_role_map", dict(self.feature_role_map))
         object.__setattr__(self, "falsifiable_predictions", _dict_records(self.falsifiable_predictions, "falsifiable_predictions"))
+
+        norm_concept_spec: dict[str, Any] | None = None
+        if self.concept_spec is not None:
+            if not isinstance(self.concept_spec, dict):
+                raise ValueError("TheoryPatch concept_spec must be a dict or None")
+            norm_concept_spec = ConceptContract.from_dict(self.concept_spec).to_dict()
+        elif self.operation == "InventOperator":
+            raise ValueError("InventOperator TheoryPatch requires a non-empty concept_spec")
+
+        norm_wh_specs = _dict_records(self.wormhole_specs, "wormhole_specs") if self.wormhole_specs else ()
+        object.__setattr__(self, "concept_spec", norm_concept_spec)
+        object.__setattr__(self, "wormhole_specs", norm_wh_specs)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TheoryPatch:
@@ -659,6 +1028,12 @@ class TheoryNode:
         # The live theory references a retired mechanism via an archival pointer.
         if self.epistemic_status in {"limiting_case", "collapsed", "regrounded", "deprecated"}:
             return 0.35
+        if self.layer_role == "concept":
+            raw_cc = self.metadata.get("concept_contract")
+            if isinstance(raw_cc, ConceptContract):
+                return raw_cc.mdl_bits()
+            if isinstance(raw_cc, dict):
+                return ConceptContract.from_dict(raw_cc).mdl_bits()
         mechanism = self.metadata.get("symbolic_mechanism")
         if isinstance(mechanism, SymbolicMechanism):
             mechanism = mechanism.to_dict()

@@ -441,6 +441,25 @@ class CounterfactualDecisionSnapshot:
     world_id: str = ""
 
 
+def _invoke_invent_operator_if_available(
+    engine: DialecticalRevisionEngine,
+    theory: GlobalTheoryState,
+    obs: WorldObservation,
+    diagnosis: ConflictDiagnosis,
+    initial_rmse: float,
+) -> list[CandidateProposal]:
+    fn = getattr(engine, "_propose_invent_operator", None)
+    if not callable(fn):
+        return []
+    try:
+        return list(fn(theory, obs, diagnosis, initial_rmse))
+    except TypeError:
+        try:
+            return list(fn(theory, obs, initial_rmse))
+        except TypeError:
+            return list(fn(theory, obs))
+
+
 def generate_proposals_for_family(
     engine: DialecticalRevisionEngine,
     family: str,
@@ -459,7 +478,12 @@ def generate_proposals_for_family(
     if family == "LocalExpr":
         return engine._propose_local_expressions(theory, obs, diagnosis)
     if family == "Generalize":
-        return engine._propose_generalize(theory, obs, initial_rmse)
+        out = list(engine._propose_generalize(theory, obs, initial_rmse))
+        if getattr(engine, "concept_evolution_enabled", False) and "InventOperator" in engine.allowed_actions:
+            out.extend(_invoke_invent_operator_if_available(engine, theory, obs, diagnosis, initial_rmse))
+        return out
+    if family == "InventOperator":
+        return _invoke_invent_operator_if_available(engine, theory, obs, diagnosis, initial_rmse)
     if family == "Reground":
         return engine._propose_reground(theory, obs, initial_rmse)
     if family == "Unify":
@@ -2016,6 +2040,12 @@ class PolicyGuidedRevisionEngine:
         eng_step = int(
             base_ctx.get("engine_step_counter", getattr(self.engine, "engine_step_counter", 0))
         )
+        th_concept_dig = (
+            str(theory.active_concept_index_digest())
+            if (theory is not None and hasattr(theory, "active_concept_index_digest"))
+            else ""
+        )
+        concept_dig = str(base_ctx.get("active_concept_index_digest", th_concept_dig) or th_concept_dig)
         return normalize_dynamic_decision_context(
             {
                 "active_queries_used": q_used,
@@ -2028,6 +2058,7 @@ class PolicyGuidedRevisionEngine:
                 "policy_guided_active": True,
                 "policy_step_counter": int(self._step_counter),
                 "policy_rng_state": _serialize_rng_state_json(self._rng),
+                "active_concept_index_digest": concept_dig,
             }
         )
 

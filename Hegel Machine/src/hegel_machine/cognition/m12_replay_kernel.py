@@ -83,6 +83,8 @@ VALID_POLICY_OBJECTIVE_MODES: frozenset[str] = frozenset({"none", "legacy_log_co
 VALID_POLICY_WRAPPER_MODES: frozenset[str] = frozenset(
     {"learned", "static_train_prior", "static_heuristic", "random"}
 )
+DEFAULT_CONCEPT_EVOLUTION_ENABLED: bool = False
+DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED: bool = True
 
 REQUIRED_V3_CONFIG_KEYS: frozenset[str] = frozenset(
     {
@@ -118,6 +120,8 @@ U1_V4_EXTENSION_KEYS: frozenset[str] = frozenset(
         "policy_objective_mode",
         "policy_guided_enabled",
         "policy_guided_config",
+        "concept_evolution_enabled",
+        "concept_refutation_cascade_enabled",
     }
 )
 
@@ -292,6 +296,7 @@ def _is_legacy_zero_decision_context(ctx: dict[str, Any] | None) -> bool:
         "policy_guided_active",
         "policy_step_counter",
         "policy_rng_state",
+        "active_concept_index_digest",
     }
     if not set(ctx.keys()).issubset(known_keys):
         return False
@@ -303,6 +308,7 @@ def _is_legacy_zero_decision_context(ctx: dict[str, Any] | None) -> bool:
         and int(ctx.get("policy_step_counter", 0)) == 0
         and ctx.get("engine_rng_state") is None
         and ctx.get("policy_rng_state") is None
+        and not str(ctx.get("active_concept_index_digest") or "")
     )
 
 
@@ -318,13 +324,15 @@ def normalize_dynamic_decision_context(raw_ctx: dict[str, Any] | None) -> dict[s
         "policy_guided_active",
         "policy_step_counter",
         "policy_rng_state",
+        "active_concept_index_digest",
     }
     extra_custom = {
         str(k): deepcopy(v)
         for k, v in sorted(raw_ctx.items())
         if str(k) not in known_keys
     }
-    norm = {
+    concept_dig = str(raw_ctx.get("active_concept_index_digest") or "")
+    norm: dict[str, Any] = {
         "active_queries_used": int(raw_ctx.get("active_queries_used", 0)),
         "active_query_rows_used": int(raw_ctx.get("active_query_rows_used", 0)),
         "engine_step_counter": int(raw_ctx.get("engine_step_counter", 0)),
@@ -334,8 +342,10 @@ def normalize_dynamic_decision_context(raw_ctx: dict[str, Any] | None) -> dict[s
         "policy_guided_active": bool(raw_ctx.get("policy_guided_active", False)),
         "policy_step_counter": int(raw_ctx.get("policy_step_counter", 0)),
         "policy_rng_state": _serialize_rng_state_json(raw_ctx.get("policy_rng_state")),
-        **extra_custom,
     }
+    if concept_dig:
+        norm["active_concept_index_digest"] = concept_dig
+    norm.update(extra_custom)
     if not extra_custom and _is_legacy_zero_decision_context(norm):
         return {}
     return norm
@@ -402,6 +412,18 @@ def extract_dynamic_decision_context(
         "policy_rng_state",
         getattr(wrapper, "_rng", None) if (wrapper is not None and getattr(wrapper, "mode", "") == "random") else None,
     )
+    th_concept_dig = (
+        str(theory.active_concept_index_digest())
+        if (theory is not None and hasattr(theory, "active_concept_index_digest"))
+        else ""
+    )
+    concept_dig = str(
+        eng_exported.get(
+            "active_concept_index_digest",
+            wrap_exported.get("active_concept_index_digest", th_concept_dig),
+        )
+        or th_concept_dig
+    )
 
     return normalize_dynamic_decision_context(
         {
@@ -412,6 +434,7 @@ def extract_dynamic_decision_context(
             "policy_guided_active": pol_active,
             "policy_step_counter": pol_step,
             "policy_rng_state": pol_rng_raw,
+            "active_concept_index_digest": concept_dig,
         }
     )
 
@@ -510,6 +533,15 @@ def compute_decision_state_digest(
         _, norm_ledger = _canonicalize_json_value(aq_ledger)
         if norm_ledger:
             payload["active_query_ledger"] = norm_ledger
+    if hasattr(theory, "active_concept_index"):
+        concept_idx = theory.active_concept_index()
+        if isinstance(concept_idx, dict) and concept_idx:
+            payload["active_concept_index"] = {
+                str(cid): (c.to_dict() if hasattr(c, "to_dict") else deepcopy(c))
+                for cid, c in sorted(concept_idx.items())
+            }
+            if hasattr(theory, "active_concept_index_digest"):
+                payload["active_concept_index_digest"] = str(theory.active_concept_index_digest())
     return canonical_json_hash(payload, length=64)
 
 
@@ -898,6 +930,10 @@ def is_complete_v4_replay_config(cfg: Any) -> bool:
         return False
     if cfg.get("policy_objective_mode") not in VALID_POLICY_OBJECTIVE_MODES:
         return False
+    if not isinstance(cfg.get("concept_evolution_enabled"), bool):
+        return False
+    if not isinstance(cfg.get("concept_refutation_cascade_enabled"), bool):
+        return False
     pg_ok, _, _, _ = _canonicalize_policy_guided_config(
         cfg.get("policy_guided_enabled"),
         cfg.get("policy_guided_config"),
@@ -922,6 +958,8 @@ def _has_nondefault_u1_values(
     active_query_random_seed: int = DEFAULT_ACTIVE_QUERY_RANDOM_SEED,
     policy_objective_mode: str = DEFAULT_POLICY_OBJECTIVE_MODE,
     policy_guided_enabled: bool = False,
+    concept_evolution_enabled: bool = DEFAULT_CONCEPT_EVOLUTION_ENABLED,
+    concept_refutation_cascade_enabled: bool = DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED,
 ) -> bool:
     return (
         epistemic_scoring_mode != DEFAULT_EPISTEMIC_SCORING_MODE
@@ -934,6 +972,8 @@ def _has_nondefault_u1_values(
         or int(active_query_random_seed) != DEFAULT_ACTIVE_QUERY_RANDOM_SEED
         or policy_objective_mode != DEFAULT_POLICY_OBJECTIVE_MODE
         or bool(policy_guided_enabled)
+        or bool(concept_evolution_enabled) != DEFAULT_CONCEPT_EVOLUTION_ENABLED
+        or bool(concept_refutation_cascade_enabled) != DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED
     )
 
 
@@ -1145,6 +1185,28 @@ def extract_engine_replay_config(
     else:
         pol_obj_val = raw_pol_obj
 
+    raw_ce_en = eng_exported.get(
+        "concept_evolution_enabled",
+        getattr(engine, "concept_evolution_enabled", DEFAULT_CONCEPT_EVOLUTION_ENABLED),
+    )
+    if not isinstance(raw_ce_en, bool):
+        reasons.append("invalid_concept_evolution_enabled")
+        ce_en_val = DEFAULT_CONCEPT_EVOLUTION_ENABLED
+        u1_invalid = True
+    else:
+        ce_en_val = bool(raw_ce_en)
+
+    raw_crc_en = eng_exported.get(
+        "concept_refutation_cascade_enabled",
+        getattr(engine, "concept_refutation_cascade_enabled", DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED),
+    )
+    if not isinstance(raw_crc_en, bool):
+        reasons.append("invalid_concept_refutation_cascade_enabled")
+        crc_en_val = DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED
+        u1_invalid = True
+    else:
+        crc_en_val = bool(raw_crc_en)
+
     # Check whether `_propose_local_expressions` was monkeypatched outside `configure_single_action_engine`
     m12_disabled = bool(getattr(engine, "_m12_local_expressions_disabled", False))
     if "_propose_local_expressions" in getattr(engine, "__dict__", {}) and not m12_disabled:
@@ -1222,6 +1284,11 @@ def extract_engine_replay_config(
         "export_replay_config",
         "export_decision_context",
         "restore_decision_context",
+        "concept_evolution_enabled",
+        "concept_refutation_cascade_enabled",
+        "_propose_invent_operator",
+        "_propose_concept_lift",
+        "_propose_concept_instantiate",
     }
     unexpected_attrs = sorted(set(getattr(engine, "__dict__", {}).keys()) - known_engine_attrs)
     if unexpected_attrs:
@@ -1238,6 +1305,8 @@ def extract_engine_replay_config(
         active_query_random_seed=aq_seed_val,
         policy_objective_mode=pol_obj_val,
         policy_guided_enabled=pg_enabled,
+        concept_evolution_enabled=ce_en_val,
+        concept_refutation_cascade_enabled=crc_en_val,
     )
 
     dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
@@ -1275,6 +1344,8 @@ def extract_engine_replay_config(
                 "policy_objective_mode": pol_obj_val,
                 "policy_guided_enabled": bool(pg_enabled),
                 "policy_guided_config": norm_pg_cfg,
+                "concept_evolution_enabled": bool(ce_en_val),
+                "concept_refutation_cascade_enabled": bool(crc_en_val),
             }
         )
     return base_cfg
@@ -1304,6 +1375,8 @@ def build_single_action_replay_config(
     policy_objective_mode: str = DEFAULT_POLICY_OBJECTIVE_MODE,
     policy_guided_enabled: bool = False,
     policy_guided_config: dict[str, Any] | None = None,
+    concept_evolution_enabled: bool = DEFAULT_CONCEPT_EVOLUTION_ENABLED,
+    concept_refutation_cascade_enabled: bool = DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED,
     extra_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build canonical `m12_replay_config_v3` or `m12_replay_config_v4` dict for single-action execution."""
@@ -1334,6 +1407,8 @@ def build_single_action_replay_config(
         or isinstance(disagreement_tol_multiplier, bool)
         or not math.isfinite(float(disagreement_tol_multiplier))
         or float(disagreement_tol_multiplier) <= 0.0
+        or not isinstance(concept_evolution_enabled, bool)
+        or not isinstance(concept_refutation_cascade_enabled, bool)
         or bool(policy_guided_enabled)
         or policy_guided_config is not None
         or _has_nondefault_u1_values(
@@ -1347,6 +1422,8 @@ def build_single_action_replay_config(
             active_query_random_seed=int(active_query_random_seed),
             policy_objective_mode=policy_objective_mode,
             policy_guided_enabled=bool(policy_guided_enabled),
+            concept_evolution_enabled=bool(concept_evolution_enabled),
+            concept_refutation_cascade_enabled=bool(concept_refutation_cascade_enabled),
         )
     )
     raw: dict[str, Any] = {
@@ -1380,6 +1457,8 @@ def build_single_action_replay_config(
                 "policy_objective_mode": policy_objective_mode,
                 "policy_guided_enabled": policy_guided_enabled,
                 "policy_guided_config": policy_guided_config,
+                "concept_evolution_enabled": concept_evolution_enabled,
+                "concept_refutation_cascade_enabled": concept_refutation_cascade_enabled,
             }
         )
     return normalize_replay_execution_config(raw, default_verifier_version=verifier_version)
@@ -1583,7 +1662,21 @@ def normalize_replay_execution_config(
         if not pg_ok:
             reasons.append(pg_reason)
 
-        # If caller supplied unversioned dict whose U1 keys are ALL default, canonicalize cleanly to v3 unless v4 was explicit!
+        ce_raw = raw_config.get("concept_evolution_enabled", DEFAULT_CONCEPT_EVOLUTION_ENABLED)
+        if not isinstance(ce_raw, bool):
+            reasons.append("invalid_concept_evolution_enabled")
+            ce_val = DEFAULT_CONCEPT_EVOLUTION_ENABLED
+        else:
+            ce_val = bool(ce_raw)
+
+        crc_raw = raw_config.get("concept_refutation_cascade_enabled", DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED)
+        if not isinstance(crc_raw, bool):
+            reasons.append("invalid_concept_refutation_cascade_enabled")
+            crc_val = DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED
+        else:
+            crc_val = bool(crc_raw)
+
+        # If caller supplied unversioned dict whose U1/U2 keys are ALL default, canonicalize cleanly to v3 unless v4 was explicit!
         if (
             explicit_schema is None
             and len(reasons) == 0
@@ -1598,6 +1691,8 @@ def normalize_replay_execution_config(
                 active_query_random_seed=aqs_val,
                 policy_objective_mode=po,
                 policy_guided_enabled=pg_en_val,
+                concept_evolution_enabled=ce_val,
+                concept_refutation_cascade_enabled=crc_val,
             )
         ):
             target_v4 = False
@@ -1614,6 +1709,8 @@ def normalize_replay_execution_config(
                 "policy_objective_mode": po,
                 "policy_guided_enabled": bool(pg_en_val),
                 "policy_guided_config": norm_pg_cfg,
+                "concept_evolution_enabled": bool(ce_val),
+                "concept_refutation_cascade_enabled": bool(crc_val),
             }
 
     dedup_reasons = list(dict.fromkeys(r for r in reasons if r))

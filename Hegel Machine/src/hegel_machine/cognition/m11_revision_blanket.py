@@ -40,6 +40,8 @@ from .m11_theory_state import (
     evaluate_basis_matrix,
     evaluate_basis_term,
     extract_basis_variables,
+    extract_called_concepts,
+    extract_node_called_concepts,
 )
 
 if TYPE_CHECKING:
@@ -200,8 +202,9 @@ class ContradictionEngine:
             return matches
 
         seen_digests: set[str] = set()
+        concept_reg = theory.all_concept_contracts()
         for nd in theory.active_nodes():
-            if nd.domain == obs.domain or (not nd.basis_terms and not nd.metadata.get("symbolic_mechanism")):
+            if nd.domain == obs.domain or nd.layer_role == "concept" or (not nd.basis_terms and not nd.metadata.get("symbolic_mechanism")):
                 continue
             sym_raw = nd.metadata.get("symbolic_mechanism")
             sym_mech: SymbolicMechanism | None = None
@@ -245,9 +248,17 @@ class ContradictionEngine:
             best_kind = "role_permutation"
             for perm in permutations(obs.feature_names, k):
                 role_map = {f"__r{idx}": fname for idx, fname in enumerate(perm)}
-                if sym_mech is None:
+                if sym_mech is not None:
+                    pass
+                else:
                     try:
-                        design = evaluate_basis_matrix(abstract_terms, obs.feature_names, x_arr, feature_role_map=role_map)
+                        design = evaluate_basis_matrix(
+                            abstract_terms,
+                            obs.feature_names,
+                            x_arr,
+                            feature_role_map=role_map,
+                            concept_registry=concept_reg,
+                        )
                         _, fit_rmse, _ = _ols_fit_rmse_and_r2(design, y_arr)
                         if fit_rmse < best_perm_rmse:
                             best_perm_rmse = fit_rmse
@@ -272,12 +283,20 @@ class ContradictionEngine:
                             z_env[f"__r{idx_v}"] = z_col
                         if sym_mech is not None:
                             g_pred = np.broadcast_to(
-                                evaluate_basis_term(sym_mech.expression, {**z_env, **sym_mech.parameter_values}, strict=False),
+                                evaluate_basis_term(
+                                    sym_mech.expression,
+                                    {**z_env, **sym_mech.parameter_values},
+                                    strict=False,
+                                    concept_registry=concept_reg,
+                                ),
                                 (x_arr.shape[0],),
                             )
                         else:
                             cols_g = [
-                                np.broadcast_to(evaluate_basis_term(t, z_env, strict=False), (x_arr.shape[0],))
+                                np.broadcast_to(
+                                    evaluate_basis_term(t, z_env, strict=False, concept_registry=concept_reg),
+                                    (x_arr.shape[0],),
+                                )
                                 for t in abstract_terms
                             ]
                             g_pred = np.column_stack(cols_g) @ np.asarray(nd.weights, dtype=float)
@@ -423,19 +442,32 @@ class ContradictionEngine:
                 donor_nd = theory.nodes.get(bound_wh.source_node_id)
                 if donor_nd is None or donor_nd.epistemic_status != "active":
                     continue
-                donor_obls = [
-                    obl
-                    for obl in theory.obligations.values()
-                    if obl.ever_validated
-                    and (obl.domain == donor_nd.domain or donor_nd.node_id in obl.explanation_path)
-                ]
+                if donor_nd.layer_role == "concept":
+                    raw_c = donor_nd.metadata.get("concept_contract") or {}
+                    c_id_src = str(raw_c.get("concept_id", ""))
+                    donor_obls = [
+                        obl
+                        for obl in theory.obligations.values()
+                        if obl.ever_validated
+                        and obl.domain != obs.domain
+                        and bool(c_id_src and c_id_src in obl.bound_concept_versions)
+                    ]
+                    rec_wh_actions = ["Generalize", "AncestorReweight", "Unify", "Specialize", "LocalRefit"]
+                else:
+                    donor_obls = [
+                        obl
+                        for obl in theory.obligations.values()
+                        if obl.ever_validated
+                        and (obl.domain == donor_nd.domain or donor_nd.node_id in obl.explanation_path)
+                    ]
+                    rec_wh_actions = ["Unify", "Specialize", "LocalRefit"]
                 if donor_obls and all(obl.is_currently_validated for obl in donor_obls):
                     return ConflictDiagnosis(
                         conflict_kind="wormhole_morphism_mismatch",
                         residual_rmse=rmse,
                         tolerance=obs.tolerance,
                         explanation_path=list(explanation_path),
-                        recommended_actions=["Unify", "Specialize", "LocalRefit"],
+                        recommended_actions=rec_wh_actions,
                         candidate_causes=["wormhole_morphism_mismatch", "localized_regime_exception"],
                         diagnostics={
                             "wormhole_id": bound_wh.wormhole_id,
@@ -469,6 +501,7 @@ class ContradictionEngine:
             )
 
         # 4. Shared ancestor failure across multiple branches / multi-layer path
+        concept_reg = theory.all_concept_contracts()
         if explanation_path:
             for anc_id in explanation_path[:-1]:
                 anc = theory.nodes.get(anc_id)
@@ -476,7 +509,13 @@ class ContradictionEngine:
                     continue
                 role_map = theory._effective_role_map(anc, obs.domain)
                 try:
-                    phi_anc = evaluate_basis_matrix(anc.basis_terms, obs.feature_names, x_arr, feature_role_map=role_map)
+                    phi_anc = evaluate_basis_matrix(
+                        anc.basis_terms,
+                        obs.feature_names,
+                        x_arr,
+                        feature_role_map=role_map,
+                        concept_registry=concept_reg,
+                    )
                     _, _, r2_anc = _ols_fit_rmse_and_r2(phi_anc, resid)
                 except (KeyError, ValueError):
                     r2_anc = 0.0
@@ -515,6 +554,7 @@ class ContradictionEngine:
                         obs.feature_names,
                         x_joint,
                         feature_role_map=role_map,
+                        concept_registry=concept_reg,
                     )
                     w_joint, _, r2_joint = _ols_fit_rmse_and_r2(phi_joint, y_joint)
                     obs_fit_rmse = float(
@@ -523,7 +563,11 @@ class ContradictionEngine:
                                 (
                                     y_arr
                                     - evaluate_basis_matrix(
-                                        leaf.basis_terms, obs.feature_names, x_arr, feature_role_map=role_map
+                                        leaf.basis_terms,
+                                        obs.feature_names,
+                                        x_arr,
+                                        feature_role_map=role_map,
+                                        concept_registry=concept_reg,
                                     )
                                     @ w_joint
                                 )
@@ -542,6 +586,7 @@ class ContradictionEngine:
                                             obl.observation.feature_names,
                                             obl.observation.x_rows,
                                             feature_role_map=role_map,
+                                            concept_registry=concept_reg,
                                         )
                                         @ w_joint
                                     )
@@ -788,7 +833,8 @@ class DynamicRevisionBlanket:
         d_sep_stopped: set[str] = set()
         boundary_certs: dict[str, dict[str, Any]] = {}
 
-        # ATMS-memoized directional BFS across parents, children, and lateral wormhole peers
+        # ATMS-memoized directional BFS across parents, children, concepts, and lateral wormhole peers
+        c_nid_map = theory.concept_node_id_map()
         visited: set[str] = set(b_edit_set)
         queue: deque[tuple[str, float | None]] = deque((nid, perturbation_bound) for nid in sorted(b_edit_set))
 
@@ -797,6 +843,29 @@ class DynamicRevisionBlanket:
             cur_nd = theory.nodes.get(cur_id)
             if cur_nd is None:
                 continue
+
+            # Inspect upstream ConceptContracts called by `cur_nd` (or higher-order concept dependencies)
+            upstream_c_nids: list[str] = []
+            if cur_nd.layer_role == "concept":
+                raw_c = cur_nd.metadata.get("concept_contract") or {}
+                for dep_cid in (*(raw_c.get("dependency_concept_versions") or {}).keys(), *extract_called_concepts([str(raw_c.get("body_ir", ""))])):
+                    if str(dep_cid) in c_nid_map:
+                        upstream_c_nids.append(c_nid_map[str(dep_cid)])
+            else:
+                for cid in (*extract_node_called_concepts(cur_nd), *(cur_nd.metadata.get("bound_concept_versions") or {}).keys()):
+                    if str(cid) in c_nid_map:
+                        upstream_c_nids.append(c_nid_map[str(cid)])
+            for up_cnid in upstream_c_nids:
+                b_inspect_set.add(up_cnid)
+                if up_cnid not in visited and diagnosis is not None and diagnosis.conflict_kind in {
+                    "shared_ancestor_failure",
+                    "multi_branch_generalization_opportunity",
+                    "interventional_causal_refutation",
+                    "wormhole_morphism_mismatch",
+                }:
+                    visited.add(up_cnid)
+                    b_verify_set.add(up_cnid)
+                    queue.append((up_cnid, cur_eps))
 
             # Inspect parents (upward premise tracing)
             for pid in cur_nd.parent_node_ids:
@@ -1020,9 +1089,27 @@ class DynamicRevisionBlanket:
         children: dict[str, set[str]] = {}
         wormhole_targets: dict[str, set[str]] = {}
         for state in states:
+            c_map = state.concept_node_id_map()
             for node in state.nodes.values():
                 for pid in node.parent_node_ids:
                     children.setdefault(pid, set()).add(node.node_id)
+                if node.layer_role == "concept":
+                    raw_c = node.metadata.get("concept_contract") or {}
+                    dep_cids = (
+                        *(raw_c.get("dependency_concept_versions") or {}).keys(),
+                        *extract_called_concepts([str(raw_c.get("body_ir", ""))]),
+                    )
+                    for dep_cid in dep_cids:
+                        if str(dep_cid) in c_map:
+                            children.setdefault(c_map[str(dep_cid)], set()).add(node.node_id)
+                else:
+                    called_cids = (
+                        *extract_node_called_concepts(node),
+                        *(node.metadata.get("bound_concept_versions") or {}).keys(),
+                    )
+                    for cid in called_cids:
+                        if str(cid) in c_map:
+                            children.setdefault(c_map[str(cid)], set()).add(node.node_id)
             for wh in state.wormholes.values():
                 if wh.epistemic_status != "revoked":
                     wormhole_targets.setdefault(wh.source_node_id, set()).add(wh.target_node_id)
@@ -1128,8 +1215,26 @@ class DynamicRevisionBlanket:
                 if node.domain in global_domains:
                     expanded_to_global = True
                     affected_domains.update(str(dom) for dom in (node.metadata.get("domain_role_maps") or {}))
-                else:
+                elif node.layer_role != "concept":
                     affected_domains.add(node.domain)
+
+        old_all_concepts = theory.all_concept_contracts()
+        new_all_concepts = candidate_theory.all_concept_contracts()
+        changed_concept_ids: set[str] = set(old_all_concepts) ^ set(new_all_concepts)
+        for cid in set(old_all_concepts) & set(new_all_concepts):
+            if old_all_concepts[cid].to_dict() != new_all_concepts[cid].to_dict():
+                changed_concept_ids.add(cid)
+        c_cascade_progress = True
+        while c_cascade_progress:
+            c_cascade_progress = False
+            for c_dict in (old_all_concepts, new_all_concepts):
+                for cid, c_obj in c_dict.items():
+                    if cid in changed_concept_ids:
+                        continue
+                    refs = set(c_obj.dependency_concept_versions.keys()) | set(extract_called_concepts([c_obj.body_ir]))
+                    if refs & changed_concept_ids:
+                        changed_concept_ids.add(cid)
+                        c_cascade_progress = True
 
         old_digests: dict[str, str] = {}
         new_digests: dict[str, str] = {}
@@ -1138,13 +1243,13 @@ class DynamicRevisionBlanket:
         route_check_ids = changed_ids | wormhole_affected_targets
         wormhole_changed_domains = {
             state.nodes[tid].domain
-            for tid in (b_verify_set - changed_ids) | wormhole_affected_targets
+            for tid in b_verify_set | wormhole_affected_targets
             for state in states
-            if tid in state.nodes
+            if tid in state.nodes and state.nodes[tid].layer_role != "concept"
         }
         for domain in {obl.domain for obl in theory.obligations.values()}:
             old_digests[domain] = theory.domain_guard_digest(domain)
-            if domain in wormhole_changed_domains:
+            if domain in wormhole_changed_domains or changed_concept_ids:
                 new_digests[domain] = candidate_theory.domain_guard_digest(domain)
             old_predictors[domain] = theory._predictive_routing_candidates(domain)
             routes: list[tuple[GlobalTheoryState, TheoryNode]] = []
@@ -1164,14 +1269,24 @@ class DynamicRevisionBlanket:
         reused: list[str] = []
         for eid, obl in theory.obligations.items():
             domain = obl.domain
-            bound_changed = bool(set(obl.bound_node_versions) & b_verify_set)
+            bound_changed = bool(set(obl.bound_node_versions) & b_verify_set) or bool(
+                set(obl.bound_concept_versions) & changed_concept_ids
+            )
             if bound_changed:
                 affected_domains.add(domain)
             versions_match = all(
                 nid in theory.nodes and theory.nodes[nid].version == version
                 for nid, version in obl.bound_node_versions.items()
+            ) and all(
+                cid in new_all_concepts
+                and new_all_concepts[cid].is_executable
+                and new_all_concepts[cid].version == c_ver
+                for cid, c_ver in obl.bound_concept_versions.items()
             )
-            wh_domain_changed = domain in wormhole_changed_domains and new_digests.get(domain) != old_digests[domain]
+            wh_domain_changed = (
+                (domain in wormhole_changed_domains or bool(changed_concept_ids))
+                and new_digests.get(domain) != old_digests[domain]
+            )
             if (
                 eid == conflict_evidence_id
                 or not _has_reusable_prediction(obl)
@@ -1303,6 +1418,7 @@ def _predictions_equal(first: PredictionResult | None, second: PredictionResult 
         and first.in_scope_mask == second.in_scope_mask
         and first.explanation_path == second.explanation_path
         and first.bound_node_versions == second.bound_node_versions
+        and first.executed_concept_versions == second.executed_concept_versions
         and np.array_equal(first.values, second.values, equal_nan=True)
     )
 

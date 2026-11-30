@@ -121,9 +121,9 @@ _DEFAULT_MODE = _DefaultMode("live")
 
 def resolve_m11_3_arm_spec(arm_label: str) -> dict[str, Any]:
     """Map an `M11.3` benchmark arm label to `(engine_arm, use_external_proposer, allowed_operations)`."""
+    legacy_ops = tuple(op for op in M11_ACTION_SPACE if op not in {"AcquireObservation", "InventOperator"})
     if arm_label == "Live_FullHegel":
-        ops = tuple(op for op in M11_ACTION_SPACE if op != "AcquireObservation")
-        return {"arm_label": arm_label, "engine_arm": "FullHegel", "use_external_proposer": True, "allowed_operations": ops}
+        return {"arm_label": arm_label, "engine_arm": "FullHegel", "use_external_proposer": True, "allowed_operations": legacy_ops}
     if arm_label == "Live_WormholeDAG":
         ops = ("NoChange", "LocalRefit", "Reuse", "Specialize", "Unify")
         return {"arm_label": arm_label, "engine_arm": "WormholeDAG", "use_external_proposer": True, "allowed_operations": ops}
@@ -131,13 +131,12 @@ def resolve_m11_3_arm_spec(arm_label: str) -> dict[str, Any]:
         ops = ("NoChange", "LocalRefit", "Specialize")
         return {"arm_label": arm_label, "engine_arm": "EqualExprLocal", "use_external_proposer": True, "allowed_operations": ops}
     if arm_label == "ZeroToken_FullHegel":
-        ops = tuple(op for op in M11_ACTION_SPACE if op != "AcquireObservation")
-        return {"arm_label": arm_label, "engine_arm": "FullHegel", "use_external_proposer": False, "allowed_operations": ops}
+        return {"arm_label": arm_label, "engine_arm": "FullHegel", "use_external_proposer": False, "allowed_operations": legacy_ops}
     raise ValueError(f"Unknown M11.3 arm label: {arm_label!r} (expected one of {M11_3_DEV_ARMS})")
 
 
-def allowed_operations_for_engine_arm(arm: str) -> tuple[str, ...]:
-    """Canonical allowed external `TheoryPatch` operations for each engine arm."""
+def allowed_operations_for_engine_arm(arm: str, *, allow_concept_invention: bool = False) -> tuple[str, ...]:
+    """Canonical allowed external `TheoryPatch` operations for each engine arm (legacy default excludes InventOperator)."""
     if arm == "EqualExprLocal":
         return ("NoChange", "LocalRefit", "Specialize")
     if arm == "GrowingTree":
@@ -148,7 +147,8 @@ def allowed_operations_for_engine_arm(arm: str) -> tuple[str, ...]:
         return ("NoChange", "LocalRefit", "AncestorReweight", "Reuse")
     if arm == "FlatArchive":
         return ("NoChange", "LocalRefit")
-    return tuple(op for op in M11_ACTION_SPACE if op != "AcquireObservation")
+    excluded = {"AcquireObservation"} if allow_concept_invention else {"AcquireObservation", "InventOperator"}
+    return tuple(op for op in M11_ACTION_SPACE if op not in excluded)
 
 
 def compute_scope1_v2_cost_units(
@@ -296,111 +296,183 @@ def _matches_output_schema(value: Any, schema: dict[str, Any]) -> bool:
     return "enum" not in schema or value in schema["enum"]
 
 
-def build_patch_output_json_schema(allowed_operations: tuple[str, ...] | list[str]) -> dict[str, Any]:
+def build_patch_output_json_schema(
+    allowed_operations: tuple[str, ...] | list[str],
+    *,
+    allow_concept_invention: bool = False,
+) -> dict[str, Any]:
     """Build strict OpenAI/Codex structured-output JSON Schema (`additionalProperties: false` everywhere)."""
-    ops = [op for op in allowed_operations if op in M11_ACTION_SPACE and op != "AcquireObservation"]
+    valid_space = (
+        {*M11_ACTION_SPACE, "InventOperator"}
+        if allow_concept_invention
+        else {op for op in M11_ACTION_SPACE if op != "InventOperator"}
+    )
+    ops = [op for op in allowed_operations if op in valid_space and op != "AcquireObservation"]
     if not ops:
         ops = ["NoChange"]
+
+    guard_clause_schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["field", "op", "value"],
+        "properties": {
+            "field": {"type": "string"},
+            "op": {"type": "string", "enum": ["<", "<=", ">", ">=", "=="]},
+            "value": {"type": "number"},
+        },
+    }
+    param_bound_schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["param", "low", "high"],
+        "properties": {
+            "param": {"type": "string"},
+            "low": {"type": ["number", "null"]},
+            "high": {"type": ["number", "null"]},
+        },
+    }
+
+    req_fields = [
+        "operation",
+        "target_node_ids",
+        "domain",
+        "proposed_expression",
+        "linear_parameters",
+        "nonlinear_parameters",
+        "parameter_constraints",
+        "basis_terms",
+        "proposed_guard",
+        "requested_dependencies",
+        "feature_role_map",
+        "claim",
+        "falsifiable_predictions",
+    ]
+    props: dict[str, Any] = {
+        "operation": {"type": "string", "enum": ops},
+        "target_node_ids": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "Existing active TheoryNode IDs from active_theory_nodes targeted by this operation "
+                "([] ONLY for brand-new domain Specialize or fresh InventOperator; NEVER put feature/variable names here)."
+            ),
+        },
+        "domain": {"type": "string"},
+        "proposed_expression": {"type": ["string", "null"]},
+        "linear_parameters": {"type": "array", "items": {"type": "string"}},
+        "nonlinear_parameters": {"type": "array", "items": {"type": "string"}},
+        "parameter_constraints": {
+            "type": "array",
+            "items": param_bound_schema,
+        },
+        "basis_terms": {"type": "array", "items": {"type": "string"}},
+        "proposed_guard": {
+            "type": ["array", "null"],
+            "items": guard_clause_schema,
+        },
+        "requested_dependencies": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "Node IDs of OTHER existing active TheoryNodes composed by this patch. "
+                "ALWAYS set to [] (empty array) unless explicitly referencing an active node_id; "
+                "NEVER put observed feature/column names (like u_0, x_0, q_1) here!"
+            ),
+        },
+        "feature_role_map": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["role", "feature"],
+                "properties": {
+                    "role": {"type": "string"},
+                    "feature": {"type": "string"},
+                },
+            },
+            "description": (
+                "Optional abstract variable-alias bindings ONLY when proposed_expression uses abstract "
+                "Python identifier aliases not in feature_names. ALWAYS set to [] (empty array) whenever "
+                "proposed_expression directly uses observed feature_names!"
+            ),
+        },
+        "claim": {"type": "string"},
+        "falsifiable_predictions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["regime", "expected_behavior"],
+                "properties": {
+                    "regime": {"type": "string"},
+                    "expected_behavior": {"type": "string"},
+                },
+            },
+        },
+    }
+
+    if allow_concept_invention:
+        req_fields.append("concept_spec")
+        props["concept_spec"] = {
+            "type": ["object", "null"],
+            "additionalProperties": False,
+            "required": [
+                "concept_id",
+                "input_roles",
+                "output_role",
+                "body_ir",
+                "parameter_names",
+                "parameter_constraints",
+                "dependency_concept_versions",
+                "applicability_guard",
+            ],
+            "properties": {
+                "concept_id": {
+                    "type": "string",
+                    "description": (
+                        "Identifier for a new or revised reusable scientific concept (e.g. 'c_op_0', 'c_op_1', "
+                        "'c_coupled'; must NOT collide with Python builtins or sin/cos/exp/log/log1p/sqrt/tanh/abs)."
+                    ),
+                },
+                "input_roles": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Ordered canonical input roles of the concept, e.g. ['__a0'] or ['__a0', '__a1'].",
+                },
+                "output_role": {"type": "string"},
+                "body_ir": {
+                    "type": "string",
+                    "description": (
+                        "Typed symbolic expression over input_roles, parameter_names, base math functions, "
+                        "and active concept calls (for 2nd-order concepts C_2(C_1(__a0), __a1))."
+                    ),
+                },
+                "parameter_names": {"type": "array", "items": {"type": "string"}},
+                "parameter_constraints": {"type": "array", "items": param_bound_schema},
+                "dependency_concept_versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["concept_id", "version"],
+                        "properties": {
+                            "concept_id": {"type": "string"},
+                            "version": {"type": "number"},
+                        },
+                    },
+                },
+                "applicability_guard": {
+                    "type": ["array", "null"],
+                    "items": guard_clause_schema,
+                },
+            },
+        }
 
     patch_item_schema: dict[str, Any] = {
         "type": "object",
         "additionalProperties": False,
-        "required": [
-            "operation",
-            "target_node_ids",
-            "domain",
-            "proposed_expression",
-            "linear_parameters",
-            "nonlinear_parameters",
-            "parameter_constraints",
-            "basis_terms",
-            "proposed_guard",
-            "requested_dependencies",
-            "feature_role_map",
-            "claim",
-            "falsifiable_predictions",
-        ],
-        "properties": {
-            "operation": {"type": "string", "enum": ops},
-            "target_node_ids": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": (
-                    "Existing active TheoryNode IDs from active_theory_nodes targeted by this operation "
-                    "([] ONLY for brand-new domain Specialize; NEVER put feature/variable names here)."
-                ),
-            },
-            "domain": {"type": "string"},
-            "proposed_expression": {"type": ["string", "null"]},
-            "linear_parameters": {"type": "array", "items": {"type": "string"}},
-            "nonlinear_parameters": {"type": "array", "items": {"type": "string"}},
-            "parameter_constraints": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["param", "low", "high"],
-                    "properties": {
-                        "param": {"type": "string"},
-                        "low": {"type": ["number", "null"]},
-                        "high": {"type": ["number", "null"]},
-                    },
-                },
-            },
-            "basis_terms": {"type": "array", "items": {"type": "string"}},
-            "proposed_guard": {
-                "type": ["array", "null"],
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["field", "op", "value"],
-                    "properties": {
-                        "field": {"type": "string"},
-                        "op": {"type": "string", "enum": ["<", "<=", ">", ">=", "=="]},
-                        "value": {"type": "number"},
-                    },
-                },
-            },
-            "requested_dependencies": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": (
-                    "Node IDs of OTHER existing active TheoryNodes composed by this patch. "
-                    "ALWAYS set to [] (empty array) unless explicitly referencing an active node_id; "
-                    "NEVER put observed feature/column names (like u_0, x_0, q_1) here!"
-                ),
-            },
-            "feature_role_map": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["role", "feature"],
-                    "properties": {
-                        "role": {"type": "string"},
-                        "feature": {"type": "string"},
-                    },
-                },
-                "description": (
-                    "Optional abstract variable-alias bindings ONLY when proposed_expression uses abstract "
-                    "Python identifier aliases not in feature_names. ALWAYS set to [] (empty array) whenever "
-                    "proposed_expression directly uses observed feature_names!"
-                ),
-            },
-            "claim": {"type": "string"},
-            "falsifiable_predictions": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["regime", "expected_behavior"],
-                    "properties": {
-                        "regime": {"type": "string"},
-                        "expected_behavior": {"type": "string"},
-                    },
-                },
-            },
-        },
+        "required": req_fields,
+        "properties": props,
     }
 
     return {
@@ -425,6 +497,7 @@ def build_public_proposer_context(
     blanket: RevisionBlanketResult | None,
     allowed_operations: tuple[str, ...],
     max_patches: int = 4,
+    allow_concept_invention: bool = False,
 ) -> dict[str, Any]:
     """Serialize strictly prefix-causal, zero-leakage public scientific context for the sandbox."""
     if obs.noise_std_hint is not None:
@@ -465,6 +538,8 @@ def build_public_proposer_context(
     current_domain_active_ids: list[str] = []
     donor_node_ids: list[str] = []
     for nd in public_state.active_nodes():
+        if allow_concept_invention and nd.layer_role == "concept":
+            continue
         dmaps = (nd.metadata or {}).get("domain_role_maps") or {}
         if nd.domain == obs.domain or (nd.domain in {"*", "global", "abstract"} and obs.domain in dmaps):
             current_domain_active_ids.append(nd.node_id)
@@ -488,8 +563,8 @@ def build_public_proposer_context(
             }
         )
 
-    return {
-        "schema_version": "m11_3_public_context_v2",
+    payload: dict[str, Any] = {
+        "schema_version": "u2_3_public_context_v3" if allow_concept_invention else "m11_3_public_context_v2",
         "base_theory_sha256": str(public_state.theory_sha256()),
         "max_patches": int(max_patches),
         "allowed_operations": [op for op in allowed_operations if op != "AcquireObservation"],
@@ -526,6 +601,59 @@ def build_public_proposer_context(
             else None
         ),
     }
+
+    if allow_concept_invention:
+        active_concepts_list: list[dict[str, Any]] = []
+        concept_map = (
+            public_state.active_concept_index()
+            if hasattr(public_state, "active_concept_index")
+            else {}
+        )
+        for cid, c_obj in sorted((concept_map or {}).items()):
+            c_dict = c_obj.to_dict() if hasattr(c_obj, "to_dict") else dict(c_obj)
+            active_concepts_list.append(
+                {
+                    "concept_id": str(cid),
+                    "version": int(c_dict.get("version", 1)),
+                    "input_roles": list(c_dict.get("input_roles", ())),
+                    "output_role": str(c_dict.get("output_role", "y")),
+                    "body_ir": str(c_dict.get("body_ir", "")),
+                    "parameter_names": list(c_dict.get("parameter_names", ())),
+                    "parameter_values": {
+                        str(k): round(float(v), 6)
+                        for k, v in sorted((c_dict.get("parameter_values") or {}).items())
+                    },
+                    "dependency_concept_versions": {
+                        str(k): int(v)
+                        for k, v in sorted((c_dict.get("dependency_concept_versions") or {}).items())
+                    },
+                    "applicability_guard": list(c_dict.get("applicability_guard") or ()),
+                    "epistemic_status": str(c_dict.get("epistemic_status", "active")),
+                }
+            )
+        active_wh_list: list[dict[str, Any]] = []
+        for wid, wh_obj in sorted((getattr(public_state, "wormholes", None) or {}).items()):
+            wh_dict = wh_obj.to_dict() if hasattr(wh_obj, "to_dict") else dict(wh_obj)
+            if wh_dict.get("epistemic_status") == "revoked":
+                continue
+            active_wh_list.append(
+                {
+                    "wormhole_id": str(wid),
+                    "source_node_id": str(wh_dict.get("source_node_id", "")),
+                    "target_node_id": str(wh_dict.get("target_node_id", "")),
+                    "morphism_kind": str(wh_dict.get("morphism_kind", "")),
+                    "input_mapping": deepcopy(wh_dict.get("input_mapping") or {}),
+                    "output_mapping": deepcopy(wh_dict.get("output_mapping") or {}),
+                    "epistemic_status": str(wh_dict.get("epistemic_status", "")),
+                }
+            )
+        payload["active_concepts"] = active_concepts_list
+        payload["active_wormholes"] = active_wh_list
+        payload["allowed_expression_grammar"]["active_callable_concepts"] = [
+            f"{c['concept_id']}({', '.join(c['input_roles'])})" for c in active_concepts_list
+        ]
+
+    return payload
 
 
 def verify_sandbox_isolation(
@@ -590,8 +718,8 @@ def verify_sandbox_isolation(
             )
 
 
-def _build_proposer_system_instructions(max_patches: int) -> str:
-    return (
+def _build_proposer_system_instructions(max_patches: int, *, allow_concept_invention: bool = False) -> str:
+    base_txt = (
         "You are an isolated mathematical physics hypothesis proposer for the Hegel Machine.\n"
         "You operate in a strict zero-tool, read-only sandbox containing ONLY `public_context.json`.\n\n"
         "EXACT `TheoryPatch` STRUCTURAL & SCIENTIFIC RULES (host verifier rejects any violation!):\n"
@@ -655,8 +783,34 @@ def _build_proposer_system_instructions(max_patches: int) -> str:
         "     writes observed `feature_names` directly!\n"
         "   - On pure zero-mean white noise around an already accurate linear/simple model over the SAME `x` range,\n"
         "     prefer `NoChange` (`patches: []`) rather than overfitting nonlinear terms!\n"
-        "Return valid JSON matching the output schema."
     )
+    if not allow_concept_invention:
+        return base_txt + "Return valid JSON matching the output schema."
+
+    u2_txt = (
+        "6. STAGE U2 REUSABLE SCIENTIFIC CONCEPT INVENTION, HIGHER-ORDER COMPOSITION & DIALECTICAL CONCEPT REVISION:\n"
+        "   - Inspect `active_concepts` and `active_wormholes` in `public_context.json`!\n"
+        "   - When `InventOperator` is in `allowed_operations` and data exhibits a reusable nonlinear/transcendental\n"
+        "     scientific kernel (or a composite higher-order kernel built on an active base concept `c_id` in\n"
+        "     `active_concepts`!), emit an `InventOperator` patch with a non-null `concept_spec`:\n"
+        "       * `concept_id`: valid identifier (e.g. `\"c_kernel\"` or `\"c_mod\"`; NOT a builtin/math primitive).\n"
+        "       * `input_roles`: canonical ordered input slots `[\"__a0\"]` or `[\"__a0\", \"__a1\"]`.\n"
+        "       * `output_role`: `\"y\"`.\n"
+        "       * `body_ir`: canonical expression over `input_roles`, `parameter_names`, base math primitives\n"
+        "         (`sin, cos, tanh, exp, log1p, sqrt, abs`), AND active lower-order concepts `c_id(__a0)` when\n"
+        "         constructing `C_2(C_1(__a0), __a1)` (listing `[{\"concept_id\": c_id, \"version\": v}]`\n"
+        "         in `dependency_concept_versions`!).\n"
+        "       * Pair `concept_spec` with `proposed_expression` calling the concept on observed features (e.g.\n"
+        "         `A * c_kernel(x_0) + c0` with `linear_parameters: [\"A\", \"c0\"]`), OR set `concept_spec: null`\n"
+        "         on ordinary patches that do not invent/revise a concept.\n"
+        "   - CONCEPT REVISION (`C_1 -> C_1'`): When new regime data contradicts an existing concept `c_id` in\n"
+        "     `active_concepts` (revealing an unseen higher-regime structural or parametric shift shared across domains),\n"
+        "     emit an `InventOperator` or `Generalize` patch revising `concept_spec` with the SAME `concept_id`\n"
+        "     and upgraded `body_ir` so the host blanket propagates `c_id` v1 -> v2 across all dependent composite\n"
+        "     concepts `C_2(c_id)` and peer domains! Conversely, if two domains genuinely obey incompatible physics,\n"
+        "     keep `concept_spec: null` and specialize locally without corrupting the donor concept!\n"
+    )
+    return base_txt + u2_txt + "Return valid JSON matching the output schema."
 
 
 def _normalize_raw_patch_dict(raw: dict[str, Any], base_theory_sha256: str, default_domain: str) -> TheoryPatch:
@@ -683,6 +837,29 @@ def _normalize_raw_patch_dict(raw: dict[str, Any], base_theory_sha256: str, defa
                 raise ValueError("Invalid feature_role_map item")
             rm_dict[str(item["role"])] = str(item["feature"])
         payload["feature_role_map"] = rm_dict
+
+    raw_cs = payload.get("concept_spec")
+    if isinstance(raw_cs, dict):
+        cs_norm = dict(raw_cs)
+        cs_pc = cs_norm.get("parameter_constraints")
+        if isinstance(cs_pc, list):
+            cs_pc_dict: dict[str, list[float | None]] = {}
+            for item in cs_pc:
+                if not isinstance(item, dict) or "param" not in item:
+                    raise ValueError("Invalid concept_spec.parameter_constraints item")
+                cs_pc_dict[str(item["param"])] = [item.get("low"), item.get("high")]
+            cs_norm["parameter_constraints"] = cs_pc_dict
+        cs_dep = cs_norm.get("dependency_concept_versions")
+        if isinstance(cs_dep, list):
+            dep_dict: dict[str, int] = {}
+            for item in cs_dep:
+                if not isinstance(item, dict) or "concept_id" not in item or "version" not in item:
+                    raise ValueError("Invalid concept_spec.dependency_concept_versions item")
+                dep_dict[str(item["concept_id"])] = int(item["version"])
+            cs_norm["dependency_concept_versions"] = dep_dict
+        if cs_norm.get("applicability_guard") is None:
+            cs_norm["applicability_guard"] = []
+        payload["concept_spec"] = cs_norm
 
     return TheoryPatch.from_dict(payload)
 
@@ -717,15 +894,20 @@ class IsolatedGPTTheoryProposer:
         pause_on_infra_failure: bool | None = None,
         raw_events_dir: str | Path | None = None,
         prior_call_receipts: Sequence[ProposerCallReceipt | dict[str, Any]] = (),
+        allow_concept_invention: bool = False,
     ) -> None:
         self.mode = "mock" if mode is _DEFAULT_MODE and mock_response_fn is not None else str(mode)
         if self.mode not in {"live", "mock"} or (self.mode == "mock") != (mock_response_fn is not None):
             raise ValueError("Select live mode without a mock or mock mode with mock_response_fn")
         self.arm = str(arm)
+        self.allow_concept_invention = bool(allow_concept_invention)
+        default_ops = allowed_operations_for_engine_arm(self.arm)
+        if self.allow_concept_invention and self.arm == "FullHegel" and "InventOperator" not in default_ops:
+            default_ops = (*default_ops, "InventOperator")
         self.allowed_operations = (
             tuple(allowed_operations)
             if allowed_operations is not None
-            else allowed_operations_for_engine_arm(self.arm)
+            else default_ops
         )
         self.model = str(model)
         self.reasoning_effort = str(reasoning_effort)
@@ -761,6 +943,10 @@ class IsolatedGPTTheoryProposer:
         }
         self.verification_receipts = VerificationReceiptStore()
         self.last_sandbox_dir: Path | None = None
+        self.replay_callback_id = (
+            f"isolated_gpt_proposer:{self.mode}:{self.arm}:u2={int(self.allow_concept_invention)}:{self.model}:{self.reasoning_effort}"
+        )
+        self.replay_identity = self.replay_callback_id
 
     @staticmethod
     def _discover_codex_executable() -> str:
@@ -863,9 +1049,16 @@ class IsolatedGPTTheoryProposer:
                 blanket=blanket,
                 allowed_operations=self.allowed_operations,
                 max_patches=self.max_patches,
+                allow_concept_invention=self.allow_concept_invention,
             )
-            output_schema = build_patch_output_json_schema(self.allowed_operations)
-            instructions_txt = _build_proposer_system_instructions(self.max_patches)
+            output_schema = build_patch_output_json_schema(
+                self.allowed_operations,
+                allow_concept_invention=self.allow_concept_invention,
+            )
+            instructions_txt = _build_proposer_system_instructions(
+                self.max_patches,
+                allow_concept_invention=self.allow_concept_invention,
+            )
 
             ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
             schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)
