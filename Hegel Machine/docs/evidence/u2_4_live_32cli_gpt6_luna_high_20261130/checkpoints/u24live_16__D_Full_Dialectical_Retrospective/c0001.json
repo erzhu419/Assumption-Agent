@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b4f51a9042e846d1ac3abbca4d4af252",
+  "run_id": "aead687adae81472",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aead687adae81472_c0001_oibx22n7",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b4f51a9042e846d1ac3abbca4d4af252",
+      "attempt_uuid": "f1ba59a8ccd24d3499e8fac2ebbdc10a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+      "known_usage": {
+        "input_tokens": 9417,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1735,
+        "scope1_v2_cost_units": 9214.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9214.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f66dd7faf3447125bd1047b7aa57466a9beefe26d120c87df9967564a07afc9b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_16__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "36214ddfdf389dec6c9c1c19a66f8176617f98d23325c139b830d2a830ae8918",
+  "mode": "live",
+  "prompt_tokens": 9417,
+  "uncached_prompt_tokens": 1481,
+  "cached_tokens": 7936,
+  "completion_tokens": 1735,
+  "total_tokens": 11152,
+  "proxy_v1_u_025c_1o": 5200,
+  "proxy_v2_u_010c_4o": 9214,
+  "scope1_v2_cost_units": 9214.6,
+  "wall_ms": 37719.51,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a monotone increase with steadily diminishing increments, consistent with a logarithmic response. The zero-offset form is the simpler candidate; the affine-offset alternative tests whether the response has a nonzero limit near zero. Both are proposed for the new domain with a broad nonnegative-driver guard.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response law explains the observed concave increase in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For nonnegative c_0, the response increases while its slope decreases as c_0 grows.",
+          "regime": "Across and beyond the observed c_0 range, while k*c_0 remains positive."
+        },
+        {
+          "expected_behavior": "The response approaches zero as c_0 approaches zero.",
+          "regime": "Near c_0 = 0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k * c_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response with an affine offset allows a nonzero limiting response near c_0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with decreasing slope over the observed range when A and k are positive.",
+          "regime": "Observed and larger nonnegative c_0 values."
+        },
+        {
+          "expected_behavior": "The response approaches the fitted offset as c_0 approaches zero.",
+          "regime": "Near c_0 = 0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+  "started_at_utc": "2026-11-30T17:20:18.395981+00:00",
+  "ended_at_utc": "2026-11-30T17:20:54.970265+00:00"
+}

@@ -1,0 +1,139 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "0026296ab16f4591a689a19db1e0c8bc",
+  "run_id": "5a906011bd962975",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "c3ca6a522a317c6974520a39c532566b909474b58f64159905cca220e69eade4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5a906011bd962975_c0003_nw87sz8d",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0026296ab16f4591a689a19db1e0c8bc",
+      "attempt_uuid": "629057eca705414aa60e7ecc933e153b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_02",
+      "base_theory_sha256": "c3ca6a522a317c6974520a39c532566b909474b58f64159905cca220e69eade4",
+      "request_sha256": "06f22bd09dbf0772508efdbb57000f921af359ace5988407c9103b506d2a2fb5",
+      "known_usage": {
+        "input_tokens": 13216,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2960,
+        "scope1_v2_cost_units": 17913.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17913.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6a3d555fb02b3be02657d12ff0884a2657d4ace58959460bc8e5ece287f70c1f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_09__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cad439af8d9128ac423fbeb0fda55c3444e756807347387c87161c27f73596e7",
+  "mode": "live",
+  "prompt_tokens": 13216,
+  "uncached_prompt_tokens": 5280,
+  "cached_tokens": 7936,
+  "completion_tokens": 2960,
+  "total_tokens": 16176,
+  "proxy_v1_u_025c_1o": 10224,
+  "proxy_v2_u_010c_4o": 17913,
+  "scope1_v2_cost_units": 17913.6,
+  "wall_ms": 60265.27,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_2 is a new domain with no active explanation. Its two observed drivers both plausibly contribute to the response, while the validated one-input concept does not qualitatively match the evident increase across the current data. Try the parsimonious bivariate affine form first, followed by a quadratic form to capture curvature or interaction if needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c3ca6a522a317c6974520a39c532566b909474b58f64159905cca220e69eade4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * s_0 + B * s_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit a bivariate affine response for dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_1, the response changes linearly with s_0.",
+          "regime": "Across the observed s_0 range with s_1 held fixed."
+        },
+        {
+          "expected_behavior": "At fixed s_0, the response changes linearly with s_1.",
+          "regime": "Across the observed s_1 range with s_0 held fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c3ca6a522a317c6974520a39c532566b909474b58f64159905cca220e69eade4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * s_0 + B * s_1 + C * s_0 * s_1 + D * s_0**2 + E * s_1**2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit a quadratic bivariate response if affine dependence does not explain dom_2 within tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curvature in either driver or an interaction between drivers accounts for systematic departures from an affine response.",
+          "regime": "Across the observed s_0 and s_1 ranges."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "06f22bd09dbf0772508efdbb57000f921af359ace5988407c9103b506d2a2fb5",
+  "started_at_utc": "2026-11-30T17:18:25.321975+00:00",
+  "ended_at_utc": "2026-11-30T17:19:24.615494+00:00"
+}

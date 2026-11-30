@@ -1,0 +1,108 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d715d442adb440a38a9199beff6e5f7e",
+  "run_id": "ee514d8fa53373ef",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ee514d8fa53373ef_c0001_c7o3qw4s",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d715d442adb440a38a9199beff6e5f7e",
+      "attempt_uuid": "7b71637c7b7c4e6089a37ba8664a30cc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "42898a210863a48a69430d38214abb6014760a62b6175a67dc84c55b33881406",
+      "known_usage": {
+        "input_tokens": 9836,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1317,
+        "scope1_v2_cost_units": 8422.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8422.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6fc4fc9bef3daf9a20053277e17594873c4d6b8fc5c426cddb13f89108f06608",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_10__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4426e61c81d35b8bedcbf35297893f9192a1f0db84612b0de29a5892d7fc2b3e",
+  "mode": "live",
+  "prompt_tokens": 9836,
+  "uncached_prompt_tokens": 2412,
+  "cached_tokens": 7424,
+  "completion_tokens": 1317,
+  "total_tokens": 11153,
+  "proxy_v1_u_025c_1o": 5585,
+  "proxy_v2_u_010c_4o": 8422,
+  "scope1_v2_cost_units": 8422.4,
+  "wall_ms": 29466.84,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response is near zero at the smallest q_m values, grows steeply over the middle of the range, and levels near 3.26 at high q_m. A saturating exponential in q_m squared captures this progression parsimoniously, while the random-looking q_n values show no evident systematic relation to y. No historical batches exist, so this candidate explains the full observed domain range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*q_m**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from approximately zero and saturates as a function of the squared driver q_m; q_n does not enter the proposed law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small nonnegative q_m, y rises approximately quadratically from zero; at larger q_m, y approaches a finite plateau.",
+          "regime": "q_m >= 0"
+        },
+        {
+          "expected_behavior": "At fixed q_m, changing q_n does not systematically change y.",
+          "regime": "across the observed q_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "42898a210863a48a69430d38214abb6014760a62b6175a67dc84c55b33881406",
+  "started_at_utc": "2026-11-30T17:17:24.666088+00:00",
+  "ended_at_utc": "2026-11-30T17:17:53.130934+00:00"
+}

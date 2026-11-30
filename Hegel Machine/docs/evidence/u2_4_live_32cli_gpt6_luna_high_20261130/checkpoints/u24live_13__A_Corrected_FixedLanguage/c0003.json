@@ -1,0 +1,110 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "77daad7aae4240daa68e67057937f1cc",
+  "run_id": "3e758089de855987",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "99366c01c2c948b738d5a416e4424abac4435b09f79880677a3697aad1ca6f47",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3e758089de855987_c0003_57bfseyc",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "77daad7aae4240daa68e67057937f1cc",
+      "attempt_uuid": "84eff7445e6844e9a3f14781f4bdc5e7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_02",
+      "base_theory_sha256": "99366c01c2c948b738d5a416e4424abac4435b09f79880677a3697aad1ca6f47",
+      "request_sha256": "10047e766357e72c389956b85d1d7fcdb6c03b541c4da5c286b2a36e01ae3203",
+      "known_usage": {
+        "input_tokens": 12445,
+        "cached_input_tokens": 0,
+        "output_tokens": 3033,
+        "scope1_v2_cost_units": 24577.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24577.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1ccb702ae789ea58ba63cf6c3313ca7b69fcabebe81550c579ed538026d605d1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_13__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "822247cbfc8162b60190afa2d446a88801b8fc1b22c463a3ca431fe63dca28d0",
+  "mode": "live",
+  "prompt_tokens": 12445,
+  "uncached_prompt_tokens": 12445,
+  "cached_tokens": 0,
+  "completion_tokens": 3033,
+  "total_tokens": 15478,
+  "proxy_v1_u_025c_1o": 15478,
+  "proxy_v2_u_010c_4o": 24577,
+  "scope1_v2_cost_units": 24577.0,
+  "wall_ms": 62179.06,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_2 is a new domain, but its response is not qualitatively compatible with the validated donor law: over the observed g_a range the response does not show the donor's simple saturating shape. A guarded domain-specific model allows saturation with g_a while testing an additive contribution from g_b; the host can fit parameters and verify the full observation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "99366c01c2c948b738d5a416e4424abac4435b09f79880677a3697aad1ca6f47",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k*g_a**2)) + B*g_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response rises with g_a and approaches a plateau, with an additional additive dependence on g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, increasing g_a produces a rising response that eventually levels off.",
+          "regime": "g_a from near zero through and beyond the observed range"
+        },
+        {
+          "expected_behavior": "At fixed g_a, changes in g_b shift the response additively rather than changing the saturation scale.",
+          "regime": "g_b within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "10047e766357e72c389956b85d1d7fcdb6c03b541c4da5c286b2a36e01ae3203",
+  "started_at_utc": "2026-11-30T17:18:27.649506+00:00",
+  "ended_at_utc": "2026-11-30T17:19:27.748912+00:00"
+}

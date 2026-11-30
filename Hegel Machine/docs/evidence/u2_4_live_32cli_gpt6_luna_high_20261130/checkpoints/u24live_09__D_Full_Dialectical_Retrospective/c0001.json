@@ -1,0 +1,123 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2df89752ce9f4bb0bf0b263ed241e223",
+  "run_id": "bf03ab6a7e855434",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bf03ab6a7e855434_c0001_jys5k91b",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2df89752ce9f4bb0bf0b263ed241e223",
+      "attempt_uuid": "a98e5a1123fa4811bda3a46a72d8c6f6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "041ba075d80863fadd0b4ed85d76632e64d5a92cfcf6822c351b0dc815fe7ef1",
+      "known_usage": {
+        "input_tokens": 10433,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1336,
+        "scope1_v2_cost_units": 8634.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8634.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e72496b8c02cfe93efc808e55e0d5e2cf51d3b9464b06690e86d32035b31c303",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_09__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6eba6e31098e75a395aaf8cc320a5c9b2982e3bc325592c0291ec0d1bfd54238",
+  "mode": "live",
+  "prompt_tokens": 10433,
+  "uncached_prompt_tokens": 2497,
+  "cached_tokens": 7936,
+  "completion_tokens": 1336,
+  "total_tokens": 11769,
+  "proxy_v1_u_025c_1o": 5817,
+  "proxy_v2_u_010c_4o": 8634,
+  "scope1_v2_cost_units": 8634.6,
+  "wall_ms": 30051.79,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 40 observations show a smooth increase over low p_0 followed by a gradual decline at larger p_0, while p_1 varies without an evident systematic effect. A saturating rise multiplied by exponential decay captures this unimodal shape parsimoniously; the affine offset allows the host to test whether a nonzero baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating-rise and gradual-decay response to p_0 explains the observed rise and downturn; p_1 is not needed to account for the trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive p_0, response initially rises, reaches one maximum, then declines; variation in p_1 alone does not systematically shift the response.",
+          "regime": "Observed p_0 range, with p_1 varying across its observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "041ba075d80863fadd0b4ed85d76632e64d5a92cfcf6822c351b0dc815fe7ef1",
+  "started_at_utc": "2026-11-30T17:17:23.059562+00:00",
+  "ended_at_utc": "2026-11-30T17:17:52.109365+00:00"
+}

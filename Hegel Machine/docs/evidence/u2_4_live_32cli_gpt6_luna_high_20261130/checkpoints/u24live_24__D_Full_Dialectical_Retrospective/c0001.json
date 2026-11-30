@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8d8dfaa2051b4f33922df0467d18a8ee",
+  "run_id": "3896d5f512d429d2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3896d5f512d429d2_c0001_11_kfli7",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8d8dfaa2051b4f33922df0467d18a8ee",
+      "attempt_uuid": "4ecd8f272c1e49f6a4074dc46fb23eae",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+      "known_usage": {
+        "input_tokens": 10438,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2572,
+        "scope1_v2_cost_units": 13468.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13468.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d33dc8b0f473d74948e6fc534d0466a78c69386381bb80878242168769619695",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_24__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 10438,
+  "uncached_prompt_tokens": 2374,
+  "cached_tokens": 8064,
+  "completion_tokens": 2572,
+  "total_tokens": 13010,
+  "proxy_v1_u_025c_1o": 6962,
+  "proxy_v2_u_010c_4o": 13468,
+  "scope1_v2_cost_units": 13468.4,
+  "wall_ms": 53273.95,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only batch shows a smooth rise to a broad maximum followed by a decline as w_p increases. The second feature w_q varies irregularly and does not show an evident systematic relation to the response. An exponential saturation minus a linear term is a compact candidate spanning the observed rise and fall; the offset alternative allows nonzero behavior near zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * w_p)) - B * w_p",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises and then declines smoothly with w_p; an exponential saturation opposed by a linear trend can capture both regimes. w_q is consistent with scatter and is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially increases with w_p, reaches a maximum, and then declines approximately linearly at larger w_p.",
+          "regime": "w_p >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * w_p)) - B * w_p + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset-extended exponential saturation opposed by a linear trend allows a nonzero response as w_p approaches zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as w_p approaches zero, then rises to a maximum and declines at larger w_p.",
+          "regime": "w_p >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+  "started_at_utc": "2026-11-30T17:23:03.344686+00:00",
+  "ended_at_utc": "2026-11-30T17:23:53.899903+00:00"
+}

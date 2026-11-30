@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b6badf3c404042f1a4fceb5bebb60e1f",
+  "run_id": "e07786ffbb7c2255",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e07786ffbb7c2255_c0001_o8h75pam",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b6badf3c404042f1a4fceb5bebb60e1f",
+      "attempt_uuid": "8d06c3c7944a4d0fa57ac6ae818e7266",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b99d39aa40d358ec6a0b67b4719ab56df076703a7b6da3fdff9f0df532cf3958",
+      "known_usage": {
+        "input_tokens": 10422,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1786,
+        "scope1_v2_cost_units": 10423.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10423.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1ec4b66706e05ee9fd6900a9ce46914c31b9e0eb7929d584f0f968bc95ad3dbb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_27__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "924e470451cbddfc362f731431ab67b7ceaf04eb29fd0b2c7373178435419ee4",
+  "mode": "live",
+  "prompt_tokens": 10422,
+  "uncached_prompt_tokens": 2486,
+  "cached_tokens": 7936,
+  "completion_tokens": 1786,
+  "total_tokens": 12208,
+  "proxy_v1_u_025c_1o": 6256,
+  "proxy_v2_u_010c_4o": 10423,
+  "scope1_v2_cost_units": 10423.6,
+  "wall_ms": 38112.65,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth rise followed by a broad maximum and decline with increasing g_a; g_b varies without an evident systematic relationship. A peaked exponential response is a parsimonious candidate, with an offset version as a fallback if the response does not approach zero at g_a = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a * exp(-k * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single peaked response explains the observed rise and decline as a driver-dependent exponential response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is zero at driver value zero, rises to one peak, then declines for larger positive driver values.",
+          "regime": "g_a >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a * exp(-k * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset exponential response accommodates a nonzero baseline while retaining the same peaked shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline at driver value zero, rises to one peak, then declines toward that baseline.",
+          "regime": "g_a >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b99d39aa40d358ec6a0b67b4719ab56df076703a7b6da3fdff9f0df532cf3958",
+  "started_at_utc": "2026-11-30T17:23:36.356499+00:00",
+  "ended_at_utc": "2026-11-30T17:24:12.877388+00:00"
+}

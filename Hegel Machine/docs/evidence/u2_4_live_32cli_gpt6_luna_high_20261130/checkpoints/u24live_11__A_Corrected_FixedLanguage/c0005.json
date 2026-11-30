@@ -1,0 +1,135 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "248404225eb14d72b199f76a28f91075",
+  "run_id": "80c2944b1c7f4036",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "5e63dc674bae24677aff2fe433cc271a68bd61d8869d79ff802a19751d5e898b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_80c2944b1c7f4036_c0005_tep12qat",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "248404225eb14d72b199f76a28f91075",
+      "attempt_uuid": "84e07de5a3794d1db5a57a00de4668cf",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "5e63dc674bae24677aff2fe433cc271a68bd61d8869d79ff802a19751d5e898b",
+      "request_sha256": "e4a45e8628d5db8defd4b10c64ff6eb6bff755f7a2c95d685316dbf8c6aa9863",
+      "known_usage": {
+        "input_tokens": 13048,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2292,
+        "scope1_v2_cost_units": 15534.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15534.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cda9ca1354d20d9a99c60d73b663251f7c7df9358b3b0c1a6d1ea21b99f5511c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_11__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 13048,
+  "uncached_prompt_tokens": 5624,
+  "cached_tokens": 7424,
+  "completion_tokens": 2292,
+  "total_tokens": 15340,
+  "proxy_v1_u_025c_1o": 9772,
+  "proxy_v2_u_010c_4o": 15534,
+  "scope1_v2_cost_units": 15534.4,
+  "wall_ms": 47402.51,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has no active node. Its five observations do not show a monotonic saturating response to either individual driver, so the validated saturation wormhole is not a sound donor for Unify. Propose a compact bilinear form first and a more flexible polynomial alternative to test whether curvature in b_u is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5e63dc674bae24677aff2fe433cc271a68bd61d8869d79ff802a19751d5e898b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A + B*b_u + C*b_v + D*(b_u*b_v)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, response is an affine combination of b_u, b_v, and their interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Within the observed nonnegative b_u range, response follows a bilinear surface in b_u and b_v; deviations beyond tolerance would falsify this form.",
+          "regime": "dom_4, b_u >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5e63dc674bae24677aff2fe433cc271a68bd61d8869d79ff802a19751d5e898b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [
+        "1",
+        "b_u",
+        "b_v",
+        "(b_u*b_v)",
+        "(b_u**2)"
+      ],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, response is a second-order polynomial surface in the observed drivers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is predicted by a fixed polynomial surface over nonnegative b_u; systematic residuals beyond tolerance would falsify this form.",
+          "regime": "dom_4, b_u >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e4a45e8628d5db8defd4b10c64ff6eb6bff755f7a2c95d685316dbf8c6aa9863",
+  "started_at_utc": "2026-11-30T17:19:51.825373+00:00",
+  "ended_at_utc": "2026-11-30T17:20:36.915839+00:00"
+}

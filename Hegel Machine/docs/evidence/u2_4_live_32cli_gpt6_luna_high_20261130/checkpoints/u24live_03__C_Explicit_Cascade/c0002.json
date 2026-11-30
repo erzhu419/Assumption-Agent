@@ -1,0 +1,138 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "efe5574daa6840f19c551c5d9b49eaa6",
+  "run_id": "0c4273be42b578b6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "075289c95957720e24e114fc5d9ada5434fd0a97c4d8f8ae23691bcb1caf4432",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0c4273be42b578b6_c0002_uqlc2osh",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "efe5574daa6840f19c551c5d9b49eaa6",
+      "attempt_uuid": "8696a06a63e2462b97fe17151aff0097",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "075289c95957720e24e114fc5d9ada5434fd0a97c4d8f8ae23691bcb1caf4432",
+      "request_sha256": "a2e9d2795567c82528c4e52f518fd35cd46b6fe78994bcf83f3ec063965dcfc3",
+      "known_usage": {
+        "input_tokens": 11583,
+        "cached_input_tokens": 0,
+        "output_tokens": 1479,
+        "scope1_v2_cost_units": 17499.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17499.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "164884e2649344169e8acf9b6c61f2095b30aa84c43bc52b91630b1b61b5821e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_03__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11583,
+  "uncached_prompt_tokens": 11583,
+  "cached_tokens": 0,
+  "completion_tokens": 1479,
+  "total_tokens": 13062,
+  "proxy_v1_u_025c_1o": 13062,
+  "proxy_v2_u_010c_4o": 17499,
+  "scope1_v2_cost_units": 17499.0,
+  "wall_ms": 32646.86,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch shows a monotone saturating response to q_n with q_m appearing to be scatter. This is qualitatively compatible with the existing donor law, so Unify is the simplest first candidate. The response is below zero near the smallest observed q_n while the donor form tends to zero at zero input; the specialized offset form provides a fallback that can capture this difference.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "075289c95957720e24e114fc5d9ada5434fd0a97c4d8f8ae23691bcb1caf4432",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The output follows the same saturating response form as the donor domain, with q_n as the driver and q_m having no evident systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As q_n increases, the output rises and approaches a plateau; variation in q_m alone should not produce a systematic shift.",
+          "regime": "Nonnegative q_n over the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "075289c95957720e24e114fc5d9ada5434fd0a97c4d8f8ae23691bcb1caf4432",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * q_n**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "k1": [
+          1e-06,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The output rises with q_n and saturates, with an offset that permits a negative response near zero; q_m contributes no evident systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output approaches c0 as q_n approaches zero and approaches c0 + A as q_n becomes large.",
+          "regime": "Nonnegative q_n; q_m variation at fixed q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a2e9d2795567c82528c4e52f518fd35cd46b6fe78994bcf83f3ec063965dcfc3",
+  "started_at_utc": "2026-11-30T17:16:33.023562+00:00",
+  "ended_at_utc": "2026-11-30T17:17:04.706779+00:00"
+}

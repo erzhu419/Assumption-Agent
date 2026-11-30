@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "8a04e889d19d4bbc8e93037db03a2aee",
+  "run_id": "e8bfcd909f669ad1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "7a28ec82042885ef5148385e347dc1abe7480a5b6084b1f92eea4533d6f25936",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e8bfcd909f669ad1_c0005_pqmlum6j",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8a04e889d19d4bbc8e93037db03a2aee",
+      "attempt_uuid": "67ec3b19af024000bf4dcab5324dee7a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "7a28ec82042885ef5148385e347dc1abe7480a5b6084b1f92eea4533d6f25936",
+      "request_sha256": "860ee563a6055ecaf1c274905ba4394178861726067cf79d59d7052c298448f9",
+      "known_usage": {
+        "input_tokens": 15447,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2119,
+        "scope1_v2_cost_units": 16780.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16780.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a46b6cf48104acbb9309ba90c0aae76ffdfd67b6cb9d1b6a15ad81d2087ccea7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_21__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 15447,
+  "uncached_prompt_tokens": 7511,
+  "cached_tokens": 7936,
+  "completion_tokens": 2119,
+  "total_tokens": 17566,
+  "proxy_v1_u_025c_1o": 11614,
+  "proxy_v2_u_010c_4o": 16780,
+  "scope1_v2_cost_units": 16780.6,
+  "wall_ms": 45305.01,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing linear mechanism explains the low-d_m historical batch but fails on the current extension, which rises to a maximum and then declines. A stretched-exponential response can approximate a linear law over the narrow historical range while describing the current peak and decline with one smooth expression. The observed d_n variation appears scatter rather than a systematic driver.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7a28ec82042885ef5148385e347dc1abe7480a5b6084b1f92eea4533d6f25936",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k1 * (d_m ** p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "p": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_0 with a single peaked response law that is approximately linear at small d_m and declines at larger d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small positive d_m, output is approximately proportional to d_m; over the observed larger range it rises to a peak and then declines.",
+          "regime": "d_m from 0.025 to 5.86"
+        },
+        {
+          "expected_behavior": "Variation in d_n at fixed d_m should not systematically change the output.",
+          "regime": "observed d_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7a28ec82042885ef5148385e347dc1abe7480a5b6084b1f92eea4533d6f25936",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k1 * (d_m ** p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "p": [
+          0.1,
+          2.0
+        ],
+        "c0": [
+          null,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_0 with a peaked response law and an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a baseline as d_m approaches zero, followed by a rise and decline over the observed range.",
+          "regime": "d_m from 0.025 to 5.86"
+        },
+        {
+          "expected_behavior": "Variation in d_n at fixed d_m should not systematically change the output.",
+          "regime": "observed d_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "860ee563a6055ecaf1c274905ba4394178861726067cf79d59d7052c298448f9",
+  "started_at_utc": "2026-11-30T17:22:42.213894+00:00",
+  "ended_at_utc": "2026-11-30T17:23:26.391951+00:00"
+}

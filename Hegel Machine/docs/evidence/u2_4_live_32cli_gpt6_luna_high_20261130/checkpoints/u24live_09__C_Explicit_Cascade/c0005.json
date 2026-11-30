@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "447db51ea11f45b09874f91870990eba",
+  "run_id": "babc1f1eb84b389d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "3ae6dac45a19a13e27cbd5f1b414e5f45bccefad04fc950824ad4892b7c7a1ab",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_babc1f1eb84b389d_c0005_ugaid0t9",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "447db51ea11f45b09874f91870990eba",
+      "attempt_uuid": "aa2e44685713425f8548035ac3b211d2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_04",
+      "base_theory_sha256": "3ae6dac45a19a13e27cbd5f1b414e5f45bccefad04fc950824ad4892b7c7a1ab",
+      "request_sha256": "b7be05e9db46d242e1f83c1ca860f9fdf2b1a233dadcb0b283c99410dfd7f3f4",
+      "known_usage": {
+        "input_tokens": 13757,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2101,
+        "scope1_v2_cost_units": 15018.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15018.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9acc7431ebf06aa2563ef8e1b9047b6801821cba0232976ce8f1b12585cfca45",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_09__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e2007118db0220cce8dfb81cc535f017cff773e36e464083578fdb017b6bd33",
+  "mode": "live",
+  "prompt_tokens": 13757,
+  "uncached_prompt_tokens": 5821,
+  "cached_tokens": 7936,
+  "completion_tokens": 2101,
+  "total_tokens": 15858,
+  "proxy_v1_u_025c_1o": 9906,
+  "proxy_v2_u_010c_4o": 15018,
+  "scope1_v2_cost_units": 15018.6,
+  "wall_ms": 44167.27,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_4 is a new domain with only five observations and no active explanation. The output is nonmonotonic across the observed inputs, so a parsimonious affine candidate is listed first, followed by a smooth periodic alternative. Neither existing donor law is sufficiently compatible to justify a Unify patch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3ae6dac45a19a13e27cbd5f1b414e5f45bccefad04fc950824ad4892b7c7a1ab",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * n_p + B * n_q + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domain-local affine law for dom_4",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, output varies linearly with n_p.",
+          "regime": "Observed n_p range [0.22, 2.9]"
+        },
+        {
+          "expected_behavior": "At fixed n_p, output varies linearly with n_q.",
+          "regime": "Observed n_q range [0.3, 2.0]"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3ae6dac45a19a13e27cbd5f1b414e5f45bccefad04fc950824ad4892b7c7a1ab",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * sin(k1 * n_p + k2 * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          -10.0,
+          10.0
+        ],
+        "k2": [
+          -10.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Smooth periodic two-input law for dom_4",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output varies periodically with a linear combination of the two inputs.",
+          "regime": "Observed n_p range [0.22, 2.9] and n_q range [0.3, 2.0]"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b7be05e9db46d242e1f83c1ca860f9fdf2b1a233dadcb0b283c99410dfd7f3f4",
+  "started_at_utc": "2026-11-30T17:19:36.933101+00:00",
+  "ended_at_utc": "2026-11-30T17:20:19.933568+00:00"
+}

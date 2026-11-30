@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ce3cd11396a948be8250e77cc8d32d49",
+  "run_id": "098a1d9b585471a6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "317325c3667b44c6be009c567a343d93846dda83c66c169719a13fd77a4936bc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_098a1d9b585471a6_c0002__921k35z",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ce3cd11396a948be8250e77cc8d32d49",
+      "attempt_uuid": "96c97083d2ec48789160a347d7fc7a11",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_01",
+      "base_theory_sha256": "317325c3667b44c6be009c567a343d93846dda83c66c169719a13fd77a4936bc",
+      "request_sha256": "8564a17e8457a76ea54163f246be66d36bab44be05bea362d2b4d0f4bbb772b4",
+      "known_usage": {
+        "input_tokens": 11645,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2343,
+        "scope1_v2_cost_units": 13759.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13759.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e2a7b1b2a480a3e7550440248f088cf7b7c22957316bb1f65852b214d1b8a5dd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_00__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fb845ce7fd70056237ef948fb7e02fdf2253ed3fafde34d8af4ebb995d6457b7",
+  "mode": "live",
+  "prompt_tokens": 11645,
+  "uncached_prompt_tokens": 3581,
+  "cached_tokens": 8064,
+  "completion_tokens": 2343,
+  "total_tokens": 13988,
+  "proxy_v1_u_025c_1o": 7940,
+  "proxy_v2_u_010c_4o": 13759,
+  "scope1_v2_cost_units": 13759.4,
+  "wall_ms": 48562.97,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has no active nodes. Its response varies systematically with b_v, while b_u appears to be scatter. The observed curve falls to an interior minimum and then rises, unlike the existing donor's positive response branch; a domain-specific law is proposed instead of unifying them. The offset-bearing power-exponential candidate is the parsimonious shape for a trough with asymmetric sides, with a quadratic bowl as an alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "317325c3667b44c6be009c567a343d93846dda83c66c169719a13fd77a4936bc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 - A * b_v**B * exp(-C * b_v)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "c0": [
+          null,
+          null
+        ],
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.1,
+          2.0
+        ],
+        "C": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a baseline minus a positive power-exponential hump in b_v; b_u is incidental scatter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has an interior minimum and rises again at large b_v.",
+          "regime": "b_v > 0"
+        },
+        {
+          "expected_behavior": "The power-exponential contribution approaches zero as b_v approaches zero, leaving the baseline.",
+          "regime": "b_v approaches 0 from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "317325c3667b44c6be009c567a343d93846dda83c66c169719a13fd77a4936bc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (b_v - k1)**2",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "c0": [
+          null,
+          null
+        ],
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately a convex bowl in b_v with a free baseline; b_u is incidental scatter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single minimum and rises on either side of it.",
+          "regime": "b_v across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8564a17e8457a76ea54163f246be66d36bab44be05bea362d2b4d0f4bbb772b4",
+  "started_at_utc": "2026-11-30T17:16:38.682825+00:00",
+  "ended_at_utc": "2026-11-30T17:17:25.313498+00:00"
+}

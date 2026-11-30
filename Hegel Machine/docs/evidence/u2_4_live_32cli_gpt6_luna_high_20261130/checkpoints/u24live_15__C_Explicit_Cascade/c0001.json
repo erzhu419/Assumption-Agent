@@ -1,0 +1,110 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4eb6cbf04abb42379663d49f18389dbc",
+  "run_id": "2d2b8b851a5ea6c8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2d2b8b851a5ea6c8_c0001__b06ee21",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4eb6cbf04abb42379663d49f18389dbc",
+      "attempt_uuid": "39e858359ea7497583dc8495b9625003",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f0aec693cb0f41c97bc0987917b12099e18263d5c24339479b44fcde52c210cd",
+      "known_usage": {
+        "input_tokens": 10439,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1929,
+        "scope1_v2_cost_units": 11012.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11012.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7af43c57040c0e575662da7bcb85dfa19fb99afc18709e3f2e9abb8f8c2011d2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_15__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "776ca7f3e4746ea270b256c4b568867641307cc3ff035f8ecfb514e09878cf29",
+  "mode": "live",
+  "prompt_tokens": 10439,
+  "uncached_prompt_tokens": 2503,
+  "cached_tokens": 7936,
+  "completion_tokens": 1929,
+  "total_tokens": 12368,
+  "proxy_v1_u_025c_1o": 6416,
+  "proxy_v2_u_010c_4o": 11012,
+  "scope1_v2_cost_units": 11012.6,
+  "wall_ms": 41833.84,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response rises rapidly at low s_0, peaks, then declines at larger s_0, while s_1 varies without an evident systematic relationship to the output. A saturating exponential plus a linear trend can express both regimes with a single smooth law and an explicit zero-driver offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) + B * s_0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response combined with a linear decline explains the rise and subsequent fall in output as s_0 increases; s_1 is consistent with irrelevant scatter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive k1 and A, the saturating component rises with s_0 while the linear term eventually yields a declining response when B is negative.",
+          "regime": "Across the observed s_0 range from about 0.16 to 3.78"
+        },
+        {
+          "expected_behavior": "The response approaches c0 as s_0 approaches zero.",
+          "regime": "Near s_0 = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f0aec693cb0f41c97bc0987917b12099e18263d5c24339479b44fcde52c210cd",
+  "started_at_utc": "2026-11-30T17:18:27.243545+00:00",
+  "ended_at_utc": "2026-11-30T17:19:08.105641+00:00"
+}

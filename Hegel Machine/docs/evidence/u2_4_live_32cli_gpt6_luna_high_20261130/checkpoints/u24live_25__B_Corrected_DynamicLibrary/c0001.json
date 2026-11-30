@@ -1,0 +1,113 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d81d3a2b19f54a5585b7b313632edfd3",
+  "run_id": "4a164722fdb04403",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a164722fdb04403_c0001_jxguyjr3",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d81d3a2b19f54a5585b7b313632edfd3",
+      "attempt_uuid": "cca967aeaa5c42cab63fd75b3dc33ee1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3151b9269a58377451fe376ddde41c2355755af5eb8ea6d57005d4b549fcc7ab",
+      "known_usage": {
+        "input_tokens": 10425,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1800,
+        "scope1_v2_cost_units": 10482.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10482.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e6caac079290f6c88b4ebcda657ac1369329bcbebb11d98ce5b3738c5dde0ad8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_25__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2b5e75b044882224df26de34e96177a7c80b3f0d3804e5bb391f3789e4612e1f",
+  "mode": "live",
+  "prompt_tokens": 10425,
+  "uncached_prompt_tokens": 2489,
+  "cached_tokens": 7936,
+  "completion_tokens": 1800,
+  "total_tokens": 12225,
+  "proxy_v1_u_025c_1o": 6273,
+  "proxy_v2_u_010c_4o": 10482,
+  "scope1_v2_cost_units": 10482.6,
+  "wall_ms": 38361.63,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The domain has no active theory nodes or historical batches, so propose a guarded symbolic law for its observed response. The response rises smoothly from near zero and saturates near 3 as d_m grows; d_n varies substantially without an apparent systematic effect. A stretched-exponential form captures the changing curvature while omitting an offset, consistent with the near-zero response at small d_m.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * d_m**k2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.5,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating stretched-exponential response to d_m explains the observations; d_n contributes only scatter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As d_m approaches zero, the response approaches zero; it rises monotonically and approaches A at large d_m.",
+          "regime": "d_m >= 0, including beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3151b9269a58377451fe376ddde41c2355755af5eb8ea6d57005d4b549fcc7ab",
+  "started_at_utc": "2026-11-30T17:23:12.506942+00:00",
+  "ended_at_utc": "2026-11-30T17:23:50.868590+00:00"
+}

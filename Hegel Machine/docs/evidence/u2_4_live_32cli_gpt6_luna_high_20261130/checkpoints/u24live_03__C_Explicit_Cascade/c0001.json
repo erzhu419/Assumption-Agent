@@ -1,0 +1,112 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c2cd3b70bac945e6aabcf4f17014a32c",
+  "run_id": "0c4273be42b578b6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0c4273be42b578b6_c0001_uggvjmci",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c2cd3b70bac945e6aabcf4f17014a32c",
+      "attempt_uuid": "43c102592697483283bfdfbd9fc2a378",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4e7fbcc01a9f63e38929488963ff6947a816043cae838dc9eedc70d1b15a0ac3",
+      "known_usage": {
+        "input_tokens": 10539,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1292,
+        "scope1_v2_cost_units": 8564.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8564.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "df43af420514191539c242f54327c4063d41cb4c5a39c3fc63b87896a9fafa54",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_03__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1be199bea36a214caff8404a9e3524a76f7c78c12e9e2d4a8127722d88d6daad",
+  "mode": "live",
+  "prompt_tokens": 10539,
+  "uncached_prompt_tokens": 2603,
+  "cached_tokens": 7936,
+  "completion_tokens": 1292,
+  "total_tokens": 11831,
+  "proxy_v1_u_025c_1o": 5879,
+  "proxy_v2_u_010c_4o": 8564,
+  "scope1_v2_cost_units": 8564.6,
+  "wall_ms": 34678.53,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A parsimonious saturating law in b_u explains the full observed range: the response approaches zero as b_u approaches zero and levels off near a finite asymptote at the largest values. The variation in b_v appears to be scatter rather than a systematic driver. The positive-driver guard is broad and avoids extrapolating this form to unsupported negative b_u.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          1e-06,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The output rises with b_u and saturates, while b_v contributes no evident systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For b_u near zero, y approaches zero; as b_u increases, y rises monotonically toward A.",
+          "regime": "Nonnegative b_u, including values beyond the observed range"
+        },
+        {
+          "expected_behavior": "At fixed b_u, changing b_v should not systematically change y.",
+          "regime": "Across the observed b_v range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4e7fbcc01a9f63e38929488963ff6947a816043cae838dc9eedc70d1b15a0ac3",
+  "started_at_utc": "2026-11-30T17:15:59.068024+00:00",
+  "ended_at_utc": "2026-11-30T17:16:32.793122+00:00"
+}

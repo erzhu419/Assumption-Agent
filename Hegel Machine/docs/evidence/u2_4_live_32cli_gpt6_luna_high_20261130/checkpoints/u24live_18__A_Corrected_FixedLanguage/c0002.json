@@ -1,0 +1,104 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "dc31360424da47d1b29bc61cd7d4c94c",
+  "run_id": "4cb7882cc3eea6c4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4cb7882cc3eea6c4_c0002_divmbgoo",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dc31360424da47d1b29bc61cd7d4c94c",
+      "attempt_uuid": "2ce9b85063994c2ca822f8ed3473a2be",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_01",
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "request_sha256": "e905e149c67bb598a9977c0fedd1bc00dd9d562487257a5430f3d23f2ef82232",
+      "known_usage": {
+        "input_tokens": 9499,
+        "cached_input_tokens": 0,
+        "output_tokens": 1417,
+        "scope1_v2_cost_units": 15167.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15167.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2288a16e87e73a9281c04af35e0c07681de15a7fa0926a408e0d1b5d7ee165fa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_18__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b8d162a26cb24cdfb7476f622be4a5c143e2b75138b2015dc959467bbcd9dd06",
+  "mode": "live",
+  "prompt_tokens": 9499,
+  "uncached_prompt_tokens": 9499,
+  "cached_tokens": 0,
+  "completion_tokens": 1417,
+  "total_tokens": 10916,
+  "proxy_v1_u_025c_1o": 10916,
+  "proxy_v2_u_010c_4o": 15167,
+  "scope1_v2_cost_units": 15167.0,
+  "wall_ms": 31887.08,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing affine mechanism fits the low-k_a batch but fails in the higher-k_a batch, where the response continues to rise with a decreasing slope. A saturating exponential is a compact smooth law that can capture that curvature while being fitted and checked against both historical and current observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-B*k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating response law explains both the low- and high-k_a observations in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from near zero and its slope decreases smoothly as k_a increases; it does not turn sharply at the boundary between the observed batches.",
+          "regime": "Across the observed k_a range 0.05\u20130.92"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau as k_a increases, rather than continuing to grow linearly.",
+          "regime": "For k_a above 0.92"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e905e149c67bb598a9977c0fedd1bc00dd9d562487257a5430f3d23f2ef82232",
+  "started_at_utc": "2026-11-30T17:20:48.480742+00:00",
+  "ended_at_utc": "2026-11-30T17:21:19.199605+00:00"
+}

@@ -1,0 +1,135 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "712d7c5940004b9d9d52d4ab16153bce",
+  "run_id": "254e38de1732dc13",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "ac0e4c393c3c4c3c3a67ce7df771ae56e1b77e7a931c69ab5245de5ac9f22ee5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_254e38de1732dc13_c0005_xko6nmlg",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "712d7c5940004b9d9d52d4ab16153bce",
+      "attempt_uuid": "6b586579137a45a1a60d1eed370d377b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_04",
+      "base_theory_sha256": "ac0e4c393c3c4c3c3a67ce7df771ae56e1b77e7a931c69ab5245de5ac9f22ee5",
+      "request_sha256": "3cb09889628a0792d3da700d2daa42bf5cda991e3c52bc8b1def26991d0f357a",
+      "known_usage": {
+        "input_tokens": 13386,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2483,
+        "scope1_v2_cost_units": 16060.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16060.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b82c77b9850da99d79b3c8c286e9e822b1237057352d1b1aadd98539389763c7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_19__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1927006d11c6d6566d72a5740e153a727c7a01cf44844fd6a0dc1a3c99545aeb",
+  "mode": "live",
+  "prompt_tokens": 13386,
+  "uncached_prompt_tokens": 5322,
+  "cached_tokens": 8064,
+  "completion_tokens": 2483,
+  "total_tokens": 15869,
+  "proxy_v1_u_025c_1o": 9821,
+  "proxy_v2_u_010c_4o": 16060,
+  "scope1_v2_cost_units": 16060.4,
+  "wall_ms": 68761.01,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated dom_2 observations at n_q = 0 follow the saturating c_01 response, while the current observations show lower outputs at nonzero n_q. An inverse attenuation preserves the established zero-n_q behavior and provides a compact testable extension across both batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ac0e4c393c3c4c3c3a67ce7df771ae56e1b77e7a931c69ab5245de5ac9f22ee5",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_22"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) / (1 + n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_2 response by attenuating the established saturating n_p response according to 1 + n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At n_q = 0, recover the previously validated saturating response to n_p.",
+          "regime": "n_q = 0 across the historical n_p range"
+        },
+        {
+          "expected_behavior": "At fixed n_p, increasing n_q reduces the response approximately in inverse proportion to 1 + n_q.",
+          "regime": "n_p within the historical range and n_q > 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ac0e4c393c3c4c3c3a67ce7df771ae56e1b77e7a931c69ab5245de5ac9f22ee5",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_22"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) / (1 + C * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "C"
+      ],
+      "parameter_constraints": {
+        "C": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_2 with an inverse attenuation whose strength is fitted from the combined historical and current observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At n_q = 0, recover the previously validated saturating response to n_p.",
+          "regime": "n_q = 0 across the historical n_p range"
+        },
+        {
+          "expected_behavior": "At fixed n_p, increasing n_q decreases the response, with attenuation governed by the fitted C.",
+          "regime": "n_p within the historical range and n_q > 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3cb09889628a0792d3da700d2daa42bf5cda991e3c52bc8b1def26991d0f357a",
+  "started_at_utc": "2026-11-30T17:21:54.982266+00:00",
+  "ended_at_utc": "2026-11-30T17:23:01.592466+00:00"
+}

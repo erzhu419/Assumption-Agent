@@ -1,0 +1,109 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "49776c46990d4aaab21c13237b513a8c",
+  "run_id": "aa701261778993de",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "32b65c589a5d8f38d409e2c5c891d81e576dd91e5f84bb98cd99c691657a6e5c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aa701261778993de_c0002_olneq982",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "49776c46990d4aaab21c13237b513a8c",
+      "attempt_uuid": "f4d0ea3e498749acbcbb4a6ce605ead6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "32b65c589a5d8f38d409e2c5c891d81e576dd91e5f84bb98cd99c691657a6e5c",
+      "request_sha256": "23fa00b07f50cc8f12d62058783819f8a3b2a674946a8c725ea0c4abd650b5e9",
+      "known_usage": {
+        "input_tokens": 11572,
+        "cached_input_tokens": 0,
+        "output_tokens": 1315,
+        "scope1_v2_cost_units": 16832.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16832.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "56c1c5c6fc9a71209a133e755e8f1475e14e9016631adcca030db3fcba784393",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_03__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11572,
+  "uncached_prompt_tokens": 11572,
+  "cached_tokens": 0,
+  "completion_tokens": 1315,
+  "total_tokens": 12887,
+  "proxy_v1_u_025c_1o": 12887,
+  "proxy_v2_u_010c_4o": 16832,
+  "scope1_v2_cost_units": 16832.0,
+  "wall_ms": 29178.51,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active explanation. Its response rises and saturates with q_n, while q_m varies without an apparent systematic effect. The negative response at the smallest observed q_n and the higher plateau than the donor\u2019s historical response call for a free offset and amplitude, so the donor node cannot explain this batch unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "32b65c589a5d8f38d409e2c5c891d81e576dd91e5f84bb98cd99c691657a6e5c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * q_n**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises with the square of q_n and saturates; q_m is an irrelevant nuisance input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As q_n increases, the response rises and approaches a finite plateau, independently of q_m.",
+          "regime": "q_n >= 0"
+        },
+        {
+          "expected_behavior": "Near q_n = 0, the response approaches the offset c0.",
+          "regime": "q_n approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "23fa00b07f50cc8f12d62058783819f8a3b2a674946a8c725ea0c4abd650b5e9",
+  "started_at_utc": "2026-11-30T17:16:33.484231+00:00",
+  "ended_at_utc": "2026-11-30T17:17:01.699097+00:00"
+}

@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ba68743c5fbc49698fb68431e0f29f8c",
+  "run_id": "12223c6fec67a55e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_12223c6fec67a55e_c0001_185wepu2",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ba68743c5fbc49698fb68431e0f29f8c",
+      "attempt_uuid": "88693b167756473ab0f65f41354169c8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+      "known_usage": {
+        "input_tokens": 9418,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1475,
+        "scope1_v2_cost_units": 8175.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8175.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1968af141f89a0df98cb420c71d3e65785240cc0c9534cc859c99914ada9fd17",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_17__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 9418,
+  "uncached_prompt_tokens": 1482,
+  "cached_tokens": 7936,
+  "completion_tokens": 1475,
+  "total_tokens": 10893,
+  "proxy_v1_u_025c_1o": 4941,
+  "proxy_v2_u_010c_4o": 8175,
+  "scope1_v2_cost_units": 8175.6,
+  "wall_ms": 33574.8,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The domain has no active theory nodes or historical batches, so propose new-domain Specialize candidates. The observed output rises with u_x and has a declining slope; the linear offset model is the simpler first candidate, while a logarithmic alternative captures curvature. Fitted coefficients are left to the host.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear response with an offset is a parsimonious initial model over the observed input range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Within the observed range, output changes approximately proportionally with u_x; substantially systematic curvature would falsify this form.",
+          "regime": "u_x in [0.05, 0.32]"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k1 * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response with an offset is an alternative that allows the observed slope to decline as u_x increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with u_x while its slope decreases; persistent linear growth at larger u_x would falsify this form.",
+          "regime": "u_x >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+  "started_at_utc": "2026-11-30T17:20:23.672131+00:00",
+  "ended_at_utc": "2026-11-30T17:20:56.101701+00:00"
+}

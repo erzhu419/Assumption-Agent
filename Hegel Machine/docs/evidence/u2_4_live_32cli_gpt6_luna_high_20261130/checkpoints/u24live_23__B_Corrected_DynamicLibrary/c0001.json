@@ -1,0 +1,106 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0e44911171f64e73a857cc07b6d9b3fe",
+  "run_id": "e3dc1f69c14a10f6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e3dc1f69c14a10f6_c0001_xrpdtu58",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0e44911171f64e73a857cc07b6d9b3fe",
+      "attempt_uuid": "7e3b21fab6994d3d91aec372fceefd03",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+      "known_usage": {
+        "input_tokens": 9859,
+        "cached_input_tokens": 7936,
+        "output_tokens": 678,
+        "scope1_v2_cost_units": 5428.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5428.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8ddf1047e8290609faa949f3a00b9d3114bbeb11a0d943382645e62af2456d2b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_23__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5f53d6143c0d272e64e55ba8d51c17f508721cdd0afa9e37f7af8c92c3ee2434",
+  "mode": "live",
+  "prompt_tokens": 9859,
+  "uncached_prompt_tokens": 1923,
+  "cached_tokens": 7936,
+  "completion_tokens": 678,
+  "total_tokens": 10537,
+  "proxy_v1_u_025c_1o": 4585,
+  "proxy_v2_u_010c_4o": 5428,
+  "scope1_v2_cost_units": 5428.6,
+  "wall_ms": 17831.83,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response tracks g_a monotonically, while g_b varies without an evident systematic relationship to y. A proportional law is parsimonious and is consistent with behavior approaching zero; including an offset is not necessary to stay within the stated tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": -1
+        },
+        {
+          "field": "g_a",
+          "op": "<=",
+          "value": 1
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately proportional to g_a; variation in g_b is not needed to explain the observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_a, changing g_b across the observed range should have little effect on the response.",
+          "regime": "g_a from about 0.02 to 0.16 and g_b from about -0.39 to 0.39"
+        },
+        {
+          "expected_behavior": "The response should increase approximately linearly with g_a.",
+          "regime": "Within the proposed guard"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+  "started_at_utc": "2026-11-30T17:21:21.633858+00:00",
+  "ended_at_utc": "2026-11-30T17:21:38.322510+00:00"
+}

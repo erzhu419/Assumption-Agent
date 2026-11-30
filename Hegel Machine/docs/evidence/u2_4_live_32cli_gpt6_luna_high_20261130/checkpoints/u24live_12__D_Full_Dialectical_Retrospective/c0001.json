@@ -1,0 +1,111 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f670947737b74325b6ff57df3a1a5632",
+  "run_id": "41ba4a0ed1a7d2df",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_41ba4a0ed1a7d2df_c0001_mdqdcev1",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f670947737b74325b6ff57df3a1a5632",
+      "attempt_uuid": "1cd8aa3ae2ad48548dcbf056b245c684",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+      "known_usage": {
+        "input_tokens": 10444,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1836,
+        "scope1_v2_cost_units": 10530.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10530.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7e168835d50e102b8c861c1831c0f60a6709c6573ae188ab6845bd23c4cbb607",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_12__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "523bfc6b9d004507192c05ae9019768b61e1d1859df066c747ffd4a9135e9477",
+  "mode": "live",
+  "prompt_tokens": 10444,
+  "uncached_prompt_tokens": 2380,
+  "cached_tokens": 8064,
+  "completion_tokens": 1836,
+  "total_tokens": 12280,
+  "proxy_v1_u_025c_1o": 6232,
+  "proxy_v2_u_010c_4o": 10530,
+  "scope1_v2_cost_units": 10530.4,
+  "wall_ms": 40672.12,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises rapidly at low c_0, flattens near its maximum, then declines gradually. A tanh term plus a linear trend captures this shape parsimoniously; c_1 varies independently around zero and need not enter the law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*tanh(k1*c_0)+B*c_0+C",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": -1000
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response combined with a weak linear decline explains the rise, plateau, and downturn across the observed c_0 range; c_1 is zero-mean scatter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small nonnegative c_0 the response rises; after the tanh term saturates, the linear term yields a gradual decline.",
+          "regime": "c_0 from near zero through and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+  "started_at_utc": "2026-11-30T17:17:36.268277+00:00",
+  "ended_at_utc": "2026-11-30T17:18:15.938407+00:00"
+}

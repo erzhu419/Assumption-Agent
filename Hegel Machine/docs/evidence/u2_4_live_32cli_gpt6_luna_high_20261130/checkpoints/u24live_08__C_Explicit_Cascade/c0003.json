@@ -1,0 +1,105 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9b1f6bbb7dab4bffbd3c8834913cde30",
+  "run_id": "75a8f29fd35177fc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "a5816c214caa1ed6781cd04e9ca50f20f84ebc9f6e60a2e7878a22fcf1fc6417",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_75a8f29fd35177fc_c0003__xbbos00",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9b1f6bbb7dab4bffbd3c8834913cde30",
+      "attempt_uuid": "29feae4b3acd4d5298998aa64e179af5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_02",
+      "base_theory_sha256": "a5816c214caa1ed6781cd04e9ca50f20f84ebc9f6e60a2e7878a22fcf1fc6417",
+      "request_sha256": "56aa6f053a05c88c377d330711edc87e1a8f82643f77f25180bd0cb9644b8859",
+      "known_usage": {
+        "input_tokens": 13203,
+        "cached_input_tokens": 0,
+        "output_tokens": 2133,
+        "scope1_v2_cost_units": 21735.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21735.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "71acbec5759ac70afc112d9d2a6f033348abc84231f9add76ed22fcbca8a2d65",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_08__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe3c138db9ad31e9a3cfab23cdafd82fc8a321938e6dd4388116fd9911daf0e6",
+  "mode": "live",
+  "prompt_tokens": 13203,
+  "uncached_prompt_tokens": 13203,
+  "cached_tokens": 0,
+  "completion_tokens": 2133,
+  "total_tokens": 15336,
+  "proxy_v1_u_025c_1o": 15336,
+  "proxy_v2_u_010c_4o": 21735,
+  "scope1_v2_cost_units": 21735.0,
+  "wall_ms": 50643.78,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has two positive drivers and substantially larger outputs than either existing single-driver domain. A product of the validated saturating response c_01 for each driver is a compact way to capture their joint contribution, with one fitted affine scale. This predicts diminishing increases in either driver and a zero response when either driver is zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a5816c214caa1ed6781cd04e9ca50f20f84ebc9f6e60a2e7878a22fcf1fc6417",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) * c_01(k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_2 is proportional to the product of two saturating responses, each governed by c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_b, output increases with k_a and approaches a plateau as k_a grows.",
+          "regime": "k_a increases while k_b is held fixed"
+        },
+        {
+          "expected_behavior": "At fixed k_a, output increases with k_b and approaches a plateau as k_b grows.",
+          "regime": "k_b increases while k_a is held fixed"
+        },
+        {
+          "expected_behavior": "Output approaches zero if either input approaches zero.",
+          "regime": "k_a or k_b approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "56aa6f053a05c88c377d330711edc87e1a8f82643f77f25180bd0cb9644b8859",
+  "started_at_utc": "2026-11-30T17:17:56.172356+00:00",
+  "ended_at_utc": "2026-11-30T17:18:45.869779+00:00"
+}

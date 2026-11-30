@@ -1,0 +1,108 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5d5338a827b0480d8e55c59cb96868c0",
+  "run_id": "04878ce4fbee94ee",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_04878ce4fbee94ee_c0001_qmfvkc3e",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5d5338a827b0480d8e55c59cb96868c0",
+      "attempt_uuid": "d846f4364ad64087808c029752c83456",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "08d3cb45d436da985345ca01f4284331e7c096dda6ccaa5098b4ba4f20a9e6a2",
+      "known_usage": {
+        "input_tokens": 9418,
+        "cached_input_tokens": 7936,
+        "output_tokens": 941,
+        "scope1_v2_cost_units": 6039.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6039.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b5d4d6ab0beb0e87efafb2c24a60453abeb24f309e7ac60e6c616439a41f4cb9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "235fe9258c6a83f61bcf11e0fec28188dcefb7cb2eb03593933b038c62bb82f0",
+  "mode": "live",
+  "prompt_tokens": 9418,
+  "uncached_prompt_tokens": 1482,
+  "cached_tokens": 7936,
+  "completion_tokens": 941,
+  "total_tokens": 10359,
+  "proxy_v1_u_025c_1o": 4407,
+  "proxy_v2_u_010c_4o": 6039,
+  "scope1_v2_cost_units": 6039.6,
+  "wall_ms": 22884.7,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed slope decreases across the measured k_a range, consistent with a smooth saturating response. A zero-offset tanh is the parsimonious form: it approaches zero as k_a approaches zero and needs no extra offset parameter.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response explains the observed increase with diminishing slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For nonnegative k_a, the response increases approximately linearly near zero and bends toward saturation as k_a grows.",
+          "regime": "k_a >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "08d3cb45d436da985345ca01f4284331e7c096dda6ccaa5098b4ba4f20a9e6a2",
+  "started_at_utc": "2026-11-30T17:20:25.561094+00:00",
+  "ended_at_utc": "2026-11-30T17:20:47.300568+00:00"
+}

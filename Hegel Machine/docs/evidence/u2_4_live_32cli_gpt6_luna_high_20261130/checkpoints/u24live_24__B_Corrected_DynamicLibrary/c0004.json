@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "66cdd22b9c2c4d3895d15cf6c0683c3f",
+  "run_id": "5f70e1f38eefe377",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_03",
+  "step_index": 3,
+  "domain": "dom_2",
+  "base_theory_sha256": "3641bdb42bdefd8d6aca05d6487e7c3d263726a5ce1a53759dda8e1c31cb17c8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5f70e1f38eefe377_c0004_m5k_hq2t",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "66cdd22b9c2c4d3895d15cf6c0683c3f",
+      "attempt_uuid": "b9adfd842f1040cea95bb3e50cc56ef9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_03",
+      "base_theory_sha256": "3641bdb42bdefd8d6aca05d6487e7c3d263726a5ce1a53759dda8e1c31cb17c8",
+      "request_sha256": "b990ff85a93b06cae8cc0795921bfce722636d311fd0d84dce5200a069e9d7ae",
+      "known_usage": {
+        "input_tokens": 13004,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1978,
+        "scope1_v2_cost_units": 13773.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13773.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "71472d17f7eb6bb14d9e310325e4c955a5311c2051f824050f4aa1dd1c9f9382",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_24__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2d923417e53e5fe8df2447e42a527d00c4f6baeabffd1eeb40f8c49c32c38d4f",
+  "mode": "live",
+  "prompt_tokens": 13004,
+  "uncached_prompt_tokens": 5068,
+  "cached_tokens": 7936,
+  "completion_tokens": 1978,
+  "total_tokens": 14982,
+  "proxy_v1_u_025c_1o": 9030,
+  "proxy_v2_u_010c_4o": 13773,
+  "scope1_v2_cost_units": 13773.6,
+  "wall_ms": 86176.66,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current dom_2 observations show an oscillatory response across f_0, while the five historical low-f_0 observations rise approximately linearly from near zero. A zero-offset sine law has that small-input limit and can explain both regimes with one smooth form. The offset variant is included as a less parsimonious alternative; f_1 appears to be scatter rather than a driver.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3641bdb42bdefd8d6aca05d6487e7c3d263726a5ce1a53759dda8e1c31cb17c8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_3"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k1*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response is a periodic function of f_0 with approximately zero offset; f_1 is not a systematic driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small positive f_0, the response is approximately proportional to f_0 and increases from zero.",
+          "regime": "f_0 near zero"
+        },
+        {
+          "expected_behavior": "The response continues to oscillate with a stable amplitude and period as f_0 increases.",
+          "regime": "larger f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3641bdb42bdefd8d6aca05d6487e7c3d263726a5ce1a53759dda8e1c31cb17c8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_3"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k1*f_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response is a periodic function of f_0 with a possible constant baseline; f_1 is not a systematic driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small positive f_0, the response varies approximately linearly from its baseline.",
+          "regime": "f_0 near zero"
+        },
+        {
+          "expected_behavior": "The response continues to oscillate around a stable baseline with a stable period as f_0 increases.",
+          "regime": "larger f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b990ff85a93b06cae8cc0795921bfce722636d311fd0d84dce5200a069e9d7ae",
+  "started_at_utc": "2026-11-30T17:24:20.875467+00:00",
+  "ended_at_utc": "2026-11-30T17:25:43.842181+00:00"
+}

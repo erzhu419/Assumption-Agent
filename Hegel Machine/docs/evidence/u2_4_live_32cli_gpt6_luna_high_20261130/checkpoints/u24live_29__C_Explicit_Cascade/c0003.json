@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3944960378d8489a880198596b9918f9",
+  "run_id": "f9b340f5fffeda96",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f9b340f5fffeda96_c0003_2fl0a5gl",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3944960378d8489a880198596b9918f9",
+      "attempt_uuid": "7caac200f4aa4280a67b294111947a86",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_02",
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "request_sha256": "3e7496845862f39af8c663706622020c96081074735cfb77ff3f2d7f94532e3b",
+      "known_usage": {
+        "input_tokens": 12101,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1258,
+        "scope1_v2_cost_units": 9990.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9990.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "55769090c4018e6ecba897f0e32e5274a25146a1f3e950a3f467c0f834ae7735",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_29__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30695c1f245ffbf3ce4507c416db510acf5b0df88bf1dd518579d651ef64bd41",
+  "mode": "live",
+  "prompt_tokens": 12101,
+  "uncached_prompt_tokens": 4165,
+  "cached_tokens": 7936,
+  "completion_tokens": 1258,
+  "total_tokens": 13359,
+  "proxy_v1_u_025c_1o": 7407,
+  "proxy_v2_u_010c_4o": 9990,
+  "scope1_v2_cost_units": 9990.6,
+  "wall_ms": 28481.65,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current dom_1 observations show a smooth, monotone saturation with increasing v_b, while v_a varies without an evident systematic effect. A saturating exponential is parsimonious and has a zero-response limit at v_b = 0; the offset variant is included as a less parsimonious alternative. Existing dom_0 nodes describe a different branch/linear behavior and are not a qualitatively compatible donor for this substantially sampled new domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * v_b))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating response to v_b in dom_1",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A as v_b increases and tends to zero as v_b approaches zero from above.",
+          "regime": "v_b >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * v_b)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating response to v_b in dom_1 with an additive offset",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A + c0 as v_b increases and approaches c0 as v_b approaches zero from above.",
+          "regime": "v_b >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3e7496845862f39af8c663706622020c96081074735cfb77ff3f2d7f94532e3b",
+  "started_at_utc": "2026-11-30T17:25:46.202322+00:00",
+  "ended_at_utc": "2026-11-30T17:26:14.683989+00:00"
+}

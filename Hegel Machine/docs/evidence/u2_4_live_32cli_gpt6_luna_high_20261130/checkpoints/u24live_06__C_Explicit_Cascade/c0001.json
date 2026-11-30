@@ -1,0 +1,108 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "302ef99e2dc748e9b17b9f6bdd0acb88",
+  "run_id": "9f08ffccbe282e7a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9f08ffccbe282e7a_c0001_5g4r76qz",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "302ef99e2dc748e9b17b9f6bdd0acb88",
+      "attempt_uuid": "272bd1db63364f9298b8190213b81b36",
+      "attempt_index": 1,
+      "evidence_id": "u24live_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+      "known_usage": {
+        "input_tokens": 10544,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1818,
+        "scope1_v2_cost_units": 10673.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10673.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f71cd51a6237b6cea522f55e6b48618c15105cdf21f2302a0a547d078d6e242d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_06__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "edb8994207e475cbbf4e5929746d7ac157f4a325309dd3ea03c1a666dbec8d7c",
+  "mode": "live",
+  "prompt_tokens": 10544,
+  "uncached_prompt_tokens": 2608,
+  "cached_tokens": 7936,
+  "completion_tokens": 1818,
+  "total_tokens": 12362,
+  "proxy_v1_u_025c_1o": 6410,
+  "proxy_v2_u_010c_4o": 10673,
+  "scope1_v2_cost_units": 10673.6,
+  "wall_ms": 44672.52,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth, monotone rise with q_m followed by clear saturation, while q_n varies without a corresponding systematic effect. A zero-offset saturating exponential is the simplest symbolic candidate consistent with those patterns; the host should fit A and k.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * q_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The output rises with q_m and saturates near a finite ceiling; q_n appears to be irrelevant scatter. A saturating exponential is a parsimonious candidate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As q_m approaches zero, y approaches zero; y increases monotonically and approaches A at large q_m.",
+          "regime": "q_m >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+  "started_at_utc": "2026-11-30T17:15:59.093557+00:00",
+  "ended_at_utc": "2026-11-30T17:16:42.812650+00:00"
+}

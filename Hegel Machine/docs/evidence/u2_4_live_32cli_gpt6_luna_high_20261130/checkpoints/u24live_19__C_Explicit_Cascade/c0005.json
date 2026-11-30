@@ -1,0 +1,109 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "dd5fbed5d9d043718bc9678a0172afb6",
+  "run_id": "15f6445da8be30e3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "6a5c876c855dcd2c4e1c883308d29beb5bcd0ee3f92352ddbbaab132163e06b0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_15f6445da8be30e3_c0005_3amkf2fi",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dd5fbed5d9d043718bc9678a0172afb6",
+      "attempt_uuid": "d02b71574a5748e78f743879473d74ba",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_04",
+      "base_theory_sha256": "6a5c876c855dcd2c4e1c883308d29beb5bcd0ee3f92352ddbbaab132163e06b0",
+      "request_sha256": "35f12b96985f7b49455baae0b53ebbb78f5e949ccfb367b920036e108346bbfe",
+      "known_usage": {
+        "input_tokens": 13386,
+        "cached_input_tokens": 0,
+        "output_tokens": 2277,
+        "scope1_v2_cost_units": 22494.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22494.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b781dc2efa918807148272ca1d90f725e052f3c05864cd239d090592d6dad4f2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_19__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1927006d11c6d6566d72a5740e153a727c7a01cf44844fd6a0dc1a3c99545aeb",
+  "mode": "live",
+  "prompt_tokens": 13386,
+  "uncached_prompt_tokens": 13386,
+  "cached_tokens": 0,
+  "completion_tokens": 2277,
+  "total_tokens": 15663,
+  "proxy_v1_u_025c_1o": 15663,
+  "proxy_v2_u_010c_4o": 22494,
+  "scope1_v2_cost_units": 22494.0,
+  "wall_ms": 55848.79,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing dom_2 explanation fits the historical observations where n_q=0, but fails when n_q varies. An exponential attenuation term preserves that historical law at n_q=0 while allowing n_q to modulate the response in the current batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6a5c876c855dcd2c4e1c883308d29beb5bcd0ee3f92352ddbbaab132163e06b0",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_21"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-B * n_p)) * exp(-C * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.01,
+          5.0
+        ],
+        "C": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize the dom_2 response: n_q attenuates the saturating n_p response, while q=0 recovers the historical law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At n_q=0, the response reduces to a saturating function of n_p and remains consistent with the historical batch.",
+          "regime": "n_q=0"
+        },
+        {
+          "expected_behavior": "At fixed n_p>0, increasing n_q decreases the predicted response.",
+          "regime": "n_q>0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "35f12b96985f7b49455baae0b53ebbb78f5e949ccfb367b920036e108346bbfe",
+  "started_at_utc": "2026-11-30T17:21:52.630489+00:00",
+  "ended_at_utc": "2026-11-30T17:22:46.328468+00:00"
+}

@@ -1,0 +1,162 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7cf80db505c4419ab13b8a4b137f0f95",
+  "run_id": "22ebe8d0e10166d5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_22ebe8d0e10166d5_c0001_vhd1ise4",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7cf80db505c4419ab13b8a4b137f0f95",
+      "attempt_uuid": "18abd630db184334ac71ba175654637f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+      "known_usage": {
+        "input_tokens": 9947,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2964,
+        "scope1_v2_cost_units": 15121.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15121.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bd6d44942752de1fbb51aa854f07c47d5c8fcd5f873c5fe0e66874131839f395",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_01__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a0419403e93635ffc171d1cf9cd5344fc9e815bde497c348603b49124bec30c8",
+  "mode": "live",
+  "prompt_tokens": 9947,
+  "uncached_prompt_tokens": 2523,
+  "cached_tokens": 7424,
+  "completion_tokens": 2964,
+  "total_tokens": 12911,
+  "proxy_v1_u_025c_1o": 7343,
+  "proxy_v2_u_010c_4o": 15121,
+  "scope1_v2_cost_units": 15121.4,
+  "wall_ms": 66490.42,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response varies systematically with n_p, rising from about 0.43 to a broad maximum near 1.9 before declining. The accompanying n_q values vary across the full sample without an evident systematic relation to the response. A rise-and-decay law is the parsimonious candidate; a cubic is provided as a complementary smooth alternative. There is no historical prefix or active theory to revise, so these are new-domain Specialize candidates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise followed by exponential decay explains the observed hump in n_p; n_q is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive n_p, the response approaches c0 as n_p approaches zero, rises to a single peak, then decays toward c0.",
+          "regime": "n_p below the peak and approaching zero"
+        },
+        {
+          "expected_behavior": "The response declines smoothly after its peak as n_p increases; it does not develop a second peak.",
+          "regime": "n_p above the peak, including beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p+B*n_p**2+C*n_p**3+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic response in n_p is a flexible smooth approximation to the observed single-hump trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a smooth cubic curve with at most two turning points; it should not show repeated oscillations.",
+          "regime": "n_p within the observed range"
+        },
+        {
+          "expected_behavior": "Extrapolation eventually follows the cubic term rather than approaching a finite asymptote.",
+          "regime": "n_p beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+  "started_at_utc": "2026-11-30T17:15:59.028745+00:00",
+  "ended_at_utc": "2026-11-30T17:17:03.602082+00:00"
+}

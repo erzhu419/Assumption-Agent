@@ -1,0 +1,112 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0a61c08d627b490c89a36e774660a03b",
+  "run_id": "2a4d579f66e85beb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2a4d579f66e85beb_c0001_0q_xb73w",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0a61c08d627b490c89a36e774660a03b",
+      "attempt_uuid": "7b59be4da894432aa0fedff173a87dd6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7eb5dd6605fbf36aeb8598f69f0d0579f157a77130b66e778f80bee3b453f7fe",
+      "known_usage": {
+        "input_tokens": 10432,
+        "cached_input_tokens": 0,
+        "output_tokens": 1404,
+        "scope1_v2_cost_units": 16048.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16048.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d0aedb46cafa388206d7eb5a88fb4331d6b751980bcd36ac7e5382dfbbb89147",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_10__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4426e61c81d35b8bedcbf35297893f9192a1f0db84612b0de29a5892d7fc2b3e",
+  "mode": "live",
+  "prompt_tokens": 10432,
+  "uncached_prompt_tokens": 10432,
+  "cached_tokens": 0,
+  "completion_tokens": 1404,
+  "total_tokens": 11836,
+  "proxy_v1_u_025c_1o": 11836,
+  "proxy_v2_u_010c_4o": 16048,
+  "scope1_v2_cost_units": 16048.0,
+  "wall_ms": 30657.63,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response increases from near zero at small q_m and saturates near 3.26 at large q_m. A saturating exponential in q_m squared captures both the quadratic onset and plateau, while q_n appears to be scatter rather than a systematic driver. This is a new-domain Specialize with a broad nonnegative-q_m guard.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with the square of q_m: y = A(1 - exp(-k1 q_m^2)); q_n contributes no systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As q_m approaches zero from above, y approaches zero quadratically.",
+          "regime": "Small nonnegative q_m"
+        },
+        {
+          "expected_behavior": "As q_m increases, y rises monotonically and approaches a finite plateau.",
+          "regime": "Large q_m"
+        },
+        {
+          "expected_behavior": "At fixed q_m, changing q_n does not systematically change y.",
+          "regime": "Across the observed q_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7eb5dd6605fbf36aeb8598f69f0d0579f157a77130b66e778f80bee3b453f7fe",
+  "started_at_utc": "2026-11-30T17:17:25.328563+00:00",
+  "ended_at_utc": "2026-11-30T17:17:54.984198+00:00"
+}

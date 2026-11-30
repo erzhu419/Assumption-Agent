@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "95f06cdcf772426581ff2055860d9189",
+  "run_id": "354deb11a3fd2e2f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "a2638408dd424b7487da2cd1eb2e930b1117ee535a0a84d9a15fdb876a65e887",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_354deb11a3fd2e2f_c0005_is_suzad",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "95f06cdcf772426581ff2055860d9189",
+      "attempt_uuid": "9dabaaf034ef409a92aca3a0072731e2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "a2638408dd424b7487da2cd1eb2e930b1117ee535a0a84d9a15fdb876a65e887",
+      "request_sha256": "44880bd8e4ffda45486d5e5dc8498a09d87aab93662c305bca26be6d68cd1ff8",
+      "known_usage": {
+        "input_tokens": 13927,
+        "cached_input_tokens": 7936,
+        "output_tokens": 3340,
+        "scope1_v2_cost_units": 20144.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20144.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f1472edcf3a0996b1e82db81645e41303d1398cfbec07df6ef60768d8b2bff17",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_21__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 13927,
+  "uncached_prompt_tokens": 5991,
+  "cached_tokens": 7936,
+  "completion_tokens": 3340,
+  "total_tokens": 17267,
+  "proxy_v1_u_025c_1o": 11315,
+  "proxy_v2_u_010c_4o": 20144,
+  "scope1_v2_cost_units": 20144.6,
+  "wall_ms": 66752.29,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing dom_0 linear mechanism explains the historical narrow d_m range but fails on the current extended range, where the response rises to a peak and then declines. Generalize the same domain law rather than introduce a guarded branch: the first candidate tests a parsimonious rise-and-decay form; the second allows a saturating contribution to explain the still-positive high-d_m tail. Both vanish at d_m = 0 and leave d_n out because the supplied current data show no evident dependence on it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a2638408dd424b7487da2cd1eb2e930b1117ee535a0a84d9a15fdb876a65e887",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalized dom_0 response: a rise-and-decay term in d_m, with no asymptotic offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Approaches zero approximately linearly as d_m approaches zero, then reaches a single peak and decays.",
+          "regime": "Across the previously observed low-d_m range and the current extended range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a2638408dd424b7487da2cd1eb2e930b1117ee535a0a84d9a15fdb876a65e887",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k * d_m) + B * (1 - exp(-h * d_m))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ],
+        "h": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalized dom_0 response: a rise-and-decay component plus a saturating component that permits the observed positive tail while preserving a zero response at d_m = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Approaches zero approximately linearly as d_m approaches zero; at larger d_m, the rise-and-decay component falls while the saturating component approaches a finite level.",
+          "regime": "Across the previously observed low-d_m range and the current extended range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "44880bd8e4ffda45486d5e5dc8498a09d87aab93662c305bca26be6d68cd1ff8",
+  "started_at_utc": "2026-11-30T17:22:28.588298+00:00",
+  "ended_at_utc": "2026-11-30T17:23:33.095036+00:00"
+}

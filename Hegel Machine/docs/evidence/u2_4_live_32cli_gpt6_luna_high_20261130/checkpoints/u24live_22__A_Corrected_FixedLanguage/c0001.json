@@ -1,0 +1,102 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "738c4c3a97714fdb81ee087fc5cfa9ac",
+  "run_id": "419259c8508f11d5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_419259c8508f11d5_c0001_cm8z794p",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "738c4c3a97714fdb81ee087fc5cfa9ac",
+      "attempt_uuid": "7a5f9d1e912f43809efb937064ed5600",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f8cbf73bc17edb12b390f47186a8a28d3f252f532a7e062bc178df9eb4766cc1",
+      "known_usage": {
+        "input_tokens": 9268,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1626,
+        "scope1_v2_cost_units": 9090.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9090.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a07e1faf4d33498912789b80d4e8238fd0cfee4faa73605787f3314379a9f213",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_22__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "64cd40782fb86a4e7da48c5db40ef5c1dff8fbf5e944a2d2b114d25118a0afb3",
+  "mode": "live",
+  "prompt_tokens": 9268,
+  "uncached_prompt_tokens": 1844,
+  "cached_tokens": 7424,
+  "completion_tokens": 1626,
+  "total_tokens": 10894,
+  "proxy_v1_u_025c_1o": 5326,
+  "proxy_v2_u_010c_4o": 9090,
+  "scope1_v2_cost_units": 9090.4,
+  "wall_ms": 38705.53,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The single observed batch has a strong approximately linear relationship between h_0 and output (reported initial linear-fit RMSE 0.00692, below tolerance 0.06). There is no active node or donor to reuse. The simpler affine model ignores h_1, whose variation is not accompanied by a supported systematic effect, and leaves parameters for host fitting.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the output is approximately affine in h_0; h_1 does not show a supported effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_0, varying h_1 across the observed range should not systematically change the predicted output.",
+          "regime": "h_0 >= 0, including the observed h_1 range"
+        },
+        {
+          "expected_behavior": "Output should vary linearly with h_0, with slope A and offset c0.",
+          "regime": "h_0 >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f8cbf73bc17edb12b390f47186a8a28d3f252f532a7e062bc178df9eb4766cc1",
+  "started_at_utc": "2026-11-30T17:21:12.198251+00:00",
+  "ended_at_utc": "2026-11-30T17:21:49.760602+00:00"
+}

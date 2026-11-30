@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "27938d48083e44fca2dead4f6bb0b4b9",
+  "run_id": "fc6028aea5618bf2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "7f7b4d438b0c8800c5ee9bcdc4c9df8e5ef2f8cbb1d3604325533ac3629038ba",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc6028aea5618bf2_c0005_b0wjdr6o",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "27938d48083e44fca2dead4f6bb0b4b9",
+      "attempt_uuid": "e160d995e6bd46b4b22739893c3f17cd",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_04",
+      "base_theory_sha256": "7f7b4d438b0c8800c5ee9bcdc4c9df8e5ef2f8cbb1d3604325533ac3629038ba",
+      "request_sha256": "2b8523542da0bc183af96c917f3e18e8af9bd2c8eb7c7d2f2e485f498647650a",
+      "known_usage": {
+        "input_tokens": 13384,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2623,
+        "scope1_v2_cost_units": 16618.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16618.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "47ec9fbc5c8fd06871e920413db2a3b04fb7aa011ea8e910ed1d6811ea6ad10e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_17__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3ff71a8d3c5c69e9886068864f5114c6f1aa119e050d8e128ea9a0273008640e",
+  "mode": "live",
+  "prompt_tokens": 13384,
+  "uncached_prompt_tokens": 5320,
+  "cached_tokens": 8064,
+  "completion_tokens": 2623,
+  "total_tokens": 16007,
+  "proxy_v1_u_025c_1o": 9959,
+  "proxy_v2_u_010c_4o": 16618,
+  "scope1_v2_cost_units": 16618.4,
+  "wall_ms": 62551.88,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_2 batch varies g_a with g_b fixed at zero and is accurately described by the shared saturating response. The current batch varies both features and contradicts that explanation. These candidates preserve the historical limiting case while testing whether the new dependence is an interaction, a direct g_b effect, or both. Parameter fitting and historical verification are left to the host.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7f7b4d438b0c8800c5ee9bcdc4c9df8e5ef2f8cbb1d3604325533ac3629038ba",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * g_a) + B * g_a * g_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "B": [
+          null,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_2 by retaining the saturating g_a response and adding a g_a-by-g_b interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At g_b = 0, the response reduces to the historical saturating function of g_a; at fixed g_a, changing g_b shifts the response proportionally to g_a.",
+          "regime": "Historical and current dom_2 feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7f7b4d438b0c8800c5ee9bcdc4c9df8e5ef2f8cbb1d3604325533ac3629038ba",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * g_a) + B * g_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "B": [
+          null,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternative dom_2 generalization: add a direct linear effect of g_b to the historical saturating g_a response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_a, the response changes linearly with g_b, with a slope independent of g_a.",
+          "regime": "Historical and current dom_2 feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7f7b4d438b0c8800c5ee9bcdc4c9df8e5ef2f8cbb1d3604325533ac3629038ba",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * g_a) + B * g_b + C * g_a * g_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "B": [
+          null,
+          null
+        ],
+        "C": [
+          null,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "More flexible dom_2 generalization allowing both direct and interaction effects of g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_a, the response is linear in g_b; its slope varies linearly with g_a.",
+          "regime": "Historical and current dom_2 feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2b8523542da0bc183af96c917f3e18e8af9bd2c8eb7c7d2f2e485f498647650a",
+  "started_at_utc": "2026-11-30T17:21:47.336971+00:00",
+  "ended_at_utc": "2026-11-30T17:22:47.738046+00:00"
+}

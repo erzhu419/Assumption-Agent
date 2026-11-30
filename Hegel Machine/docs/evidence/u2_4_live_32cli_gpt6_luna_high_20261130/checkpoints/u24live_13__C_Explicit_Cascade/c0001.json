@@ -1,0 +1,163 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "61d51d03ae5541f99d7e6151e0fea2d7",
+  "run_id": "1563946706a30687",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1563946706a30687_c0001_n8j78xbh",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "61d51d03ae5541f99d7e6151e0fea2d7",
+      "attempt_uuid": "56ac81e329ff4344be48a567238826bc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9ffe0db5c3c2a302ead748df927cb42fa81e40ec43b3b557f74d254b291b6315",
+      "known_usage": {
+        "input_tokens": 10432,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1563,
+        "scope1_v2_cost_units": 9426.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9426.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5059739920889dc011e611c58640b9fe48f62ff4854f3d822e09cf0677c2c2d3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a13afa7b14c19ddd00cde0511b57232359f96a03f638a40d998999e17d151f78",
+  "mode": "live",
+  "prompt_tokens": 10432,
+  "uncached_prompt_tokens": 2368,
+  "cached_tokens": 8064,
+  "completion_tokens": 1563,
+  "total_tokens": 11995,
+  "proxy_v1_u_025c_1o": 5947,
+  "proxy_v2_u_010c_4o": 9426,
+  "scope1_v2_cost_units": 9426.4,
+  "wall_ms": 35062.92,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises from near zero and levels near 2.87. Its small-u_x behavior and approach to the plateau are consistent with A * (1 - exp(-k1*u_x^2)); u_y varies independently across the rows and is not needed to explain the response. The generalized-power alternative is included as a less parsimonious check on the inferred quadratic curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * (u_x ** 2)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating quadratic-exponential response explains the observed rise and plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically as u_x approaches zero.",
+          "regime": "u_x near zero"
+        },
+        {
+          "expected_behavior": "The response approaches A as u_x increases; variation in u_y does not systematically affect it.",
+          "regime": "large u_x across the observed u_y range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * (u_x ** k2)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized-power exponential allows the curvature exponent to vary while retaining saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For k2 greater than one, the response tends to zero as u_x approaches zero and approaches A at large u_x.",
+          "regime": "u_x from near zero through large values"
+        },
+        {
+          "expected_behavior": "The response is insensitive to u_y if the single-driver law is correct.",
+          "regime": "fixed u_x with varying u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9ffe0db5c3c2a302ead748df927cb42fa81e40ec43b3b557f74d254b291b6315",
+  "started_at_utc": "2026-11-30T17:17:43.183126+00:00",
+  "ended_at_utc": "2026-11-30T17:18:17.244056+00:00"
+}

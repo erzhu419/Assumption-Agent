@@ -1,0 +1,108 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "46dd26fbc473430384ad5f0161ac99fe",
+  "run_id": "ee514d8fa53373ef",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8bca94549af6cce5e7a77a41a398a4e11483eb5344ad3bdca4810d01b479086e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ee514d8fa53373ef_c0003_lkushyyb",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "46dd26fbc473430384ad5f0161ac99fe",
+      "attempt_uuid": "475864ff83d440169c53a35bedaa3322",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_02",
+      "base_theory_sha256": "8bca94549af6cce5e7a77a41a398a4e11483eb5344ad3bdca4810d01b479086e",
+      "request_sha256": "b90158739a26c63cfe3fda106922c62f8d2908217383ba8ec10e636ffb93af08",
+      "known_usage": {
+        "input_tokens": 12457,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2568,
+        "scope1_v2_cost_units": 16047.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16047.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0b31733c1ae0fafe0bf36f2887594cd3e6780f1d61c0a86bbc5b8230aed5a22e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_10__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfd660e49718f805ccf56768f61beaac695d9ad82e383c85c1225e3b3f6f678a",
+  "mode": "live",
+  "prompt_tokens": 12457,
+  "uncached_prompt_tokens": 5033,
+  "cached_tokens": 7424,
+  "completion_tokens": 2568,
+  "total_tokens": 15025,
+  "proxy_v1_u_025c_1o": 9457,
+  "proxy_v2_u_010c_4o": 16047,
+  "scope1_v2_cost_units": 16047.4,
+  "wall_ms": 52738.05,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The domain is new, and its response varies with both observed drivers. A saturating squared-product law is a parsimonious hypothesis compatible with the saturating squared-driver form seen in prior domains, while allowing the two current drivers to jointly determine effective drive. The proposed guard covers the observed nonnegative w_p regime; historical data from other domains are not changed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8bca94549af6cce5e7a77a41a398a4e11483eb5344ad3bdca4810d01b479086e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k*(w_p*w_q)**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is consistent with a saturating law in the squared product of the two observed drivers; neither feature alone accounts for the observed variation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_p, increasing w_q increases the response, with diminishing gains as the product w_p*w_q grows.",
+          "regime": "Across the observed positive w_p and w_q ranges"
+        },
+        {
+          "expected_behavior": "At fixed w_q, the response approaches a plateau as w_p increases; near zero product, it rises approximately quadratically with w_p*w_q.",
+          "regime": "As w_p*w_q approaches zero and at large observed products"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b90158739a26c63cfe3fda106922c62f8d2908217383ba8ec10e636ffb93af08",
+  "started_at_utc": "2026-11-30T17:18:22.932027+00:00",
+  "ended_at_utc": "2026-11-30T17:19:14.698324+00:00"
+}

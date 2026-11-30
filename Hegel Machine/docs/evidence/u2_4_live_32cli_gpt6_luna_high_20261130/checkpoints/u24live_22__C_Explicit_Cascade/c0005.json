@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f592de63707847eb8b8f08eafc33916b",
+  "run_id": "6868dd2c567933e8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "b9ddc7adee664af85b4dcec155332f879048119bae34e64e77e9ea8c4bf6f763",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6868dd2c567933e8_c0005_82r47xm2",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f592de63707847eb8b8f08eafc33916b",
+      "attempt_uuid": "5511d92c78774dc4876f45c8cd4fcc8d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "b9ddc7adee664af85b4dcec155332f879048119bae34e64e77e9ea8c4bf6f763",
+      "request_sha256": "154defde79ecf4cf343c9d515fd185ecc6f0f32821844f2c0da2d1ebacd4242d",
+      "known_usage": {
+        "input_tokens": 13931,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1746,
+        "scope1_v2_cost_units": 13772.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13772.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6a25633d109d105b87454584f4c38484d4038aea3580514db38fceedd156dbee",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_22__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 13931,
+  "uncached_prompt_tokens": 5995,
+  "cached_tokens": 7936,
+  "completion_tokens": 1746,
+  "total_tokens": 15677,
+  "proxy_v1_u_025c_1o": 9725,
+  "proxy_v2_u_010c_4o": 13772,
+  "scope1_v2_cost_units": 13772.6,
+  "wall_ms": 37561.24,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The old linear mechanism fits only the narrow low-h_0 history and fails the current batch, whose response first rises and then declines. A rational law with a quadratic denominator preserves a near-linear low-input limit while permitting an intermediate maximum and declining high-input response; h_1 varies as scatter and is not needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b9ddc7adee664af85b4dcec155332f879048119bae34e64e77e9ea8c4bf6f763",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + B * h_0 + C * h_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ],
+        "C": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_0 with a single rational response law that is approximately linear near zero, peaks at intermediate h_0, and declines at larger h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small positive h_0, output rises approximately linearly; at larger h_0, it reaches a maximum and then declines.",
+          "regime": "Across the historical and current h_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b9ddc7adee664af85b4dcec155332f879048119bae34e64e77e9ea8c4bf6f763",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + B * h_0 + C * h_0**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ],
+        "C": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_0 with an offset version of the rational response law, allowing a small nonzero output as h_0 approaches zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises at small h_0, peaks at intermediate h_0, and declines at larger h_0 toward an offset.",
+          "regime": "Across the historical and current h_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "154defde79ecf4cf343c9d515fd185ecc6f0f32821844f2c0da2d1ebacd4242d",
+  "started_at_utc": "2026-11-30T17:23:28.965938+00:00",
+  "ended_at_utc": "2026-11-30T17:24:04.935412+00:00"
+}

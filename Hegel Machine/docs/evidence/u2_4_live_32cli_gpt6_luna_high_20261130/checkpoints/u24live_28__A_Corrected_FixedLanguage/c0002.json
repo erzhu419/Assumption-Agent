@@ -1,0 +1,129 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "bb34491aa9fc42408d07066cf57657d4",
+  "run_id": "9fe00449f6508004",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9fe00449f6508004_c0002_p7u2ya8r",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bb34491aa9fc42408d07066cf57657d4",
+      "attempt_uuid": "5445554a8ba945f5a17787d3333e2658",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_01",
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "request_sha256": "d906bf4d2e835190a30d23585a59b9c9ab566d21e096390b39eade3e1dcf6576",
+      "known_usage": {
+        "input_tokens": 10337,
+        "cached_input_tokens": 0,
+        "output_tokens": 2210,
+        "scope1_v2_cost_units": 19177.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19177.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "74757cc5dc39d78453826b85f2c4658ec0cba723d8dc59d563f02e6c812537f4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_28__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a68e411ed94ca387f0eec07db88902e592e0fe3afd7a72ab8df5b72bfc6c95c5",
+  "mode": "live",
+  "prompt_tokens": 10337,
+  "uncached_prompt_tokens": 10337,
+  "cached_tokens": 0,
+  "completion_tokens": 2210,
+  "total_tokens": 12547,
+  "proxy_v1_u_025c_1o": 12547,
+  "proxy_v2_u_010c_4o": 19177,
+  "scope1_v2_cost_units": 19177.0,
+  "wall_ms": 46036.78,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing linear mechanism explains the historical low-m_0 batch but fails on the disjoint, higher-m_0 current batch. A cubic is the parsimonious single-law candidate because it can rise at low m_0 and turn downward at high m_0. The guarded linear candidate is a fallback if the transition is genuinely regime-specific.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0 + B*m_0**2 + C*m_0**3",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth cubic response in m_0 generalizes the rising low-m_0 history and the declining high-m_0 regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises at low m_0, turns over, and declines in the observed high-m_0 range; residuals remain within tolerance across both batches.",
+          "regime": "m_0 from 0.151 to 3.167"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A + B*m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 1.4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The high-m_0 observations form a localized linear regime distinct from the previously explained low-m_0 regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Above the guard threshold, the response decreases approximately linearly with m_0; below it, the existing explanation remains applicable.",
+          "regime": "m_0 >= 1.4"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d906bf4d2e835190a30d23585a59b9c9ab566d21e096390b39eade3e1dcf6576",
+  "started_at_utc": "2026-11-30T17:24:01.449673+00:00",
+  "ended_at_utc": "2026-11-30T17:24:46.499929+00:00"
+}

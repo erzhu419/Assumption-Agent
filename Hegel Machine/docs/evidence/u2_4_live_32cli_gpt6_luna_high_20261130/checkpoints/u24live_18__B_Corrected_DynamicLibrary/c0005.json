@@ -1,0 +1,104 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "dce3e2e3b000451b8d7f4aa02a616134",
+  "run_id": "fd72ca24bdcd6aa1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "0ce1808a4ba546b1c306aabad97426f29a9b1ca656aa3187ebb5329b7a80f3f7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fd72ca24bdcd6aa1_c0005_u1mua64h",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dce3e2e3b000451b8d7f4aa02a616134",
+      "attempt_uuid": "415e6f59b81f4a1db9cfe52d58e0cf2f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_04",
+      "base_theory_sha256": "0ce1808a4ba546b1c306aabad97426f29a9b1ca656aa3187ebb5329b7a80f3f7",
+      "request_sha256": "0b67923957ebf8a91e1cf16317b7c5fdb9b91d7e9610c2c7a272f84c8adb2953",
+      "known_usage": {
+        "input_tokens": 13368,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1420,
+        "scope1_v2_cost_units": 11905.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11905.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3fefa84c20e933deb24a95417d273c2b1225f20ad85c57c6bf4adaf71aee1726",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_18__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1506864a3fb89d25868d9c2f7b51059524612bc402c657cb48de5dbd4753c0e7",
+  "mode": "live",
+  "prompt_tokens": 13368,
+  "uncached_prompt_tokens": 5432,
+  "cached_tokens": 7936,
+  "completion_tokens": 1420,
+  "total_tokens": 14788,
+  "proxy_v1_u_025c_1o": 8836,
+  "proxy_v2_u_010c_4o": 11905,
+  "scope1_v2_cost_units": 11905.6,
+  "wall_ms": 31404.29,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_2 batch has m_1 = 0 and is accurately explained by a scaled c_01(m_0) response. The current batch varies m_1 and shows lower output at fixed m_0 as m_1 increases, consistent with exponential attenuation. This single smooth law preserves the historical zero-m_1 case while explaining the current regime.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0ce1808a4ba546b1c306aabad97426f29a9b1ca656aa3187ebb5329b7a80f3f7",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_23"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) * exp(-k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the c_01 response to m_0 is attenuated exponentially by m_1; when m_1 is zero this reduces to the previously validated response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At m_1 = 0, the response follows a scaled c_01 curve in m_0 and remains consistent with the historical batch.",
+          "regime": "m_1 = 0"
+        },
+        {
+          "expected_behavior": "At fixed m_0, increasing m_1 decreases the response approximately exponentially.",
+          "regime": "m_0 fixed; m_1 increases"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0b67923957ebf8a91e1cf16317b7c5fdb9b91d7e9610c2c7a272f84c8adb2953",
+  "started_at_utc": "2026-11-30T17:22:13.476433+00:00",
+  "ended_at_utc": "2026-11-30T17:22:43.762147+00:00"
+}

@@ -1,0 +1,117 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2da539c50a2c41dc912e10482040e1e0",
+  "run_id": "5f70e1f38eefe377",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5f70e1f38eefe377_c0001_7k2xpn5b",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2da539c50a2c41dc912e10482040e1e0",
+      "attempt_uuid": "3d43dd9fe2b14836b971b26fd7468645",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+      "known_usage": {
+        "input_tokens": 10442,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1212,
+        "scope1_v2_cost_units": 8032.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8032.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d4a36949a1c7544f5c17117bda5518e69315a80ac7f50bb50e03c05c729de148",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_24__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 10442,
+  "uncached_prompt_tokens": 2378,
+  "cached_tokens": 8064,
+  "completion_tokens": 1212,
+  "total_tokens": 11654,
+  "proxy_v1_u_025c_1o": 5606,
+  "proxy_v2_u_010c_4o": 8032,
+  "scope1_v2_cost_units": 8032.4,
+  "wall_ms": 27285.99,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There are no prior observations or active nodes in this domain. The response rises from 0.27 at the smallest observed w_p, peaks around w_p \u2248 1.4, and falls to about 1.22 at the largest w_p. A parsimonious rise-and-attenuation law captures that shape while allowing a fitted offset; the variation in w_q does not show an evident systematic association with the response.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p * exp(-B * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "B": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a single-peaked function of w_p, consistent with a rise followed by exponential attenuation; w_q appears to be scatter rather than a systematic driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small positive w_p, the response initially rises approximately linearly, with intercept set by c0.",
+          "regime": "w_p approaches zero"
+        },
+        {
+          "expected_behavior": "For sufficiently large w_p, the response declines as the exponential attenuation dominates.",
+          "regime": "w_p beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+  "started_at_utc": "2026-11-30T17:22:58.376352+00:00",
+  "ended_at_utc": "2026-11-30T17:23:24.535389+00:00"
+}
