@@ -1,0 +1,95 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f03ed8e606024b55a16b325e4dc9159c",
+  "run_id": "16012e864d7e599d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "758ccb813ed3b535f7670e489a2c5021c0fb68ba69f8d27d6fa5ddb9652dc76c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_16012e864d7e599d_c0003_lyx04v6c",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f03ed8e606024b55a16b325e4dc9159c",
+      "attempt_uuid": "243808cd288f40eda5b24852a8ebf7b8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_02",
+      "base_theory_sha256": "758ccb813ed3b535f7670e489a2c5021c0fb68ba69f8d27d6fa5ddb9652dc76c",
+      "request_sha256": "1127433830766190d95194b63cd8074600086520b812a8f1a233ac8072b8fbe4",
+      "known_usage": {
+        "input_tokens": 12444,
+        "cached_input_tokens": 8448,
+        "output_tokens": 522,
+        "scope1_v2_cost_units": 6928.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6928.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cd5939479fb9453baa7bfd539d8f4bc55fdf8b6b4b13224432eedc62640d5bf5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_25__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f0173511b9821de68ea2edf5db869f35341520970f27cf39a698584618aff6ec",
+  "mode": "live",
+  "prompt_tokens": 12444,
+  "uncached_prompt_tokens": 3996,
+  "cached_tokens": 8448,
+  "completion_tokens": 522,
+  "total_tokens": 12966,
+  "proxy_v1_u_025c_1o": 6630,
+  "proxy_v2_u_010c_4o": 6928,
+  "scope1_v2_cost_units": 6928.8,
+  "wall_ms": 22404.12,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported affine match from ext_dom_0_2 to b_u has RMSE 0.0211, below the dom_2 tolerance of 0.06. This supports testing the existing concept without changing the historical fits. The five dom_2 observations are also nearly proportional to b_u, so they do not establish saturation; a wider b_u range would distinguish the predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "758ccb813ed3b535f7670e489a2c5021c0fb68ba69f8d27d6fa5ddb9652dc76c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 shares the saturating response c_01 with dom_0, using b_u as the driver and fitting the affine adaptation without revising c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response approaches a finite plateau. A sustained nonzero slope beyond the fitted saturation scale would reject the transfer.",
+          "regime": "dom_2 with b_u extended well beyond the current range"
+        },
+        {
+          "expected_behavior": "The mean response remains unchanged because the transferred law uses only b_u.",
+          "regime": "dom_2 with b_u held fixed while b_v varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1127433830766190d95194b63cd8074600086520b812a8f1a233ac8072b8fbe4",
+  "started_at_utc": "2026-11-30T17:03:40.486206+00:00",
+  "ended_at_utc": "2026-11-30T17:04:02.053570+00:00"
+}

@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "411bdd5c1d2143359c1036898d45b78d",
+  "run_id": "1a32cb35287eebb8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4de4fd217e076e619135775dc542cdcec9ca95e8fe1433a6c3e3a2eb74295d05",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1a32cb35287eebb8_c0002_7850dmvv",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "411bdd5c1d2143359c1036898d45b78d",
+      "attempt_uuid": "c3fad52ac02d45d49c9aaaf1ab2873a7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_01",
+      "base_theory_sha256": "4de4fd217e076e619135775dc542cdcec9ca95e8fe1433a6c3e3a2eb74295d05",
+      "request_sha256": "39b16d0c887b788eba9f1bcafa4f749e244e69396cc2dd02b46a0d7efc4a0dcc",
+      "known_usage": {
+        "input_tokens": 11215,
+        "cached_input_tokens": 0,
+        "output_tokens": 751,
+        "scope1_v2_cost_units": 14219.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14219.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "77eb6e2888cc38078d486f90d444cf91f784f11f1338175af9e1656e263dfe12",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_01__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ea5d12db037ecbf8093283c5ff0808e02807e6ac259a40e0ae57d5183c51251",
+  "mode": "live",
+  "prompt_tokens": 11215,
+  "uncached_prompt_tokens": 11215,
+  "cached_tokens": 0,
+  "completion_tokens": 751,
+  "total_tokens": 11966,
+  "proxy_v1_u_025c_1o": 11966,
+  "proxy_v2_u_010c_4o": 14219,
+  "scope1_v2_cost_units": 14219.0,
+  "wall_ms": 96827.44,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The turning points align across domains when v_b is matched to n_p, so test donor reuse first. A sign change alone may not suffice: near driver value 0.12 the dom_1 response is smaller in magnitude than the dom_0 response, whereas at the turning point it is larger. The offset candidate tests this discrepancy without introducing a second driver or a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4de4fd217e076e619135775dc542cdcec9ca95e8fe1433a6c3e3a2eb74295d05",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether v_b plays the role of n_p: the minimum in dom_1 occurs near the maximum in dom_0, as expected for the same response shape with reversed sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The dom_1 minimum should occur near the dom_0 peak, regardless of v_a.",
+          "regime": "v_b near 1.6"
+        },
+        {
+          "expected_behavior": "Responses on both sides of the minimum should follow the donor curve under the same domain calibration.",
+          "regime": "Matched positive values of v_b and n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4de4fd217e076e619135775dc542cdcec9ca95e8fe1433a6c3e3a2eb74295d05",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*v_b))*exp(-k2*v_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative saturating response with exponential attenuation and an additive baseline explains dom_1 without changing the verified dom_0 law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response should cross zero and approach a positive baseline c0 as v_b decreases to zero.",
+          "regime": "Below the smallest observed v_b"
+        },
+        {
+          "expected_behavior": "The response should continue rising toward that same baseline from below, with no second turning point.",
+          "regime": "v_b above 3.42"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "39b16d0c887b788eba9f1bcafa4f749e244e69396cc2dd02b46a0d7efc4a0dcc",
+  "started_at_utc": "2026-11-30T16:24:52.181520+00:00",
+  "ended_at_utc": "2026-11-30T16:26:26.265174+00:00"
+}

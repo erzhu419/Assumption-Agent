@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "81a51dc795e1484cad6d59de2a236c73",
+  "run_id": "2bbd6796fcc7e9eb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "833200259d93cbd9ef5c5ed5984e86798ca20ae23be1ef94bf37459c27334063",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2bbd6796fcc7e9eb_c0002_5tvctzbp",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "81a51dc795e1484cad6d59de2a236c73",
+      "attempt_uuid": "325d147ca0f141d884bced52af19bfba",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "833200259d93cbd9ef5c5ed5984e86798ca20ae23be1ef94bf37459c27334063",
+      "request_sha256": "193c1bdb68056ea1d9171def99d0cdf898745f61662e18cd81a4d3d6ec2329c6",
+      "known_usage": {
+        "input_tokens": 11854,
+        "cached_input_tokens": 0,
+        "output_tokens": 1106,
+        "scope1_v2_cost_units": 16278.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16278.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ca10a1024ae0c84ef3dc3d11a7eb23074460c11e0b4df344a45e1863e650802d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_03__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11854,
+  "uncached_prompt_tokens": 11854,
+  "cached_tokens": 0,
+  "completion_tokens": 1106,
+  "total_tokens": 12960,
+  "proxy_v1_u_025c_1o": 12960,
+  "proxy_v2_u_010c_4o": 16278,
+  "scope1_v2_cost_units": 16278.0,
+  "wall_ms": 131301.52,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with q_n while q_m fluctuates. Taking 3.725 as the approximate plateau, the gap at q_n \u2248 1.03 is about 1.92, roughly half the gap of 3.98 at q_n \u2248 0.12. That ratio is consistent with the squared-driver exponential decay already fitted in dom_0. The key difference is the baseline: dom_1 crosses zero at positive q_n, which a positive-amplitude, zero-baseline donor curve cannot do without adaptation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "833200259d93cbd9ef5c5ed5984e86798ca20ae23be1ef94bf37459c27334063",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers with q_n in the role of b_u. The negative low-end responses in dom_1 are the main test of whether direct reuse is sufficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The gap to the plateau decreases exponentially in q_n squared, independently of q_m.",
+          "regime": "Positive q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "833200259d93cbd9ef5c5ed5984e86798ca20ae23be1ef94bf37459c27334063",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 - A * exp(-k1 * q_n**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the gap to the plateau decays exponentially in q_n squared, but the response need not start at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 - A, predicted to be negative, with zero slope at the origin.",
+          "regime": "q_n approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 from below; at fixed q_n, changing q_m does not shift the expected response.",
+          "regime": "Large positive q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "833200259d93cbd9ef5c5ed5984e86798ca20ae23be1ef94bf37459c27334063",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sq_saturation(k1 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains can use the same normalized saturation curve, with a domain-specific driver scale, response amplitude and baseline. The active dom_0 law is its zero-baseline case.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At scaled driver one, each response has traversed the same fraction, 1 - exp(-1), of the distance from its own baseline to its plateau.",
+          "regime": "Comparing b_u in dom_0 with q_n in dom_1 after input scaling"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sq_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "193c1bdb68056ea1d9171def99d0cdf898745f61662e18cd81a4d3d6ec2329c6",
+  "started_at_utc": "2026-11-30T16:23:23.478764+00:00",
+  "ended_at_utc": "2026-11-30T16:25:31.118185+00:00"
+}

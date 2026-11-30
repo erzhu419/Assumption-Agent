@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "be14a737400e4fa297f7ecdb8b3ba08c",
+  "run_id": "4f1b8e3f386fb529",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4f1b8e3f386fb529_c0001_lbtyi88y",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "be14a737400e4fa297f7ecdb8b3ba08c",
+      "attempt_uuid": "6bca4b7460684270b41e50046ee74cc6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "78dc57f6a36e8dec41a936d3b8e12844f6738e9339bd778839941e8496efb587",
+      "known_usage": {
+        "input_tokens": 9036,
+        "cached_input_tokens": 0,
+        "output_tokens": 1143,
+        "scope1_v2_cost_units": 13608.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13608.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6bbf6ba9b591f05b3a82069b6f96de1b3dc0abb5903e2f6ea71860a9659f6b90",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_16__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "36214ddfdf389dec6c9c1c19a66f8176617f98d23325c139b830d2a830ae8918",
+  "mode": "live",
+  "prompt_tokens": 9036,
+  "uncached_prompt_tokens": 9036,
+  "cached_tokens": 0,
+  "completion_tokens": 1143,
+  "total_tokens": 10179,
+  "proxy_v1_u_025c_1o": 10179,
+  "proxy_v2_u_010c_4o": 13608,
+  "scope1_v2_cost_units": 13608.0,
+  "wall_ms": 74455.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_0 has no existing explanation or donor. The reported linear-fit RMSE of 0.017759 is below the 0.085 tolerance, so a straight line is a useful baseline. Yet equal driver steps produce steadily smaller response increments, from 0.160 to 0.113. An exponential law predicts their nearly constant ratio; a rational law instead predicts the observed near-linearity of c_0 divided by the response. Higher-driver measurements would distinguish these hypotheses, while a measurement at zero would test the intercept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant gain through the origin may suffice at the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling the driver doubles the response.",
+          "regime": "Compare c_0 = 0.16 with c_0 = 0.32."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law allows a nonzero baseline while retaining constant gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted intercept c0, and equal driver increments give equal response increments.",
+          "regime": "As c_0 decreases from 0.05 to zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation explains the nearly geometric decline in successive response increments.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments retain the same ratio below one, and the response approaches A.",
+          "regime": "Continue the equally spaced driver measurements beyond c_0 = 0.32."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0/(1+k1*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation offers a different explanation for the declining gain: the driver divided by the response grows linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of driver to response remains affine in c_0, and the response approaches A/k1.",
+          "regime": "Positive c_0 beyond 0.32."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "78dc57f6a36e8dec41a936d3b8e12844f6738e9339bd778839941e8496efb587",
+  "started_at_utc": "2026-11-30T16:56:30.214225+00:00",
+  "ended_at_utc": "2026-11-30T16:57:42.608171+00:00"
+}

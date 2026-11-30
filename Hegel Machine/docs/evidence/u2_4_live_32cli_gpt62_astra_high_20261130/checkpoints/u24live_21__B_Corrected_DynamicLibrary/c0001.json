@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "64ca0d04467e481da7735a50b40e0c66",
+  "run_id": "dcc6aa3530d6c0da",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dcc6aa3530d6c0da_c0001_d2_lzw74",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "64ca0d04467e481da7735a50b40e0c66",
+      "attempt_uuid": "6db4f2e7b8d64d32a367d309ecc0d4b7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "81a13441b6fa624eef32f4efc187e6d7862b3dae57a50fefa51adff6518fd7e8",
+      "known_usage": {
+        "input_tokens": 10141,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1214,
+        "scope1_v2_cost_units": 7393.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7393.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25839f3e4c9ba40c2f3c4290dadc4b24eac8b102e81d1efd73e6d8affcf94700",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_21__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "07f829e5e6e283da6e72c2be298d1269e98673f9360e545023a9408540e5f1cc",
+  "mode": "live",
+  "prompt_tokens": 10141,
+  "uncached_prompt_tokens": 1693,
+  "cached_tokens": 8448,
+  "completion_tokens": 1214,
+  "total_tokens": 11355,
+  "proxy_v1_u_025c_1o": 5019,
+  "proxy_v2_u_010c_4o": 7393,
+  "scope1_v2_cost_units": 7393.8,
+  "wall_ms": 42324.94,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In this first batch, y increases with d_m despite changes of sign in d_n. The endpoint ratios y/d_m decline from 3.95 to 3.49: small enough for proportionality to be a useful approximation at tolerance 0.06, but systematic enough to test a baseline against curvature. Measurements nearer zero would test the baseline; a wider driver range would distinguish quadratic curvature from saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to d_m is sufficient at the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling d_m doubles the predicted response, regardless of d_n.",
+          "regime": "Both driver values within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline could account for the decline in response per unit d_m without requiring curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0; equal increments of d_m produce equal response increments.",
+          "regime": "As d_m approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m - B * d_m ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and its marginal slope decreases linearly over the sampled range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments decrease by a constant amount for equally spaced d_m values.",
+          "regime": "Across the observed d_m interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rational response can explain both near-proportional behavior at small d_m and the declining gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise toward A/k rather than turning downward; d_m divided by the predicted response is affine in d_m.",
+          "regime": "Positive d_m extending above the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "81a13441b6fa624eef32f4efc187e6d7862b3dae57a50fefa51adff6518fd7e8",
+  "started_at_utc": "2026-11-30T16:58:49.692703+00:00",
+  "ended_at_utc": "2026-11-30T16:59:30.037421+00:00"
+}

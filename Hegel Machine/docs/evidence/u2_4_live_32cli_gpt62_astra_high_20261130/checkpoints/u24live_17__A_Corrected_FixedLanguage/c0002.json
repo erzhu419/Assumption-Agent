@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "21ad8ad7e16a45688448e271281a48a8",
+  "run_id": "cdf3ddb6353911a6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cdf3ddb6353911a6_c0002_2tl60va9",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "21ad8ad7e16a45688448e271281a48a8",
+      "attempt_uuid": "530aca5d79714fdd85c1d66ea8dbf8ed",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_01",
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "request_sha256": "b853221d841038658660ae6c7fa0088d55e082c4bbe12fde7e40174a226643bf",
+      "known_usage": {
+        "input_tokens": 9703,
+        "cached_input_tokens": 0,
+        "output_tokens": 793,
+        "scope1_v2_cost_units": 12875.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12875.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f1653392923f3b363306b8db1893c08dff94bd45bf5646d13b1defd96473d760",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_17__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d27f4367bf3127a9a150f3da5362c643918f91d55aa87bf9bc7c3bea5a1f8dcf",
+  "mode": "live",
+  "prompt_tokens": 9703,
+  "uncached_prompt_tokens": 9703,
+  "cached_tokens": 0,
+  "completion_tokens": 793,
+  "total_tokens": 10496,
+  "proxy_v1_u_025c_1o": 10496,
+  "proxy_v2_u_010c_4o": 12875,
+  "scope1_v2_cost_units": 12875.0,
+  "wall_ms": 31026.17,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 0.06 step from 0.32 to 0.38 raises the response by 0.170. The next two equal steps raise it by 0.154 and 0.140: each gain is about 91% of the preceding one. This near-geometric decline continues through the new batch and suggests exponential saturation rather than a boundary between batches. The small-input data are consistent with a zero baseline, so the offset is tested only in the second candidate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating exponential explains both batches, with zero response at zero input. The earlier linear fit approximates the rising part of this curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, with initial slope A*k1.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "Each successive response increment is exp(-0.06*k1) times the preceding increment, so the response continues rising toward A with diminishing gains.",
+          "regime": "Further 0.06 increments in u_x beyond 0.92"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*u_x))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential decay in marginal response holds across both batches, but the response at zero input may have a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero; a zero-input measurement directly tests the fitted offset.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0+A from below, and the remaining gap halves for every increase of log1p(1)/k1 in u_x.",
+          "regime": "u_x increases beyond 0.92"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b853221d841038658660ae6c7fa0088d55e082c4bbe12fde7e40174a226643bf",
+  "started_at_utc": "2026-11-30T16:57:08.083172+00:00",
+  "ended_at_utc": "2026-11-30T16:57:38.329640+00:00"
+}

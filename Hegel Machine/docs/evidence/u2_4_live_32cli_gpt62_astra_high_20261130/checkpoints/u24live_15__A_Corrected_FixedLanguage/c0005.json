@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "77da5a38f6414ff0900c20b09b3cabc6",
+  "run_id": "470a45fafdbfa1ce",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "ccac0b9b1a5ba9fc6ca4a9c576379338f6956c0c51cc6e54662b6da48112719e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_470a45fafdbfa1ce_c0005_6_8fyx0g",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "77da5a38f6414ff0900c20b09b3cabc6",
+      "attempt_uuid": "4527c4d919ac4898be461bab7ef773fd",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_04",
+      "base_theory_sha256": "ccac0b9b1a5ba9fc6ca4a9c576379338f6956c0c51cc6e54662b6da48112719e",
+      "request_sha256": "7a02479f7fd923291875030bffb95db085c711f2933570e14f90d74cfe2c4de8",
+      "known_usage": {
+        "input_tokens": 14142,
+        "cached_input_tokens": 7680,
+        "output_tokens": 1404,
+        "scope1_v2_cost_units": 12846.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12846.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "30ced82f71db97a34f1463b8624099d499adf70e47951fc456ff9e6f923cee77",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_15__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f143e2e40e5e7503657a9af91a9dfb66e0006e6b18d7f6ee1cf775c7cae27d38",
+  "mode": "live",
+  "prompt_tokens": 14142,
+  "uncached_prompt_tokens": 6462,
+  "cached_tokens": 7680,
+  "completion_tokens": 1404,
+  "total_tokens": 15546,
+  "proxy_v1_u_025c_1o": 9786,
+  "proxy_v2_u_010c_4o": 12846,
+  "scope1_v2_cost_units": 12846.0,
+  "wall_ms": 39284.52,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing output by the dom_2 unit-amplitude pulse evaluated at r_u gives amplitudes of about 3.04, 2.31, 1.82, 1.58 and 1.37 in order of increasing r_w. Their decline is steepest at low r_w, which favors reciprocal attenuation over the donor's affine amplitude. Multiplying those amplitudes by 1+r_w gives a much narrower range, about 3.95\u20134.13. The donor is the cheapest transfer to test; the two reciprocal alternatives test whether a separate attenuation scale is needed without changing any historical branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ccac0b9b1a5ba9fc6ca4a9c576379338f6956c0c51cc6e54662b6da48112719e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_10"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 pulse transfers with r_u as the driver and a decreasing affine amplitude in r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in r_w produce equal decreases in output.",
+          "regime": "Fixed positive r_u across the observed r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ccac0b9b1a5ba9fc6ca4a9c576379338f6956c0c51cc6e54662b6da48112719e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*r_u))*exp(-k2*r_u)/(1+r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The pulse amplitude decreases in inverse proportion to 1+r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output at r_w=2 is half the output at r_w=0.5.",
+          "regime": "Fixed positive r_u"
+        },
+        {
+          "expected_behavior": "The curves of (1+r_w) times output coincide and peak at the same r_u.",
+          "regime": "Sweep r_u at several fixed values of r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ccac0b9b1a5ba9fc6ca4a9c576379338f6956c0c51cc6e54662b6da48112719e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*r_u))*exp(-k2*r_u)/(1+k3*r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ],
+        "k3": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuation is reciprocal, but its scale in r_w is not necessarily one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Reciprocal output is affine in r_w, so successive equal increments in r_w cause progressively smaller decreases in output.",
+          "regime": "Fixed positive r_u and nonnegative r_w"
+        },
+        {
+          "expected_behavior": "Changing r_w changes the peak height but not the r_u value at the peak.",
+          "regime": "Sweep r_u at fixed r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7a02479f7fd923291875030bffb95db085c711f2933570e14f90d74cfe2c4de8",
+  "started_at_utc": "2026-11-30T16:59:23.027554+00:00",
+  "ended_at_utc": "2026-11-30T17:00:01.203707+00:00"
+}

@@ -1,0 +1,203 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7d0862fd7c2f4d9f9c387d10646b8b88",
+  "run_id": "1ed2546140d75a8a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "6feb040d233166c9cd0bcd0404162d755e648646e13a6c74c3408e8bcc8663f4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1ed2546140d75a8a_c0002_crjdr8wu",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7d0862fd7c2f4d9f9c387d10646b8b88",
+      "attempt_uuid": "16998e31d6dc46058eebbece7c7bf1d3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_01",
+      "base_theory_sha256": "6feb040d233166c9cd0bcd0404162d755e648646e13a6c74c3408e8bcc8663f4",
+      "request_sha256": "e9e73b2b5fd19d462c228fee568bb118f66bc1cadca17f009e246bbc447e91af",
+      "known_usage": {
+        "input_tokens": 11911,
+        "cached_input_tokens": 0,
+        "output_tokens": 1403,
+        "scope1_v2_cost_units": 17523.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17523.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1dc4457caebb803e6bb7b1aba1049e16345576ec20abd967f2cb39527afc186b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_01__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ea5d12db037ecbf8093283c5ff0808e02807e6ac259a40e0ae57d5183c51251",
+  "mode": "live",
+  "prompt_tokens": 11911,
+  "uncached_prompt_tokens": 11911,
+  "cached_tokens": 0,
+  "completion_tokens": 1403,
+  "total_tokens": 13314,
+  "proxy_v1_u_025c_1o": 13314,
+  "proxy_v2_u_010c_4o": 17523,
+  "scope1_v2_cost_units": 17523.0,
+  "wall_ms": 181418.23,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As v_b increases, dom_1 falls to a minimum near 1.6 and then recovers despite fluctuations in v_a. The fitted dom_0 law peaks near 1.67, making a sign-reversed donor curve the first test. The first two dom_1 points extrapolate locally to a positive intercept, so the explicit alternatives allow a baseline offset rather than forcing the response through zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6feb040d233166c9cd0bcd0404162d755e648646e13a6c74c3408e8bcc8663f4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether v_b plays the role of n_p under the donor law, with a reversed response sign and a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The dom_1 minimum and dom_0 maximum occur near the same driver value, about 1.6\u20131.7.",
+          "regime": "Near the turning point"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6feb040d233166c9cd0bcd0404162d755e648646e13a6c74c3408e8bcc8663f4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_attenuated_rise(k1 * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a saturating rise multiplied by exponential decay, with a common ratio of decay to rise rates. Input scale, signed amplitude and baseline can vary by domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each baseline and normalizing by the signed extremum depth, the two curves coincide when the driver is divided by its value at the extremum.",
+          "regime": "Across both sides of the turning point in both domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.001,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6feb040d233166c9cd0bcd0404162d755e648646e13a6c74c3408e8bcc8663f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * v_b)) * exp(-k2 * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If a shared rate ratio fails verification, dom_1 can retain the donor's functional form with independently fitted rise and decay rates and a free baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as v_b approaches zero, rather than vanishing.",
+          "regime": "Below the smallest observed positive v_b"
+        },
+        {
+          "expected_behavior": "The response continues increasing toward that same baseline from below, without a second turning point.",
+          "regime": "Above the largest observed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e9e73b2b5fd19d462c228fee568bb118f66bc1cadca17f009e246bbc447e91af",
+  "started_at_utc": "2026-11-30T16:21:44.230559+00:00",
+  "ended_at_utc": "2026-11-30T16:24:40.101721+00:00"
+}

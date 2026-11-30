@@ -1,0 +1,164 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "4fc2349ba929431eb531641033b03182",
+  "run_id": "fe0fc35c9fc10c3c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "46892b2e79140838cbe27975fede24caebee4377a74f4e9106ef0607aec2fd28",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fe0fc35c9fc10c3c_c0006_sul6dx0g",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4fc2349ba929431eb531641033b03182",
+      "attempt_uuid": "63bd65f925884418bb1bfc0b6f98f174",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "46892b2e79140838cbe27975fede24caebee4377a74f4e9106ef0607aec2fd28",
+      "request_sha256": "e6411c8b97b0b58a2e53262c35c50e021b7b54dc728a976137967662222c77c5",
+      "known_usage": {
+        "input_tokens": 14370,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1765,
+        "scope1_v2_cost_units": 13826.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13826.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9c65d7895e5d959b0ae98694ffed46f957120c868b273f0435336e6de72ed12d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_10__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 14370,
+  "uncached_prompt_tokens": 5922,
+  "cached_tokens": 8448,
+  "completion_tokens": 1765,
+  "total_tokens": 16135,
+  "proxy_v1_u_025c_1o": 9799,
+  "proxy_v2_u_010c_4o": 13826,
+  "scope1_v2_cost_units": 13826.8,
+  "wall_ms": 59621.13,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_4 observations by c_01(f_0) gives a gain that falls from about 0.95 at f_1 = 0.3 to 0.46 at f_1 = 2. Multiplying those gains by the affine gain inside c_gain_sat nearly removes the variation. This supports testing the reciprocal donor gain with just one fitted scale before freeing its shape. In the dom_2 preview, by contrast, y divided by c_gain_sat(w_p, w_q) stays near 0.38, motivating a separate direct-transfer test without revising either validated concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "46892b2e79140838cbe27975fede24caebee4377a74f4e9106ef0607aec2fd28",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / c_gain_sat(1, f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, f_0 drives the established saturation response, but f_1 divides that response by the gain that multiplies it in dom_3. Evaluating c_gain_sat at a fixed first input isolates its gain up to a constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains zero at f_0 = 0 and decreases with f_1 at positive f_0.",
+          "regime": "Vary f_1 at fixed f_0."
+        },
+        {
+          "expected_behavior": "The plateau heights multiplied by c_gain_sat(1, f_1) are equal across settings of f_1.",
+          "regime": "Extend f_0 into saturation at several fixed values of f_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "46892b2e79140838cbe27975fede24caebee4377a74f4e9106ef0607aec2fd28",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_3_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch is consistent with direct rather than reciprocal gain: w_p takes the saturation role and w_q takes the increasing gain role of the dom_3 donor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single output scale should bring c_gain_sat(w_p, w_q) within the batch tolerance, without a systematic residual trend in w_q.",
+          "regime": "Verify all 44 dom_2 rows, including those outside the preview."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "46892b2e79140838cbe27975fede24caebee4377a74f4e9106ef0607aec2fd28",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative is that dom_4 shares the saturation curve and reciprocal-affine gain form, but not the donor's gain coefficient ratio.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "c_01(f_0) divided by the response is affine in f_1, with the same slope at each f_0.",
+          "regime": "Sweep f_1 at multiple positive values of f_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e6411c8b97b0b58a2e53262c35c50e021b7b54dc728a976137967662222c77c5",
+  "started_at_utc": "2026-11-30T16:57:17.301972+00:00",
+  "ended_at_utc": "2026-11-30T16:58:15.307241+00:00"
+}

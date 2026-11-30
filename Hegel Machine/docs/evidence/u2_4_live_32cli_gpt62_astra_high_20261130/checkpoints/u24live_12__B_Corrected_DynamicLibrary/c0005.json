@@ -1,0 +1,113 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "643fe57e20d5441998e6b44aa326a2ec",
+  "run_id": "460bb72d49392d44",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "ba6a3c7200b3c6273450899b1959f63fc180c395d7cc6568c6c8a4eae70ce76c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_460bb72d49392d44_c0005_q81343ry",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "643fe57e20d5441998e6b44aa326a2ec",
+      "attempt_uuid": "ad0f64c4464c4d6fa2f7306607178ecf",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_04",
+      "base_theory_sha256": "ba6a3c7200b3c6273450899b1959f63fc180c395d7cc6568c6c8a4eae70ce76c",
+      "request_sha256": "fe962896a2783c8b224bfab3e970724a4388000bb73683b5667d32259659494a",
+      "known_usage": {
+        "input_tokens": 14862,
+        "cached_input_tokens": 8448,
+        "output_tokens": 805,
+        "scope1_v2_cost_units": 10478.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10478.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "62c24afa8da5282990a16ddbe4b67ec5b15da69c2702393fce765549c8f6a23d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_12__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "171831178da5b9dd6a19ddd2920ac3081ce16be260ac2b1507213a45d0e95f23",
+  "mode": "live",
+  "prompt_tokens": 14862,
+  "uncached_prompt_tokens": 6414,
+  "cached_tokens": 8448,
+  "completion_tokens": 805,
+  "total_tokens": 15667,
+  "proxy_v1_u_025c_1o": 9331,
+  "proxy_v2_u_010c_4o": 10478,
+  "scope1_v2_cost_units": 10478.8,
+  "wall_ms": 26370.98,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Ordered by increasing v_b, the five ratios c_01(v_a)/y are approximately 0.93, 1.15, 1.41, 1.56, and 1.76. They lie close to a straight line, supporting reciprocal attenuation without an output offset. The validated gain donors instead amplify the pulse as their second input increases. Reusing the pulse alone preserves the earlier explanations without imposing that incompatible gain law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ba6a3c7200b3c6273450899b1959f63fc180c395d7cc6568c6c8a4eae70ce76c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(v_a) / (1 + k1 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_a drives the validated pulse c_01, while v_b attenuates its amplitude by a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive v_a, 1/y increases linearly with v_b.",
+          "regime": "Vary v_b at fixed positive v_a within the observed range."
+        },
+        {
+          "expected_behavior": "The response approaches zero as v_a approaches zero and peaks at the same v_a for every v_b.",
+          "regime": "Sweep v_a from zero through the pulse peak at several fixed nonnegative v_b values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fe962896a2783c8b224bfab3e970724a4388000bb73683b5667d32259659494a",
+  "started_at_utc": "2026-11-30T16:58:24.102929+00:00",
+  "ended_at_utc": "2026-11-30T16:58:49.626626+00:00"
+}

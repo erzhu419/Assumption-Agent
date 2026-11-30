@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "a4fdf6b45fab458fb534e13053d18947",
+  "run_id": "6f9f176dc78028dc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "2ae5c71f6e4fb0e3023b40a8c5998eba25a28fc405b5585ec054d0a538ecdd78",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6f9f176dc78028dc_c0004_yomuf5ji",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a4fdf6b45fab458fb534e13053d18947",
+      "attempt_uuid": "65eb4ab2fd5c405388d58503b024e446",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_03",
+      "base_theory_sha256": "2ae5c71f6e4fb0e3023b40a8c5998eba25a28fc405b5585ec054d0a538ecdd78",
+      "request_sha256": "fcafffa343e776b2d767a632acedd058ec0b5337d35c777639b9a3c53e667cfb",
+      "known_usage": {
+        "input_tokens": 13227,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1605,
+        "scope1_v2_cost_units": 12043.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12043.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bd2f25926dd216281fa88c08d09dd9bab18d96a1f7f4cec4c554afb7a6fac0e9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_10__D_Full_Dialectical_Retrospective/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3bf7db07b628eca1c3981b644b0a5dc313997ea8551f286f4ec5715cef144c8a",
+  "mode": "live",
+  "prompt_tokens": 13227,
+  "uncached_prompt_tokens": 4779,
+  "cached_tokens": 8448,
+  "completion_tokens": 1605,
+  "total_tokens": 14832,
+  "proxy_v1_u_025c_1o": 8496,
+  "proxy_v2_u_010c_4o": 12043,
+  "scope1_v2_cost_units": 12043.8,
+  "wall_ms": 71922.53,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The drop in y from 12.39 to 10.24 as g_b rises from 1.85 to 2.75 contradicts a simple rescaling of the one-input donor. Dividing by c_01(g_b) clarifies the pattern: in order of increasing g_c, the ratios are approximately 2.15, 2.39, 3.18, 3.97 and 4.35, nearly linear in g_c. The dom_2 preview shows the same pattern for y / c_01(w_p) versus w_q, with a similar slope relative to its intercept. This favors testing one reusable gain law before fitting a domain-specific slope, without changing c_01 or either validated domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2ae5c71f6e4fb0e3023b40a8c5998eba25a28fc405b5585ec054d0a538ecdd78",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_gain_sat(g_b, g_c)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_3 and dom_2 share a saturation curve whose amplitude increases linearly with a second input. An overall gain can differ between domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_c, the response approaches zero quadratically as g_b approaches zero. At fixed g_b, the response is affine in g_c and independent of g_a.",
+          "regime": "Independent variation of the three dom_3 inputs"
+        },
+        {
+          "expected_behavior": "With w_p as the saturation input and w_q as the gain input, an output rescaling alone should suffice: the slope-to-intercept ratio of y / c_01(w_p) versus w_q should match that in dom_3.",
+          "regime": "Transfer to the full unresolved dom_2 batch"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + k1 * __a1)",
+        "parameter_names": [
+          "k1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.0,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2ae5c71f6e4fb0e3023b40a8c5998eba25a28fc405b5585ec054d0a538ecdd78",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * g_c) * c_01(g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the relative gain slope does not transfer, dom_3 can retain the validated saturation curve with its own baseline amplitude and gain slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between two fixed g_c settings is proportional to c_01(g_b): it vanishes near zero drive and approaches a constant at high drive.",
+          "regime": "Sweep g_b at two distinct g_c values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fcafffa343e776b2d767a632acedd058ec0b5337d35c777639b9a3c53e667cfb",
+  "started_at_utc": "2026-11-30T16:36:37.194874+00:00",
+  "ended_at_utc": "2026-11-30T16:37:47.343810+00:00"
+}

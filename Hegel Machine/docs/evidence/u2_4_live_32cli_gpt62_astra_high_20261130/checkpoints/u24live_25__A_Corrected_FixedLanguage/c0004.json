@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "a132bc8399ba47b9a9162d1474c95731",
+  "run_id": "bf59c261d4024f11",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_03",
+  "step_index": 3,
+  "domain": "dom_2",
+  "base_theory_sha256": "fcc66dbe3a57b920423ec69c03fc362f9dab3844ce05242e55a747895299cae1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bf59c261d4024f11_c0004_d51g7dh0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a132bc8399ba47b9a9162d1474c95731",
+      "attempt_uuid": "2ef67636a0e44709bdd2a7b2efea315e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_03",
+      "base_theory_sha256": "fcc66dbe3a57b920423ec69c03fc362f9dab3844ce05242e55a747895299cae1",
+      "request_sha256": "a17e10e57315ec9e6ca30d323dff93e119d423e2da35f5bdf5eac5cdb4e78693",
+      "known_usage": {
+        "input_tokens": 13046,
+        "cached_input_tokens": 7680,
+        "output_tokens": 652,
+        "scope1_v2_cost_units": 8742.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8742.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ecefc11ba7afdf213cc19fece8a69f3bcd3993e45ac8cf42c3ffddef1ab978a2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_25__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "317b88fc0268939ecb95e83691df6420df5f18719f5b15c850b0f473ffbcc93b",
+  "mode": "live",
+  "prompt_tokens": 13046,
+  "uncached_prompt_tokens": 5366,
+  "cached_tokens": 7680,
+  "completion_tokens": 652,
+  "total_tokens": 13698,
+  "proxy_v1_u_025c_1o": 7938,
+  "proxy_v2_u_010c_4o": 8742,
+  "scope1_v2_cost_units": 8742.0,
+  "wall_ms": 20835.78,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 zero crossings near 1.50, 3.00 and 4.51 imply a period near 3.00. With amplitude near 1.94, a sine wave of that period has an initial slope near 4.06, independently matching the earlier five-row fit. The nearly symmetric extrema favor zero offset; the second candidate tests that assumption. Neither a regime boundary nor a change to the saturating laws in the other domains is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fcc66dbe3a57b920423ec69c03fc362f9dab3844ce05242e55a747895299cae1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_8"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response is a zero-centered sinusoid of b_u. The historical linear slope is its near-origin slope A*k.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope near 4.06.",
+          "regime": "b_u approaching zero"
+        },
+        {
+          "expected_behavior": "The response reaches a trough near -1.94 at b_u near 5.26, then crosses zero upward near 6.01.",
+          "regime": "Next half-cycle beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fcc66dbe3a57b920423ec69c03fc362f9dab3844ce05242e55a747895299cae1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_8"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k*b_u)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same sinusoid may oscillate about a small constant baseline rather than exactly zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0, which must also equal the midpoint of the peak and trough responses.",
+          "regime": "b_u equal to zero"
+        },
+        {
+          "expected_behavior": "Responses half a period apart sum to 2*c0, independent of b_v.",
+          "regime": "Paired b_u values separated by approximately 1.50"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a17e10e57315ec9e6ca30d323dff93e119d423e2da35f5bdf5eac5cdb4e78693",
+  "started_at_utc": "2026-11-30T17:03:31.502508+00:00",
+  "ended_at_utc": "2026-11-30T17:03:52.338301+00:00"
+}

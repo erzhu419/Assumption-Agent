@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "a62a490f173b44d6a624af2fdbb58a6c",
+  "run_id": "eaf2336121e8503b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "73865ad1f80b54aa962457f857f02e02342e96ab57d76eb43472d115495b6c2f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eaf2336121e8503b_c0005_0bp8eyrv",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a62a490f173b44d6a624af2fdbb58a6c",
+      "attempt_uuid": "68beb9889ade4585a1017424855b1197",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_04",
+      "base_theory_sha256": "73865ad1f80b54aa962457f857f02e02342e96ab57d76eb43472d115495b6c2f",
+      "request_sha256": "d923dbd8f52057c6a57f4bb4dd3d2512da0ea50b47c935e15c840f8f9b340c7b",
+      "known_usage": {
+        "input_tokens": 14822,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1245,
+        "scope1_v2_cost_units": 12198.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12198.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "74b17890e64e8199394683442850471f4eaea36dae77bb72b777d366a8d9fd3c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f143e2e40e5e7503657a9af91a9dfb66e0006e6b18d7f6ee1cf775c7cae27d38",
+  "mode": "live",
+  "prompt_tokens": 14822,
+  "uncached_prompt_tokens": 6374,
+  "cached_tokens": 8448,
+  "completion_tokens": 1245,
+  "total_tokens": 16067,
+  "proxy_v1_u_025c_1o": 9731,
+  "proxy_v2_u_010c_4o": 12198,
+  "scope1_v2_cost_units": 12198.8,
+  "wall_ms": 37121.97,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all five rows, y * (1 + r_w) / c_01(r_u) lies between about 1.34 and 1.40. The normalized response decreases with r_w, opposite to the validated modulation in dom_2 and dom_3. Reusing c_01 without merging the modulation laws preserves the historical explanations. The lowest normalized amplitude occurs at the smallest r_w, motivating a fitted attenuation strength as the second test. No row measures the zero-driver baseline, so the offset is optional.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "73865ad1f80b54aa962457f857f02e02342e96ab57d76eb43472d115495b6c2f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) / (1 + r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dividing the validated pulse by 1 + r_w explains dom_4 with one fitted amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing r_w from 0.5 to 2 halves the response.",
+          "regime": "Fixed positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73865ad1f80b54aa962457f857f02e02342e96ab57d76eb43472d115495b6c2f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) / (1 + k * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The pulse shape transfers unchanged, but the strength of reciprocal attenuation is domain-specific.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal response is affine in r_w; its slope divided by its intercept equals the same k at every positive r_u.",
+          "regime": "Sweep r_w at several fixed positive r_u values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73865ad1f80b54aa962457f857f02e02342e96ab57d76eb43472d115495b6c2f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) / (1 + k * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the pulse but not on an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses approach the same baseline c0, independent of r_w.",
+          "regime": "r_u approaches zero at fixed nonnegative r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d923dbd8f52057c6a57f4bb4dd3d2512da0ea50b47c935e15c840f8f9b340c7b",
+  "started_at_utc": "2026-11-30T17:00:10.432808+00:00",
+  "ended_at_utc": "2026-11-30T17:00:45.607016+00:00"
+}

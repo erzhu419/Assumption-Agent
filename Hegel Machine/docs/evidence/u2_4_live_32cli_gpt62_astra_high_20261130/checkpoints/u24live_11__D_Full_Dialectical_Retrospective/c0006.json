@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "f22d2fd8312e473288426ee3dd1590f9",
+  "run_id": "5474d773d226c284",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "75e785aea1096ab7fb71f28b262adb154db3007f43729c0ed35cacbc3be96126",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5474d773d226c284_c0006_o_3_i1km",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f22d2fd8312e473288426ee3dd1590f9",
+      "attempt_uuid": "1caedadb33194bb3acb6eccd451653a8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "75e785aea1096ab7fb71f28b262adb154db3007f43729c0ed35cacbc3be96126",
+      "request_sha256": "7b4ffc80a86ef27a86f41b609d371d0d51b5d801a3aa4ad80a89a9e08d33ec3b",
+      "known_usage": {
+        "input_tokens": 14767,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1442,
+        "scope1_v2_cost_units": 12931.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12931.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "682ef40021129a62fbbf9295ec07bec57c39bba63b04514e90adbfb58ba7ee50",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_11__D_Full_Dialectical_Retrospective/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 14767,
+  "uncached_prompt_tokens": 6319,
+  "cached_tokens": 8448,
+  "completion_tokens": 1442,
+  "total_tokens": 16209,
+  "proxy_v1_u_025c_1o": 9873,
+  "proxy_v2_u_010c_4o": 12931,
+  "scope1_v2_cost_units": 12931.8,
+  "wall_ms": 64667.81,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing out the known driver response distinguishes two modulation laws. In order of increasing b_v (0.30, 0.75, 1.25, 1.60, 2.00), c_01(b_u)/y is approximately 1.01, 1.33, 1.68, 1.94, 2.20. This nearly straight line favors reciprocal attenuation over the donor's affine modulation. The fixed-scale candidate tests whether one gain suffices; the reusable operator also fits the attenuation scale without changing either validated concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "75e785aea1096ab7fb71f28b262adb154db3007f43729c0ed35cacbc3be96126",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_2_11"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 two-input law transfers with the modulation direction reversed in dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in b_v produce equal decreases in response.",
+          "regime": "Fixed positive b_u and equally spaced b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "75e785aea1096ab7fb71f28b262adb154db3007f43729c0ed35cacbc3be96126",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(b_u) / (1 + b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 response follows the existing saturation curve divided by one plus b_v, with only an output gain to fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing b_v from zero to one halves the response.",
+          "regime": "Fixed positive b_u"
+        },
+        {
+          "expected_behavior": "The response approaches zero, without a baseline offset.",
+          "regime": "b_u approaching zero at fixed nonnegative b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "75e785aea1096ab7fb71f28b262adb154db3007f43729c0ed35cacbc3be96126",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_attenuated(b_u, k1 * b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the validated saturation curve, with a fitted scale for b_v rather than a fixed half-response point.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio c_01(b_u)/y follows the same straight line in b_v at every positive b_u.",
+          "regime": "Independent sweeps of nonnegative b_v at several positive b_u values"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau in b_u; the plateau at b_v = 1/k1 is half its value at b_v = 0.",
+          "regime": "Large b_u"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7b4ffc80a86ef27a86f41b609d371d0d51b5d801a3aa4ad80a89a9e08d33ec3b",
+  "started_at_utc": "2026-11-30T16:54:54.620516+00:00",
+  "ended_at_utc": "2026-11-30T16:55:57.689980+00:00"
+}

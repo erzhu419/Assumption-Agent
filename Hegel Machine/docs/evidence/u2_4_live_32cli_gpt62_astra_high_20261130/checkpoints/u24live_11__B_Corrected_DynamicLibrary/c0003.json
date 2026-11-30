@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ce3caf64d8d04ca1af93c7e99ef8d705",
+  "run_id": "c51a794b438b2dcc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "e6b81a122718f290564b88812a546928e25da82293ab8271c2c7e1e8fe9553b9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c51a794b438b2dcc_c0003_mckdfx71",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ce3caf64d8d04ca1af93c7e99ef8d705",
+      "attempt_uuid": "b5e7b671242a43ad9807a4d7696f87d8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_02",
+      "base_theory_sha256": "e6b81a122718f290564b88812a546928e25da82293ab8271c2c7e1e8fe9553b9",
+      "request_sha256": "1e126108d9623a0dd5e8b813b11b073f062f84c868526cb965dba6f8f700c656",
+      "known_usage": {
+        "input_tokens": 13442,
+        "cached_input_tokens": 0,
+        "output_tokens": 1292,
+        "scope1_v2_cost_units": 18610.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18610.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0649c1bf00a50b3e534e09da1369451d44b0a23f992a27399953a536b378f6be",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_11__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bd55b3d750c5ab975c75c7e120d2feb5c42006db1bc95d524549f48e1091f4fa",
+  "mode": "live",
+  "prompt_tokens": 13442,
+  "uncached_prompt_tokens": 13442,
+  "cached_tokens": 0,
+  "completion_tokens": 1292,
+  "total_tokens": 14734,
+  "proxy_v1_u_025c_1o": 14734,
+  "proxy_v2_u_010c_4o": 18610,
+  "scope1_v2_cost_units": 18610.0,
+  "wall_ms": 210168.31,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A constant-gain donor cannot explain dom_2: at d_m near 3.47, y changes from 4.53 to 10.13 as d_n rises from 0.32 to 1.85. Dividing by c_01(d_m) gives gains of about 1.59 and 3.56. The line through those gains also predicts a gain of about 3.83 for the smallest d_m row, where the observed ratio is 3.84. This supports an affine amplitude change without refitting the saturation curve or revising either historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e6b81a122718f290564b88812a546928e25da82293ab8271c2c7e1e8fe9553b9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * d_n) * c_01(d_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, d_m follows the validated saturation law, while d_n changes its amplitude without changing its saturation scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y / c_01(d_m) follows the same straight line in d_n at both low and high d_m.",
+          "regime": "Positive d_m across the observed range"
+        },
+        {
+          "expected_behavior": "The response tends to zero at every fixed d_n, with no additive offset.",
+          "regime": "d_m approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e6b81a122718f290564b88812a546928e25da82293ab8271c2c7e1e8fe9553b9",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_sat(d_m, k1 * d_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same law can be represented as a reusable saturation response with a fractional gain input. Zero fractional gain recovers c_01 exactly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing d_n rescales the plateau and the near-zero slope by the same factor, leaving the half-plateau d_m unchanged.",
+          "regime": "Sweeps of d_m at two fixed d_n levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1e126108d9623a0dd5e8b813b11b073f062f84c868526cb965dba6f8f700c656",
+  "started_at_utc": "2026-11-30T16:34:15.631217+00:00",
+  "ended_at_utc": "2026-11-30T16:37:40.021975+00:00"
+}

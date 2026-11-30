@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "81dde9ac9cd04f0e951893ed67cd3141",
+  "run_id": "59bd61f4ec1e6b55",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_59bd61f4ec1e6b55_c0001_9e8wdzbl",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "81dde9ac9cd04f0e951893ed67cd3141",
+      "attempt_uuid": "5462d67c73c944548539de920253d9c7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "81a13441b6fa624eef32f4efc187e6d7862b3dae57a50fefa51adff6518fd7e8",
+      "known_usage": {
+        "input_tokens": 10147,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1345,
+        "scope1_v2_cost_units": 7923.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7923.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0e2474d4148be2075df8179b41abab7d8b5ec3c17551791fddbf382f0faae30b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_21__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "07f829e5e6e283da6e72c2be298d1269e98673f9360e545023a9408540e5f1cc",
+  "mode": "live",
+  "prompt_tokens": 10147,
+  "uncached_prompt_tokens": 1699,
+  "cached_tokens": 8448,
+  "completion_tokens": 1345,
+  "total_tokens": 11492,
+  "proxy_v1_u_025c_1o": 5156,
+  "proxy_v2_u_010c_4o": 7923,
+  "scope1_v2_cost_units": 7923.8,
+  "wall_ms": 49089.03,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y rises with d_m despite fluctuations in d_n. The ratio y/d_m falls from about 3.95 to 3.49: the departure from proportionality is small relative to tolerance but systematic. Measurements near zero would test the affine model's baseline; a wider positive range would distinguish a linear decline in y/d_m from a linear rise in its reciprocal.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Proportionality to d_m is sufficient at the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling d_m doubles the predicted response, regardless of d_n.",
+          "regime": "Positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law allows a nonzero baseline while retaining a constant slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, with the same slope as in the observed interval.",
+          "regime": "d_m approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m+B*d_m**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction explains the decline in response per unit d_m without requiring a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y/d_m continues to fall linearly with d_m, with slope B.",
+          "regime": "Positive d_m just above the sampled interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m/(1+k1*d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The declining slope may reflect saturation rather than an eventual downturn.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "d_m/y increases linearly with d_m; the response remains increasing and approaches A/k1.",
+          "regime": "Positive d_m extended beyond the sampled interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "81a13441b6fa624eef32f4efc187e6d7862b3dae57a50fefa51adff6518fd7e8",
+  "started_at_utc": "2026-11-30T16:59:48.238401+00:00",
+  "ended_at_utc": "2026-11-30T17:00:36.171545+00:00"
+}

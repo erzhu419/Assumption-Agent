@@ -1,0 +1,274 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "34a8c8850e114802ac3a469da6dd110e",
+  "run_id": "458d0ca1790b9a0c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "60fd376d7f7e4e7566f7c04734c646bf0e521b021ef3184aa5d89878ec2e43bd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_458d0ca1790b9a0c_c0007_0ywzjs6b",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "34a8c8850e114802ac3a469da6dd110e",
+      "attempt_uuid": "8711afffb8ad41f0930308e88b7c7cfe",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_06",
+      "base_theory_sha256": "60fd376d7f7e4e7566f7c04734c646bf0e521b021ef3184aa5d89878ec2e43bd",
+      "request_sha256": "dd0c6a1b797785d170fc2034e913766afe5a40f3f81658dee315b6c3c927cafd",
+      "known_usage": {
+        "input_tokens": 15329,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2515,
+        "scope1_v2_cost_units": 17785.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17785.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0bac783d973816700aa5a7277b7bc913c92a35f8fa288e188e3f85f11ab7f404",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_19__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81af993bc846f0377d2cdefd5af71dbb2fe28348eb348dd175f30006d56bdc0b",
+  "mode": "live",
+  "prompt_tokens": 15329,
+  "uncached_prompt_tokens": 6881,
+  "cached_tokens": 8448,
+  "completion_tokens": 2515,
+  "total_tokens": 17844,
+  "proxy_v1_u_025c_1o": 11508,
+  "proxy_v2_u_010c_4o": 17785,
+  "scope1_v2_cost_units": 17785.8,
+  "wall_ms": 87750.16,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, output rises from 0.199 at s_0 = 0.05 to 2.149 at 0.92, but falls from 2.798 to 2.586 across the new batch. Rescaling a monotone saturation alone cannot reproduce both slopes. A smooth turnover preserves the near-zero behavior without requiring an offset or a regime boundary. The first two candidates change only dom_0; the concept revisions make the stronger, testable prediction that turnover transfers to other domains. Those domains have not yet sampled high activation inputs. The dom_2 discrepancy instead appears when n_q becomes positive, so it calls for the separate second-input attenuation in c_attenuated, not a high-driver correction alone.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "60fd376d7f7e4e7566f7c04734c646bf0e521b021ef3184aa5d89878ec2e43bd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s_0) + B * s_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear loss opposing the saturating response is sufficient to explain the turnover in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a smooth maximum rather than jumping between the two observed ranges.",
+          "regime": "0.92 < s_0 < 3.2"
+        },
+        {
+          "expected_behavior": "Equal increments in s_0 eventually produce nearly equal decrements in output.",
+          "regime": "Beyond s_0 = 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "60fd376d7f7e4e7566f7c04734c646bf0e521b021ef3184aa5d89878ec2e43bd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated(k1 * s_0, k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          3.0
+        ],
+        "k2": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing attenuation law can explain dom_0 if the same driver supplies both the activating and attenuating inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output starts at zero with positive slope because the attenuation denominator starts at one.",
+          "regime": "s_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "After activation saturates, reciprocal output becomes approximately linear in s_0.",
+          "regime": "Large positive s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "60fd376d7f7e4e7566f7c04734c646bf0e521b021ef3184aa5d89878ec2e43bd",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(s_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal self-attenuation is intrinsic to the shared activation curve, in addition to any attenuation by a second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output also turns over in dom_1; output scaling changes the peak height but not its driver coordinate.",
+          "regime": "h_1 extended through the dom_0 turnover range"
+        },
+        {
+          "expected_behavior": "At fixed n_q, output eventually falls approximately inversely with n_p.",
+          "regime": "Large positive n_p under the attenuated account of dom_2"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) / (1 + k2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k2": [
+            0.0001,
+            1.0
+          ],
+          "p0": [
+            0.1,
+            10.0
+          ],
+          "p1": [
+            0.1,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "60fd376d7f7e4e7566f7c04734c646bf0e521b021ef3184aa5d89878ec2e43bd",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(s_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative shared mechanism is exponential loss multiplying saturating activation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal driver increments remove a nearly constant fraction of the remaining output, rather than a constant absolute amount.",
+          "regime": "s_0 well beyond activation saturation"
+        },
+        {
+          "expected_behavior": "The fractional loss rate at large h_1 matches that at large s_0 despite the different output scale.",
+          "regime": "High-driver extension of dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-k2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k2": [
+            0.0001,
+            1.0
+          ],
+          "p0": [
+            0.1,
+            10.0
+          ],
+          "p1": [
+            0.1,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dd0c6a1b797785d170fc2034e913766afe5a40f3f81658dee315b6c3c927cafd",
+  "started_at_utc": "2026-11-30T17:01:56.545315+00:00",
+  "ended_at_utc": "2026-11-30T17:03:22.624975+00:00"
+}

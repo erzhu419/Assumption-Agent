@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d60d6296fb7e459f8ddc85fbfbc5135d",
+  "run_id": "e994c5f5219ae962",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e994c5f5219ae962_c0001_879ambx3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d60d6296fb7e459f8ddc85fbfbc5135d",
+      "attempt_uuid": "1eff88e27a064992a262ff7149ca0525",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "08d3cb45d436da985345ca01f4284331e7c096dda6ccaa5098b4ba4f20a9e6a2",
+      "known_usage": {
+        "input_tokens": 9699,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1033,
+        "scope1_v2_cost_units": 6227.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6227.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "890ac32715c9a8ed780cc187857b70cfcf67ae344185f577d6ff529ecc778a72",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_18__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "235fe9258c6a83f61bcf11e0fec28188dcefb7cb2eb03593933b038c62bb82f0",
+  "mode": "live",
+  "prompt_tokens": 9699,
+  "uncached_prompt_tokens": 1251,
+  "cached_tokens": 8448,
+  "completion_tokens": 1033,
+  "total_tokens": 10732,
+  "proxy_v1_u_025c_1o": 4396,
+  "proxy_v2_u_010c_4o": 6227,
+  "scope1_v2_cost_units": 6227.8,
+  "wall_ms": 28602.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch in dom_0, with no donor node. The affine fit already has RMSE 0.015143 against tolerance 0.085, but the response gain per equal input step falls steadily from 0.1463 to 0.1057. The curved alternatives distinguish a constant decrease in gain from a constant fractional decrease. Neither a nonzero intercept nor a plateau has been observed directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * k_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Proportional scaling is a one-parameter approximation over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling k_a doubles the predicted response.",
+          "regime": "Pairs of positive inputs k_a and 2*k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * k_a + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law fits the batch within tolerance without requiring the line to pass through the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted intercept c0, while the slope stays equal to A.",
+          "regime": "k_a approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * k_a + B * k_a ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction can explain the declining increments while retaining zero response at zero input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments decrease by a constant amount for a fixed input step.",
+          "regime": "Continuing the equally spaced k_a grid beyond 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response may rise from zero toward a finite plateau, with each equal input step closing the same fraction of the remaining gap.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For step size h, consecutive response increments have ratio exp(-k1 * h); they remain positive as the response approaches A.",
+          "regime": "Equally spaced inputs extending to larger k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "08d3cb45d436da985345ca01f4284331e7c096dda6ccaa5098b4ba4f20a9e6a2",
+  "started_at_utc": "2026-11-30T16:57:34.357044+00:00",
+  "ended_at_utc": "2026-11-30T16:58:02.123105+00:00"
+}

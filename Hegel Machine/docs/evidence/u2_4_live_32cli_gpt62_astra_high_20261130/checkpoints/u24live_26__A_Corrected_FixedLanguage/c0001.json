@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "979a13d3c3e249eb83f01f148b53c305",
+  "run_id": "48b129a55732489c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_26_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_48b129a55732489c_c0001_u9178qca",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "979a13d3c3e249eb83f01f148b53c305",
+      "attempt_uuid": "8c948b3ce9724b72b144d22796e96817",
+      "attempt_index": 1,
+      "evidence_id": "u24live_26_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "20cbf201bd4306114fbedf951da067d97f041ca05c0b0edf1a7c43ae4c69dc53",
+      "known_usage": {
+        "input_tokens": 10040,
+        "cached_input_tokens": 7680,
+        "output_tokens": 1126,
+        "scope1_v2_cost_units": 7632.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7632.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2b71b48d6115ebcd64fe46001e206e9e263ced4628d5b9325e561b136a5c4f8d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_26__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1b7b4d70b6faaefd1e4100400d5e8118594b294a9dac66891e91e81c4a8d9d0c",
+  "mode": "live",
+  "prompt_tokens": 10040,
+  "uncached_prompt_tokens": 2360,
+  "cached_tokens": 7680,
+  "completion_tokens": 1126,
+  "total_tokens": 11166,
+  "proxy_v1_u_025c_1o": 5406,
+  "proxy_v2_u_010c_4o": 7632,
+  "scope1_v2_cost_units": 7632.0,
+  "wall_ms": 34885.43,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the observed range, (h_0/y)**2 is approximately affine in h_0**2, as the first law predicts. This accounts for both the steep initial rise and the gradual approach to a plateau despite variation in h_1. The second candidate tests a baseline because no observation fixes the response at h_0 = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0/sqrt(k1 + h_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to h_0 near zero and approaches a finite plateau A as h_0 increases, without an h_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A/sqrt(k1).",
+          "regime": "h_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap below A decreases approximately fourfold when h_0 doubles.",
+          "regime": "h_0 much larger than sqrt(k1)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*h_0/sqrt(k1 + h_0**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law holds after subtracting a constant baseline c0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0 regardless of h_1.",
+          "regime": "h_0 equals zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A with a gap proportional to 1/h_0**2.",
+          "regime": "h_0 much larger than sqrt(k1)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "20cbf201bd4306114fbedf951da067d97f041ca05c0b0edf1a7c43ae4c69dc53",
+  "started_at_utc": "2026-11-30T17:02:35.188358+00:00",
+  "ended_at_utc": "2026-11-30T17:03:09.238540+00:00"
+}

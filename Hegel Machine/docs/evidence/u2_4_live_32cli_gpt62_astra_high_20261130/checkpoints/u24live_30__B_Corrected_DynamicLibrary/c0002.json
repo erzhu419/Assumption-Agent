@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "feb2fe9ac9db4fd58c9fc7dd7dfdee7e",
+  "run_id": "963f2390d00d0a60",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_963f2390d00d0a60_c0002_r17p_tzl",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "feb2fe9ac9db4fd58c9fc7dd7dfdee7e",
+      "attempt_uuid": "5403421656514b3fa25fe9fd824c6755",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_01",
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+      "known_usage": {
+        "input_tokens": 11207,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1065,
+        "scope1_v2_cost_units": 7863.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7863.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "68e3877a6c3b3fa68f64af2090458c6500f771dfea98fdd320943c61c656575d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_30__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ef22518e45ed0cabf494a1bb604b2d1479d97f49a7a76c4cbbeb43cc1ebf0b6d",
+  "mode": "live",
+  "prompt_tokens": 11207,
+  "uncached_prompt_tokens": 2759,
+  "cached_tokens": 8448,
+  "completion_tokens": 1065,
+  "total_tokens": 12272,
+  "proxy_v1_u_025c_1o": 5936,
+  "proxy_v2_u_010c_4o": 7863,
+  "scope1_v2_cost_units": 7863.8,
+  "wall_ms": 35020.54,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier fit rises by 2.32 per unit of f_0 with RMSE 0.0031. The new batch instead falls almost linearly, from 3.214 to 2.686 over 1.63 units of f_0. The two lines extrapolate to a common point near f_0 = 1.45 and y = 3.24, so a continuous broken line can explain the slope reversal without a level jump or an f_1 term. The earlier nonzero intercept warrants a free offset. The data constrain the branch slopes better than the shape of the peak, motivating the rounded alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*f_0 + B*abs(f_0-k1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.95,
+          1.53
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rising and falling branches meet at a single peak. Away from that peak, each branch has a constant slope in f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near f_0 = 1.45 without a jump in level.",
+          "regime": "Between the two sampled branches"
+        },
+        {
+          "expected_behavior": "The response continues to fall by about 0.32 per unit increase in f_0, regardless of f_1.",
+          "regime": "Just above the current f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*f_0 + B*sqrt((f_0-k1)**2 + w**2)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "w"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.95,
+          1.53
+        ],
+        "w": [
+          0.0001,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same two slopes may be connected by a narrow, smooth turn rather than a sharp corner.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope passes continuously through zero; the peak lies below the intersection of the extrapolated straight branches.",
+          "regime": "Dense sampling around the inferred turnover"
+        },
+        {
+          "expected_behavior": "The slope approaches the earlier positive slope on the left and the current negative slope on the right.",
+          "regime": "Distances from k1 large compared with w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+  "started_at_utc": "2026-11-30T17:04:28.711033+00:00",
+  "ended_at_utc": "2026-11-30T17:05:02.906740+00:00"
+}

@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "607d43b7b02e4b3399fcdb47628f7257",
+  "run_id": "956cf9ac9fab9bc8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "f2eec4f3e7a8460a96056721bb0dc9ed2469909eddacc57d045d42b5728c019c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_956cf9ac9fab9bc8_c0003_e2b395mf",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "607d43b7b02e4b3399fcdb47628f7257",
+      "attempt_uuid": "ff579d453d3c4ab8b0b7d3c2a841158e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_02",
+      "base_theory_sha256": "f2eec4f3e7a8460a96056721bb0dc9ed2469909eddacc57d045d42b5728c019c",
+      "request_sha256": "a9f07495f374a9ed8443b085037864d584be407d37b23fe24211f16da1c91c09",
+      "known_usage": {
+        "input_tokens": 13442,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1407,
+        "scope1_v2_cost_units": 11466.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11466.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4bcb6f2cfd852e74eb28c659fd706c6084d3ae12c65a590b97072bbce3102aff",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_13__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "822247cbfc8162b60190afa2d446a88801b8fc1b22c463a3ca431fe63dca28d0",
+  "mode": "live",
+  "prompt_tokens": 13442,
+  "uncached_prompt_tokens": 4994,
+  "cached_tokens": 8448,
+  "completion_tokens": 1407,
+  "total_tokens": 14849,
+  "proxy_v1_u_025c_1o": 8513,
+  "proxy_v2_u_010c_4o": 11466,
+  "scope1_v2_cost_units": 11466.8,
+  "wall_ms": 135937.44,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At g_a above 3.4, the response rises from 4.44 at g_b = 0.418 to 5.93 at 1.004 and 7.48 at 1.611, consistent with a linear plateau-height effect. At g_a = 0.164, even g_b = 2.018 yields only 0.186. Multiplying c_01 by an affine gain explains why the g_b effect is small near onset and large at saturation. Neither one-input donor alone captures this contrast, and neither historical fit needs revision.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f2eec4f3e7a8460a96056721bb0dc9ed2469909eddacc57d045d42b5728c019c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * g_b) * c_01(g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, g_a follows the validated c_01 saturation curve, with an amplitude that increases affinely with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically for each fixed g_b; differences between responses at different g_b values also vanish quadratically.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The plateau height is affine in g_b, but the g_a value at half of each plateau is independent of g_b.",
+          "regime": "Sweep g_a to saturation at several fixed g_b values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f2eec4f3e7a8460a96056721bb0dc9ed2469909eddacc57d045d42b5728c019c",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_gain_sat(g_a, g_b)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturation response with affine gain can be represented as a reusable two-input concept without changing c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At two distinct fixed gain inputs, the ratio of responses remains constant as the driver changes. A systematic shift in the saturation scale would falsify this composition.",
+          "regime": "Positive driver values spanning onset to saturation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(A + B * __a1) * c_01(__a0)",
+        "parameter_names": [
+          "A",
+          "B"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a9f07495f374a9ed8443b085037864d584be407d37b23fe24211f16da1c91c09",
+  "started_at_utc": "2026-11-30T16:55:40.601575+00:00",
+  "ended_at_utc": "2026-11-30T16:57:52.839479+00:00"
+}

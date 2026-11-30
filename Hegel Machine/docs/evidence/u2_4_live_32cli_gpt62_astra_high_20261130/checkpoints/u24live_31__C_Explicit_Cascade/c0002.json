@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "498f225ee1d64242a84417b86badc346",
+  "run_id": "e1b18bd172ef0a60",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_31_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e1b18bd172ef0a60_c0002_ratwah3e",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "498f225ee1d64242a84417b86badc346",
+      "attempt_uuid": "b5f13ca0fa5545faa3c65379046508cb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_31_obs_01",
+      "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+      "request_sha256": "f853fb41d7ad86b7ca7cba7a1201436afcdee56e6ca6499d40b552c24f20fed8",
+      "known_usage": {
+        "input_tokens": 11178,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1252,
+        "scope1_v2_cost_units": 8582.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8582.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "823e622913fde91603e5567a67493d2be073f0dd07b9155efc0976383f7bae42",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_31__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b8392f8b697a3735950235c829a5aa79dc3ce2b217099d036274d0b1ed18799f",
+  "mode": "live",
+  "prompt_tokens": 11178,
+  "uncached_prompt_tokens": 2730,
+  "cached_tokens": 8448,
+  "completion_tokens": 1252,
+  "total_tokens": 12430,
+  "proxy_v1_u_025c_1o": 6094,
+  "proxy_v2_u_010c_4o": 8582,
+  "scope1_v2_cost_units": 8582.8,
+  "wall_ms": 37914.03,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical slope is about +1.86, whereas the current batch falls almost linearly from 2.668 to 2.114 as b_u rises from 1.513 to 3.162. Extrapolating the two lines puts their intersection near b_u = 1.45. A single continuous hinge therefore explains the slope reversal without a separate domain rule or a b_v term. The historical fit already meets tolerance without an intercept. Measurements near the intersection would distinguish a sharp corner from a rounded peak.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*b_u + B*((b_u-k1) + abs(b_u-k1))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two straight branches meet at one turnover in b_u. The rising branch passes through the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive, constant slope.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks near b_u = 1.45 and then falls by about 0.34 per unit increase in b_u, independently of b_v.",
+          "regime": "Dense sampling across the turnover and into the current range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*b_u + B*((b_u-k1) + abs(b_u-k1))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same continuous turnover law holds, but the low-input branch may have a nonzero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response minus A*b_u approaches the fitted intercept c0.",
+          "regime": "New measurements below the historical b_u range"
+        },
+        {
+          "expected_behavior": "The two fitted lines meet without a jump; their slopes differ by 2*B.",
+          "regime": "Immediately below and above k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*b_u + B*((b_u-k1) + sqrt((b_u-k1)**2 + w**2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "w"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          2.0
+        ],
+        "w": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The apparent corner may instead be a narrow, smooth turnover of width w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope passes continuously through zero rather than jumping from positive to negative. Farther from k1, the slopes approach those of the two observed lines.",
+          "regime": "Measurements spaced more finely than w around the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f853fb41d7ad86b7ca7cba7a1201436afcdee56e6ca6499d40b552c24f20fed8",
+  "started_at_utc": "2026-11-30T17:04:55.681360+00:00",
+  "ended_at_utc": "2026-11-30T17:05:31.931447+00:00"
+}

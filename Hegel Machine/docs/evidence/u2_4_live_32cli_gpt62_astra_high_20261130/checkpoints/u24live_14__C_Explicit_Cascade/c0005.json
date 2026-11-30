@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "c1906ee862b140018d22b9ec2f19ae56",
+  "run_id": "e90da41046c6f1e4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "339c959f07e9828310ef198e72d7484f20e970961f63b106e908b0dd7fefed9a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e90da41046c6f1e4_c0005_6iwmzjq3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c1906ee862b140018d22b9ec2f19ae56",
+      "attempt_uuid": "617be51169ae441783e47ae3ee880e0d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_04",
+      "base_theory_sha256": "339c959f07e9828310ef198e72d7484f20e970961f63b106e908b0dd7fefed9a",
+      "request_sha256": "3db3065295a2aaafd32ffb1c641e2d296b2756eeea90a122b861b871fb48896b",
+      "known_usage": {
+        "input_tokens": 14826,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1203,
+        "scope1_v2_cost_units": 12034.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12034.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9f3490d2e4dced1eebca53d744a78ac20706f2fb4857264675d03e505cf8c1b1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2efc6cc0a0aea29c05a23d6b26a0792edc97734f2c640f9469a568be59346e0e",
+  "mode": "live",
+  "prompt_tokens": 14826,
+  "uncached_prompt_tokens": 6378,
+  "cached_tokens": 8448,
+  "completion_tokens": 1203,
+  "total_tokens": 16029,
+  "proxy_v1_u_025c_1o": 9693,
+  "proxy_v2_u_010c_4o": 12034,
+  "scope1_v2_cost_units": 12034.8,
+  "wall_ms": 83597.28,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 rows, ordering by q_n gives c_01(q_m)/y values of approximately 0.99, 1.26, 1.56, 1.77 and 2.01. These rise nearly linearly: q_n attenuates the response rather than amplifying it as in the donor domains. Evaluating c_modulated_sat at a fixed first input isolates the donor's affine gain up to a constant, so the first candidate tests its reciprocal with just one fitted scale. The second frees the attenuation strength. Both predict zero response at zero drive and a finite, q_n-dependent plateau at large drive without changing any historical node.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "339c959f07e9828310ef198e72d7484f20e970961f63b106e908b0dd7fefed9a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / c_modulated_sat(1, q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows the established saturation curve in q_m, divided by a gain proportional to the affine modulation already measured in dom_2 and dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive q_m, doubling q_n from 1 to 2 reduces the response to about 70% of its former value, with no dependence on the fitted output scale.",
+          "regime": "Matched q_m, with q_n set to 1 and 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "339c959f07e9828310ef198e72d7484f20e970961f63b106e908b0dd7fefed9a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / (1 + k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturation curve transfers, but the strength of reciprocal attenuation may be specific to dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio c_01(q_m)/y is linear in q_n with positive slope and does not depend on q_m.",
+          "regime": "Vary q_n at several fixed positive values of q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3db3065295a2aaafd32ffb1c641e2d296b2756eeea90a122b861b871fb48896b",
+  "started_at_utc": "2026-11-30T16:58:26.929101+00:00",
+  "ended_at_utc": "2026-11-30T16:59:48.546162+00:00"
+}

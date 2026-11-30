@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "26eda83dec1448108cc0bacac8eb8100",
+  "run_id": "55c5b1c7935fcff6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_03",
+  "step_index": 3,
+  "domain": "dom_2",
+  "base_theory_sha256": "128c5aaeb072ff926944d9662b43f66c3ce5757b3ef1fa4375212004b43f3e3e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_55c5b1c7935fcff6_c0004_k5qhacdu",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "26eda83dec1448108cc0bacac8eb8100",
+      "attempt_uuid": "85688ce1e30746f4b103310cbeba3b36",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_03",
+      "base_theory_sha256": "128c5aaeb072ff926944d9662b43f66c3ce5757b3ef1fa4375212004b43f3e3e",
+      "request_sha256": "280432984f8a32503ea6a80fc1149a385f4daebf8cdc547a2c8dc4918eb4e9ac",
+      "known_usage": {
+        "input_tokens": 13170,
+        "cached_input_tokens": 7680,
+        "output_tokens": 710,
+        "scope1_v2_cost_units": 9098.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9098.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4ab5a8ec95cb848ef41716a4044fc2af2c2c9346476331092af70ef35353452e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_24__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2d923417e53e5fe8df2447e42a527d00c4f6baeabffd1eeb40f8c49c32c38d4f",
+  "mode": "live",
+  "prompt_tokens": 13170,
+  "uncached_prompt_tokens": 5490,
+  "cached_tokens": 7680,
+  "completion_tokens": 710,
+  "total_tokens": 13880,
+  "proxy_v1_u_025c_1o": 8120,
+  "proxy_v2_u_010c_4o": 9098,
+  "scope1_v2_cost_units": 9098.0,
+  "wall_ms": 42647.9,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, consecutive zero crossings near f_0 = 1.45, 2.90, and 4.35 are about half a period apart. A sine with period 2.9 and amplitude 2.4 has an origin slope of about 5.2, matching the historical slope of 5.236 without a regime boundary. The near-zero observations favor testing the zero-intercept form first. The repeated sign changes distinguish dom_2 from the positive rise-and-decay curves in dom_0 and dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "128c5aaeb072ff926944d9662b43f66c3ce5757b3ef1fa4375212004b43f3e3e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_7"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k1*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.5,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single zero-centered sine in f_0 explains both batches: its slope at the origin is A*k1, which accounts for the earlier linear fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive slope of about 5.2.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The response reaches a trough near -2.4 at f_0 around 5.1, then rises to cross zero near 5.8.",
+          "regime": "f_0 from 4.53 to 5.9"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "128c5aaeb072ff926944d9662b43f66c3ce5757b3ef1fa4375212004b43f3e3e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_7"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k1*f_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.5,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The oscillation has a constant baseline c0 if the small difference between the positive and negative peak magnitudes persists.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The limiting response equals c0, the same value as the midpoint of a peak and its adjacent trough.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "Successive cycles retain the same baseline, amplitude, and period of about 2.9 in f_0.",
+          "regime": "f_0 above 4.53"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "280432984f8a32503ea6a80fc1149a385f4daebf8cdc547a2c8dc4918eb4e9ac",
+  "started_at_utc": "2026-11-30T17:02:52.341773+00:00",
+  "ended_at_utc": "2026-11-30T17:03:34.163387+00:00"
+}

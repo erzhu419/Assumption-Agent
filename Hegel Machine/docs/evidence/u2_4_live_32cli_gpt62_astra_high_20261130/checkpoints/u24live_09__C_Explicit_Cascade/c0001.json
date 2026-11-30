@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6e3f7942047e4ddb808e5ffa36eb00b7",
+  "run_id": "6e36d7bcbf04f0af",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6e36d7bcbf04f0af_c0001_i3jinih4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6e3f7942047e4ddb808e5ffa36eb00b7",
+      "attempt_uuid": "0c556087239a4ba78f4e071d96be7500",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "041ba075d80863fadd0b4ed85d76632e64d5a92cfcf6822c351b0dc815fe7ef1",
+      "known_usage": {
+        "input_tokens": 10722,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2806,
+        "scope1_v2_cost_units": 14342.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14342.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3ef4ab7e3582a8ef0394d2268b5e7cb8731b7f4d7c63b78ce0fddf9356c253b8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_09__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6eba6e31098e75a395aaf8cc320a5c9b2982e3bc325592c0291ec0d1bfd54238",
+  "mode": "live",
+  "prompt_tokens": 10722,
+  "uncached_prompt_tokens": 2274,
+  "cached_tokens": 8448,
+  "completion_tokens": 2806,
+  "total_tokens": 13528,
+  "proxy_v1_u_025c_1o": 7192,
+  "proxy_v2_u_010c_4o": 14342,
+  "scope1_v2_cost_units": 14342.8,
+  "wall_ms": 234124.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises from 0.751 at p_0=0.191 to 2.391 near p_0=1.709, then declines to 1.920 at p_0=3.712. Substantial changes in p_1 do not visibly interrupt this smooth trend. A saturating rise with exponential attenuation gives one peak and a positive tail; a saturating rise minus a linear loss tests whether the nearly constant late slope persists. Measurements near zero and beyond the observed tail would distinguish these laws and test the need for a baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating growth multiplied by slower exponential attenuation explains the smooth peak in dom_0 without a regime change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with positive slope A*k1.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response remains positive and decays toward zero, with its logarithmic slope approaching -k2.",
+          "regime": "p_0 well beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))-B*p_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A competing explanation is that a constant loss per unit increase in p_0 eventually outweighs the diminishing gain from saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1-B.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The slope tends to -B rather than flattening toward zero; for positive fitted B the response eventually crosses zero.",
+          "regime": "p_0 far above the measured range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise-and-attenuation response may sit above or below a constant baseline, since neither the origin nor the far tail was measured.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits equal c0; if measurements establish distinct limits, a single additive baseline is insufficient.",
+          "regime": "Comparison of p_0 near zero with p_0 far into the declining tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "041ba075d80863fadd0b4ed85d76632e64d5a92cfcf6822c351b0dc815fe7ef1",
+  "started_at_utc": "2026-11-30T16:33:57.100666+00:00",
+  "ended_at_utc": "2026-11-30T16:37:44.137200+00:00"
+}

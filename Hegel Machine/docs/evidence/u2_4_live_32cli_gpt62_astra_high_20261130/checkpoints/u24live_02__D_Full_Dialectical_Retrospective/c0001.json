@@ -1,0 +1,186 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4d71d83f71004fc6929d89d91c2baf02",
+  "run_id": "494b402170b57035",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_494b402170b57035_c0001_h_gfxz9p",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4d71d83f71004fc6929d89d91c2baf02",
+      "attempt_uuid": "3e3cc5a3f8b44b84a4abd773ec4f2d48",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+      "known_usage": {
+        "input_tokens": 10825,
+        "cached_input_tokens": 0,
+        "output_tokens": 1355,
+        "scope1_v2_cost_units": 16245.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16245.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "074407852ae6feee1213c04e6fb3bb85fde6a4709cb406e8cfbce78e5a3ff32c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_02__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "675201a527b6b661357338a2b372c884b1bc528b30ca5f9ff9355b6a93acb03e",
+  "mode": "live",
+  "prompt_tokens": 10825,
+  "uncached_prompt_tokens": 10825,
+  "cached_tokens": 0,
+  "completion_tokens": 1355,
+  "total_tokens": 12180,
+  "proxy_v1_u_025c_1o": 12180,
+  "proxy_v2_u_010c_4o": 16245,
+  "scope1_v2_cost_units": 16245.0,
+  "wall_ms": 170270.04,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The ratio y/f_0 is nearly constant at the smallest inputs, while y is still rising slowly near 3 at the largest inputs. More specifically, (f_0/y)**2 is approximately affine in f_0**2 across the batch, as the first law predicts. The alternatives test a baseline shift and an f_1 effect separately without changing the saturation shape.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0/sqrt(1+k1*f_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to f_0 is linear near zero and approaches a finite plateau, with no dependence on f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y/f_0 approaches A.",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap below the plateau A/sqrt(k1) decreases in proportion to 1/f_0**2.",
+          "regime": "Large positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0/sqrt(1+k1*f_0**2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law holds relative to a constant baseline rather than necessarily passing through zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of f_1; the large-input plateau exceeds this baseline by A/sqrt(k1).",
+          "regime": "Comparison of near-zero and large positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0/sqrt(1+k1*f_0**2)+B*f_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A small additive response to f_1 could account for deviations from the f_0 saturation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing f_1 by a given amount changes y by B times that amount, with the same slope below and near the plateau.",
+          "regime": "Matched f_0 with varying f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+  "started_at_utc": "2026-11-30T16:20:59.175322+00:00",
+  "ended_at_utc": "2026-11-30T16:23:44.752026+00:00"
+}

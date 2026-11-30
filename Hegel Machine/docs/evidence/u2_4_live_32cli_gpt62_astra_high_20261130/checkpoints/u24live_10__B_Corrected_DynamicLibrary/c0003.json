@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "2d3b8c76b9b249fc802f54a64bc9f204",
+  "run_id": "fe0fc35c9fc10c3c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4e331cc847f30e8d666c2da4862608fd1157ae2bed5d24400c199b6b2ee9ab54",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fe0fc35c9fc10c3c_c0003_zti2qg4f",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2d3b8c76b9b249fc802f54a64bc9f204",
+      "attempt_uuid": "1bc4c785207449999763d42b4560217a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_01",
+      "base_theory_sha256": "4e331cc847f30e8d666c2da4862608fd1157ae2bed5d24400c199b6b2ee9ab54",
+      "request_sha256": "dbc4f583c8ffa97a2c94063a0d7e99cb61bf982bdb85bbabef6bc9df7c017bcf",
+      "known_usage": {
+        "input_tokens": 11747,
+        "cached_input_tokens": 8448,
+        "output_tokens": 976,
+        "scope1_v2_cost_units": 8047.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8047.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e4822bef3f709f4d005d0d30c2db68df7b732210e1766161b5d79bd964f4ae29",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_10__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "08438b5ae2cbcf54f65fd055400a846aa5f41230066e651e14b221d2de2c7f58",
+  "mode": "live",
+  "prompt_tokens": 11747,
+  "uncached_prompt_tokens": 3299,
+  "cached_tokens": 8448,
+  "completion_tokens": 976,
+  "total_tokens": 12723,
+  "proxy_v1_u_025c_1o": 6387,
+  "proxy_v2_u_010c_4o": 8047,
+  "scope1_v2_cost_units": 8047.8,
+  "wall_ms": 34255.01,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 plateau is near 5.32 rather than 3.26, but the rise toward it matches dom_0 after normalization. At u_y = 0.993 and 1.992, the observed plateau fractions are 0.450 and 0.910, respectively, consistent with the donor rate. Even the lowest point, 0.084 at u_y = 0.163, is consistent with that rate and a zero baseline. This favors transferring the law with u_y as the driver despite its different column position.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4e331cc847f30e8d666c2da4862608fd1157ae2bed5d24400c199b6b2ee9ab54",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 law transfers to dom_1 with u_y playing the role of q_m. The domains share the normalized response curve, not the plateau height.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At driver value 1, each response is about 45% of its own plateau; at driver value 2, each is about 91%.",
+          "regime": "Matched values of q_m and u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4e331cc847f30e8d666c2da4862608fd1157ae2bed5d24400c199b6b2ee9ab54",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sq_saturation(k1 * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The normalized response is one minus an exponential in the squared, scaled driver. A domain-specific amplitude sets the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When the driver doubles, the fraction of the plateau still missing is the fourth power of the fraction missing before doubling.",
+          "regime": "Paired positive driver values within either domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sq_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4e331cc847f30e8d666c2da4862608fd1157ae2bed5d24400c199b6b2ee9ab54",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * u_y**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An independent dom_1 calibration of the donor's functional form needs only an amplitude and a rate, with no offset or u_x term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically, so doubling a sufficiently small u_y approximately quadruples the response.",
+          "regime": "Small positive u_y"
+        },
+        {
+          "expected_behavior": "The mean response does not change as u_x varies.",
+          "regime": "Fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dbc4f583c8ffa97a2c94063a0d7e99cb61bf982bdb85bbabef6bc9df7c017bcf",
+  "started_at_utc": "2026-11-30T16:53:08.652439+00:00",
+  "ended_at_utc": "2026-11-30T16:53:42.087960+00:00"
+}

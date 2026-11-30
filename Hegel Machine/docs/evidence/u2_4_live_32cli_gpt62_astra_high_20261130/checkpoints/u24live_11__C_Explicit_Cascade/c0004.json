@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "e3643e727e2549539664a1cd26723d1e",
+  "run_id": "eea90e307f42e1d9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "fec5e20ea7ab21b60d0e99dfead18c4211087f1562e2435586b411071fc8dccd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eea90e307f42e1d9_c0004_lf3q9w2q",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e3643e727e2549539664a1cd26723d1e",
+      "attempt_uuid": "0309928af0044eb192291389da08a96d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_02",
+      "base_theory_sha256": "fec5e20ea7ab21b60d0e99dfead18c4211087f1562e2435586b411071fc8dccd",
+      "request_sha256": "0fab4b1d3b83eafe3e9ee43d41c265d766dde1415651e0ec1910ca3c2877a65b",
+      "known_usage": {
+        "input_tokens": 13453,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1461,
+        "scope1_v2_cost_units": 11693.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11693.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5b03d43c8d7f8f925cdc2036d2ade8e5777e9826c232428c2395c1c880dd65b9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_11__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bd55b3d750c5ab975c75c7e120d2feb5c42006db1bc95d524549f48e1091f4fa",
+  "mode": "live",
+  "prompt_tokens": 13453,
+  "uncached_prompt_tokens": 5005,
+  "cached_tokens": 8448,
+  "completion_tokens": 1461,
+  "total_tokens": 14914,
+  "proxy_v1_u_025c_1o": 8578,
+  "proxy_v2_u_010c_4o": 11693,
+  "scope1_v2_cost_units": 11693.8,
+  "wall_ms": 104342.33,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At d_n near 0.32, y / c_01(d_m) is about 1.6 at d_m near 0.79, 2.85, and 3.46. At d_n near 1.8, the ratio is about 3.5 instead. This supports retaining the validated d_m response and fitting a gain that depends on d_n, rather than transferring a donor with constant gain. Neither historical domain needs to change. The offset is a fallback because dom_2 has no measurement at zero drive.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fec5e20ea7ab21b60d0e99dfead18c4211087f1562e2435586b411071fc8dccd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * d_n) * c_01(d_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, d_m drives the existing saturating response, and d_n scales its amplitude affinely.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "y / c_01(d_m) falls on the same increasing straight line in d_n at both low and high d_m.",
+          "regime": "Positive d_m across the observed range"
+        },
+        {
+          "expected_behavior": "Both y and the difference in y between the two d_n settings approach zero.",
+          "regime": "d_m approaching zero at two fixed d_n settings"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fec5e20ea7ab21b60d0e99dfead18c4211087f1562e2435586b411071fc8dccd",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_modulated(d_m, k1 * d_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same gain law can be represented as a reusable two-input concept: fractional modulation changes the amplitude but not the saturation scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two curves reach half of their respective plateaus at the same d_m.",
+          "regime": "Sweeps of d_m at two fixed d_n settings"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modulated",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fec5e20ea7ab21b60d0e99dfead18c4211087f1562e2435586b411071fc8dccd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * d_n) * c_01(d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline is an alternative if the gain law leaves a common residual near zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All d_n settings approach the same fitted baseline c0.",
+          "regime": "d_m approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0fab4b1d3b83eafe3e9ee43d41c265d766dde1415651e0ec1910ca3c2877a65b",
+  "started_at_utc": "2026-11-30T16:53:08.998737+00:00",
+  "ended_at_utc": "2026-11-30T16:54:50.899129+00:00"
+}

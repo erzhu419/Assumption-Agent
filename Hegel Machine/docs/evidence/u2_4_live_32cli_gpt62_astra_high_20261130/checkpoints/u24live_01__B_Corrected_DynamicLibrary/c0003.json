@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "0d56a29a72864a38a7a9fd9d001f96ba",
+  "run_id": "e574df1401d8e2ad",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ccae8619853f0a47d4472e90c3c75f51e7abf061b32b412f155cbd8fd9364e3d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e574df1401d8e2ad_c0003_211eu2pv",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0d56a29a72864a38a7a9fd9d001f96ba",
+      "attempt_uuid": "41c13fe775864791b21f26483c60ea13",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_01",
+      "base_theory_sha256": "ccae8619853f0a47d4472e90c3c75f51e7abf061b32b412f155cbd8fd9364e3d",
+      "request_sha256": "a5fc48c9bea56e568636ee8451f3519d12ebfb9a1ce5e257f1aa1cd04c51c1d6",
+      "known_usage": {
+        "input_tokens": 11945,
+        "cached_input_tokens": 0,
+        "output_tokens": 1778,
+        "scope1_v2_cost_units": 19057.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19057.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "775fbe0ca0b5704f2dca76a96bd988f85df720fb7da43990245a2d391babd9b0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_01__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ea5d12db037ecbf8093283c5ff0808e02807e6ac259a40e0ae57d5183c51251",
+  "mode": "live",
+  "prompt_tokens": 11945,
+  "uncached_prompt_tokens": 11945,
+  "cached_tokens": 0,
+  "completion_tokens": 1778,
+  "total_tokens": 13723,
+  "proxy_v1_u_025c_1o": 13723,
+  "proxy_v2_u_010c_4o": 19057,
+  "scope1_v2_cost_units": 19057.0,
+  "wall_ms": 103963.24,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor peaks near n_p = 1.6, where dom_1 has its trough in v_b. The first two dom_1 rows extrapolate to a positive intercept, so reversing the donor's sign alone may miss the low-driver response. Test donor transfer first, then a shared pulse with a domain-specific baseline, and free the rates only if the shared shape fails verification. No split or v_a term is indicated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ccae8619853f0a47d4472e90c3c75f51e7abf061b32b412f155cbd8fd9364e3d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor pulse transfers with v_b in the role of n_p and a reversed output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After output calibration, the donor maximum should coincide with the dom_1 minimum near v_b = 1.6.",
+          "regime": "Across the turning point"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ccae8619853f0a47d4472e90c3c75f51e7abf061b32b412f155cbd8fd9364e3d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_pulse(v_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains follow one pulse shape with shared rates. An output scale and offset account for the sign reversal and baseline in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched driver values, dom_1 outputs should be a negative affine function of dom_0 outputs on both sides of the extremum.",
+          "regime": "Overlapping ranges of v_b and n_p"
+        },
+        {
+          "expected_behavior": "The dom_1 response should approach a positive baseline, whereas the dom_0 response should approach zero.",
+          "regime": "Driver approaching zero"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-k1*__a0))*exp(-k2*__a0)",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.001,
+            10.0
+          ],
+          "k2": [
+            0.001,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ccae8619853f0a47d4472e90c3c75f51e7abf061b32b412f155cbd8fd9364e3d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*v_b))*exp(-k2*v_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the rates do not transfer, dom_1 still follows a single inverted pulse with independently fitted rise and decay rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response should increase monotonically toward c0 from below, with no second turning point.",
+          "regime": "v_b above the observed minimum and extending beyond the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a5fc48c9bea56e568636ee8451f3519d12ebfb9a1ce5e257f1aa1cd04c51c1d6",
+  "started_at_utc": "2026-11-30T16:54:06.112107+00:00",
+  "ended_at_utc": "2026-11-30T16:55:47.694408+00:00"
+}

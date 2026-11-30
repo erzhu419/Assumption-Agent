@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1906026501bb4bf6876e48112a7b21c0",
+  "run_id": "c654cc7203f6a9fe",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "cd1804a57d45ab0d392a9874703b0365776f9bc38afcb45b342ee0fc311d99b5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c654cc7203f6a9fe_c0002_q8fvu46e",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1906026501bb4bf6876e48112a7b21c0",
+      "attempt_uuid": "0adbdb854a98486080f173fa6456f31c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_01",
+      "base_theory_sha256": "cd1804a57d45ab0d392a9874703b0365776f9bc38afcb45b342ee0fc311d99b5",
+      "request_sha256": "a0e1105d817fb396a14e8ac7ab6e42df2ae1e3597366640ffadb37dd31f8a90a",
+      "known_usage": {
+        "input_tokens": 11890,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1079,
+        "scope1_v2_cost_units": 8602.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8602.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "de351fdd77449cd4043ac8283a86c6b26792497cab3609bd56659f7c7e63ac24",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_12__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "73c2a82901e740f03aba7fc323308a2b3a168213470e5fd9665abb359733f0ff",
+  "mode": "live",
+  "prompt_tokens": 11890,
+  "uncached_prompt_tokens": 3442,
+  "cached_tokens": 8448,
+  "completion_tokens": 1079,
+  "total_tokens": 12969,
+  "proxy_v1_u_025c_1o": 6633,
+  "proxy_v2_u_010c_4o": 8602,
+  "scope1_v2_cost_units": 8602.8,
+  "wall_ms": 69747.1,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both responses peak near driver value 1.47 despite their different heights. That favors testing output rescaling first. The reported donor-match RMSE of 0.044257 is just above the dom_1 tolerance of 0.042, so transfer is not yet verified. The fallback retains the donor\u2019s functional form but allows the rise and decay rates to differ, without adding an offset or a dependence on s_0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cd1804a57d45ab0d392a9874703b0365776f9bc38afcb45b342ee0fc311d99b5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 law transfers to dom_1 with s_1 in the role of c_0. Output rescaling should account for the higher peak without changing its location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing each response by its peak height, the rising and declining branches should agree within observational tolerance.",
+          "regime": "Matched c_0 and s_1 values across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cd1804a57d45ab0d392a9874703b0365776f9bc38afcb45b342ee0fc311d99b5",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_rise_decay(k1*s_1,k2*s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If output rescaling alone fails, the domains may share the product of saturating activation and exponential decay with separately fitted rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1, independently of s_0.",
+          "regime": "s_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "There is a single peak at s_1 = log1p(k1/k2)/k1; well beyond it the response approaches A*exp(-k2*s_1).",
+          "regime": "Positive s_1 spanning and extending past the observed peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a0e1105d817fb396a14e8ac7ab6e42df2ae1e3597366640ffadb37dd31f8a90a",
+  "started_at_utc": "2026-11-30T16:54:39.019585+00:00",
+  "ended_at_utc": "2026-11-30T16:55:47.168335+00:00"
+}

@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c99af2c7268d4988979dff3a6e347ef9",
+  "run_id": "3ca85722b2f2527f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "65ffdb551dd76f8b616a140e046f14518246d03e4ca2122e74794123afbf7432",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3ca85722b2f2527f_c0003_c36ljtpq",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c99af2c7268d4988979dff3a6e347ef9",
+      "attempt_uuid": "6c485b3f8ae44375aa44f5d7bc7d0494",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_02",
+      "base_theory_sha256": "65ffdb551dd76f8b616a140e046f14518246d03e4ca2122e74794123afbf7432",
+      "request_sha256": "e119f31f64aee773c958e7c4f5f022ce65bd4f602761aaf96479434bbbb039ae",
+      "known_usage": {
+        "input_tokens": 11707,
+        "cached_input_tokens": 7680,
+        "output_tokens": 832,
+        "scope1_v2_cost_units": 8123.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8123.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bf2fcafd6f5f53eec4bb7851278b43e3c5405180ce45975f0439cd30f4b3506f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_29__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30695c1f245ffbf3ce4507c416db510acf5b0df88bf1dd518579d651ef64bd41",
+  "mode": "live",
+  "prompt_tokens": 11707,
+  "uncached_prompt_tokens": 4027,
+  "cached_tokens": 7680,
+  "completion_tokens": 832,
+  "total_tokens": 12539,
+  "proxy_v1_u_025c_1o": 6779,
+  "proxy_v2_u_010c_4o": 8123,
+  "scope1_v2_cost_units": 8123.0,
+  "wall_ms": 76085.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, (v_b/y)**2 is nearly affine in v_b**2: the pairs (v_b**2, (v_b/y)**2) are approximately (0.024, 0.068), (1.48, 0.189), and (12.15, 1.076). The first expression gives exactly this relationship with two parameters. The offset variant tests whether the apparent zero baseline persists at smaller v_b. Neither dom_0 linear donor captures the observed curvature, so both candidates leave dom_0 unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "65ffdb551dd76f8b616a140e046f14518246d03e4ca2122e74794123afbf7432",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*v_b/sqrt(k1 + v_b**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the response is proportional to v_b near zero and approaches a positive plateau as v_b increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, with y/v_b approaching A/sqrt(k1).",
+          "regime": "v_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, with the gap decreasing in proportion to 1/v_b**2.",
+          "regime": "v_b is large relative to sqrt(k1)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "65ffdb551dd76f8b616a140e046f14518246d03e4ca2122e74794123afbf7432",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*v_b/sqrt(k1 + v_b**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturating response may have an additive baseline that can be tested near zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with slope A/sqrt(k1), independently of v_a.",
+          "regime": "v_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The plateau exceeds the zero-driver baseline by A.",
+          "regime": "v_b is large relative to sqrt(k1)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e119f31f64aee773c958e7c4f5f022ce65bd4f602761aaf96479434bbbb039ae",
+  "started_at_utc": "2026-11-30T17:04:35.347397+00:00",
+  "ended_at_utc": "2026-11-30T17:05:49.769065+00:00"
+}

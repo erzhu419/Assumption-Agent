@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "228538c168dd463ebb30c28991de534c",
+  "run_id": "0a3a5f04810096b4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "08bc0b2148569c888204cd3577e1c49ab01dbb5eb19b8aa602cb7a2de77d03a5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0a3a5f04810096b4_c0003_tko170dg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "228538c168dd463ebb30c28991de534c",
+      "attempt_uuid": "808aae891455479ba3f93d1e54405082",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "08bc0b2148569c888204cd3577e1c49ab01dbb5eb19b8aa602cb7a2de77d03a5",
+      "request_sha256": "dba2084f7b2e7aaf36fd3e2c45e613de7dea3b6822e46b4e311e158ad18f5753",
+      "known_usage": {
+        "input_tokens": 11861,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1083,
+        "scope1_v2_cost_units": 8589.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8589.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "66851347a8bac33ea904d1d1f156bcbbfc817907b0c042f163a035de07633622",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_03__D_Full_Dialectical_Retrospective/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11861,
+  "uncached_prompt_tokens": 3413,
+  "cached_tokens": 8448,
+  "completion_tokens": 1083,
+  "total_tokens": 12944,
+  "proxy_v1_u_025c_1o": 6608,
+  "proxy_v2_u_010c_4o": 8589,
+  "scope1_v2_cost_units": 8589.8,
+  "wall_ms": 155780.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises from \u22120.259 at q_n = 0.122 toward a plateau near 3.72 as q_m fluctuates. Its shape resembles the verified dom_0 law, but a positive, zero-baseline saturation curve cannot reproduce the negative observations. An independent baseline preserves the shared shape without changing the historical fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "08bc0b2148569c888204cd3577e1c49ab01dbb5eb19b8aa602cb7a2de77d03a5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers with q_n in the role of b_u. The negative low-end values in dom_1 make an unchanged zero baseline doubtful.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With the donor's zero baseline unchanged, the response must approach zero from above. A reproducible negative limit rejects that transfer.",
+          "regime": "q_n approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "08bc0b2148569c888204cd3577e1c49ab01dbb5eb19b8aa602cb7a2de77d03a5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 - A * exp(-k1 * q_n**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gap to the dom_1 plateau decays exponentially in q_n squared. The plateau and gap amplitude are fitted independently, allowing a negative baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 - A with zero slope and initially rises quadratically.",
+          "regime": "q_n approaches zero from above"
+        },
+        {
+          "expected_behavior": "For equal increments in q_n squared, the remaining gap to c0 shrinks by the same factor, regardless of q_m.",
+          "regime": "Below the plateau, where the gap is measurable"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "08bc0b2148569c888204cd3577e1c49ab01dbb5eb19b8aa602cb7a2de77d03a5",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_sq_sat(k1 * q_n)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a normalized saturation curve while differing in baseline, amplitude, and driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each domain's baseline and dividing by its plateau rise, the responses coincide at equal scaled driver values.",
+          "regime": "Overlapping scaled b_u and q_n ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sq_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dba2084f7b2e7aaf36fd3e2c45e613de7dea3b6822e46b4e311e158ad18f5753",
+  "started_at_utc": "2026-11-30T16:53:08.657090+00:00",
+  "ended_at_utc": "2026-11-30T16:55:40.397576+00:00"
+}

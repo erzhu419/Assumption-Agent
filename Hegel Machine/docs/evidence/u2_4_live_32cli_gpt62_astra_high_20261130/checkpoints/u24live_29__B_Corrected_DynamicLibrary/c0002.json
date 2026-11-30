@@ -1,0 +1,144 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "708a5b0406074957843a855561848d98",
+  "run_id": "a58889053964fac3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2d46bafc2f7545386779f08be806bb932ff92ba3c2f316a9c71e3dde4d9dafa6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a58889053964fac3_c0002_gd19yioe",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "708a5b0406074957843a855561848d98",
+      "attempt_uuid": "079a65cb429e450e89b0fe946d654459",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_01",
+      "base_theory_sha256": "2d46bafc2f7545386779f08be806bb932ff92ba3c2f316a9c71e3dde4d9dafa6",
+      "request_sha256": "4d20b8544c4241ed4c77fdbadb1acbe5bc64b8b69b8c3b3aecd36c14e1e910a7",
+      "known_usage": {
+        "input_tokens": 11193,
+        "cached_input_tokens": 8448,
+        "output_tokens": 830,
+        "scope1_v2_cost_units": 6909.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6909.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d839957a833cb7d2b02042631632593e03d1cce41387e4dde1de8d8780eb3feb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_29__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "013678d90da5d053fba8857973b194a3d3fea356df2efe5a2db62ad30d9b70b9",
+  "mode": "live",
+  "prompt_tokens": 11193,
+  "uncached_prompt_tokens": 2745,
+  "cached_tokens": 8448,
+  "completion_tokens": 830,
+  "total_tokens": 12023,
+  "proxy_v1_u_025c_1o": 5687,
+  "proxy_v2_u_010c_4o": 6909,
+  "scope1_v2_cost_units": 6909.8,
+  "wall_ms": 27315.81,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical line rises with slope 2.14, while the new batch falls almost linearly with slope about \u22120.56. Their extrapolations intersect near n_p = 1.31, so a continuous broken line can explain both batches with one fitted breakpoint. The observations do not establish continuity in the transition region; the guarded line tests a separate-regime alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2d46bafc2f7545386779f08be806bb932ff92ba3c2f316a9c71e3dde4d9dafa6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*n_p + B*abs(n_p-k)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.2,
+          1.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is continuous in n_p, with a positive slope below one breakpoint and a negative slope above it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope changes sign at k without a jump in the response.",
+          "regime": "Dense sampling around the fitted breakpoint"
+        },
+        {
+          "expected_behavior": "On either side of k, equal increments of n_p produce equal response increments, independent of n_q.",
+          "regime": "Within each branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2d46bafc2f7545386779f08be806bb932ff92ba3c2f316a9c71e3dde4d9dafa6",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*n_p",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 1.35
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An independent decreasing line applies at high n_p; the existing low-range line is unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The original increasing line persists up to the guard, rather than turning at the intersection of the extrapolated lines.",
+          "regime": "Immediately below n_p = 1.35"
+        },
+        {
+          "expected_behavior": "The response follows the decreasing line without requiring it to meet the increasing line at the guard.",
+          "regime": "At and above n_p = 1.35"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4d20b8544c4241ed4c77fdbadb1acbe5bc64b8b69b8c3b3aecd36c14e1e910a7",
+  "started_at_utc": "2026-11-30T17:04:31.462499+00:00",
+  "ended_at_utc": "2026-11-30T17:04:58.778321+00:00"
+}

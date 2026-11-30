@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "dac4f03c60374a84aafb86578e2938e7",
+  "run_id": "4f1b8e3f386fb529",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "4286bc92eee9b09bee56611ba658c1c0e4a1f579dcb81c43752ee8631e7d8a4e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4f1b8e3f386fb529_c0007_y9u8b0el",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dac4f03c60374a84aafb86578e2938e7",
+      "attempt_uuid": "66907d7986804c9a90495bb882f4c065",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_06",
+      "base_theory_sha256": "4286bc92eee9b09bee56611ba658c1c0e4a1f579dcb81c43752ee8631e7d8a4e",
+      "request_sha256": "da8d0b2c78d95b766ebe65d844e406aeb69ddbd88a766faf5a2c764c26000ac9",
+      "known_usage": {
+        "input_tokens": 14560,
+        "cached_input_tokens": 7680,
+        "output_tokens": 1567,
+        "scope1_v2_cost_units": 13916.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13916.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9ecd07462e603f63961782ee4d13472d98c0379334c4d8aa9b91ec168e14634d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_16__A_Corrected_FixedLanguage/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a327a55456379cf35c99ed2feb13ed0c274a2ca7fa537317ec8c06b0d6017b5",
+  "mode": "live",
+  "prompt_tokens": 14560,
+  "uncached_prompt_tokens": 6880,
+  "cached_tokens": 7680,
+  "completion_tokens": 1567,
+  "total_tokens": 16127,
+  "proxy_v1_u_025c_1o": 10367,
+  "proxy_v2_u_010c_4o": 13916,
+  "scope1_v2_cost_units": 13916.0,
+  "wall_ms": 42204.81,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both earlier dom_0 batches rise, but every successive response from c_0=3.2 to 5.8 falls, from 2.916 to 2.726 overall. Refitting a monotone saturation cannot reproduce that reversal. Each candidate retains the zero-response limit and allows a smooth turnover without imposing a boundary in the unsampled interval from 0.92 to 3.2. The candidates differ in what becomes linear in the tail: the response, its reciprocal, or its logarithm. The other domains have no comparable high-driver observations to distinguish these laws.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4286bc92eee9b09bee56611ba658c1c0e4a1f579dcb81c43752ee8631e7d8a4e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))-B*c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant loss per unit c_0 is outweighed by the saturating gain at low c_0 but dominates at high c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response passes through zero with initial slope A*k1-B, which must be positive to explain the early rise.",
+          "regime": "c_0 near zero"
+        },
+        {
+          "expected_behavior": "The slope approaches -B, so equal increments of c_0 eventually produce equal absolute losses.",
+          "regime": "c_0 beyond 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4286bc92eee9b09bee56611ba658c1c0e4a1f579dcb81c43752ee8631e7d8a4e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))/(1+k2*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation by c_0 acts on the same saturating gain that explains the early rise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with slope A*k1; attenuation does not change this initial slope.",
+          "regime": "c_0 near zero"
+        },
+        {
+          "expected_behavior": "Once the numerator saturates, the reciprocal response grows approximately linearly with c_0. The response stays positive and its decline slows.",
+          "regime": "c_0 beyond 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4286bc92eee9b09bee56611ba658c1c0e4a1f579dcb81c43752ee8631e7d8a4e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))*exp(-k2*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation of a saturating gain produces a smooth maximum followed by a positive declining tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with slope A*k1.",
+          "regime": "c_0 near zero"
+        },
+        {
+          "expected_behavior": "Once the gain saturates, equal increments of c_0 produce approximately equal fractional losses rather than equal absolute losses.",
+          "regime": "c_0 beyond 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "da8d0b2c78d95b766ebe65d844e406aeb69ddbd88a766faf5a2c764c26000ac9",
+  "started_at_utc": "2026-11-30T17:01:15.304967+00:00",
+  "ended_at_utc": "2026-11-30T17:01:55.865862+00:00"
+}

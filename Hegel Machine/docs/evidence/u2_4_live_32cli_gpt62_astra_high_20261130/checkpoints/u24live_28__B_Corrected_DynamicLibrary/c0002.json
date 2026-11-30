@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c1fdc23224e54f32bfb225a7d5422037",
+  "run_id": "211b4a8bcda5290b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_211b4a8bcda5290b_c0002_o5yi8i3j",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c1fdc23224e54f32bfb225a7d5422037",
+      "attempt_uuid": "1cdaa73b05a94bff985baa519b4f50cc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_01",
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+      "known_usage": {
+        "input_tokens": 11208,
+        "cached_input_tokens": 8448,
+        "output_tokens": 818,
+        "scope1_v2_cost_units": 6876.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6876.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "259f090de45f0535c15d263f194b830005bcfc3d9d61d85bef838a17c150c9cd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_28__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a68e411ed94ca387f0eec07db88902e592e0fe3afd7a72ab8df5b72bfc6c95c5",
+  "mode": "live",
+  "prompt_tokens": 11208,
+  "uncached_prompt_tokens": 2760,
+  "cached_tokens": 8448,
+  "completion_tokens": 818,
+  "total_tokens": 12026,
+  "proxy_v1_u_025c_1o": 5690,
+  "proxy_v2_u_010c_4o": 6876,
+  "scope1_v2_cost_units": 6876.8,
+  "wall_ms": 26550.97,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier affine fit has slope +2.06, whereas the current batch falls almost linearly from 3.433 to 2.824, a slope of about -0.43. The extrapolated lines intersect near m_0 = 1.69, so a single continuous hinge can explain both batches without a jump or an m_1 term. The free-intercept candidate tests whether the earlier intercept of -0.033 matters. The peak location is inferred from the two branches, not directly observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0 + B*((m_0-k1)+abs(m_0-k1))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.5,
+          1.77
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and changes to a negative slope at a single breakpoint in m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero along the rising branch.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "Denser sampling finds a continuous peak near m_0 = 1.7, with approximately constant slopes on either side.",
+          "regime": "Between the two sampled ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*m_0 + B*((m_0-k1)+abs(m_0-k1))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.5,
+          1.77
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous two-slope law with a free intercept preserves the earlier affine response and accounts for the decline at larger m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The rising branch extrapolates to a slightly negative intercept rather than passing through zero.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The slope switches near m_0 = 1.69 from about +2.06 to about -0.44 without a jump in the response.",
+          "regime": "Across the inferred peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+  "started_at_utc": "2026-11-30T17:03:48.419015+00:00",
+  "ended_at_utc": "2026-11-30T17:04:14.133226+00:00"
+}

@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "7caeb299827b40688885f6f0ff1d1898",
+  "run_id": "22bb19dde9298ea1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "3d34fa212dd65ba8a44d616866d1a8b82e95210e78710427979a73d892290800",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_22bb19dde9298ea1_c0006_5i9q85tx",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7caeb299827b40688885f6f0ff1d1898",
+      "attempt_uuid": "b9ec3f4697d2411081b24c868dfb8f26",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "3d34fa212dd65ba8a44d616866d1a8b82e95210e78710427979a73d892290800",
+      "request_sha256": "ef93b9544bf96b16cab6792c239747c47e27f19553c2531803b9c46afe50cb3b",
+      "known_usage": {
+        "input_tokens": 14748,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1154,
+        "scope1_v2_cost_units": 11760.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11760.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "777aed1935e402add5f9db5d490a0240d106ef63855631a03621a78df5795cca",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_08__D_Full_Dialectical_Retrospective/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14748,
+  "uncached_prompt_tokens": 6300,
+  "cached_tokens": 8448,
+  "completion_tokens": 1154,
+  "total_tokens": 15902,
+  "proxy_v1_u_025c_1o": 9566,
+  "proxy_v2_u_010c_4o": 11760,
+  "scope1_v2_cost_units": 11760.8,
+  "wall_ms": 82215.25,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After accounting for saturation in m_0, c_01(m_0)/y rises nearly linearly with m_1: it is about 0.91 at m_1 = 0.3, 1.49 at 1.25, and 1.95 at 2.0. This supports divisive suppression rather than the increasing gain validated in dom_2 and dom_3. The first candidate tests a unit suppression coefficient; the second fits it. Both reuse the validated saturation curve without changing any historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3d34fa212dd65ba8a44d616866d1a8b82e95210e78710427979a73d892290800",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, the response follows the established saturation curve in m_0, divided by a unit-slope factor in m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Raising m_1 from 0 to 1 halves the response.",
+          "regime": "Hold m_0 fixed and positive."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3d34fa212dd65ba8a44d616866d1a8b82e95210e78710427979a73d892290800",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The divisive effect of m_1 has a fitted strength, independent of m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal response increases linearly with m_1; it has no curvature.",
+          "regime": "Vary m_1 at fixed positive m_0."
+        },
+        {
+          "expected_behavior": "Both curves start at zero and reach half of their respective plateaus at the same m_0.",
+          "regime": "Sweep m_0 at two fixed nonnegative values of m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ef93b9544bf96b16cab6792c239747c47e27f19553c2531803b9c46afe50cb3b",
+  "started_at_utc": "2026-11-30T16:55:28.392380+00:00",
+  "ended_at_utc": "2026-11-30T16:56:49.001047+00:00"
+}

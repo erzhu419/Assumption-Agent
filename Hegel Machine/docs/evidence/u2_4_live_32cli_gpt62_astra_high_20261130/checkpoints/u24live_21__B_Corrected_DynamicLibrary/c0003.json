@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "4f1405584b6149c58acaf81ae3a7584a",
+  "run_id": "dcc6aa3530d6c0da",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dcc6aa3530d6c0da_c0003_bcip609b",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4f1405584b6149c58acaf81ae3a7584a",
+      "attempt_uuid": "18db24e5a125444e8b0332e0b372c2ef",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_02",
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "request_sha256": "9c2de3b3d8675dfc4a60b66f0f37c6aab0569094769535928600565eb59ae282",
+      "known_usage": {
+        "input_tokens": 12264,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2286,
+        "scope1_v2_cost_units": 13804.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13804.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b74a64abff51b1584120752bb7946d1bf005db01c18b7602fa3871f993677956",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_21__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6df58584a8162be9f18f7aafee0d6a6b1a565b0c73d5427003cd86904908daad",
+  "mode": "live",
+  "prompt_tokens": 12264,
+  "uncached_prompt_tokens": 3816,
+  "cached_tokens": 8448,
+  "completion_tokens": 2286,
+  "total_tokens": 14550,
+  "proxy_v1_u_025c_1o": 8214,
+  "proxy_v2_u_010c_4o": 13804,
+  "scope1_v2_cost_units": 13804.8,
+  "wall_ms": 119426.54,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched b_u (0.0713 and 0.0728), y changes from 0.920 to 0.453 as b_v falls from 1.845 to 0.339. Neither single-driver donor captures this contrast. Dividing y by b_u * (1 + b_v) largely removes it, but the quotient drops from about 4.7\u20134.9 at the low end of b_u to about 4.3 at the high end. The candidates test proportional modulation first, then whether unequal gains or curvature are needed. The two curved laws make distinct predictions beyond the observed range; neither requires changing the earlier domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * b_u * (1 + b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, b_v modulates the response to b_u: the effective slope is proportional to 1 + b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero regardless of b_v.",
+          "regime": "b_u approaches zero at fixed b_v"
+        },
+        {
+          "expected_behavior": "The response at b_v = 2 is twice the response at b_v = 0.5.",
+          "regime": "Matched positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "b_u * (A + B * b_v)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline slope in b_u and its increment per unit b_v may differ.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "y / b_u follows one straight line in b_v, with the same intercept and slope across both groups.",
+          "regime": "Small versus large positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "b_u * (A + B * b_v) / (1 + k1 * b_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          30.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to b_u accounts for the declining normalized gain, while b_v changes its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "b_u / y is affine in b_u; for positive k1 the response tends toward (A + B * b_v) / k1.",
+          "regime": "Increasing positive b_u at fixed b_v and positive gain"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * b_v) * log1p(k1 * b_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          60.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the modulated response grows logarithmically from a common baseline rather than approaching a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All response curves meet at c0.",
+          "regime": "b_u = 0 with varying b_v"
+        },
+        {
+          "expected_behavior": "For positive gain, successive doublings of b_u produce increments approaching (A + B * b_v) * log1p(1), rather than zero.",
+          "regime": "Large b_u at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9c2de3b3d8675dfc4a60b66f0f37c6aab0569094769535928600565eb59ae282",
+  "started_at_utc": "2026-11-30T17:00:28.976446+00:00",
+  "ended_at_utc": "2026-11-30T17:02:25.131945+00:00"
+}

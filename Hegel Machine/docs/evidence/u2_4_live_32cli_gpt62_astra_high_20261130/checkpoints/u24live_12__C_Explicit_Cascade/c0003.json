@@ -1,0 +1,203 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "fccc1e0bee024801bf3e079894d1391f",
+  "run_id": "98a6f3b4dcd1373f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "488196ab9d90cc1e84190b781d5dfcf5f1436d2a771ae36cb311334f5997e46f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_98a6f3b4dcd1373f_c0003_s_5v3r6n",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fccc1e0bee024801bf3e079894d1391f",
+      "attempt_uuid": "c6d4f2cc4660439d86c24138699c2dc4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_02",
+      "base_theory_sha256": "488196ab9d90cc1e84190b781d5dfcf5f1436d2a771ae36cb311334f5997e46f",
+      "request_sha256": "86a0294c2b94dd0d73c89dd7f11e6320279bf3b24e9e6aef085b6e4966c904b6",
+      "known_usage": {
+        "input_tokens": 13497,
+        "cached_input_tokens": 0,
+        "output_tokens": 1551,
+        "scope1_v2_cost_units": 19701.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19701.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "459ca4c67cb39e71e7bcfa8282a5dca6ca9eba5f2a1910cb695c1bf81f32ee94",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ef530330355122d2756ec643e38d0ebd6afaaf0c4714c30635b09c14df4c11d",
+  "mode": "live",
+  "prompt_tokens": 13497,
+  "uncached_prompt_tokens": 13497,
+  "cached_tokens": 0,
+  "completion_tokens": 1551,
+  "total_tokens": 15048,
+  "proxy_v1_u_025c_1o": 15048,
+  "proxy_v2_u_010c_4o": 19701,
+  "scope1_v2_cost_units": 19701.0,
+  "wall_ms": 73807.93,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly equal h_1 (about 1.93), y rises from 2.45 at h_0 = 0.173 to 7.57 at h_0 = 1.430, but y/c_01(h_0) stays near 4.1. At h_1 near 0.5 the ratio is instead about 2.0. This supports retaining the validated pulse shape and fitting an affine gain rather than transferring a one-input donor unchanged. The earlier domains need no revision. No row measures h_0 = 0, so a baseline is testable but not required by these comparisons.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "488196ab9d90cc1e84190b781d5dfcf5f1436d2a771ae36cb311334f5997e46f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(h_0) * (A + B * h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, h_0 sets the response shape through c_01, while h_1 changes its amplitude by an affine factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at the same h_0 as c_01, independently of h_1.",
+          "regime": "Sweep h_0 at several fixed, observed h_1 levels."
+        },
+        {
+          "expected_behavior": "The response difference between two h_1 levels shrinks to zero in proportion to c_01(h_0).",
+          "regime": "Approach h_0 = 0 from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "488196ab9d90cc1e84190b781d5dfcf5f1436d2a771ae36cb311334f5997e46f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_modulated_pulse(h_0, h_1)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The pulse with affine amplitude modulation can be represented as a reusable two-input concept without changing c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "On either side of the pulse peak, y divided by c_01(h_0) follows the same straight line in h_1.",
+          "regime": "Hold out rows on the declining side and estimate the gain from the rising side."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modulated_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (p0 + p1 * __a1)",
+        "parameter_names": [
+          "p0",
+          "p1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            0.0,
+            10.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "488196ab9d90cc1e84190b781d5dfcf5f1436d2a771ae36cb311334f5997e46f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(h_0) * (A + B * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline may remain when the modulated pulse vanishes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All h_1 levels approach the same fitted baseline c0; a reproducible nonzero limit would distinguish this model from the first.",
+          "regime": "Measure near h_0 = 0 at several h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "86a0294c2b94dd0d73c89dd7f11e6320279bf3b24e9e6aef085b6e4966c904b6",
+  "started_at_utc": "2026-11-30T16:54:42.647862+00:00",
+  "ended_at_utc": "2026-11-30T16:55:54.857443+00:00"
+}

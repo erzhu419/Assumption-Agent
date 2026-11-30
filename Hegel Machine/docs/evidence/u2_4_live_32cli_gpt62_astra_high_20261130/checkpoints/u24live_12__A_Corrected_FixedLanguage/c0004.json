@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "041e538454984eb4bf2bbf0999e3533a",
+  "run_id": "3830b1c791e4ab78",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "6c5bd7f1817e0e7ff0107ae37c84171bd49b36e4d4947af4ae56d609002af140",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3830b1c791e4ab78_c0004_lfxdmcht",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "041e538454984eb4bf2bbf0999e3533a",
+      "attempt_uuid": "5fa6f36f984e409e8df5ac1aecb958f6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_02",
+      "base_theory_sha256": "6c5bd7f1817e0e7ff0107ae37c84171bd49b36e4d4947af4ae56d609002af140",
+      "request_sha256": "a51f240cc9cd34b02d2963d58329659d5d8d8e4514eadd00dc55a874e58c08b5",
+      "known_usage": {
+        "input_tokens": 12800,
+        "cached_input_tokens": 0,
+        "output_tokens": 1054,
+        "scope1_v2_cost_units": 17016.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17016.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "43512ad10ca6136936b2e6be086e295b7b14df7633fd5066378fd98313c843e4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ef530330355122d2756ec643e38d0ebd6afaaf0c4714c30635b09c14df4c11d",
+  "mode": "live",
+  "prompt_tokens": 12800,
+  "uncached_prompt_tokens": 12800,
+  "cached_tokens": 0,
+  "completion_tokens": 1054,
+  "total_tokens": 13854,
+  "proxy_v1_u_025c_1o": 13854,
+  "proxy_v2_u_010c_4o": 17016,
+  "scope1_v2_cost_units": 17016.0,
+  "wall_ms": 93425.56,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near h_0 = 0.54, the output rises by about 0.48 as h_1 increases from 1.23 to 1.48. Near h_0 = 1.7, the output difference per unit h_1 is larger. Dividing the outputs by the donor rise-and-decay factor evaluated at h_0 leaves an approximately affine function of h_1. This supports retaining the donor shape, but not directly unifying dom_2 with a single-input donor. The first candidate tests this interaction without changing either historical node; the second tests whether a baseline is also needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6c5bd7f1817e0e7ff0107ae37c84171bd49b36e4d4947af4ae56d609002af140",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A+B*h_1)*(1-exp(-k1*h_0))*exp(-k2*h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, h_1 changes the amplitude of the rise-and-decay response to h_0, not its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is linear in h_1 at each fixed h_0. Its slope is largest near the h_0 response peak.",
+          "regime": "Vary h_1 at several fixed positive values of h_0."
+        },
+        {
+          "expected_behavior": "Both curves peak at the same h_0 and approach zero as h_0 approaches zero.",
+          "regime": "Sweep h_0 at two distinct observed h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6c5bd7f1817e0e7ff0107ae37c84171bd49b36e4d4947af4ae56d609002af140",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0+(A+B*h_1)*(1-exp(-k1*h_0))*exp(-k2*h_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude law holds, but the response may have a common nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different h_1 levels converge to the same fitted c0 in both limits.",
+          "regime": "Take h_0 toward zero or far beyond the peak at fixed h_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a51f240cc9cd34b02d2963d58329659d5d8d8e4514eadd00dc55a874e58c08b5",
+  "started_at_utc": "2026-11-30T16:53:09.550667+00:00",
+  "ended_at_utc": "2026-11-30T16:54:40.534283+00:00"
+}

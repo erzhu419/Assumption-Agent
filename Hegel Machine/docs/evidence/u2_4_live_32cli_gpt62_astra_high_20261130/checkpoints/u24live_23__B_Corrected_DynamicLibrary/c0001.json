@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "992166130cb24d95ab4ed8a5819cae31",
+  "run_id": "d4db082d9027702d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d4db082d9027702d_c0001_j0j8vlz0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "992166130cb24d95ab4ed8a5819cae31",
+      "attempt_uuid": "30e7405fc829407cb83908afb98d4a64",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+      "known_usage": {
+        "input_tokens": 10140,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1405,
+        "scope1_v2_cost_units": 8156.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8156.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4fec964f18a1ad74ab78715aa47a8e70b9a240319a5ae67925afca10c22527c0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_23__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5f53d6143c0d272e64e55ba8d51c17f508721cdd0afa9e37f7af8c92c3ee2434",
+  "mode": "live",
+  "prompt_tokens": 10140,
+  "uncached_prompt_tokens": 1692,
+  "cached_tokens": 8448,
+  "completion_tokens": 1405,
+  "total_tokens": 11545,
+  "proxy_v1_u_025c_1o": 5209,
+  "proxy_v2_u_010c_4o": 8156,
+  "scope1_v2_cost_units": 8156.8,
+  "wall_ms": 67974.03,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises monotonically with g_a while g_b fluctuates. The endpoint ratios y/g_a fall from about 4.55 to 3.95: a proportional law is adequate at tolerance 0.06, but its gain is not constant in the data. Measurements closer to zero would test for a baseline; measurements at larger g_a would distinguish a constant slope, a finite plateau, and continued logarithmic growth.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A response proportional to g_a is sufficient at the current tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling g_a doubles the predicted response, regardless of g_b.",
+          "regime": "Paired measurements at positive g_a and twice that value"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response allows a baseline to account for the apparent decline in y/g_a without requiring curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily approaching zero.",
+          "regime": "g_a approaching zero"
+        },
+        {
+          "expected_behavior": "Equal increments in g_a produce equal response increments.",
+          "regime": "Across the sampled g_a range and its positive extension"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + k1 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          50.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rational response explains the declining gain while retaining a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "g_a/y is affine in g_a.",
+          "regime": "Positive g_a with nonzero response"
+        },
+        {
+          "expected_behavior": "The response approaches the finite plateau A/k1.",
+          "regime": "g_a much larger than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k1 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          50.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Logarithmic growth explains the declining gain without predicting a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1.",
+          "regime": "g_a approaching zero"
+        },
+        {
+          "expected_behavior": "Doubling g_a adds approximately A times the natural logarithm of two, rather than a vanishing increment.",
+          "regime": "g_a much larger than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+  "started_at_utc": "2026-11-30T17:00:45.712902+00:00",
+  "ended_at_utc": "2026-11-30T17:01:52.043018+00:00"
+}

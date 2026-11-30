@@ -1,0 +1,195 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1bac349660674aea888160ac6a790990",
+  "run_id": "bc7fc62c0c14e1d9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "3e9d5490ce16fa903994cb9004d0dca690e574f9e2332273a1238c92e336f053",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bc7fc62c0c14e1d9_c0003_mv7s81jy",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1bac349660674aea888160ac6a790990",
+      "attempt_uuid": "8f7a11683c9c4fde8d693d1c3e20a8b9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_02",
+      "base_theory_sha256": "3e9d5490ce16fa903994cb9004d0dca690e574f9e2332273a1238c92e336f053",
+      "request_sha256": "3c5899dcf3d426a3d7921f41631e28bf8b07eef15916125c20bd8da92431a51f",
+      "known_usage": {
+        "input_tokens": 13491,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1589,
+        "scope1_v2_cost_units": 12243.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12243.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25cf83f37fe74abc7e0d6ced30eda6d55992cd2fb015221e5031ae0d440c9b04",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_09__D_Full_Dialectical_Retrospective/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cad439af8d9128ac423fbeb0fda55c3444e756807347387c87161c27f73596e7",
+  "mode": "live",
+  "prompt_tokens": 13491,
+  "uncached_prompt_tokens": 5043,
+  "cached_tokens": 8448,
+  "completion_tokens": 1589,
+  "total_tokens": 15080,
+  "proxy_v1_u_025c_1o": 8744,
+  "proxy_v2_u_010c_4o": 12243,
+  "scope1_v2_cost_units": 12243.8,
+  "wall_ms": 87566.89,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At s_0 values of 0.172, 1.428 and 2.390, y/c_01(s_0) minus s_1 is approximately 1.40, 1.39 and 1.41, respectively. This agreement spans the rise and decline of the pulse and motivates testing unit gain slope first, then freeing that slope. A unary donor alone misses the contrast near s_0 = 2.4, where y rises from 5.20 to 8.28 as s_1 rises from 0.86 to 2.20. The proposed extension preserves the validated pulse in both historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3e9d5490ce16fa903994cb9004d0dca690e574f9e2332273a1238c92e336f053",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(s_0) * (A + s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature adds a unit-slope gain to the baseline amplitude of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing s_1 by one increases y by c_01(s_0).",
+          "regime": "Fixed positive s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3e9d5490ce16fa903994cb9004d0dca690e574f9e2332273a1238c92e336f053",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(s_0) * (A + B * s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain is affine in s_1, with its slope fitted independently of its intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The contrast in y divided by c_01(s_0) is constant for the same increment in s_1.",
+          "regime": "Across positive s_0 values"
+        },
+        {
+          "expected_behavior": "Both y and its sensitivity to s_1 tend to zero.",
+          "regime": "s_0 approaching zero with bounded s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3e9d5490ce16fa903994cb9004d0dca690e574f9e2332273a1238c92e336f053",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(s_0) * (A + B * s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The affine-gain extension can be represented as a reusable two-input concept without changing c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at the same s_0 as the peak of c_01; only its height changes with s_1.",
+          "regime": "Sweeps of s_0 at fixed s_1 with positive gain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (A + B * __a1)",
+        "parameter_names": [
+          "A",
+          "B"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3c5899dcf3d426a3d7921f41631e28bf8b07eef15916125c20bd8da92431a51f",
+  "started_at_utc": "2026-11-30T16:35:28.061512+00:00",
+  "ended_at_utc": "2026-11-30T16:36:52.512810+00:00"
+}

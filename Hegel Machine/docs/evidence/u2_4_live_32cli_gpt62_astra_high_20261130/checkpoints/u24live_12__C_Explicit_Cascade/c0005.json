@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "8bc95c072cfd4663a3d07349fcfcf671",
+  "run_id": "98a6f3b4dcd1373f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "d84f49171b5fa27e2d79ceb18a26204390602b6ec5569ad4a7bcf350f3ce8fc6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_98a6f3b4dcd1373f_c0005_sflu5mu4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8bc95c072cfd4663a3d07349fcfcf671",
+      "attempt_uuid": "fbf963ff149d4b51b6f01affc3133114",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_04",
+      "base_theory_sha256": "d84f49171b5fa27e2d79ceb18a26204390602b6ec5569ad4a7bcf350f3ce8fc6",
+      "request_sha256": "88902335b0609aeb81751c8354d110f75893117a5427402e5620dd8c27c924d1",
+      "known_usage": {
+        "input_tokens": 14886,
+        "cached_input_tokens": 0,
+        "output_tokens": 1057,
+        "scope1_v2_cost_units": 19114.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19114.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a29a13c5cb3c6da455af6fddea57c644829c4e06c2364ca11356268266840b00",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "171831178da5b9dd6a19ddd2920ac3081ce16be260ac2b1507213a45d0e95f23",
+  "mode": "live",
+  "prompt_tokens": 14886,
+  "uncached_prompt_tokens": 14886,
+  "cached_tokens": 0,
+  "completion_tokens": 1057,
+  "total_tokens": 15943,
+  "proxy_v1_u_025c_1o": 15943,
+  "proxy_v2_u_010c_4o": 19114,
+  "scope1_v2_cost_units": 19114.0,
+  "wall_ms": 72631.32,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all five dom_4 rows, c_01(v_a) / y rises nearly linearly with v_b, from about 0.93 at v_b = 0.3 to 1.77 at v_b = 2. This favors reciprocal attenuation rather than the increasing affine gain validated in dom_2 and dom_3. Reusing c_01 preserves the historical pulse law. The zero-baseline form comes first; no dom_4 row measures the baseline directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d84f49171b5fa27e2d79ceb18a26204390602b6ec5569ad4a7bcf350f3ce8fc6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(v_a) / (1 + k1 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 shares the c_01 pulse shape in v_a, with gain attenuated by a denominator affine in v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "c_01(v_a) / y increases linearly with v_b, with the same intercept and slope at each v_a.",
+          "regime": "Sweep v_b at several fixed positive values of v_a."
+        },
+        {
+          "expected_behavior": "The response tends to zero for every fixed v_b.",
+          "regime": "v_a approaches zero from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d84f49171b5fa27e2d79ceb18a26204390602b6ec5569ad4a7bcf350f3ce8fc6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(v_a) / (1 + k1 * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The reciprocally attenuated pulse may sit above or below zero by a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses converge to the same baseline c0.",
+          "regime": "v_a approaches zero at different fixed values of v_b."
+        },
+        {
+          "expected_behavior": "Responses approach the same c0, with departures from c0 proportional to c_01(v_a) at each v_b.",
+          "regime": "Increase v_b at several fixed positive values of v_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "88902335b0609aeb81751c8354d110f75893117a5427402e5620dd8c27c924d1",
+  "started_at_utc": "2026-11-30T16:56:29.045109+00:00",
+  "ended_at_utc": "2026-11-30T16:57:39.614938+00:00"
+}

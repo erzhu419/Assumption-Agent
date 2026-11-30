@@ -1,0 +1,170 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ff36477e4a824024b587da1161856920",
+  "run_id": "6b00ab87d93ff117",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "3ec2b62cb929faa4ea3805fb46b8783a8653683280edd3586c875d2e7185c72b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6b00ab87d93ff117_c0005_5btcb_7i",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ff36477e4a824024b587da1161856920",
+      "attempt_uuid": "8fb1b59cf4d8459ab9e17b6669568e58",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "3ec2b62cb929faa4ea3805fb46b8783a8653683280edd3586c875d2e7185c72b",
+      "request_sha256": "567178a0ec3008b59d53c79ca7500f389bb7145fed3a9e77f1f755f3d25db8ea",
+      "known_usage": {
+        "input_tokens": 14843,
+        "cached_input_tokens": 0,
+        "output_tokens": 2074,
+        "scope1_v2_cost_units": 23139.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23139.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "147875fd80e77683225f3616a24e8a82ace0283dd32268752de2d3b331b1d604",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_22__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 14843,
+  "uncached_prompt_tokens": 14843,
+  "cached_tokens": 0,
+  "completion_tokens": 2074,
+  "total_tokens": 16917,
+  "proxy_v1_u_025c_1o": 16917,
+  "proxy_v2_u_010c_4o": 23139,
+  "scope1_v2_cost_units": 23139.0,
+  "wall_ms": 70581.59,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the earliest responses are about five times h_0. The extended batch peaks near h_0 = 1.2, then falls from 0.94 at 4.15 to 0.54 at 5.90 with a nearly constant logarithmic slope. A saturating rise accounts for the initial slope; exponential attenuation accounts for the tail. Neither end requires an additive offset. Dom_1 has sampled only a plausible rising limb, so transfer is a prediction, not grounds for a merge.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3ec2b62cb929faa4ea3805fb46b8783a8653683280edd3586c875d2e7185c72b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) * exp(-k2 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains both dom_0 batches without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1, independently of h_1.",
+          "regime": "h_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "There is one maximum at h_0 = log1p(k1/k2)/k1, near 1.2. Beyond it the response decreases, with its logarithmic slope approaching -k2.",
+          "regime": "Peak and descending limb"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3ec2b62cb929faa4ea3805fb46b8783a8653683280edd3586c875d2e7185c72b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_pulse(k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same pulse can be represented as a reusable shape with a dimensionless decay-to-rise rate ratio and domain-specific input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After scaling the driver by k1 and the response by A, the peak occurs at log1p(1/p0) and the far-tail logarithmic slope is -p0.",
+          "regime": "Scaled dom_0 response"
+        },
+        {
+          "expected_behavior": "If dom_1 shares the shape, extending n_q beyond its narrow historical range will reveal a peak and decline that align with dom_0 under positive input and output scaling.",
+          "regime": "Prospective dom_1 transfer test"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-p0 * __a0)",
+        "parameter_names": [
+          "p0"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.01,
+            3.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "567178a0ec3008b59d53c79ca7500f389bb7145fed3a9e77f1f755f3d25db8ea",
+  "started_at_utc": "2026-11-30T17:03:29.614287+00:00",
+  "ended_at_utc": "2026-11-30T17:04:38.518191+00:00"
+}

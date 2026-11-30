@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3eed4d460dd94abcb213d50ff89edeb1",
+  "run_id": "3c32083ef48da1b8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3c32083ef48da1b8_c0001_luk9h4cz",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3eed4d460dd94abcb213d50ff89edeb1",
+      "attempt_uuid": "874585b1b5ca4fdabf98ff9e342b08f8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f8cbf73bc17edb12b390f47186a8a28d3f252f532a7e062bc178df9eb4766cc1",
+      "known_usage": {
+        "input_tokens": 9475,
+        "cached_input_tokens": 7680,
+        "output_tokens": 1203,
+        "scope1_v2_cost_units": 7375.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7375.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7efd550b69aaade2ed4173fa2284907e49a397c17bb9007613cc90c1f5a1a07b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_22__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "64cd40782fb86a4e7da48c5db40ef5c1dff8fbf5e944a2d2b114d25118a0afb3",
+  "mode": "live",
+  "prompt_tokens": 9475,
+  "uncached_prompt_tokens": 1795,
+  "cached_tokens": 7680,
+  "completion_tokens": 1203,
+  "total_tokens": 10678,
+  "proxy_v1_u_025c_1o": 4918,
+  "proxy_v2_u_010c_4o": 7375,
+  "scope1_v2_cost_units": 7375.0,
+  "wall_ms": 44705.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the only batch, the response rises with h_0 despite fluctuations in h_1. The endpoint ratios y/h_0 decline from about 4.96 to 4.39. A line is adequate at tolerance 0.06, but the systematic decline motivates testing smooth curvature. No measurement at zero establishes an offset, and the narrow interval does not establish a plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant gain on h_0 is sufficient at the stated tolerance over the observed interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response doubles, regardless of h_1.",
+          "regime": "Doubling h_0 within the observed interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law allows the observed trend to have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 while its slope remains A.",
+          "regime": "h_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0/(1+k1*h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decline in gain reflects rational saturation rather than a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "h_0 divided by the response is affine in h_0, and the response approaches A/k1 at large h_0.",
+          "regime": "Positive h_0 extending beyond the measured range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*h_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative zero-baseline law approaches a plateau exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio below one.",
+          "regime": "Equal positive steps in h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f8cbf73bc17edb12b390f47186a8a28d3f252f532a7e062bc178df9eb4766cc1",
+  "started_at_utc": "2026-11-30T16:59:48.664121+00:00",
+  "ended_at_utc": "2026-11-30T17:00:32.214016+00:00"
+}

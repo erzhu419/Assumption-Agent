@@ -1,0 +1,176 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "49a088932908429499cd3932c5c22857",
+  "run_id": "4a9ce6028c29c85d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "e47fabc921e298d80175c1880b36293c640ce37a65ef7fece1794c56d68aa2d6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a9ce6028c29c85d_c0005_kpyxs7lv",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "49a088932908429499cd3932c5c22857",
+      "attempt_uuid": "517e603fe7bf4226aee7ee6d55d13089",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "e47fabc921e298d80175c1880b36293c640ce37a65ef7fece1794c56d68aa2d6",
+      "request_sha256": "7fb1e160061ade1f528835665327035169926d30fe5cd2db960ed5f6540e8d15",
+      "known_usage": {
+        "input_tokens": 13927,
+        "cached_input_tokens": 0,
+        "output_tokens": 1195,
+        "scope1_v2_cost_units": 18707.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18707.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ebdfd79311ba8e4f77019b56a6e8f79d06deba2258a9ee60dba4d51840d6116e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_08__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 13927,
+  "uncached_prompt_tokens": 13927,
+  "cached_tokens": 0,
+  "completion_tokens": 1195,
+  "total_tokens": 15122,
+  "proxy_v1_u_025c_1o": 15122,
+  "proxy_v2_u_010c_4o": 18707,
+  "scope1_v2_cost_units": 18707.0,
+  "wall_ms": 78259.13,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing each dom_4 response by the historical square-root saturation curve in m_0 gives an effective amplitude that falls from about 3.69 at m_1 = 0.30 to 1.72 at m_1 = 2.00. Its reciprocal is nearly linear in m_1 across all five rows. That favors reciprocal attenuation; the affine donor is a cheaper transfer to test first. None of the candidates requires changing an earlier domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e47fabc921e298d80175c1880b36293c640ce37a65ef7fece1794c56d68aa2d6",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_9"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 saturation curve transfers to m_0 with an amplitude that decreases affinely in m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in m_1 produce equal decreases in response.",
+          "regime": "Fixed positive m_0, varying m_1 within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e47fabc921e298d80175c1880b36293c640ce37a65ef7fece1794c56d68aa2d6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*m_0/(sqrt(1 + (k1*m_0)**2)*(1 + m_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dividing the square-root saturation curve by 1 + m_1 may suffice without fitting a separate attenuation scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at m_1 = 2 is two-thirds of the response at m_1 = 1.",
+          "regime": "Fixed positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e47fabc921e298d80175c1880b36293c640ce37a65ef7fece1794c56d68aa2d6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*m_0/(sqrt(1 + (k1*m_0)**2)*(1 + k2*m_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates in m_0, with amplitude attenuated reciprocally in m_1 at a fitted scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in m_1 produce equal increases in inverse response, rather than equal decreases in response.",
+          "regime": "Fixed positive m_0, varying nonnegative m_1"
+        },
+        {
+          "expected_behavior": "The response starts at zero and approaches A/(k1*(1 + k2*m_1)).",
+          "regime": "Fixed nonnegative m_1, increasing m_0 from zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7fb1e160061ade1f528835665327035169926d30fe5cd2db960ed5f6540e8d15",
+  "started_at_utc": "2026-11-30T16:33:19.879468+00:00",
+  "ended_at_utc": "2026-11-30T16:34:35.946996+00:00"
+}

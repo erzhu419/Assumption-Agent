@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "db0848fe999245558658063e8382f8f6",
+  "run_id": "7a77f5bcbe5c97fd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "bddb03534c3615e42f73435f828d6fdee8fdcfb0e2bc80c2ecf53e8d616412ce",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7a77f5bcbe5c97fd_c0005_xa3js1w9",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "db0848fe999245558658063e8382f8f6",
+      "attempt_uuid": "e6c9feb3c4fe46d283abe5b235495e6c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_04",
+      "base_theory_sha256": "bddb03534c3615e42f73435f828d6fdee8fdcfb0e2bc80c2ecf53e8d616412ce",
+      "request_sha256": "88b4d223156a4e0421d7bc00674131ad3f8562c375ef963f383d6031576f0f07",
+      "known_usage": {
+        "input_tokens": 15614,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2944,
+        "scope1_v2_cost_units": 19786.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19786.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a2a484bc6cbde5baa4063aa120d5f840f914eb2aaf518769881b62183c92d22b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_23__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff8c7516b9926e82dd5d82b4646d5188cf80a9472fc01d947393355b3128489b",
+  "mode": "live",
+  "prompt_tokens": 15614,
+  "uncached_prompt_tokens": 7166,
+  "cached_tokens": 8448,
+  "completion_tokens": 2944,
+  "total_tokens": 18558,
+  "proxy_v1_u_025c_1o": 12222,
+  "proxy_v2_u_010c_4o": 19786,
+  "scope1_v2_cost_units": 19786.8,
+  "wall_ms": 92827.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0 the response rises from 0.092 at g_a = 0.020 to about 2 near 1.4, then falls to 0.908 at 5.88. From g_a = 3.96 to 4.90 and from 4.90 to 5.88, the log-response slopes are both about -0.20. This favors exponential decay after a saturating rise. The product is linear to first order at zero, so it can explain the earlier batch without retaining a separate branch. Transfer to dom_1 is testable but not established; neither the turnover nor the tail has been observed there.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bddb03534c3615e42f73435f828d6fdee8fdcfb0e2bc80c2ecf53e8d616412ce",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains the turnover in g_a without a regime boundary or a g_b term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "There is one maximum at log1p(k1/k2)/k1, followed by a decline whose log-slope approaches -k2.",
+          "regime": "g_a spans and exceeds the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bddb03534c3615e42f73435f828d6fdee8fdcfb0e2bc80c2ecf53e8d616412ce",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same pulse shape may transfer to dom_1 after rescaling the driver and response; its narrow observed range tests only the rising limb.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After normalization by peak height and peak location, the two response curves coincide if the dimensionless decay ratio q transfers.",
+          "regime": "dom_1 measured across and beyond its predicted f_1 peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-q * __a0)",
+        "parameter_names": [
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.005,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bddb03534c3615e42f73435f828d6fdee8fdcfb0e2bc80c2ecf53e8d616412ce",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline is an alternative if the smallest-driver or far-tail residuals systematically depart from the zero-baseline pulse.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach the same fitted baseline c0.",
+          "regime": "g_a near zero and far above the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "88b4d223156a4e0421d7bc00674131ad3f8562c375ef963f383d6031576f0f07",
+  "started_at_utc": "2026-11-30T17:03:33.508540+00:00",
+  "ended_at_utc": "2026-11-30T17:05:03.833672+00:00"
+}

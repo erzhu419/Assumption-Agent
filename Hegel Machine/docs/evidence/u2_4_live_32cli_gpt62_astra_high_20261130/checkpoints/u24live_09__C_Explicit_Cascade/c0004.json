@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "71249da77d5e401dbc6c9c0ed69be5ff",
+  "run_id": "6e36d7bcbf04f0af",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6e36d7bcbf04f0af_c0004_jld8jmbm",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "71249da77d5e401dbc6c9c0ed69be5ff",
+      "attempt_uuid": "bdbfc046480b411ba43713f4a825b217",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_02",
+      "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+      "request_sha256": "116b2a466751e596b254b3b21693dfa54ddaddae34cd637bcf4a8357301a585a",
+      "known_usage": {
+        "input_tokens": 13493,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1807,
+        "scope1_v2_cost_units": 13117.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13117.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "137b3e9069742f9c1dd0e057f5877e8612daa03c33e924fdebca4bbf387ad5b1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_09__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cad439af8d9128ac423fbeb0fda55c3444e756807347387c87161c27f73596e7",
+  "mode": "live",
+  "prompt_tokens": 13493,
+  "uncached_prompt_tokens": 5045,
+  "cached_tokens": 8448,
+  "completion_tokens": 1807,
+  "total_tokens": 15300,
+  "proxy_v1_u_025c_1o": 8964,
+  "proxy_v2_u_010c_4o": 13117,
+  "scope1_v2_cost_units": 13117.8,
+  "wall_ms": 110858.34,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The ratio y/c_01(s_0) tracks s_1 on both sides of the peak. For example, at s_0 near 0.17, 1.43, and 2.39, subtracting s_1 from that ratio gives approximately 1.4 in each case. This favors a multiplicative gain over an additive output offset or an unchanged one-driver donor. The first candidate tests unit gain slope; the second relaxes that restriction. The third encodes the same two-coefficient law for reuse without revising either validated historical fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + s_1) * c_01(s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, each unit increase in s_1 adds one copy of the validated response curve to the output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing s_1 by one increases y by c_01(s_0), approximately 2.4.",
+          "regime": "Fixed s_0 near 1.7"
+        },
+        {
+          "expected_behavior": "The response approaches zero for every fixed s_1.",
+          "regime": "s_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain is affine in s_1, with its slope fitted rather than fixed to one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference in y divided by c_01(s_0) is constant across positive s_0.",
+          "regime": "Two fixed s_1 levels compared across the driver range"
+        },
+        {
+          "expected_behavior": "Each curve peaks near s_0 = 1.7; changing s_1 changes peak height but not peak location.",
+          "regime": "Sweep s_0 at fixed observed s_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_gain_response(s_0, A + B * s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input operator separates the driver from the gain: dom_2 supplies a varying gain, while constant gains recover the earlier response laws.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing y by the gain predicted from s_1 recovers c_01(s_0) on both the rising and falling sides of the peak.",
+          "regime": "Held-out dom_2 rows with positive fitted gain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_response",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "116b2a466751e596b254b3b21693dfa54ddaddae34cd637bcf4a8357301a585a",
+  "started_at_utc": "2026-11-30T16:53:09.214516+00:00",
+  "ended_at_utc": "2026-11-30T16:54:57.630952+00:00"
+}

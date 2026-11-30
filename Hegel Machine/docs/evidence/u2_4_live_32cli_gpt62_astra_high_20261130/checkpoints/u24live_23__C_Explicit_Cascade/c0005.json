@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "0dec67e8570044d78c7a3b18326dfde4",
+  "run_id": "45303f2ea28cabbc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "879cc3162f058c8879dece9ea844933908a6786f7ca224e98fdab8f01a50baac",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_45303f2ea28cabbc_c0005_grjul8ii",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0dec67e8570044d78c7a3b18326dfde4",
+      "attempt_uuid": "3143a4c1ddaf4656bfd83b71cf6d0d6c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_04",
+      "base_theory_sha256": "879cc3162f058c8879dece9ea844933908a6786f7ca224e98fdab8f01a50baac",
+      "request_sha256": "a03702e1fbe6304afd7015bcf87c5ce88ee031943a850e80ddba0e4e4fef5d7b",
+      "known_usage": {
+        "input_tokens": 14289,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2067,
+        "scope1_v2_cost_units": 14953.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14953.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "72424b39ef21b877641521927b09f60f97418b659a3bf2397dfa678aed4ca870",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_23__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff8c7516b9926e82dd5d82b4646d5188cf80a9472fc01d947393355b3128489b",
+  "mode": "live",
+  "prompt_tokens": 14289,
+  "uncached_prompt_tokens": 5841,
+  "cached_tokens": 8448,
+  "completion_tokens": 2067,
+  "total_tokens": 16356,
+  "proxy_v1_u_025c_1o": 10020,
+  "proxy_v2_u_010c_4o": 14953,
+  "scope1_v2_cost_units": 14953.8,
+  "wall_ms": 59879.65,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the early dom_0 rows, y/g_a falls from about 4.55 to 4.05: the response is already bending below a line through the origin. The extended batch peaks near g_a = 1.4 and then falls from 1.44 at 3.59 to 0.91 at 5.88, with an approximately constant fractional decay rate over that tail. A saturating exponential times a decaying exponential accounts for all three observations. The narrow dom_1 range is compatible with the rising part but does not establish a shared turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "879cc3162f058c8879dece9ea844933908a6786f7ca224e98fdab8f01a50baac",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains both the initial slope and the turnover in dom_0 without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1, independently of g_b.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "There is a single maximum at g_a = log1p(k1/k2)/k1, near the observed peak around 1.4. Beyond it the response declines, with logarithmic slope approaching -k2.",
+          "regime": "Across and beyond the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "879cc3162f058c8879dece9ea844933908a6786f7ca224e98fdab8f01a50baac",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * g_a, k2 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay profile may be reusable with separate input scales and output amplitudes. Test it first in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If dom_1 shares the profile, extending f_1 far enough will reveal one maximum followed by decay toward zero, rather than continued linear growth.",
+          "regime": "Prospective extension of dom_1 beyond its narrow f_1 range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "879cc3162f058c8879dece9ea844933908a6786f7ca224e98fdab8f01a50baac",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline is an alternative if the rise-and-decay law leaves a systematic offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero and the far-tail limit both equal c0; they cannot be adjusted independently.",
+          "regime": "Measurements at zero and far beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a03702e1fbe6304afd7015bcf87c5ce88ee031943a850e80ddba0e4e4fef5d7b",
+  "started_at_utc": "2026-11-30T17:04:28.036463+00:00",
+  "ended_at_utc": "2026-11-30T17:05:27.091285+00:00"
+}

@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "c7c34dfa0d9f4f0f81e25e91b3cbeba3",
+  "run_id": "6f9f176dc78028dc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "0e08d05dfd7bdc3c0b810c16b41c5225d111d5c814f49d48197c86955cd31514",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6f9f176dc78028dc_c0006_nc64rry2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c7c34dfa0d9f4f0f81e25e91b3cbeba3",
+      "attempt_uuid": "7d78554c114e4d9c9de57d2ebafae9ed",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "0e08d05dfd7bdc3c0b810c16b41c5225d111d5c814f49d48197c86955cd31514",
+      "request_sha256": "990b72454af650707990fdbd8180c02a2786aa8b70c34499599fc36756540357",
+      "known_usage": {
+        "input_tokens": 14325,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1995,
+        "scope1_v2_cost_units": 14701.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14701.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c6477edba9a31615043295ef23979695b965ab016a15c08cd2384f43efec8000",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_10__D_Full_Dialectical_Retrospective/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 14325,
+  "uncached_prompt_tokens": 5877,
+  "cached_tokens": 8448,
+  "completion_tokens": 1995,
+  "total_tokens": 16320,
+  "proxy_v1_u_025c_1o": 9984,
+  "proxy_v2_u_010c_4o": 14701,
+  "scope1_v2_cost_units": 14701.8,
+  "wall_ms": 62819.72,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After dividing out c_01(f_0), the dom_4 response falls from about 0.96 at f_1 = 0.3 to 0.46 at f_1 = 2. Multiplying those ratios by the validated gain factor gives about 1.18 in both cases and nearly the same value on the other rows. This favors reciprocal gain over direct unification with dom_3. In contrast, dividing the dom_2 preview responses by c_gain_sat(w_p, w_q) gives a nearly constant scale of about 1.3, making direct transfer the simpler test for that unresolved batch. Neither hypothesis requires changing a validated concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0e08d05dfd7bdc3c0b810c16b41c5225d111d5c814f49d48197c86955cd31514",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_3_14"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 uses the same positive gain as dom_3, with w_p as the saturation driver and w_q as the gain input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y / c_gain_sat(w_p, w_q) stays approximately constant, including at the largest w_p values.",
+          "regime": "Held-out dom_2 rows with appreciable saturation response"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0e08d05dfd7bdc3c0b810c16b41c5225d111d5c814f49d48197c86955cd31514",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_sat(w_p, w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 needs only its own output scale on the existing gain concept if direct node unification is unavailable.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a plateau whose height is proportional to c_gain_sat(1, w_q).",
+          "regime": "Increasing w_p at fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0e08d05dfd7bdc3c0b810c16b41c5225d111d5c814f49d48197c86955cd31514",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / c_gain_sat(1, f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 uses the reciprocal of the validated gain factor. Evaluating the gain concept at a fixed nonzero driver isolates that factor up to a constant absorbed by A.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling f_1 from 1 to 2 reduces the response by the factor c_gain_sat(1, 1) / c_gain_sat(1, 2), independently of f_0.",
+          "regime": "Fixed positive f_0"
+        },
+        {
+          "expected_behavior": "The response tends quadratically to zero without an additive offset.",
+          "regime": "f_0 approaching zero at fixed nonnegative f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0e08d05dfd7bdc3c0b810c16b41c5225d111d5c814f49d48197c86955cd31514",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative, dom_4 may have reciprocal gain with its own inhibition strength rather than the coefficient inherited from dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "c_01(f_0) / y is affine in f_1 with positive slope, and the same line applies at different f_0 values.",
+          "regime": "Positive f_0 away from zero, varying nonnegative f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "990b72454af650707990fdbd8180c02a2786aa8b70c34499599fc36756540357",
+  "started_at_utc": "2026-11-30T16:53:10.586785+00:00",
+  "ended_at_utc": "2026-11-30T16:54:11.747149+00:00"
+}

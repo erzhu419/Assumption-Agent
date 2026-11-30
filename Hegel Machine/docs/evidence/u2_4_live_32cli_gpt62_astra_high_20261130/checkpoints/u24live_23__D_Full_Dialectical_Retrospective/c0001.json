@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e70720b52dce4823838a09b3c377b9ad",
+  "run_id": "7a77f5bcbe5c97fd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7a77f5bcbe5c97fd_c0001_vv0f2xwn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e70720b52dce4823838a09b3c377b9ad",
+      "attempt_uuid": "efc1d3e819a14278a7f88a5e5061ece5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+      "known_usage": {
+        "input_tokens": 10146,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1101,
+        "scope1_v2_cost_units": 6946.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6946.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "934bfdc9b696a73893a0a0e8fea696001673c52c7020a0579f7a70437ec86991",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_23__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5f53d6143c0d272e64e55ba8d51c17f508721cdd0afa9e37f7af8c92c3ee2434",
+  "mode": "live",
+  "prompt_tokens": 10146,
+  "uncached_prompt_tokens": 1698,
+  "cached_tokens": 8448,
+  "completion_tokens": 1101,
+  "total_tokens": 11247,
+  "proxy_v1_u_025c_1o": 4911,
+  "proxy_v2_u_010c_4o": 6946,
+  "scope1_v2_cost_units": 6946.8,
+  "wall_ms": 42928.57,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As g_a increases from 0.0203 to 0.1584, y/g_a falls from about 4.55 to 3.95. Over this narrow range a proportional law can meet tolerance, and there is no clear dependence on g_b. Measurements closer to zero would test the affine offset; measurements at larger g_a would distinguish constant slope from logarithmic curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to g_a is sufficient at the stated tolerance over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, and doubling g_a doubles the predicted response.",
+          "regime": "Small positive g_a at fixed g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response can account for the declining ratio y/g_a without requiring curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, while equal increments in g_a produce equal response increments.",
+          "regime": "Measurements extending toward g_a = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k1 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          30.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response can explain both the declining slope and a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues increasing, but equal increments in g_a produce progressively smaller gains.",
+          "regime": "Positive g_a beyond the observed maximum at fixed g_b"
+        },
+        {
+          "expected_behavior": "The response vanishes with limiting slope A * k1.",
+          "regime": "g_a approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+  "started_at_utc": "2026-11-30T17:01:00.422780+00:00",
+  "ended_at_utc": "2026-11-30T17:01:42.521033+00:00"
+}

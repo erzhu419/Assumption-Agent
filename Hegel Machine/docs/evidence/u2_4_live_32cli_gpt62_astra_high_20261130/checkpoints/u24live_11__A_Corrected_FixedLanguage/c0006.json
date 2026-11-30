@@ -1,0 +1,138 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "158cc7ef3744438d834b04a12b18a0db",
+  "run_id": "b51ee938a73382a4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "cb588f52c5ae1f4e53543119bdadb6e103619aaa2fed3f9cee027bef3066a071",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b51ee938a73382a4_c0006_lywq20g1",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "158cc7ef3744438d834b04a12b18a0db",
+      "attempt_uuid": "1d0543c346924a339dd59280fe2fc873",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "cb588f52c5ae1f4e53543119bdadb6e103619aaa2fed3f9cee027bef3066a071",
+      "request_sha256": "6e552c0b34912cae4f90db8236d97f2fde1de5b4cd7776cea683598fe4a148d2",
+      "known_usage": {
+        "input_tokens": 13907,
+        "cached_input_tokens": 0,
+        "output_tokens": 760,
+        "scope1_v2_cost_units": 16947.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16947.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0d1f5cf0030439eaf14573b54dc609c8913bb6c1b7beeb3143d76d5bc094652a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_11__A_Corrected_FixedLanguage/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 13907,
+  "uncached_prompt_tokens": 13907,
+  "cached_tokens": 0,
+  "completion_tokens": 760,
+  "total_tokens": 14667,
+  "proxy_v1_u_025c_1o": 14667,
+  "proxy_v2_u_010c_4o": 16947,
+  "scope1_v2_cost_units": 16947.0,
+  "wall_ms": 210274.89,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Let s be the donor saturation factor evaluated at b_u. Ordered by increasing b_v, the five values of s/y are approximately 0.35, 0.46, 0.58, 0.67 and 0.76. Their near-linear increase with b_v favors a reciprocal plateau over the donor's affine plateau. The Unify candidate tests the cheaper transfer first; the domain-specific alternative preserves the saturation shape without changing any historical branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cb588f52c5ae1f4e53543119bdadb6e103619aaa2fed3f9cee027bef3066a071",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_8"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_4 shares the dom_2 saturation law, with b_u as the driver and a negative coefficient for b_v in the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in b_v produce equal decreases in the response.",
+          "regime": "Fixed positive b_u, varying b_v within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cb588f52c5ae1f4e53543119bdadb6e103619aaa2fed3f9cee027bef3066a071",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*b_u/((k2 + b_v)*sqrt(k1 + b_u**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ],
+        "k2": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates in b_u at a plateau inversely proportional to k2 + b_v. The saturation scale in b_u is independent of b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in b_v produce equal increases in the reciprocal response, rather than equal decreases in the response itself.",
+          "regime": "Fixed positive b_u, varying nonnegative b_v"
+        },
+        {
+          "expected_behavior": "The response rises from zero with initial slope A/((k2 + b_v)*sqrt(k1)) and approaches A/(k2 + b_v) at large b_u.",
+          "regime": "Fixed nonnegative b_v, increasing b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6e552c0b34912cae4f90db8236d97f2fde1de5b4cd7776cea683598fe4a148d2",
+  "started_at_utc": "2026-11-30T16:53:09.683490+00:00",
+  "ended_at_utc": "2026-11-30T16:56:35.116189+00:00"
+}

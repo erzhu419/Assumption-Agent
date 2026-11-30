@@ -1,0 +1,158 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "b1962c6d2f7d424398c04f922d574c4d",
+  "run_id": "4de1e5dd77516d3b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "ddee56b5dde954dd856ad9559fb61489d73bbd053689f327780b05508afa8087",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4de1e5dd77516d3b_c0006_abhi1q1f",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b1962c6d2f7d424398c04f922d574c4d",
+      "attempt_uuid": "1bb735356ffe47be98d085ae93340752",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_05",
+      "base_theory_sha256": "ddee56b5dde954dd856ad9559fb61489d73bbd053689f327780b05508afa8087",
+      "request_sha256": "2b75452bceae90f376484dc296a2b76ff043bf5d3168161f9bff29b27e9b836c",
+      "known_usage": {
+        "input_tokens": 13922,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1124,
+        "scope1_v2_cost_units": 10814.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10814.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "20ddc2ce2d74c8cf199571b521a6e936ae657f88ddcd68b0c0c7b430718d7293",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_17__C_Explicit_Cascade/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cbc16250d4184fc32d83400d93b5392eef4fb5ed46aee8e9004c4133792c8dd",
+  "mode": "live",
+  "prompt_tokens": 13922,
+  "uncached_prompt_tokens": 5474,
+  "cached_tokens": 8448,
+  "completion_tokens": 1124,
+  "total_tokens": 15046,
+  "proxy_v1_u_025c_1o": 8710,
+  "proxy_v2_u_010c_4o": 10814,
+  "scope1_v2_cost_units": 10814.8,
+  "wall_ms": 72146.94,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Evaluating the dom_2 law with g_a = f_1 and g_b = f_2 gives nearly the same observed-to-predicted ratio on all five dom_3 rows. That supports testing a single output rescaling before fitting a new attenuation strength. Because f_0 and f_2 covary in these rows, varying them independently would test the proposed role assignment.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ddee56b5dde954dd856ad9559fb61489d73bbd053689f327780b05508afa8087",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_30"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_3 shares the dom_2 response law, with f_1 acting as g_a and f_2 as g_b, up to an output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of the dom_3 response to the dom_2 response stays constant across matched input pairs.",
+          "regime": "Match f_1 to g_a at positive values and f_2 to g_b at nonnegative values."
+        },
+        {
+          "expected_behavior": "The response does not change systematically with f_0.",
+          "regime": "Vary f_0 while holding f_1 and f_2 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ddee56b5dde954dd856ad9559fb61489d73bbd053689f327780b05508afa8087",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_attenuated(f_1, k1 * f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If exact donor transfer fails, dom_3 retains the c_01 saturation curve and reciprocal attenuation, but the attenuation strength can differ from dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with f_1 and then saturates with the same rate as c_01.",
+          "regime": "Sweep f_1 from zero upward at fixed nonnegative f_2."
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in f_2; its slope divided by its intercept is independent of f_1.",
+          "regime": "Sweep f_2 at two distinct positive values of f_1."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2b75452bceae90f376484dc296a2b76ff043bf5d3168161f9bff29b27e9b836c",
+  "started_at_utc": "2026-11-30T16:59:37.819811+00:00",
+  "ended_at_utc": "2026-11-30T17:00:48.018989+00:00"
+}

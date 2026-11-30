@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "b0602cddafe44b9da3ffefcd936ddfda",
+  "run_id": "db565ca0f69e34f6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "f271d45e22ea9688e4f34599b5abe9a4ffd3a96a3e5c188dc5445074195fbd1e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_db565ca0f69e34f6_c0006__j056gyf",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b0602cddafe44b9da3ffefcd936ddfda",
+      "attempt_uuid": "6ae32fc26c174964bdfc68e121195b52",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_05",
+      "base_theory_sha256": "f271d45e22ea9688e4f34599b5abe9a4ffd3a96a3e5c188dc5445074195fbd1e",
+      "request_sha256": "6fc97986a7cb2f581a36846d6cf4cd601a6eed3fa598de5b88a7b81822dd9c33",
+      "known_usage": {
+        "input_tokens": 14007,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1434,
+        "scope1_v2_cost_units": 12139.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12139.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f6448599131ccf8c60129f289a7d91b18801f5a7452ae4fb9ec015f6ea88cb99",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cbc16250d4184fc32d83400d93b5392eef4fb5ed46aee8e9004c4133792c8dd",
+  "mode": "live",
+  "prompt_tokens": 14007,
+  "uncached_prompt_tokens": 5559,
+  "cached_tokens": 8448,
+  "completion_tokens": 1434,
+  "total_tokens": 15441,
+  "proxy_v1_u_025c_1o": 9105,
+  "proxy_v2_u_010c_4o": 12139,
+  "scope1_v2_cost_units": 12139.8,
+  "wall_ms": 47763.47,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The diagnostic ratio c_01(f_1)/y is about 0.89, 1.01, and 1.85 at f_2 = 0.35, 0.55, and 1.90, respectively. Its near-linear increase suggests dividing the driver response by an affine function of f_2. The analogous ratio in dom_2 starts nearly constant across drivers at g_b = 0 and increases approximately linearly with g_b. Normalizing each ratio by its zero-modifier intercept gives similar slopes in both domains, motivating a shared attenuation coefficient without changing c_01 or its validated uses in dom_0 and dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f271d45e22ea9688e4f34599b5abe9a4ffd3a96a3e5c188dc5445074195fbd1e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(f_1) / (1 + k * f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, f_1 drives the saturating response and f_2 attenuates its amplitude. No f_0 term or additive offset is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as f_1 approaches zero; changing f_0 alone does not change it.",
+          "regime": "Fixed f_2"
+        },
+        {
+          "expected_behavior": "Doubling f_2 doubles the excess of y(f_1,0)/y(f_1,f_2) above one.",
+          "regime": "Fixed positive f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f271d45e22ea9688e4f34599b5abe9a4ffd3a96a3e5c188dc5445074195fbd1e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(g_a) / (1 + k * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 law at g_b = 0 is the unattenuated limit of a divisively attenuated response, not a separate regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The denominator is one throughout the earlier batch, preserving its scaled c_01 curve.",
+          "regime": "g_b = 0"
+        },
+        {
+          "expected_behavior": "At matched g_b, the ratio of responses at two positive g_a values equals the ratio of their c_01 values.",
+          "regime": "Positive g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f271d45e22ea9688e4f34599b5abe9a4ffd3a96a3e5c188dc5445074195fbd1e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_attenuated(f_1, f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input law combines c_01 with reciprocal attenuation. The attenuation coefficient can be shared between dom_2 and dom_3 while their output scales differ.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At equal modifier values, the fraction of the zero-modifier response retained is the same in both domains, independent of driver and output scale.",
+          "regime": "Positive driver, with (g_a,g_b) in dom_2 and (f_1,f_2) in dom_3"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + k * __a1)",
+        "parameter_names": [
+          "k"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k": [
+            0.0,
+            10.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6fc97986a7cb2f581a36846d6cf4cd601a6eed3fa598de5b88a7b81822dd9c33",
+  "started_at_utc": "2026-11-30T16:59:49.968310+00:00",
+  "ended_at_utc": "2026-11-30T17:00:36.575896+00:00"
+}

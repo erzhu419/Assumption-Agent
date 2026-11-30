@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "eecc83fe07954dfabed1a93d2d0dd458",
+  "run_id": "3830b1c791e4ab78",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "cbdaa2b4479331ea806fb0415307add95ab3da7821de4a8ff8d86c495a14e772",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3830b1c791e4ab78_c0006_7hxzi8z3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eecc83fe07954dfabed1a93d2d0dd458",
+      "attempt_uuid": "675e7d55ea02440b8ec86372834c02e6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_04",
+      "base_theory_sha256": "cbdaa2b4479331ea806fb0415307add95ab3da7821de4a8ff8d86c495a14e772",
+      "request_sha256": "b44340185a3b485880910fbeb6dcc3a2f469da117cbc35870d2650a387b8b7c2",
+      "known_usage": {
+        "input_tokens": 14153,
+        "cached_input_tokens": 7680,
+        "output_tokens": 1002,
+        "scope1_v2_cost_units": 11249.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11249.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "212ed1945c90c191a0bd5e026c60370ea3b3f6c3d9c0e9c86753e7d06aaf2fef",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "171831178da5b9dd6a19ddd2920ac3081ce16be260ac2b1507213a45d0e95f23",
+  "mode": "live",
+  "prompt_tokens": 14153,
+  "uncached_prompt_tokens": 6473,
+  "cached_tokens": 7680,
+  "completion_tokens": 1002,
+  "total_tokens": 15155,
+  "proxy_v1_u_025c_1o": 9395,
+  "proxy_v2_u_010c_4o": 11249,
+  "scope1_v2_cost_units": 11249.0,
+  "wall_ms": 81064.64,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 donor provides the simplest transfer test. The five rows favor a specific alternative: using the dom_2 unit-amplitude pulse at v_a, the pulse divided by the observed response is approximately 0.324, 0.403, 0.490, 0.546 and 0.617 at increasing v_b values of 0.30, 0.75, 1.25, 1.60 and 2.00. Those ratios lie nearly on a straight line, suggesting that v_b belongs in the denominator rather than in an affine amplitude. Neither candidate requires changing an earlier domain's law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cbdaa2b4479331ea806fb0415307add95ab3da7821de4a8ff8d86c495a14e772",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_10"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 pulse transfers to v_a with an amplitude that decreases affinely with v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in v_b produce equal decreases in the response.",
+          "regime": "Fixed positive v_a, with v_b varied across its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cbdaa2b4479331ea806fb0415307add95ab3da7821de4a8ff8d86c495a14e772",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*v_a))*exp(-k2*v_a)/(1+k3*v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ],
+        "k3": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The v_a pulse has an amplitude whose reciprocal increases affinely with v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal response increases by equal amounts for equal increments in v_b, while the response itself decreases by progressively smaller amounts.",
+          "regime": "Fixed positive v_a, with v_b increased"
+        },
+        {
+          "expected_behavior": "The response approaches zero at v_a = 0 and peaks at the same v_a for both levels of v_b.",
+          "regime": "Sweep v_a at two fixed levels of v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b44340185a3b485880910fbeb6dcc3a2f469da117cbc35870d2650a387b8b7c2",
+  "started_at_utc": "2026-11-30T16:55:28.412643+00:00",
+  "ended_at_utc": "2026-11-30T16:56:47.870706+00:00"
+}

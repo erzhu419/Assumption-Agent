@@ -1,0 +1,154 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "e676e885e8ce4a02850500041242b43c",
+  "run_id": "992f6f7e9da2f7b1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "55a6ef24cb2a919fd6d99f7f5ed4f56603e03b75f045dcbb5a5a3f9fd63e7ec8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_992f6f7e9da2f7b1_c0006_11c8s_18",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e676e885e8ce4a02850500041242b43c",
+      "attempt_uuid": "927d16b9090148db9baeb86c453517da",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_05",
+      "base_theory_sha256": "55a6ef24cb2a919fd6d99f7f5ed4f56603e03b75f045dcbb5a5a3f9fd63e7ec8",
+      "request_sha256": "48b0d40fa030791ed444a3acc80a36a2e85feb2117269fd10c9a9ec274389367",
+      "known_usage": {
+        "input_tokens": 13923,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1076,
+        "scope1_v2_cost_units": 10623.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10623.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "74287bd1f5af61723bf265a80b024f99539e8082971bdf27a1952283ce4b3b15",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_16__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f2b1f7f6fe941ba938ee1700a2e0551a1cf1a580448a47d4d54c1585416c386a",
+  "mode": "live",
+  "prompt_tokens": 13923,
+  "uncached_prompt_tokens": 5475,
+  "cached_tokens": 8448,
+  "completion_tokens": 1076,
+  "total_tokens": 14999,
+  "proxy_v1_u_025c_1o": 8663,
+  "proxy_v2_u_010c_4o": 10623,
+  "scope1_v2_cost_units": 10623.8,
+  "wall_ms": 40137.22,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 polynomial is the cheapest transfer to test: its reported dom_3 match has RMSE 0.05646 against tolerance 0.113. A competing law is suggested by the ratio c_01(driver)/y, which rises approximately linearly with n_r in dom_3 and with h_1 in dom_2. Reciprocal attenuation explains that pattern and recovers the earlier scaled saturation curve at zero modifier without revising c_01. Varying n_r independently of n_p would distinguish the proposals.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "55a6ef24cb2a919fd6d99f7f5ed4f56603e03b75f045dcbb5a5a3f9fd63e7ec8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "revoked_local_dom_2_28"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the dom_2 polynomial in dom_3 with n_q as the driver and n_p as the interaction variable. The reported match is within tolerance, but the five rows do not identify n_p as the modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The predicted response is unchanged.",
+          "regime": "Vary n_r while holding n_q and n_p fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "55a6ef24cb2a919fd6d99f7f5ed4f56603e03b75f045dcbb5a5a3f9fd63e7ec8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_attenuated(n_q, n_r)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared reciprocal attenuation of c_01 can explain dom_2 with inputs (h_0, h_1) and dom_3 with inputs (n_q, n_r), allowing a separate output scale in each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases, and its reciprocal rises linearly with n_r.",
+          "regime": "Increase n_r at fixed positive n_q and fixed n_p."
+        },
+        {
+          "expected_behavior": "The response follows a scaled c_01 curve with zero intercept, as predicted for dom_2 at h_1 = 0.",
+          "regime": "Sweep n_q with n_r = 0."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + k1 * __a1)",
+        "parameter_names": [
+          "k1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.0,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "48b0d40fa030791ed444a3acc80a36a2e85feb2117269fd10c9a9ec274389367",
+  "started_at_utc": "2026-11-30T16:59:52.378547+00:00",
+  "ended_at_utc": "2026-11-30T17:00:31.359878+00:00"
+}

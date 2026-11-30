@@ -1,0 +1,104 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "1495086b60bc467aad62ae20f73a2aa7",
+  "run_id": "713a3fd039524409",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "ce21391d82f8a5139899622bab408f9640d775f2b2ad4d8bed205bd0703e5ae6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_713a3fd039524409_c0005__9iy774r",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1495086b60bc467aad62ae20f73a2aa7",
+      "attempt_uuid": "ccb6472a8689404c8298ca89539b0304",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_04",
+      "base_theory_sha256": "ce21391d82f8a5139899622bab408f9640d775f2b2ad4d8bed205bd0703e5ae6",
+      "request_sha256": "7978d7bd784131b9f580e1b88fbbe764c2468e79ed5a51fb5bbd45370373a126",
+      "known_usage": {
+        "input_tokens": 13662,
+        "cached_input_tokens": 8448,
+        "output_tokens": 540,
+        "scope1_v2_cost_units": 8218.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8218.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a7ae2ac8493b38e3229f173282e528d2726e05377a18dbcee1ca49a8b72ec694",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_16__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f68f26943f6dcfeb2f6f87ad92042ca615aa2b0ffa9382552d0aa72f12b88a7c",
+  "mode": "live",
+  "prompt_tokens": 13662,
+  "uncached_prompt_tokens": 5214,
+  "cached_tokens": 8448,
+  "completion_tokens": 540,
+  "total_tokens": 14202,
+  "proxy_v1_u_025c_1o": 7866,
+  "proxy_v2_u_010c_4o": 8218,
+  "scope1_v2_cost_units": 8218.8,
+  "wall_ms": 22608.15,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Only h_1 extends beyond its historical range in dom_2. Dividing the historical curve's prediction by the observed response gives about 1.37 at h_1 = 0.49 and 2.42 at h_1 = 1.86. Both imply an excess ratio of about 0.76 per unit of h_1, despite different h_0 values. A reciprocal gain captures this pattern, equals one throughout the earlier batch, and leaves the shared concept unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ce21391d82f8a5139899622bab408f9640d775f2b2ad4d8bed205bd0703e5ae6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(h_0) / (1 + k1 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, h_1 reduces the amplitude of the c_01 response by a reciprocal factor without changing its dependence on h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response recovers the historical curve A * c_01(h_0).",
+          "regime": "h_1 = 0"
+        },
+        {
+          "expected_behavior": "The ratio y(h_0, 0) / y(h_0, h_1) increases linearly from one with the same slope at every positive h_0.",
+          "regime": "Vary h_1 at several fixed positive values of h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7978d7bd784131b9f580e1b88fbbe764c2468e79ed5a51fb5bbd45370373a126",
+  "started_at_utc": "2026-11-30T17:00:29.139606+00:00",
+  "ended_at_utc": "2026-11-30T17:00:50.955901+00:00"
+}

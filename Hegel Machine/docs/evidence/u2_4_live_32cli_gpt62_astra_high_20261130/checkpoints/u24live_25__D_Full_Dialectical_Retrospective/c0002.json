@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "dc2c54978b1a4b2b905dd3ad5bd0f1aa",
+  "run_id": "c37741b0c1c4abe4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "3f5a800b201154cd50b267ef02c2505eb81649156c1942c9db7f2a231bc16b20",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c37741b0c1c4abe4_c0002_gnapxbyc",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dc2c54978b1a4b2b905dd3ad5bd0f1aa",
+      "attempt_uuid": "20bce55d6ffa446dbc85c0cb6c54dd09",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_01",
+      "base_theory_sha256": "3f5a800b201154cd50b267ef02c2505eb81649156c1942c9db7f2a231bc16b20",
+      "request_sha256": "758f5ffa83f519bf7a241b5ac7cbfac6cf7b4a17aa78935581f8b5f6d1600c16",
+      "known_usage": {
+        "input_tokens": 11747,
+        "cached_input_tokens": 8448,
+        "output_tokens": 983,
+        "scope1_v2_cost_units": 8075.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8075.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aaae6f8dcdd11285acb70a4c849b987fabbb705159e3637772ca085cb1b55792",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_25__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4829e6e59fa3c26d5cfbbb8e5a36453337447522c936daabb1cece544ad4b24d",
+  "mode": "live",
+  "prompt_tokens": 11747,
+  "uncached_prompt_tokens": 3299,
+  "cached_tokens": 8448,
+  "completion_tokens": 983,
+  "total_tokens": 12730,
+  "proxy_v1_u_025c_1o": 6394,
+  "proxy_v2_u_010c_4o": 8075,
+  "scope1_v2_cost_units": 8075.8,
+  "wall_ms": 54381.76,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse the dom_0 law first: m_1, not m_0, tracks the rise in dom_1. Taking the observed upper response near 3.78 as a provisional plateau, the fractional deficit is about 0.63 at m_1 = 0.986 and 0.16 at m_1 = 1.962. The driver nearly doubles and 0.63 to the fourth power is about 0.16, as exponential decay in the squared driver predicts. The near-zero response at the smallest m_1 gives no clear reason to add an offset. The operator candidate encodes the same testable shape without requiring equal plateaus or driver scales.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3f5a800b201154cd50b267ef02c2505eb81649156c1942c9db7f2a231bc16b20",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The squared-driver saturation law transfers from d_m in dom_0 to m_1 in dom_1, with a domain-specific plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling m_1 approximately quadruples the response, regardless of m_0.",
+          "regime": "Near m_1 = 0"
+        },
+        {
+          "expected_behavior": "For fitted plateau A, the normalized deficit 1 - y/A at twice the driver value equals the fourth power of the original normalized deficit, up to observation noise.",
+          "regime": "Pairs of positive m_1 values in a 2:1 ratio"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3f5a800b201154cd50b267ef02c2505eb81649156c1942c9db7f2a231bc16b20",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sq_saturation(k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains follow the same normalized saturation curve after rescaling the driver and the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At m_1 = 1/k1, the mean response is A * (1 - exp(-1)), with no systematic dependence on m_0.",
+          "regime": "At the fitted characteristic driver scale in dom_1"
+        },
+        {
+          "expected_behavior": "After dividing each response by its fitted plateau, the two domains give the same mean at equal scaled driver values.",
+          "regime": "Overlapping scaled driver ranges in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sq_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "758f5ffa83f519bf7a241b5ac7cbfac6cf7b4a17aa78935581f8b5f6d1600c16",
+  "started_at_utc": "2026-11-30T17:02:56.444211+00:00",
+  "ended_at_utc": "2026-11-30T17:03:49.999670+00:00"
+}

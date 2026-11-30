@@ -1,0 +1,144 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a5033fe1a34a45f0a3dcdba70eb020d4",
+  "run_id": "40c3a8f1cbb76644",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_40c3a8f1cbb76644_c0002_kyf90zle",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a5033fe1a34a45f0a3dcdba70eb020d4",
+      "attempt_uuid": "ec2c408163814b83ab9c78e100139787",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_01",
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+      "known_usage": {
+        "input_tokens": 11211,
+        "cached_input_tokens": 8448,
+        "output_tokens": 882,
+        "scope1_v2_cost_units": 7135.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7135.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "149bf1f980b0b83a3f863002cc84b855c8674d8e58b1ab4c2dbdd8967c3bc407",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_30__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ef22518e45ed0cabf494a1bb604b2d1479d97f49a7a76c4cbbeb43cc1ebf0b6d",
+  "mode": "live",
+  "prompt_tokens": 11211,
+  "uncached_prompt_tokens": 2763,
+  "cached_tokens": 8448,
+  "completion_tokens": 882,
+  "total_tokens": 12093,
+  "proxy_v1_u_025c_1o": 5757,
+  "proxy_v2_u_010c_4o": 7135,
+  "scope1_v2_cost_units": 7135.8,
+  "wall_ms": 74522.84,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical line rises by about 2.32 per unit of f_0, while the new batch falls by about 0.32 per unit with little visible curvature. Extrapolating the two lines gives an intersection near 1.45, so a continuous broken line can explain both batches without positing a jump. The offset matters because the historical line does not extrapolate to zero at the origin. A guarded line is a fallback: the slope reversal is clear, but the observations do not establish a discontinuity or locate a switch at 1.5.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*f_0 + B*abs(f_0-k1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.35,
+          1.53
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows two affine slopes that meet at a single peak in f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises to a continuous peak near 1.45, then falls without a jump.",
+          "regime": "Dense sampling of f_0 between 1.4 and 1.53"
+        },
+        {
+          "expected_behavior": "Varying f_1 does not systematically shift the response at fixed f_0.",
+          "regime": "On either side of the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*f_0",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 1.5
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative to a continuous peak, a separate descending line applies from f_0 = 1.5 onward, leaving the earlier rising line unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues along the earlier rising line up to the cutoff, rather than turning near 1.45.",
+          "regime": "f_0 just below 1.5"
+        },
+        {
+          "expected_behavior": "The response drops across the cutoff and then decreases linearly.",
+          "regime": "Closely spaced measurements straddling f_0 = 1.5"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+  "started_at_utc": "2026-11-30T17:04:37.463120+00:00",
+  "ended_at_utc": "2026-11-30T17:05:50.322011+00:00"
+}

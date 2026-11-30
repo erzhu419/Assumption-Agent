@@ -1,0 +1,113 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "cadb7143de364f7eab107cf71e341726",
+  "run_id": "4f1b8e3f386fb529",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "54a6d65844ab233d40fb68fb88abc34a1645bcf537d329c6f2d2b7fcccb0b3c9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4f1b8e3f386fb529_c0005_7jcb8c83",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cadb7143de364f7eab107cf71e341726",
+      "attempt_uuid": "4ca9bcfc955c4ce4a3757e633a31d4c7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_04",
+      "base_theory_sha256": "54a6d65844ab233d40fb68fb88abc34a1645bcf537d329c6f2d2b7fcccb0b3c9",
+      "request_sha256": "8446380a64591c89d383829e86e5d006e17f767f4053fb73112f169336837b8f",
+      "known_usage": {
+        "input_tokens": 13044,
+        "cached_input_tokens": 7680,
+        "output_tokens": 605,
+        "scope1_v2_cost_units": 8552.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8552.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a9aa79a0726d48dbd6e10f9b23dd43026e910d0fa6b5771c32e7eacfe5864209",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_16__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f68f26943f6dcfeb2f6f87ad92042ca615aa2b0ffa9382552d0aa72f12b88a7c",
+  "mode": "live",
+  "prompt_tokens": 13044,
+  "uncached_prompt_tokens": 5364,
+  "cached_tokens": 7680,
+  "completion_tokens": 605,
+  "total_tokens": 13649,
+  "proxy_v1_u_025c_1o": 7889,
+  "proxy_v2_u_010c_4o": 8552,
+  "scope1_v2_cost_units": 8552.0,
+  "wall_ms": 23607.76,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new batch extends h_1 beyond zero, not h_0 beyond its historical range. Near h_0=0.355, the historical curve predicts about 1.57; dividing by the observed responses gives ratios of 1.37 at h_1=0.490 and 2.18 at h_1=1.548. In both cases the excess ratio is proportional to h_1, and the same pattern holds near h_0=0.876. A reciprocal amplitude factor explains this attenuation while preserving the historical h_1=0 law and leaving the other domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "54a6d65844ab233d40fb68fb88abc34a1645bcf537d329c6f2d2b7fcccb0b3c9",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k1*h_0))/(1+k2*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, h_1 lowers the saturation plateau by the factor 1/(1+k2*h_1) without changing the saturation rate in h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The historical saturation curve is recovered, with zero response at h_0=0.",
+          "regime": "h_1=0"
+        },
+        {
+          "expected_behavior": "The ratio of the response at h_1=0 to the response at positive h_1 equals 1+k2*h_1, with the same slope k2 at every positive h_0.",
+          "regime": "Vary h_1 at several fixed positive values of h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8446380a64591c89d383829e86e5d006e17f767f4053fb73112f169336837b8f",
+  "started_at_utc": "2026-11-30T17:00:29.088141+00:00",
+  "ended_at_utc": "2026-11-30T17:00:51.904046+00:00"
+}

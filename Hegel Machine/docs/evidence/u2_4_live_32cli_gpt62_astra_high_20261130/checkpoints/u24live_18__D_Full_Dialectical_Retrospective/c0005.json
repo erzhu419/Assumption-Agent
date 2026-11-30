@@ -1,0 +1,104 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "d089999c356f493f96856cf11df713bf",
+  "run_id": "e994c5f5219ae962",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "4a66ac1bf946a3af9077a41adfdba61ecb8fb2e6a5afe8669b5dd534d1f904ac",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e994c5f5219ae962_c0005_d6da0gr5",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d089999c356f493f96856cf11df713bf",
+      "attempt_uuid": "56744d680fec4b0392da1c932a5c7fda",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_04",
+      "base_theory_sha256": "4a66ac1bf946a3af9077a41adfdba61ecb8fb2e6a5afe8669b5dd534d1f904ac",
+      "request_sha256": "feb035edf9bfe9dfffead4689a4a68e2d0239feb514b7b0d3637a54f513b2533",
+      "known_usage": {
+        "input_tokens": 13652,
+        "cached_input_tokens": 8448,
+        "output_tokens": 633,
+        "scope1_v2_cost_units": 8580.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8580.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4717ed2a5e2dbc7979c16ea8ee9a6a212be8617c1fcc90e73ff050ae77a05687",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_18__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1506864a3fb89d25868d9c2f7b51059524612bc402c657cb48de5dbd4753c0e7",
+  "mode": "live",
+  "prompt_tokens": 13652,
+  "uncached_prompt_tokens": 5204,
+  "cached_tokens": 8448,
+  "completion_tokens": 633,
+  "total_tokens": 14285,
+  "proxy_v1_u_025c_1o": 7949,
+  "proxy_v2_u_010c_4o": 8580,
+  "scope1_v2_cost_units": 8580.8,
+  "wall_ms": 24843.98,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_2 batch had m_1 = 0. At m_0 near 0.50, the validated baseline predicts about 2.0; the new responses are 1.278 at m_1 = 0.681 and 0.881 at m_1 = 1.540. In both cases, the baseline-to-response ratio minus one is about 0.83 times m_1. A reciprocal amplitude factor explains that pattern and reduces exactly to the earlier scaled c_01 law at m_1 = 0, without revising the concept used by the other domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4a66ac1bf946a3af9077a41adfdba61ecb8fb2e6a5afe8669b5dd534d1f904ac",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_31"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, m_1 reduces the amplitude of the c_01 response without changing its shape in m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y(m_0, 0) / y(m_0, m_1) increases linearly from 1 with the same slope at each m_0.",
+          "regime": "Sweep m_1 at several fixed positive values of m_0."
+        },
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero, and the m_0 value giving half the plateau remains unchanged across m_1 levels.",
+          "regime": "Sweep m_0 at fixed nonnegative m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "feb035edf9bfe9dfffead4689a4a68e2d0239feb514b7b0d3637a54f513b2533",
+  "started_at_utc": "2026-11-30T17:00:25.960733+00:00",
+  "ended_at_utc": "2026-11-30T17:00:50.012855+00:00"
+}

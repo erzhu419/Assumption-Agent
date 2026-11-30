@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "0aa609f55a6b4d0786e4d3bfc0f7585c",
+  "run_id": "5474d773d226c284",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "d059256f96045d163c75a5cf9d0a0398b9b06ff69f9c89d56af8ffd9d7dc0110",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5474d773d226c284_c0005_ehz82vms",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0aa609f55a6b4d0786e4d3bfc0f7585c",
+      "attempt_uuid": "7234592ceb9b424aa67125ba3f2f875f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_03",
+      "base_theory_sha256": "d059256f96045d163c75a5cf9d0a0398b9b06ff69f9c89d56af8ffd9d7dc0110",
+      "request_sha256": "13571a7d6e597f96410f5eec918611563c903c72baba72dc1f88b571a98df999",
+      "known_usage": {
+        "input_tokens": 13853,
+        "cached_input_tokens": 0,
+        "output_tokens": 1412,
+        "scope1_v2_cost_units": 19501.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19501.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eabc5af9617f23e944d395bf655dcab38376427df4d76556f9485440129adc50",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_11__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fb8a49cb5b5dec33a448ce6b3a6ffac98d341b77833b25386d5f814a01ee3000",
+  "mode": "live",
+  "prompt_tokens": 13853,
+  "uncached_prompt_tokens": 13853,
+  "cached_tokens": 0,
+  "completion_tokens": 1412,
+  "total_tokens": 15265,
+  "proxy_v1_u_025c_1o": 15265,
+  "proxy_v2_u_010c_4o": 19501,
+  "scope1_v2_cost_units": 19501.0,
+  "wall_ms": 69517.17,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing y by c_01(m_1) gives nearly equal increments for equal changes in m_2: the ratio rises from about 1.97 to 2.28 as m_2 moves from 0.35 to 0.55, and from 3.20 to 4.13 as m_2 moves from 1.15 to 1.75. This supports testing the validated dom_2 donor first. The normalized slope is slightly larger than the extrapolated intercept, motivating a separate scale on m_2 without changing either historical concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d059256f96045d163c75a5cf9d0a0398b9b06ff69f9c89d56af8ffd9d7dc0110",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_2_11"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 mechanism transfers to dom_3 with m_1 as the saturating driver and m_2 as the modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a plateau as m_1 increases.",
+          "regime": "Fixed m_2 and increasing positive m_1"
+        },
+        {
+          "expected_behavior": "Changing m_0 alone leaves the response unchanged.",
+          "regime": "Fixed m_1 and m_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d059256f96045d163c75a5cf9d0a0398b9b06ff69f9c89d56af8ffd9d7dc0110",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_modulated(m_1, k1 * m_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the shared saturation curve while fitting dom_3's output scale and sensitivity to m_2 independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed finite m_2.",
+          "regime": "m_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response is linear in m_2, and its slope divided by c_01(m_1) is the same at every tested m_1.",
+          "regime": "Sweeps of m_2 at several fixed positive values of m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "13571a7d6e597f96410f5eec918611563c903c72baba72dc1f88b571a98df999",
+  "started_at_utc": "2026-11-30T16:53:45.303662+00:00",
+  "ended_at_utc": "2026-11-30T16:54:53.198401+00:00"
+}

@@ -1,0 +1,133 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "170c1af140874cd5813c3b5e226822cd",
+  "run_id": "211b4a8bcda5290b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_211b4a8bcda5290b_c0001_fonozcm0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "170c1af140874cd5813c3b5e226822cd",
+      "attempt_uuid": "0336f6b485d6432ab224f827ac23442d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a9805cddaa285ac9f7a971eabf914de571a21e6b0ad6f9d6d6c6db1481de0a7f",
+      "known_usage": {
+        "input_tokens": 10258,
+        "cached_input_tokens": 8448,
+        "output_tokens": 503,
+        "scope1_v2_cost_units": 4666.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 4666.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b461f42b7b61a47b86138f10e80138220454a5a126237d036f9db28964899b5b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_28__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "96f56230d99c40c64dcb01250fceb2ec98483b0628c7bf852015140238caa667",
+  "mode": "live",
+  "prompt_tokens": 10258,
+  "uncached_prompt_tokens": 1810,
+  "cached_tokens": 8448,
+  "completion_tokens": 503,
+  "total_tokens": 10761,
+  "proxy_v1_u_025c_1o": 4425,
+  "proxy_v2_u_010c_4o": 4666,
+  "scope1_v2_cost_units": 4666.8,
+  "wall_ms": 19138.73,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The slope between the first and last observations is about 2.06, and intermediate points lie close to that line despite variation in m_1. The endpoint line extrapolates to about \u22120.037 at m_0 = 0, so the affine candidate tests a small baseline shift against the simpler proportional law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * m_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to m_0 may suffice at the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling m_0 doubles the predicted response.",
+          "regime": "Both driver values are within the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * m_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant offset accounts for the increase in y/m_0 without requiring a changing slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "y approaches a small negative intercept rather than zero.",
+          "regime": "m_0 approaches zero from above, below the sampled range."
+        },
+        {
+          "expected_behavior": "Changing m_1 at fixed m_0 leaves the predicted response unchanged.",
+          "regime": "Within the sampled feature ranges."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a9805cddaa285ac9f7a971eabf914de571a21e6b0ad6f9d6d6c6db1481de0a7f",
+  "started_at_utc": "2026-11-30T17:03:29.060278+00:00",
+  "ended_at_utc": "2026-11-30T17:03:48.199020+00:00"
+}

@@ -1,0 +1,167 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "4abf26231662400ca590f61695ef9ce5",
+  "run_id": "c654cc7203f6a9fe",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1bb5f7998e42f955318493d64d4e5db4132cff75a0a492b28907576b9eab7ee1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c654cc7203f6a9fe_c0003_yy7v8c73",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4abf26231662400ca590f61695ef9ce5",
+      "attempt_uuid": "d2246b08d10142f2811982b94c96cf72",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_02",
+      "base_theory_sha256": "1bb5f7998e42f955318493d64d4e5db4132cff75a0a492b28907576b9eab7ee1",
+      "request_sha256": "a914acded464afd8fdfbc53c0024e4d951aaf036adba8de40c0109f12254546e",
+      "known_usage": {
+        "input_tokens": 13491,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1355,
+        "scope1_v2_cost_units": 11307.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11307.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0ee72f310d660f51bd12490d262b4a5c8c3d2219d49a7e7e98314a03d0f8da93",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_12__D_Full_Dialectical_Retrospective/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ef530330355122d2756ec643e38d0ebd6afaaf0c4714c30635b09c14df4c11d",
+  "mode": "live",
+  "prompt_tokens": 13491,
+  "uncached_prompt_tokens": 5043,
+  "cached_tokens": 8448,
+  "completion_tokens": 1355,
+  "total_tokens": 14846,
+  "proxy_v1_u_025c_1o": 8510,
+  "proxy_v2_u_010c_4o": 11307,
+  "scope1_v2_cost_units": 11307.8,
+  "wall_ms": 68795.0,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The ratio y/c_01(h_0) is about 4.05 at both h_0 = 0.173 and h_0 = 1.430, where h_1 is nearly the same (1.93\u20131.94). At h_1 near 0.53, the ratio is instead about 2.05 on both the rising and falling sides of the peak. This supports an affine gain in h_1 rather than a single donor scale or a change in peak location. The first patch tests that gain with two linear coefficients; the second encodes the same prediction for reuse. Neither revises the validated historical curves.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1bb5f7998e42f955318493d64d4e5db4132cff75a0a492b28907576b9eab7ee1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * c_01(h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, h_0 sets the response shape through c_01, while h_1 changes its amplitude through an affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope of y versus h_1 is proportional to c_01(h_0). It is largest near the response peak and tends to zero as h_0 approaches zero.",
+          "regime": "Vary h_1 at several fixed values of h_0."
+        },
+        {
+          "expected_behavior": "The peaks occur at the same h_0 even though their heights differ.",
+          "regime": "Sweep h_0 at two fixed observed levels of h_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1bb5f7998e42f955318493d64d4e5db4132cff75a0a492b28907576b9eab7ee1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_modulated(h_0, k1 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same law can be represented as a reusable fractional-gain extension of c_01, with zero modulation recovering the original concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio between responses at two fixed h_1 levels is independent of h_0 on both sides of the peak.",
+          "regime": "Compare matched positive h_0 values while changing h_1."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modulated",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a914acded464afd8fdfbc53c0024e4d951aaf036adba8de40c0109f12254546e",
+  "started_at_utc": "2026-11-30T16:55:47.438708+00:00",
+  "ended_at_utc": "2026-11-30T16:56:54.150035+00:00"
+}
