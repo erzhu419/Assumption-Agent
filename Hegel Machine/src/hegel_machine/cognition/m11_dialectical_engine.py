@@ -5022,6 +5022,8 @@ class DialecticalRevisionEngine:
                 best_cascade: tuple[float, dict[str, float], dict[str, tuple[float, float, float]]] | None = None
                 best_casc_key: tuple[int, float] | None = None
                 use_nll_casc = self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE
+                lo_vec, hi_vec = np.minimum(lo_vec, hi_vec), np.maximum(lo_vec, hi_vec)
+                hi_vec = np.where(hi_vec <= lo_vec + 1e-4, lo_vec + 1e-3, hi_vec)
                 for mult in (1.0, 0.4, 2.2):
                     s_init = np.clip(seed_vec * mult, lo_vec + 1e-5, hi_vec - 1e-5)
                     opt = least_squares(_res_joint, s_init, bounds=(lo_vec, hi_vec), max_nfev=75)
