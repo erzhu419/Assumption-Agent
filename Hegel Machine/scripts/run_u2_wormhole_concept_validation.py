@@ -1784,7 +1784,7 @@ class U2EpisodeJournal:
             attempt_count=len(attempts),
             usage_known=bool(known),
             usage_unknown_attempt_count=len(attempts) - len(known),
-            scope1_v2_cost_units=_u2_cost_ledger([usage])["scope1_v2_known"],
+            scope1_v2_cost_units=_u2_cost_ledger([{**usage, "call_uuid": call_uuid, "usage_known": bool(known)}])["scope1_v2_known"],
             attempt_receipts=attempts,
             proposed_patches=tuple(proposed_patches),
             raw_patches_returned=len(raw_patches),
