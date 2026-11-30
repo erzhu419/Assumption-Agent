@@ -521,3 +521,74 @@ def test_u2_mock_parallel_cli_end_to_end_smoke(tmp_path: Path) -> None:
         expected_hex, rel_path = line.split("  ", 1)
         actual_hex = hashlib.sha256((out_dir / rel_path).read_bytes()).hexdigest()
         assert actual_hex == expected_hex
+
+
+def test_u2_canary_allows_llm_authored_concept_name_but_blocks_host_and_oracle_leaks() -> None:
+    """Autonomous LLM-authored `c_exp_saturation` in `active_concepts` must pass, while host/oracle leaks still fail."""
+    import json
+    import tempfile
+    from hegel_machine.cognition.m11_live_llm_bridge import verify_sandbox_isolation
+
+    def _make_sb(sb: Path, pub: dict[str, Any], instr: str = "clean instructions") -> None:
+        (sb / "public_context.json").write_text(json.dumps(pub), encoding="utf-8")
+        (sb / "patch_schema.json").write_text("{}", encoding="utf-8")
+        (sb / "instructions.txt").write_text(instr, encoding="utf-8")
+
+    # 1. LLM-authored `c_exp_saturation` echoed in `active_concepts` / `active_callable_concepts` -> PASS
+    with tempfile.TemporaryDirectory(dir=tempfile.gettempdir(), prefix="hegel_u2_canary_ok_") as td:
+        sb = Path(td)
+        _make_sb(
+            sb,
+            {
+                "schema_version": "u2_3_public_context_v3",
+                "allowed_expression_grammar": {
+                    "operators": ["+", "-"],
+                    "functions": ["exp"],
+                    "active_callable_concepts": ["c_exp_saturation(__a0)"],
+                },
+                "current_observation": {"evidence_id": "ev_1", "step_index": 1, "domain": "dom_0"},
+                "historical_prefix_summary": [{"step_index": 0, "evidence_id": "ev_0", "domain": "dom_0"}],
+                "active_concepts": [{"concept_id": "c_exp_saturation", "body_ir": "1.0 - exp(-__a0)"}],
+                "active_theory_nodes": [{"node_id": "n_0", "claim": "Uses c_exp_saturation"}],
+                "routing_hints": {"current_domain_active_node_ids": ["concept::c_exp_saturation@v1"]},
+            },
+        )
+        verify_sandbox_isolation(sb, current_step_index=1)
+
+    # 2. `exp_sat` leaked inside host-supplied `current_observation` -> MUST FAIL
+    with tempfile.TemporaryDirectory(dir=tempfile.gettempdir(), prefix="hegel_u2_canary_host_") as td:
+        sb = Path(td)
+        _make_sb(
+            sb,
+            {
+                "current_observation": {"evidence_id": "ev_exp_sat_1", "step_index": 1, "domain": "dom_0"},
+                "historical_prefix_summary": [],
+            },
+        )
+        with pytest.raises(AssertionError, match="Zero-leakage canary triggered"):
+            verify_sandbox_isolation(sb, current_step_index=1)
+
+    # 3. `exp_sat` leaked inside `instructions.txt` -> MUST FAIL
+    with tempfile.TemporaryDirectory(dir=tempfile.gettempdir(), prefix="hegel_u2_canary_instr_") as td:
+        sb = Path(td)
+        _make_sb(
+            sb,
+            {"current_observation": {"evidence_id": "ev_1", "step_index": 1}, "historical_prefix_summary": []},
+            instr="Hint: try exp_sat",
+        )
+        with pytest.raises(AssertionError, match="Zero-leakage canary triggered"):
+            verify_sandbox_isolation(sb, current_step_index=1)
+
+    # 4. System/oracle token (`oracle_audit_metadata`) even inside `active_concepts` -> MUST FAIL
+    with tempfile.TemporaryDirectory(dir=tempfile.gettempdir(), prefix="hegel_u2_canary_sys_") as td:
+        sb = Path(td)
+        _make_sb(
+            sb,
+            {
+                "current_observation": {"evidence_id": "ev_1", "step_index": 1},
+                "historical_prefix_summary": [],
+                "active_concepts": [{"concept_id": "oracle_audit_metadata", "body_ir": "__a0"}],
+            },
+        )
+        with pytest.raises(AssertionError, match="Zero-leakage canary triggered"):
+            verify_sandbox_isolation(sb, current_step_index=1)

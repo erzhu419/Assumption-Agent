@@ -675,7 +675,7 @@ def verify_sandbox_isolation(
     if names != _EXPECTED_SANDBOX_FILES:
         raise AssertionError(f"Unexpected files in isolated sandbox: {sorted(names)} != {sorted(_EXPECTED_SANDBOX_FILES)}")
 
-    forbidden_tokens = (
+    always_forbidden_tokens = (
         *FORBIDDEN_OBSERVATION_KEYS,
         str(_REPO_ROOT),
         str(_REPO_ROOT.resolve()),
@@ -684,7 +684,6 @@ def verify_sandbox_isolation(
         "oracle_audit_metadata",
         "heldout_probes",
         "noise_std_hint",
-        "damped_oscillator",
         "sparse_underdetermined",
         "multidomain_transfer",
         "shared_premise_refutation",
@@ -692,13 +691,21 @@ def verify_sandbox_isolation(
         "negative_control",
         "donor_deleted",
         "donor_corrupted",
+        *extra_forbidden_strings,
+    )
+    # Natural scientific/mechanism identifiers must NEVER appear in host-supplied
+    # prompts, schemas, sandbox paths, or observation/history inputs, but an
+    # autonomous proposer may legitimately invent a concept named e.g.
+    # `c_exp_saturation` on step t and see its own accepted concept/theory state
+    # echoed back on step t+1.
+    host_input_only_forbidden_tokens = (
+        "damped_oscillator",
         "linear_noise",
         "exp_sat",
         "undamped_wave",
-        *extra_forbidden_strings,
     )
 
-    for tok in forbidden_tokens:
+    for tok in (*always_forbidden_tokens, *host_input_only_forbidden_tokens):
         if tok and tok in str(resolved):
             raise AssertionError(f"Zero-leakage canary triggered: token {tok!r} found in sandbox path {resolved}")
 
@@ -706,11 +713,44 @@ def verify_sandbox_isolation(
         if entry.is_symlink() or entry.is_dir():
             raise AssertionError(f"Forbidden symlink or subdirectory in sandbox: {entry}")
         content = entry.read_text(encoding="utf-8")
-        for tok in forbidden_tokens:
+        tokens_for_file = (
+            always_forbidden_tokens
+            if entry.name == "public_context.json"
+            else (*always_forbidden_tokens, *host_input_only_forbidden_tokens)
+        )
+        for tok in tokens_for_file:
             if tok and tok in content:
                 raise AssertionError(f"Zero-leakage canary triggered: token {tok!r} found in {entry.name}")
 
     pub = json.loads((sandbox_dir / "public_context.json").read_text(encoding="utf-8"))
+    # Scan strictly host-authored slices of `public_context.json` against
+    # `host_input_only_forbidden_tokens` while allowing LLM-authored prior state
+    # (`active_theory_nodes`, `active_concepts`, `active_wormholes`, node IDs).
+    _llm_state_keys = {
+        "active_theory_nodes",
+        "active_concepts",
+        "active_wormholes",
+        "routing_hints",
+        "conflict_diagnosis",
+        "revision_blanket",
+    }
+    host_pub_slice: dict[str, Any] = {}
+    for k, v in pub.items():
+        if k in _llm_state_keys:
+            continue
+        if k == "allowed_expression_grammar" and isinstance(v, dict):
+            host_pub_slice[k] = {gk: gv for gk, gv in v.items() if gk != "active_callable_concepts"}
+        else:
+            host_pub_slice[k] = v
+    if isinstance(pub.get("conflict_diagnosis"), dict):
+        host_pub_slice["conflict_kind"] = pub["conflict_diagnosis"].get("conflict_kind")
+    if isinstance(pub.get("revision_blanket"), dict):
+        host_pub_slice["conflict_evidence_id"] = pub["revision_blanket"].get("conflict_evidence_id")
+    host_pub_serialized = json.dumps(host_pub_slice, ensure_ascii=False)
+    for tok in host_input_only_forbidden_tokens:
+        if tok and tok in host_pub_serialized:
+            raise AssertionError(f"Zero-leakage canary triggered: token {tok!r} found in host public_context.json")
+
     for hist_item in pub.get("historical_prefix_summary", []):
         if int(hist_item["step_index"]) > int(current_step_index):
             raise AssertionError(
