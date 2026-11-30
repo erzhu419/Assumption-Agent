@@ -1410,6 +1410,60 @@ def _run_u24_cli_trial_job(job: tuple[HiddenWorldEpisode, str, dict[str, Any], P
     return result
 
 
+
+def _u24_init_io_worker() -> None:
+    # Bound per-worker BLAS threads to 1 so 32 I/O-bound CLI workers never oversubscribe CPU.
+    for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[name] = "1"
+    try:
+        from threadpoolctl import threadpool_limits
+        threadpool_limits(limits=1, user_api="blas")
+    except Exception:
+        pass
+
+
+def _run_u24_dynamic_cli_pool(
+    jobs: list[tuple[HiddenWorldEpisode, str, dict[str, Any], Path]],
+    workers: int,
+) -> list[dict[str, Any]]:
+    # Run up to `workers` (32) true concurrent CLI processes with dynamic work-stealing,
+    # bypassing physical-core 16-worker cap and skipping completed checkpoints upfront.
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from multiprocessing import get_context
+
+    results: list[dict[str, Any] | None] = [None] * len(jobs)
+    pending_indices: list[int] = []
+    pending_jobs: list[tuple[HiddenWorldEpisode, str, dict[str, Any], Path]] = []
+    for idx, job in enumerate(jobs):
+        world, arm, _protocol, out_dir = job
+        ckpt_path = out_dir / "checkpoints" / f"{world.world_id}__{arm}.json"
+        if ckpt_path.exists():
+            saved = read_json_checkpoint(ckpt_path)
+            if saved.get("status") == "completed":
+                results[idx] = saved["result_data"]
+                continue
+        pending_indices.append(idx)
+        pending_jobs.append(job)
+
+    if pending_jobs:
+        pool_size = max(1, min(int(workers), len(pending_jobs)))
+        if pool_size == 1:
+            for idx, job in zip(pending_indices, pending_jobs):
+                results[idx] = _run_u24_cli_trial_job(job)
+        else:
+            ctx = get_context("fork")
+            with ProcessPoolExecutor(
+                max_workers=pool_size,
+                mp_context=ctx,
+                initializer=_u24_init_io_worker,
+            ) as ex:
+                fut_map = {ex.submit(_run_u24_cli_trial_job, job): idx for idx, job in zip(pending_indices, pending_jobs)}
+                for fut in as_completed(fut_map):
+                    results[fut_map[fut]] = fut.result()
+
+    return [r for r in results if r is not None]
+
+
 def run_u24_parallel_cli_suite(
     *,
     out_dir: Path,
@@ -1463,7 +1517,7 @@ def run_u24_parallel_cli_suite(
         write_json_checkpoint(protocol_path, protocol, allow_nan=False)
 
     jobs = [(w, arm, protocol, out_dir) for w in suite for arm in arms]
-    rows = run_process_trials(_run_u24_cli_trial_job, jobs, max(1, int(workers)))
+    rows = _run_u24_dynamic_cli_pool(jobs, max(1, int(workers)))
 
     all_receipts: list[dict[str, Any]] = []
     for row in rows:
