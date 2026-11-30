@@ -385,16 +385,40 @@ class BwrapCodexIsolationWrapper:
                 if _is_subpath_of_any(rt_dir, self.forbidden_host_paths):
                     raise RuntimeError(f"Fail-closed: runtime dir {rt_dir} overlaps forbidden host path")
                 argv.extend(["--ro-bind", rt_dir, rt_dir])
-            argv.extend(
-                [
-                    "--ro-bind",
-                    caps.codex_real_bin,
-                    "/usr/local/bin/codex-real",
-                    "--ro-bind",
-                    caps.codex_real_bin,
-                    caps.codex_real_bin,
-                ]
-            )
+
+            orig_bin = os.path.abspath(caps.codex_real_bin)
+            real_bin = os.path.realpath(orig_bin)
+            if _is_subpath_of_any(orig_bin, self.forbidden_host_paths) or _is_subpath_of_any(
+                real_bin, self.forbidden_host_paths
+            ):
+                raise RuntimeError(
+                    f"Fail-closed: codex_real_bin {orig_bin} -> {real_bin} overlaps forbidden host path"
+                )
+
+            def _already_in_ro_mounts(p_str: str) -> bool:
+                if p_str == "/usr/local/bin" or p_str.startswith("/usr/local/bin/"):
+                    return False
+                if p_str.startswith(("/usr/", "/bin/", "/lib/", "/etc/")):
+                    return True
+                if Path("/lib64").exists() and p_str.startswith("/lib64/"):
+                    return True
+                if _is_subpath_of_any(p_str, caps.codex_runtime_ro_dirs):
+                    return True
+                if _is_subpath_of_any(p_str, (self.sandbox_dir,)):
+                    return True
+                return False
+
+            # Always bind the dereferenced regular file to `/usr/local/bin/codex-real` (`P2` symlink fix:
+            # NEVER `--ro-bind` onto a symlink destination such as `/usr/bin/python3` inside mounted `/usr`!).
+            argv.extend(["--ro-bind", real_bin, "/usr/local/bin/codex-real"])
+            if real_bin != "/usr/local/bin/codex-real" and not _already_in_ro_mounts(real_bin):
+                argv.extend(["--ro-bind", real_bin, real_bin])
+            if (
+                orig_bin != real_bin
+                and orig_bin != "/usr/local/bin/codex-real"
+                and not _already_in_ro_mounts(orig_bin)
+            ):
+                argv.extend(["--symlink", real_bin, orig_bin])
 
         argv.extend(["--dir", "/home/hegel-codex"])
         if staged_profile is not None:

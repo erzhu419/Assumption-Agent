@@ -295,3 +295,227 @@ def test_r3_07b_and_r3_08b_n32_confirmation_mock_suite_and_raw_artifact_persiste
     raw_hashes = {json.loads(line)["raw_interaction_sha256"] for line in raw_lines}
     for call_rec in saved_summary["cost_accounting"]["call_receipts"]:
         assert call_rec["raw_interaction_sha256"] in raw_hashes
+
+
+def test_c4_three_state_permutation_status_and_preview_vs_ordinary_execution_parity(tmp_path: Path) -> None:
+    """`C4` (`P1-01`) zero-token verification:
+    1. 3-state `channel_permutation_check_status`:
+       - `PERMUTATION_MATCH` (`best_channel_permutation_rmse <= tol`) on channel-swapped batch,
+       - `TESTED_NO_MATCH` (`best_channel_permutation_rmse > tol`, finite float!) on non-permutation failure (`k <= 5`),
+       - `NOT_EVALUATED` (`best_channel_permutation_rmse is None`) when `k > 5` (and Ordinary selector refuses to
+         treat `NOT_EVALUATED` as proof of no match!).
+    2. Exact `< 1e-12` parity between `joint_family_preview[ir_kind]["case_ir_rmse"]` and actual `Ordinary`
+       execution IR & subprocess RMSE for identical `[p1_ev, p2_ev, case_ev]`, `ir_kind`, and `prior_ir` policy.
+    3. `w20–w23` deterministic zero-token `prior_ir` ablation (`0/4 -> 4/4` pass, matching GPT-6 Pro audit!).
+    """
+    import numpy as np
+    from hegel_machine.cognition.m11_4_theory_program_bridge import (
+        CalibrationTheoryIR,
+        TaskContextSpec,
+        TheoryExecutableContract,
+        TheoryProgramBridge,
+        evaluate_independent_ir_on_evidence,
+        evaluate_task_operator_numpy,
+        fit_single_calibration_ir_family,
+    )
+
+    mod = _load_m11_4b_module()
+    conf_worlds = mod.build_m11_4b_confirmation_suite(base_seed=20261201)
+    bridge = TheoryProgramBridge()
+
+    # --- 1a & 1b: `TESTED_NO_MATCH` (finite float > tol) vs `PERMUTATION_MATCH` (<= tol) ---
+    w20 = conf_worlds[20]
+    _, t0_w20 = bridge.lift(
+        verified_programs=[w20.p1_source_program, w20.p2_source_program],
+        evidence=[w20.p1_evidence, w20.p2_evidence],
+    )
+    p3_prog = bridge.instantiate(t0_w20, w20.p3_counterexample["task_context"])
+    rec_p3 = bridge.execute(
+        p3_prog,
+        {"s_rows": w20.p3_counterexample["s_rows"], "c_values": w20.p3_counterexample["c_values"]},
+        reference_targets=w20.p3_counterexample["y_targets"],
+    )
+    diag_no_match = mod.compute_stage_b_public_diagnostics(
+        case_id="trace_case_1",
+        t0_contract=t0_w20,
+        p1_ev=w20.p1_evidence,
+        p2_ev=w20.p2_evidence,
+        exec_receipt=rec_p3,
+        case_ev=w20.p3_counterexample,
+    )
+    ind_nm = diag_no_match["independent_t0_ir_diagnostics"]
+    assert ind_nm["channel_permutation_check_status"] == "TESTED_NO_MATCH"
+    assert ind_nm["best_channel_permutation_rmse"] is not None
+    assert float(ind_nm["best_channel_permutation_rmse"]) > w20.p3_counterexample["task_context"].tolerance
+
+    # Construct channel-swapped batch (`PERMUTATION_MATCH`)
+    ctx_p1: TaskContextSpec = w20.p1_evidence["task_context"]
+    k = ctx_p1.n_channels
+    s_orig = np.asarray(w20.p1_evidence["s_rows"], dtype=float)
+    perm_idx = [1, 0, *range(2, k)]
+    inv_idx = [0] * k
+    for ni, oi in enumerate(perm_idx):
+        inv_idx[oi] = ni
+    swapped_ev = {
+        "task_context": TaskContextSpec(
+            instance_id="perm_match_probe",
+            domain=ctx_p1.domain,
+            task_kind=ctx_p1.task_kind,
+            n_channels=k,
+            channel_names=ctx_p1.channel_names,
+            public_task_params=ctx_p1.public_task_params,
+            tolerance=ctx_p1.tolerance,
+        ),
+        "s_rows": s_orig[:, inv_idx].tolist(),
+        "c_values": w20.p1_evidence["c_values"],
+        "y_targets": w20.p1_evidence["y_targets"],
+    }
+    rec_sw = bridge.execute(
+        bridge.instantiate(t0_w20, swapped_ev["task_context"]),
+        {"s_rows": swapped_ev["s_rows"], "c_values": swapped_ev["c_values"]},
+        reference_targets=swapped_ev["y_targets"],
+    )
+    diag_match = mod.compute_stage_b_public_diagnostics(
+        case_id="trace_case_swap",
+        t0_contract=t0_w20,
+        p1_ev=w20.p1_evidence,
+        p2_ev=w20.p2_evidence,
+        exec_receipt=rec_sw,
+        case_ev=swapped_ev,
+    )
+    ind_pm = diag_match["independent_t0_ir_diagnostics"]
+    assert ind_pm["channel_permutation_check_status"] == "PERMUTATION_MATCH"
+    assert ind_pm["best_channel_permutation_rmse"] is not None
+    assert float(ind_pm["best_channel_permutation_rmse"]) <= ctx_p1.tolerance
+
+    # --- 1c: `NOT_EVALUATED` when `k = 6 > 5` ---
+    k6_names = tuple(f"ch_{i}" for i in range(6))
+    ir_k6 = CalibrationTheoryIR("diagonal_calibration", 6, (1.2, 1.4, 1.6, 1.3, 1.5, 1.1), (0.1, -0.1, 0.0, 0.2, -0.2, 0.05))
+    t0_k6 = TheoryExecutableContract(
+        theory_node_id="k6_t0",
+        theory_node_version=1,
+        abstract_operator_ir=ir_k6,
+        input_roles=k6_names,
+        output_contract={"n_channels": 6, "tolerance": 0.08},
+        applicability_guard=[{"field": "abs_c", "op": "<=", "value": 0.1}],
+        invariants=[],
+        parameter_constraints={"min_abs_diag_d": 0.05, "max_cond_number": 100.0, "min_singular_value": 1e-4},
+    )
+    h6 = np.eye(6).tolist()
+    ctx6_p1 = TaskContextSpec("k6_p1", "calibration_shared", "estimator", 6, k6_names, {"h_matrix": h6}, 0.08)
+    ctx6_p2 = TaskContextSpec("k6_p2", "calibration_shared", "estimator", 6, k6_names, {"h_matrix": h6}, 0.08)
+    ctx6_p3 = TaskContextSpec("k6_p3", "calibration_shared", "estimator", 6, k6_names, {"h_matrix": h6}, 0.08)
+    rng6 = np.random.default_rng(606)
+    s6_1 = rng6.normal(size=(12, 6))
+    s6_2 = rng6.normal(size=(12, 6))
+    s6_3 = rng6.normal(size=(12, 6))
+    y6_1, _ = evaluate_task_operator_numpy("estimator", ir_k6.evaluate_calibration(s6_1, np.zeros(12)), {"h_matrix": h6})
+    y6_2, _ = evaluate_task_operator_numpy("estimator", ir_k6.evaluate_calibration(s6_2, np.zeros(12)), {"h_matrix": h6})
+    y6_3 = y6_1 + 0.5  # failing batch at k=6
+    ev6_1 = {"task_context": ctx6_p1, "s_rows": s6_1.tolist(), "c_values": [0.0] * 12, "y_targets": y6_1.tolist()}
+    ev6_2 = {"task_context": ctx6_p2, "s_rows": s6_2.tolist(), "c_values": [0.0] * 12, "y_targets": y6_2.tolist()}
+    ev6_3 = {"task_context": ctx6_p3, "s_rows": s6_3.tolist(), "c_values": [0.5] * 12, "y_targets": y6_3.tolist()}
+    rec6_3 = bridge.execute(bridge.instantiate(t0_k6, ctx6_p3), {"s_rows": ev6_3["s_rows"], "c_values": ev6_3["c_values"]}, reference_targets=ev6_3["y_targets"])
+    diag_k6 = mod.compute_stage_b_public_diagnostics(
+        case_id="trace_case_k6",
+        t0_contract=t0_k6,
+        p1_ev=ev6_1,
+        p2_ev=ev6_2,
+        exec_receipt=rec6_3,
+        case_ev=ev6_3,
+    )
+    assert diag_k6["independent_t0_ir_diagnostics"]["channel_permutation_check_status"] == "NOT_EVALUATED"
+    assert diag_k6["independent_t0_ir_diagnostics"]["best_channel_permutation_rmse"] is None
+
+    # Ensure Ordinary selector NEVER treats `NOT_EVALUATED` / `None` as `TESTED_NO_MATCH`!
+    sbox6 = tmp_path / "sbox_k6"
+    sbox6.mkdir()
+    for fn in mod._EXPECTED_SANDBOX_FILES:
+        (sbox6 / fn).write_text("{}", encoding="utf-8")
+    ord_k6_out = mod.default_mock_proposer_fn(
+        sbox6,
+        {
+            "stage": "ordinary_shared_selector",
+            "active_t0_summary": {"ir_kind": "diagonal_calibration"},
+            "diagnostic_trace_cases": [
+                {
+                    **diag_k6,
+                    "joint_p1_p2_plus_case_ir_family_preview": {
+                        fk: {
+                            **diag_k6["joint_p1_p2_plus_case_ir_family_preview"][fk],
+                            "both_historical_and_case_within_tolerance": True,
+                        }
+                        for fk in ("diagonal_calibration", "coupled_rank1_calibration", "full_linear_calibration", "nonlinear_warp_calibration")
+                    },
+                }
+            ],
+        },
+    )
+    assert ord_k6_out["update_shared_model"] is False
+    assert ord_k6_out["included_batch_case_ids"] == []
+
+    # --- 2. Exact `< 1e-12` Preview-vs-Ordinary Execution RMSE Consistency Invariant ---
+    for w_check in (conf_worlds[4], conf_worlds[12], conf_worlds[20]):
+        _, t0_c = bridge.lift(
+            verified_programs=[w_check.p1_source_program, w_check.p2_source_program],
+            evidence=[w_check.p1_evidence, w_check.p2_evidence],
+        )
+        rec_c3 = bridge.execute(
+            bridge.instantiate(t0_c, w_check.p3_counterexample["task_context"]),
+            {"s_rows": w_check.p3_counterexample["s_rows"], "c_values": w_check.p3_counterexample["c_values"]},
+            reference_targets=w_check.p3_counterexample["y_targets"],
+        )
+        pub_diag = mod.compute_stage_b_public_diagnostics(
+            case_id="trace_case_1",
+            t0_contract=t0_c,
+            p1_ev=w_check.p1_evidence,
+            p2_ev=w_check.p2_evidence,
+            exec_receipt=rec_c3,
+            case_ev=w_check.p3_counterexample,
+        )
+        for fk, prev_entry in pub_diag["joint_p1_p2_plus_case_ir_family_preview"].items():
+            ord_exec_ir = fit_single_calibration_ir_family(
+                ir_kind=fk,
+                batches=[w_check.p1_evidence, w_check.p2_evidence, w_check.p3_counterexample],
+                prior_ir=t0_c.abstract_operator_ir if fk != "diagonal_calibration" else None,
+            )
+            ord_exec_contract = TheoryExecutableContract(
+                theory_node_id="ord_parity_check",
+                theory_node_version=2,
+                abstract_operator_ir=ord_exec_ir,
+                input_roles=t0_c.input_roles,
+                output_contract=t0_c.output_contract,
+                applicability_guard=[],
+                invariants=[],
+                parameter_constraints=t0_c.parameter_constraints,
+            )
+            indep_ord = evaluate_independent_ir_on_evidence(ord_exec_contract, w_check.p3_counterexample)
+            subproc_ord = bridge.execute(
+                bridge.instantiate(ord_exec_contract, w_check.p3_counterexample["task_context"]),
+                {"s_rows": w_check.p3_counterexample["s_rows"], "c_values": w_check.p3_counterexample["c_values"]},
+                reference_targets=w_check.p3_counterexample["y_targets"],
+            )
+            assert abs(float(prev_entry["case_ir_rmse"]) - float(indep_ord["ir_rmse"])) < 1e-12
+            assert abs(float(prev_entry["case_ir_rmse"]) - float(subproc_ord.rmse)) < 1e-12
+
+    # --- 3. Deterministic Zero-Token `w20–w23` `prior_ir` Ablation (`0/4 -> 4/4`) ---
+    abl_path = _REPO_ROOT / "scripts" / "run_m11_4b_w20_w23_prior_ablation.py"
+    abl_spec = importlib.util.spec_from_file_location("run_m11_4b_w20_w23_prior_ablation", abl_path)
+    assert abl_spec is not None and abl_spec.loader is not None
+    abl_mod = importlib.util.module_from_spec(abl_spec)
+    sys.modules[abl_spec.name] = abl_mod
+    abl_spec.loader.exec_module(abl_mod)
+
+    abl_res = abl_mod.run_ablation()
+    assert abl_res["zero_paid_llm_calls"] is True
+    assert abl_res["sealed_evidence_verification"]["all_world_ids_matched"] is True
+    assert abl_res["sealed_evidence_verification"]["max_abs_diff_vs_sealed_v1_zerotoken_p4_rmse"] <= 1e-6
+    assert abl_res["summary_counts"]["prior_none_selector_p4_pass_count"] == 0
+    assert abl_res["summary_counts"]["prior_validated_t0_selector_p4_pass_count"] == 4
+    assert abl_res["summary_counts"]["pass_transition"] == "0/4 -> 4/4"
+
+    expected_p4_rmses = [0.003914, 0.003719, 0.003813, 0.004181]
+    for row, exp_rmse in zip(abl_res["per_world_ablation"], expected_p4_rmses):
+        assert row["prior_ir_none"]["pooled_selector_result"]["p4_passed"] is False
+        assert row["prior_ir_validated_t0"]["pooled_selector_result"]["p4_passed"] is True
+        assert row["prior_ir_validated_t0"]["pooled_selector_result"]["p4_rmse"] == pytest.approx(exp_rmse, abs=2e-6)

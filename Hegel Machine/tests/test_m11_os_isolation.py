@@ -216,3 +216,50 @@ def test_fail_closed_rejects_sandbox_inside_repo_and_checks_requested_network_na
     else:
         with pytest.raises(RuntimeError, match="kernel rejected bwrap --unshare-net"):
             wrapper.run_inside_bwrap(["/bin/true"], unshare_net=True)
+
+
+def test_p2_symlinked_codex_executable_mounts_realpath_without_symlink_destination_error(tmp_path) -> None:
+    """`P2` Regression Test:
+    1. When `codex_real_bin` is `/usr/bin/python3` (a symlink inside pre-mounted `/usr`), `build_bwrap_argv`
+       MUST NOT emit `--ro-bind ... /usr/bin/python3` onto the symlink destination, and execution succeeds!
+    2. When `codex_real_bin` is a custom symlink outside `/usr` (e.g., `/tmp/.../mock_codex_symlink -> real_bin`),
+       `bwrap` mounts `real_bin` cleanly and creates `--symlink` without `Can't mount on symlink destination`!
+    """
+    sbox = tmp_path / "p2_sbox"
+    sbox.mkdir()
+
+    # 1. System symlink `/usr/bin/python3` check
+    py_wrap = BwrapCodexIsolationWrapper(sbox, codex_real_bin="/usr/bin/python3", discover_runtime=False)
+    argv_sys = py_wrap.build_bwrap_argv(["/usr/local/bin/codex-real", "-c", "print('SYS_OK')"])
+    # Ensure `/usr/bin/python3` is NEVER passed as a `--ro-bind` destination!
+    for idx, tok in enumerate(argv_sys[:-2]):
+        if tok == "--ro-bind":
+            assert argv_sys[idx + 2] != "/usr/bin/python3"
+    res_sys = py_wrap.run_inside_bwrap(["/usr/local/bin/codex-real", "-I", "-c", "print('SYS_SYMLINK_OK')"])
+    assert res_sys.returncode == 0, res_sys.stderr
+    assert res_sys.stdout.strip() == "SYS_SYMLINK_OK"
+
+    # 2. Custom symlinked mock executable outside `/usr` (`/tmp/.../symlink_cli -> /tmp/.../real_cli`)
+    bin_dir = tmp_path / "custom_bins"
+    bin_dir.mkdir()
+    real_cli = bin_dir / "mock_codex_real"
+    real_cli.write_text("#!/usr/bin/python3\nimport sys\nprint('CUSTOM_SYMLINK_OK:' + ','.join(sys.argv[1:]))\n", encoding="utf-8")
+    real_cli.chmod(0o755)
+    symlink_cli = bin_dir / "mock_codex_symlink"
+    os.symlink(real_cli, symlink_cli)
+    assert symlink_cli.is_symlink()
+
+    sym_wrap = BwrapCodexIsolationWrapper(sbox, codex_real_bin=str(symlink_cli), discover_runtime=False)
+    argv_sym = sym_wrap.build_bwrap_argv([str(symlink_cli), "--ping"])
+    assert "--symlink" in argv_sym
+    for idx, tok in enumerate(argv_sym[:-2]):
+        if tok == "--ro-bind":
+            assert argv_sym[idx + 2] != str(symlink_cli)
+
+    res_via_codex_real = sym_wrap.run_inside_bwrap(["/usr/local/bin/codex-real", "--via-canonical"])
+    assert res_via_codex_real.returncode == 0, res_via_codex_real.stderr
+    assert res_via_codex_real.stdout.strip() == "CUSTOM_SYMLINK_OK:--via-canonical"
+
+    res_via_symlink = sym_wrap.run_inside_bwrap([str(symlink_cli), "--via-symlink"])
+    assert res_via_symlink.returncode == 0, res_via_symlink.stderr
+    assert res_via_symlink.stdout.strip() == "CUSTOM_SYMLINK_OK:--via-symlink"

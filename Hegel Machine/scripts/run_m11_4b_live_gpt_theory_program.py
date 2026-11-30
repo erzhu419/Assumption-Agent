@@ -571,25 +571,36 @@ def _compute_public_case_diagnostics(
     )
 
     best_perm_rmse = float("inf")
-    if k <= 5:
+    any_perm_passed = False
+    active_roles = ctx.role_binding if ctx.role_binding is not None else t0_contract.input_roles
+    if 2 <= k <= 5:
         for perm in permutations(ctx.channel_names):
-            if perm == t0_contract.input_roles:
+            if perm == active_roles:
                 continue
             pe = evaluate_independent_ir_on_evidence(t0_contract, case_ev, role_override=perm)
-            if pe["ir_prediction_passed"] and float(pe["ir_rmse"]) < best_perm_rmse:
-                best_perm_rmse = float(pe["ir_rmse"])
+            pe_rmse = float(pe["ir_rmse"])
+            if pe["feasible"] and pe["numerical_constraints_ok"] and math.isfinite(pe_rmse):
+                if pe_rmse < best_perm_rmse:
+                    best_perm_rmse = pe_rmse
+                if pe["ir_prediction_passed"]:
+                    any_perm_passed = True
+        perm_check_status = "PERMUTATION_MATCH" if any_perm_passed else "TESTED_NO_MATCH"
+    else:
+        perm_check_status = "NOT_EVALUATED"
 
     row_err = np.sqrt(np.mean((y_true - y_ir0) ** 2, axis=1)) if np.all(np.isfinite(y_ir0)) else np.full(y_true.shape[0], np.inf)
     in_scope_frac = float(np.mean(row_err <= ctx.tolerance))
     tail_ratio = float(np.max(row_err) / max(float(np.median(row_err)), 1e-9)) if np.all(np.isfinite(row_err)) else 0.0
 
-    # Joint `P1 + P2 + case` fit preview across all 4 IR families (identical public information for ALL arms!)
+    # Joint `P1 + P2 + case` fit preview across all 4 IR families (identical public information & symmetric
+    # validated-`T0` `prior_ir` policy for ALL arms — `C4` closure!).
     joint_family_preview: dict[str, dict[str, Any]] = {}
     for ir_kind in CALIBRATION_IR_KINDS:
+        use_t0_prior = ir_kind != "diagonal_calibration"
         cand_ir = fit_single_calibration_ir_family(
             ir_kind=ir_kind,
             batches=[p1_ev, p2_ev, case_ev],
-            prior_ir=t0_contract.abstract_operator_ir if ir_kind != "diagonal_calibration" else None,
+            prior_ir=t0_contract.abstract_operator_ir if use_t0_prior else None,
         )
         probe_c = TheoryExecutableContract(
             theory_node_id="joint_prev",
@@ -612,10 +623,15 @@ def _compute_public_case_diagnostics(
             + float(ev_2["ir_rmse"]) / p2_ev["task_context"].tolerance
         )
         joint_family_preview[ir_kind] = {
-            "case_ir_rmse": round(c_rmse, 6),
-            "historical_p1_p2_max_rmse": round(h_max_rmse, 6),
+            "case_ir_rmse": float(c_rmse) if math.isfinite(c_rmse) else None,
+            "historical_p1_p2_max_rmse": float(h_max_rmse) if math.isfinite(h_max_rmse) else None,
             "both_historical_and_case_within_tolerance": bool(
                 ev_c["ir_prediction_passed"] and ev_1["ir_prediction_passed"] and ev_2["ir_prediction_passed"]
+            ),
+            "fitter_prior_policy": (
+                "fixed_validated_t0_diag_bias_then_coupled_lsq"
+                if use_t0_prior
+                else "joint_diag_bias_lsq"
             ),
             "complexity_surrogate": round(comp, 4),
             "mdl_objective_score": round(h_ratio + c_rmse / ctx.tolerance + lambda_ir_mdl * comp, 6),
@@ -658,6 +674,7 @@ def _compute_public_case_diagnostics(
             "t0_ir_prediction_passed": bool(t0_eval["ir_prediction_passed"]),
             "t0_ir_rmse_vs_target": round(ir0_rmse, 6) if math.isfinite(ir0_rmse) else None,
             "program_vs_t0_ir_output_discrepancy_rmse": round(prog_vs_ir0_rmse, 6) if math.isfinite(prog_vs_ir0_rmse) else None,
+            "channel_permutation_check_status": perm_check_status,
             "best_channel_permutation_rmse": round(best_perm_rmse, 6) if math.isfinite(best_perm_rmse) else None,
             "in_scope_row_pass_fraction": round(in_scope_frac, 4),
             "tail_spike_max_over_median": round(tail_ratio, 4),
@@ -675,6 +692,9 @@ def _compute_public_case_diagnostics(
             for idx in range(min(6, s_arr.shape[0]))
         ],
     }
+
+
+compute_stage_b_public_diagnostics = _compute_public_case_diagnostics
 
 
 def verify_m11_4b_sandbox_zero_leakage(
@@ -752,7 +772,8 @@ def _stage_b_hegel_instructions() -> str:
         "     when `t0_ir_prediction_passed == true`, whereas the executed program failed or\n"
         "     `program_vs_t0_ir_output_discrepancy_rmse > tolerance`!\n"
         "   - `role_binding_error` (`recommended_case_action: \"RebindRoles\"`, `mutate_shared_theory: false`):\n"
-        "     when `t0_ir_prediction_passed == false`, yet `best_channel_permutation_rmse <= tolerance`!\n"
+        "     when `t0_ir_prediction_passed == false`, yet `channel_permutation_check_status == \"PERMUTATION_MATCH\"`\n"
+        "     (`best_channel_permutation_rmse <= tolerance`)!\n"
         "   - `false_commonality` (`recommended_case_action: \"NoChange\"`, `mutate_shared_theory: false`,\n"
         "     `reject_false_unification: true`): when NO family in `joint_p1_p2_plus_case_ir_family_preview` has\n"
         "     `both_historical_and_case_within_tolerance == true`!\n"
@@ -781,8 +802,10 @@ def _stage_b_ordinary_selector_instructions() -> str:
         "TASK:\n"
         "Inspect `diagnostic_trace_cases`, `independent_t0_ir_diagnostics`, and `joint_p1_p2_plus_case_ir_family_preview`.\n"
         "- Include ONLY trace cases in `included_batch_case_ids` where `t0_ir_prediction_passed == false`, NOT a pure\n"
-        "  channel-permutation artifact (`best_channel_permutation_rmse > tolerance`), AND at least one IR family in\n"
-        "  `joint_p1_p2_plus_case_ir_family_preview` has `both_historical_and_case_within_tolerance == true`!\n"
+        "  channel-permutation artifact (`channel_permutation_check_status == \"TESTED_NO_MATCH\"` and\n"
+        "  `best_channel_permutation_rmse > tolerance`; NEVER treat `null` / `\"NOT_EVALUATED\"` as evidence of no match!),\n"
+        "  AND at least one IR family in `joint_p1_p2_plus_case_ir_family_preview` has\n"
+        "  `both_historical_and_case_within_tolerance == true`!\n"
         "- If `included_batch_case_ids` is empty, set `update_shared_model: false` and keep `active_t0_summary.ir_kind`.\n"
         "- Otherwise set `update_shared_model: true` and pick `selected_ir_kind` minimizing `mdl_objective_score`\n"
         "  among families with `both_historical_and_case_within_tolerance == true`.\n"
@@ -857,7 +880,11 @@ def default_mock_proposer_fn(sandbox_dir: Path, public_traces: dict[str, Any]) -
                         "rationale": "Independent T0 IR passes while compiled program wrapper diverges.",
                     }
                 )
-            elif (indep["best_channel_permutation_rmse"] or 999.0) <= tol:
+            elif (
+                indep.get("channel_permutation_check_status") == "PERMUTATION_MATCH"
+                and indep["best_channel_permutation_rmse"] is not None
+                and float(indep["best_channel_permutation_rmse"]) <= tol
+            ):
                 saw_rebind = True
                 diagnoses.append(
                     {
@@ -925,7 +952,9 @@ def default_mock_proposer_fn(sandbox_dir: Path, public_traces: dict[str, Any]) -
             feasible = [fk for fk in CALIBRATION_IR_KINDS if fam_prev[fk]["both_historical_and_case_within_tolerance"]]
             if (
                 not indep["t0_ir_prediction_passed"]
-                and (indep["best_channel_permutation_rmse"] or 999.0) > tol
+                and indep.get("channel_permutation_check_status") == "TESTED_NO_MATCH"
+                and indep["best_channel_permutation_rmse"] is not None
+                and float(indep["best_channel_permutation_rmse"]) > tol
                 and feasible
             ):
                 valid_cids.append(str(item["case_id"]))
@@ -1905,10 +1934,14 @@ def run_m11_4b_world_episode(
         inc_cids = [c for c in ord_stage_b["included_batch_case_ids"] if c in anon_to_entry]
         if bool(ord_stage_b["update_shared_model"]) and inc_cids:
             pooled_evs = [world.p1_evidence, world.p2_evidence, *(anon_to_entry[c]["evidence"] for c in inc_cids)]
+            selected_ord_kind = str(ord_stage_b["selected_ir_kind"])
+            # Symmetric validated `T0` prior policy (`C4` closure): `Ordinary` receives the exact same legal
+            # validated `T0` `(diag_d, bias_b)` prior as `FullHegel` and `joint_family_preview`!
+            ord_prior_ir = ord_t0_ir if selected_ord_kind != "diagonal_calibration" else None
             ord_ir = fit_single_calibration_ir_family(
-                ir_kind=str(ord_stage_b["selected_ir_kind"]),
+                ir_kind=selected_ord_kind,
                 batches=pooled_evs,
-                prior_ir=None,
+                prior_ir=ord_prior_ir,
             )
             ord_modified = ord_ir.to_dict() != ord_t0_ir.to_dict()
         else:

@@ -569,6 +569,7 @@ class ProgramExecutionReceipt:
     prediction_passed: bool = False
     input_digest: str = ""
     output_digest: str = ""
+    reference_targets_digest: str = ""
 
     def receipt_sha256(self) -> str:
         return canonical_json_hash(self.to_dict(include_arrays=False), length=64)
@@ -599,6 +600,7 @@ class ProgramExecutionReceipt:
             "elapsed_ms": round(float(self.elapsed_ms), 3),
             "input_digest": self.input_digest,
             "output_digest": self.output_digest,
+            "reference_targets_digest": self.reference_targets_digest,
         }
         if include_arrays:
             payload["z_hat_rows"] = self.z_hat_rows
@@ -606,9 +608,195 @@ class ProgramExecutionReceipt:
         return payload
 
 
+class EvidenceImmutabilityError(ValueError):
+    """Raised when registering or reconciling conflicting vector evidence under an existing `observation_id`."""
+
+
+def compute_reference_targets_digest(reference_targets: Any) -> str:
+    """Compute canonical 64-hex SHA-256 over full 2D vector `reference_targets` (shape + channel order + values)."""
+    y_arr = np.asarray(reference_targets, dtype=float)
+    if y_arr.ndim == 1:
+        y_arr = y_arr.reshape(-1, 1)
+    if y_arr.ndim != 2:
+        raise ValueError(f"reference_targets must be 1D or 2D array, got shape {y_arr.shape}")
+    if not np.all(np.isfinite(y_arr)):
+        raise ValueError("reference_targets must contain only finite numeric values")
+    rows = [[float(v) for v in row] for row in y_arr]
+    return canonical_json_hash(
+        {
+            "schema_version": "m11_4_reference_targets_v2",
+            "shape": [int(y_arr.shape[0]), int(y_arr.shape[1])],
+            "y_targets": rows,
+        },
+        length=64,
+    )
+
+
+def build_immutable_vector_evidence_payload(
+    evidence_batch: dict[str, Any],
+    *,
+    observation_id: str | None = None,
+    observation_context: dict[str, Any] | None = None,
+    reference_targets: Any | None = None,
+) -> tuple[dict[str, Any], str, str]:
+    """Build canonical full-vector evidence payload and return `(payload, h_D, reference_targets_digest)` (`C1`).
+
+    Separates immutable empirical observation identity `h_D` from mutable theory/IR verification binding `h_V`:
+    `h_D` covers all output channels (`y_targets` shape & values), `s_rows`, `c_values`, `channel_names`,
+    `declared_role_binding`, `public_task_params`, `task_kind`, `n_channels`, `instance_id`, `domain`,
+    `observation_id`, `observation_context`, and `tolerance`, while excluding `theory_version` and IR digests.
+    """
+    ctx: TaskContextSpec = evidence_batch["task_context"]
+    obs_id = str(observation_id if observation_id is not None else f"obl:{ctx.instance_id}")
+    s_arr = np.asarray(evidence_batch["s_rows"], dtype=float)
+    if s_arr.ndim == 1:
+        s_arr = s_arr.reshape(1, -1)
+    c_arr = np.asarray(evidence_batch["c_values"], dtype=float).reshape(-1)
+
+    has_ref = reference_targets is not None and len(reference_targets) > 0
+    has_ev_y = "y_targets" in evidence_batch and evidence_batch["y_targets"] is not None
+    if not has_ref and not has_ev_y:
+        raise ValueError(f"Evidence batch for {obs_id!r} requires non-empty y_targets or reference_targets")
+    if has_ref and has_ev_y:
+        y_ref = np.asarray(reference_targets, dtype=float)
+        y_ev = np.asarray(evidence_batch["y_targets"], dtype=float)
+        if y_ref.ndim == 1:
+            y_ref = y_ref.reshape(-1, 1)
+        if y_ev.ndim == 1:
+            y_ev = y_ev.reshape(-1, 1)
+        if y_ref.shape != y_ev.shape or not np.array_equal(y_ref, y_ev, equal_nan=True):
+            raise EvidenceImmutabilityError(
+                f"Conflicting reference_targets vs evidence_batch['y_targets'] for {obs_id!r}"
+            )
+        y_true = y_ev
+    else:
+        y_true = np.asarray(reference_targets if has_ref else evidence_batch["y_targets"], dtype=float)
+        if y_true.ndim == 1:
+            y_true = y_true.reshape(-1, 1)
+
+    if s_arr.ndim != 2 or y_true.ndim != 2:
+        raise ValueError(f"s_rows and y_targets must be 2D for {obs_id!r}")
+    n_rows, k = s_arr.shape
+    if k != int(ctx.n_channels):
+        raise ValueError(f"s_rows width {k} != task_context.n_channels {ctx.n_channels} for {obs_id!r}")
+    if c_arr.shape[0] != n_rows or y_true.shape[0] != n_rows:
+        raise ValueError(
+            f"Row count mismatch for {obs_id!r}: s_rows={n_rows}, c_values={c_arr.shape[0]}, y_targets={y_true.shape[0]}"
+        )
+    if not (np.all(np.isfinite(s_arr)) and np.all(np.isfinite(c_arr)) and np.all(np.isfinite(y_true))):
+        raise ValueError(f"Evidence arrays for {obs_id!r} must contain only finite values")
+
+    obs_ctx_clean = deepcopy(observation_context if observation_context is not None else {})
+    y_rows = [[float(v) for v in row] for row in y_true]
+    immutable_payload: dict[str, Any] = {
+        "schema_version": "m11_4_vector_evidence_v2",
+        "observation_id": obs_id,
+        "instance_id": str(ctx.instance_id),
+        "domain": str(ctx.domain),
+        "task_kind": str(ctx.task_kind),
+        "n_channels": int(ctx.n_channels),
+        "channel_names": [str(ch) for ch in ctx.channel_names],
+        "declared_role_binding": [str(r) for r in ctx.role_binding] if ctx.role_binding is not None else None,
+        "public_task_params": deepcopy(ctx.public_task_params),
+        "tolerance": float(ctx.tolerance),
+        "observation_context": obs_ctx_clean,
+        "s_rows": [[float(v) for v in row] for row in s_arr],
+        "c_values": [float(v) for v in c_arr],
+        "y_targets_shape": [int(y_true.shape[0]), int(y_true.shape[1])],
+        "y_targets": y_rows,
+    }
+    h_d = canonical_json_hash(immutable_payload, length=64)
+    ref_digest = compute_reference_targets_digest(y_true)
+    return immutable_payload, h_d, ref_digest
+
+
+def inspect_obligation_vector_evidence(obl: ExplanationObligation) -> dict[str, Any]:
+    """Inspect an `ExplanationObligation` for complete persisted M11.4 vector evidence (`C1`).
+
+    Legacy incomplete checkpoints that only stored scalar `y[:, 0]` without `m11_4_immutable_evidence_payload`
+    are explicitly marked `full_vector_payload_available=False` and NEVER fabricate missing channels.
+    """
+    obs_ctx = obl.observation.observable_context
+    raw_payload = obs_ctx.get("m11_4_immutable_evidence_payload")
+    stored_h_d = obs_ctx.get("m11_4_evidence_digest_h_D")
+    explicit_avail = obs_ctx.get("full_vector_payload_available")
+    if explicit_avail is False or not isinstance(raw_payload, dict) or not isinstance(stored_h_d, str) or not stored_h_d:
+        return {
+            "full_vector_payload_available": False,
+            "evidence_digest_h_D": None,
+            "reference_targets_digest": None,
+            "payload": None,
+            "evidence_batch": None,
+            "reason": "legacy_incomplete_scalar_only_obligation",
+        }
+
+    recomputed_h_d = canonical_json_hash(raw_payload, length=64)
+    if recomputed_h_d != stored_h_d:
+        raise EvidenceImmutabilityError(
+            f"Tampered m11_4_immutable_evidence_payload on obligation {obl.evidence_id!r}: "
+            f"stored h_D={stored_h_d} != recomputed h_D={recomputed_h_d}"
+        )
+    if (
+        str(raw_payload.get("observation_id")) != obl.evidence_id
+        or str(raw_payload.get("domain")) != obl.domain
+        or abs(float(raw_payload.get("tolerance", -1.0)) - float(obl.tolerance)) > 1e-15
+    ):
+        raise EvidenceImmutabilityError(
+            f"Obligation metadata mismatch against immutable vector payload on {obl.evidence_id!r}"
+        )
+    y_rows = raw_payload.get("y_targets")
+    if not isinstance(y_rows, list) or len(y_rows) != len(obl.observation.y_values):
+        raise EvidenceImmutabilityError(f"Invalid y_targets shape on obligation {obl.evidence_id!r}")
+    if any(abs(float(y_rows[i][0]) - float(obl.observation.y_values[i])) > 1e-15 for i in range(len(y_rows))):
+        raise EvidenceImmutabilityError(
+            f"Scalar summary y_values mismatch against y_targets[:, 0] on obligation {obl.evidence_id!r}"
+        )
+
+    role_b = raw_payload.get("declared_role_binding")
+    reconstructed_ctx = TaskContextSpec(
+        instance_id=str(raw_payload["instance_id"]),
+        domain=str(raw_payload["domain"]),
+        task_kind=str(raw_payload["task_kind"]),
+        n_channels=int(raw_payload["n_channels"]),
+        channel_names=tuple(str(ch) for ch in raw_payload["channel_names"]),
+        public_task_params=deepcopy(raw_payload["public_task_params"]),
+        tolerance=float(raw_payload["tolerance"]),
+        role_binding=(tuple(str(r) for r in role_b) if role_b is not None else None),
+    )
+    reconstructed_batch: dict[str, Any] = {
+        "task_context": reconstructed_ctx,
+        "s_rows": deepcopy(raw_payload["s_rows"]),
+        "c_values": deepcopy(raw_payload["c_values"]),
+        "y_targets": deepcopy(raw_payload["y_targets"]),
+    }
+    ref_digest = compute_reference_targets_digest(raw_payload["y_targets"])
+    stored_ref_dig = obs_ctx.get("m11_4_reference_targets_digest")
+    if isinstance(stored_ref_dig, str) and stored_ref_dig and stored_ref_dig != ref_digest:
+        raise EvidenceImmutabilityError(f"Tampered m11_4_reference_targets_digest on {obl.evidence_id!r}")
+
+    return {
+        "full_vector_payload_available": True,
+        "evidence_digest_h_D": recomputed_h_d,
+        "reference_targets_digest": ref_digest,
+        "payload": deepcopy(raw_payload),
+        "evidence_batch": reconstructed_batch,
+        "reason": "ok",
+    }
+
+
+def reconstruct_evidence_batch_from_obligation(obl: ExplanationObligation) -> dict[str, Any]:
+    """Losslessly reconstruct full vector `evidence_batch` from `obl`, or fail closed if incomplete."""
+    info = inspect_obligation_vector_evidence(obl)
+    if not info["full_vector_payload_available"] or info["evidence_batch"] is None:
+        raise EvidenceImmutabilityError(
+            f"Cannot reconstruct full vector evidence for incomplete obligation {obl.evidence_id!r}: {info['reason']}"
+        )
+    return info["evidence_batch"]
+
+
 @dataclass(frozen=True)
 class TheoryEvidenceAdapter:
-    """Unified semantic adapter binding M11.4 vector IR evidence into `GlobalTheoryState` (`R3-03`)."""
+    """Unified semantic adapter binding M11.4 vector IR evidence into `GlobalTheoryState` (`R3-03`, `C1`)."""
 
     observation_id: str
     theory_version: int
@@ -627,44 +815,84 @@ class TheoryEvidenceAdapter:
         evidence_batch: dict[str, Any],
         step_index: int,
     ) -> tuple[ExplanationObligation, dict[str, Any]]:
-        """Evaluate independent `CalibrationTheoryIR` on `evidence_batch` and register an `ExplanationObligation`."""
-        ctx: TaskContextSpec = evidence_batch["task_context"]
-        s_arr = np.asarray(evidence_batch["s_rows"], dtype=float)
-        c_arr = np.asarray(evidence_batch["c_values"], dtype=float).reshape(-1)
-        y_true = np.asarray(evidence_batch["y_targets"], dtype=float)
+        """Evaluate independent `CalibrationTheoryIR` on `evidence_batch` and register/rebind an `ExplanationObligation`.
 
-        ir_eval = evaluate_independent_ir_on_evidence(contract, evidence_batch)
-        n_rows, k = s_arr.shape
-        feature_names = (*ctx.channel_names, "c", "abs_c")
-        x_rows = tuple(
-            tuple([*(float(v) for v in s_arr[i]), float(c_arr[i]), abs(float(c_arr[i]))])
-            for i in range(n_rows)
+        Enforces `C1` (`P0-A`):
+          - Full-vector canonical evidence identity `h_D` stored in `WorldObservation.observable_context` so
+            mutating ANY output channel (`y[:, j]`) strictly changes `h_D`, `obs.observation_digest()`, and `h_V`.
+          - Strict same-ID conflict rejection: if `self.observation_id` is already registered with different `h_D`
+            (or as a legacy incomplete scalar-only obligation), raises `EvidenceImmutabilityError` (`ValueError`)
+            without overwriting `theory.obligations` or inheriting `ever_validated`.
+          - Idempotent evidence preservation when re-evaluating the exact same `h_D` against a revised theory `T1`:
+            `h_D` and `obs.observation_digest()` remain invariant while verification binding `h_V` updates cleanly.
+        """
+        immutable_payload, h_d, ref_targets_digest = build_immutable_vector_evidence_payload(
+            evidence_batch,
+            observation_id=self.observation_id,
+            observation_context=self.observation_context,
+            reference_targets=self.reference_targets if self.reference_targets else None,
         )
-        # Scalar summary target `y[:, 0]` for WorldObservation row contract while full vector residual
-        # `ir_eval["ir_rmse"]` governs obligation validation!
-        y_scalar_true = tuple(float(y_true[i, 0]) for i in range(n_rows))
+
+        prior_obl = theory.obligations.get(self.observation_id)
+        if prior_obl is not None:
+            prior_info = inspect_obligation_vector_evidence(prior_obl)
+            if not prior_info["full_vector_payload_available"]:
+                raise EvidenceImmutabilityError(
+                    f"Cannot overwrite legacy incomplete obligation {self.observation_id!r} without full vector payload"
+                )
+            if prior_info["evidence_digest_h_D"] != h_d:
+                raise EvidenceImmutabilityError(
+                    f"Conflicting immutable vector evidence for {self.observation_id!r}: "
+                    f"existing h_D={prior_info['evidence_digest_h_D']} != incoming h_D={h_d}"
+                )
+
+        canonical_batch: dict[str, Any] = {
+            **evidence_batch,
+            "y_targets": immutable_payload["y_targets"],
+        }
+        ctx: TaskContextSpec = canonical_batch["task_context"]
+        s_arr = np.asarray(immutable_payload["s_rows"], dtype=float)
+        c_arr = np.asarray(immutable_payload["c_values"], dtype=float).reshape(-1)
+        y_true = np.asarray(immutable_payload["y_targets"], dtype=float)
+
+        ir_eval = evaluate_independent_ir_on_evidence(contract, canonical_batch)
+        n_rows, k = s_arr.shape
         y_pred_mat = np.asarray(ir_eval["y_ir"], dtype=float)
         y_scalar_pred = tuple(
             float(y_pred_mat[i, 0]) if (y_pred_mat.shape == y_true.shape and math.isfinite(y_pred_mat[i, 0])) else math.nan
             for i in range(n_rows)
         )
 
-        obs = WorldObservation(
-            evidence_id=self.observation_id,
-            step_index=step_index,
-            domain=ctx.domain,
-            feature_names=feature_names,
-            x_rows=x_rows,
-            y_values=y_scalar_true,
-            tolerance=ctx.tolerance,
-            observable_context={
-                "instance_id": ctx.instance_id,
-                "task_kind": ctx.task_kind,
-                "n_channels": k,
-                "adapter_version": "m11_4_r3_v1",
-                **self.observation_context,
-            },
-        )
+        if prior_obl is not None:
+            # Same `h_D` verified above: preserve original immutable `WorldObservation` idempotently!
+            obs = prior_obl.observation
+        else:
+            feature_names = (*ctx.channel_names, "c", "abs_c")
+            x_rows = tuple(
+                tuple([*(float(v) for v in s_arr[i]), float(c_arr[i]), abs(float(c_arr[i]))])
+                for i in range(n_rows)
+            )
+            y_scalar_true = tuple(float(y_true[i, 0]) for i in range(n_rows))
+            obs = WorldObservation(
+                evidence_id=self.observation_id,
+                step_index=step_index,
+                domain=ctx.domain,
+                feature_names=feature_names,
+                x_rows=x_rows,
+                y_values=y_scalar_true,
+                tolerance=ctx.tolerance,
+                observable_context={
+                    "instance_id": ctx.instance_id,
+                    "task_kind": ctx.task_kind,
+                    "n_channels": k,
+                    "adapter_version": "m11_4_r3_v2",
+                    "full_vector_payload_available": True,
+                    "m11_4_evidence_digest_h_D": h_d,
+                    "m11_4_reference_targets_digest": ref_targets_digest,
+                    "m11_4_immutable_evidence_payload": immutable_payload,
+                    **self.observation_context,
+                },
+            )
 
         in_scope_mask = ir_eval["in_scope_rows"]
         num_ok = bool(ir_eval["numerical_constraints_ok"] and ir_eval["feasible"])
@@ -694,7 +922,6 @@ class TheoryEvidenceAdapter:
         ir_rmse = float(ir_eval["ir_rmse"])
         ir_max_abs = float(ir_eval["ir_max_abs"])
         validated_now = bool(exec_status == VALID_IN_SCOPE and ir_rmse <= ctx.tolerance + 1e-12)
-        prior_obl = theory.obligations.get(self.observation_id)
         ever_val = bool(validated_now or (prior_obl.ever_validated if prior_obl is not None else False))
         first_val_at = (
             prior_obl.first_validated_at
@@ -702,10 +929,23 @@ class TheoryEvidenceAdapter:
             else (int(theory.theory_version) if validated_now else None)
         )
         guard_dig = canonical_json_hash(contract.applicability_guard)
-        cert_hash = canonical_json_hash(
-            (obs.observation_digest(), sorted(bound_versions.items()), guard_dig, round(ir_rmse, 10), "m11_4_r3_v1"),
-            length=64,
-        )
+        effective_roles = ir_eval["effective_role_binding"]
+        verification_binding_payload = {
+            "schema_version": "m11_4_verification_binding_v2",
+            "evidence_digest_h_D": h_d,
+            "observation_digest": obs.observation_digest(),
+            "reference_targets_digest": ref_targets_digest,
+            "executable_ir_digest": contract.contract_digest(),
+            "theory_version": int(theory.theory_version),
+            "bound_node_versions": sorted(bound_versions.items()),
+            "role_binding": [str(r) for r in effective_roles],
+            "bound_guard_digest": guard_dig,
+            "verifier_version": "m11_4_r3_v2",
+            "execution_status": exec_status,
+            "validated": bool(validated_now),
+            "ir_rmse": round(ir_rmse, 12) if math.isfinite(ir_rmse) else "inf",
+        }
+        h_v = canonical_json_hash(verification_binding_payload, length=64)
 
         obl = ExplanationObligation(
             evidence_id=self.observation_id,
@@ -718,27 +958,38 @@ class TheoryEvidenceAdapter:
             bound_guard_digest=guard_dig,
             residual_rmse=ir_rmse,
             residual_max_abs=ir_max_abs,
-            epistemic_status="explained" if validated_now else "unresolved",
-            certificate_hash=cert_hash,
+            epistemic_status="explained" if validated_now else ("refuted" if (ever_val and exec_status == VALID_IN_SCOPE) else "unresolved"),
+            certificate_hash=h_v,
             ever_validated=ever_val,
             first_validated_at=first_val_at,
             execution_status=exec_status,
             failure_reason=fail_reason,
             prediction_result=pred_res,
         )
+        # Checked registration via `theory._obligation_for_observation(obs)` before writing!
+        theory._obligation_for_observation(obs)
         theory.obligations[self.observation_id] = obl
         vr_id = theory.verification_receipts.record(
             "explain_obligation",
             evidence_id=self.observation_id,
             candidate_id=contract.theory_node_id,
-            ir_digest=self.executable_ir_digest,
-            ir_rmse=round(ir_rmse, 8),
+            evidence_digest_h_D=h_d,
+            reference_targets_digest=ref_targets_digest,
+            verification_binding_h_V=h_v,
+            ir_digest=contract.contract_digest(),
+            ir_rmse=round(ir_rmse, 8) if math.isfinite(ir_rmse) else None,
             in_scope=all(in_scope_mask),
             numerical_constraints_ok=num_ok,
             validated=validated_now,
             execution_receipt_ids=list(self.execution_receipt_ids),
         )
-        return obl, {**ir_eval, "verification_receipt_id": vr_id}
+        return obl, {
+            **ir_eval,
+            "evidence_digest_h_D": h_d,
+            "reference_targets_digest": ref_targets_digest,
+            "verification_binding_h_V": h_v,
+            "verification_receipt_id": vr_id,
+        }
 
 
 def evaluate_independent_ir_on_evidence(
@@ -754,11 +1005,13 @@ def evaluate_independent_ir_on_evidence(
     c_arr = np.asarray(evidence_batch["c_values"], dtype=float).reshape(-1)
     y_true = np.asarray(evidence_batch["y_targets"], dtype=float)
 
-    active_roles = (
-        role_override
-        if role_override is not None
-        else (ctx.role_binding if ctx.role_binding is not None else contract.input_roles)
-    )
+    if role_override is not None:
+        active_roles = tuple(str(r) for r in role_override)
+    elif ctx.role_binding is not None:
+        active_roles = tuple(str(r) for r in ctx.role_binding)
+    else:
+        ib_roles = (contract.instance_binding.get(ctx.instance_id) or {}).get("role_binding")
+        active_roles = tuple(str(r) for r in ib_roles) if ib_roles else contract.input_roles
     role_idx = tuple(ctx.channel_names.index(r) for r in active_roles)
     in_scope_rows = evaluate_applicability_guard_rows(contract.applicability_guard, s_arr, c_arr)
     num_diag = ir.batch_numerical_diagnostics(
@@ -784,6 +1037,7 @@ def evaluate_independent_ir_on_evidence(
     return {
         "z_ir": z_ir,
         "y_ir": y_ir,
+        "effective_role_binding": active_roles,
         "feasible": bool(feas),
         "in_scope_rows": in_scope_rows,
         "in_scope": bool(all(in_scope_rows)),
@@ -1247,12 +1501,19 @@ def fit_single_calibration_ir_family(
     batches: list[dict[str, Any]],
     prior_ir: CalibrationTheoryIR | None = None,
 ) -> CalibrationTheoryIR:
-    """Mechanically fit one `CalibrationTheoryIR` family across public `batches` (`R3-06`).
+    """Mechanically fit one `CalibrationTheoryIR` family across public `batches` (`R3-06`, `C4`).
 
     - Never forges latent `z = Q*a - r` on active-constraint QP rows (`P1-03b`); uses strictly
       interior/invertible rows for closed-form initialization and refines via forward task output loss
       whenever active-constraint rows exist or `ir_kind == 'nonlinear_warp_calibration'`.
-    - Recovers `(D, b, M, q)` at zero noise (`RMSE < 1e-12`) via alternating Gauss-Newton + TRF polish.
+    - Exact two-stage parameterization note (`C4` disclosure): for coupled/nonlinear families
+      (`ir_kind != 'diagonal_calibration'`), `(D, b)` is fixed FIRST — either anchored to `prior_ir`'s
+      validated `(diag_d, bias_b)` when `prior_ir is not None`, or estimated from `|c| <= 1e-4` (or pooled
+      interior) channelwise linear regression when `prior_ir is None` — and `(M, q)` (or `(gamma, u, v)`)
+      is then optimized conditional on fixed `(D, b)` rather than jointly re-optimizing `(D, b, M, q)`.
+      Consequently, on `in_scope_refutation` worlds where `P1, P2` have `|c| > 1e-4` inside `ker(M)` while
+      `P3` excites `(M, q)`, pooling `P1, P2, P3` with `prior_ir=None` biases `(D, b)` whereas passing
+      the validated `T0` `prior_ir` preserves exact `(D, b)` and recovers `(M, q)`.
     """
     if ir_kind not in CALIBRATION_IR_KINDS:
         raise ValueError(f"Unsupported ir_kind: {ir_kind!r}")
@@ -1639,17 +1900,38 @@ class TheoryProgramBridge:
         evidence_batch: dict[str, Any],
         step_index: int,
         execution_receipt_ids: list[str],
+        observation_id: str | None = None,
     ) -> tuple[ExplanationObligation, dict[str, Any]]:
         ctx: TaskContextSpec = evidence_batch["task_context"]
+        obs_id = str(observation_id if observation_id is not None else f"obl:{ctx.instance_id}")
         y_true = np.asarray(evidence_batch["y_targets"], dtype=float)
-        adapter = TheoryEvidenceAdapter(
-            observation_id=f"obl:{ctx.instance_id}",
-            theory_version=int(theory.theory_version),
-            executable_ir_digest=contract.contract_digest(),
-            observation_context={
+        if y_true.ndim == 1:
+            y_true = y_true.reshape(-1, 1)
+
+        existing = theory.obligations.get(obs_id)
+        if "observation_context" in evidence_batch and isinstance(evidence_batch["observation_context"], dict):
+            obs_ctx = deepcopy(evidence_batch["observation_context"])
+        elif existing is not None:
+            ex_info = inspect_obligation_vector_evidence(existing)
+            if ex_info["full_vector_payload_available"] and isinstance(ex_info["payload"], dict):
+                obs_ctx = deepcopy(ex_info["payload"].get("observation_context") or {})
+            else:
+                obs_ctx = {
+                    "c_min": float(np.min(evidence_batch["c_values"])),
+                    "c_max": float(np.max(evidence_batch["c_values"])),
+                }
+            step_index = existing.observation.step_index
+        else:
+            obs_ctx = {
                 "c_min": float(np.min(evidence_batch["c_values"])),
                 "c_max": float(np.max(evidence_batch["c_values"])),
-            },
+            }
+
+        adapter = TheoryEvidenceAdapter(
+            observation_id=obs_id,
+            theory_version=int(theory.theory_version),
+            executable_ir_digest=contract.contract_digest(),
+            observation_context=obs_ctx,
             reference_targets=tuple(tuple(float(x) for x in r) for r in y_true),
             execution_receipt_ids=tuple(execution_receipt_ids),
             applicable_scope=tuple(deepcopy(contract.applicability_guard)),
@@ -1947,6 +2229,13 @@ class TheoryProgramBridge:
         passed = bool(execution_ok and in_scope and numerical_constraints_ok and prediction_passed)
         in_digest = hashlib.sha256(stdin_payload.encode("utf-8")).hexdigest()
         out_digest = hashlib.sha256(json.dumps(task_outputs, separators=(",", ":")).encode("utf-8")).hexdigest()
+        ref_digest = ""
+        if reference_targets is not None:
+            ref_arr = np.asarray(reference_targets, dtype=float)
+            if np.all(np.isfinite(ref_arr)):
+                ref_digest = compute_reference_targets_digest(ref_arr)
+            else:
+                ref_digest = hashlib.sha256(repr(ref_arr.tolist()).encode("utf-8")).hexdigest()
 
         receipt = ProgramExecutionReceipt(
             receipt_id=self._next_receipt_id(),
@@ -1975,6 +2264,7 @@ class TheoryProgramBridge:
             prediction_passed=prediction_passed,
             input_digest=in_digest,
             output_digest=out_digest,
+            reference_targets_digest=ref_digest,
         )
         self.execution_receipts.append(receipt)
         return receipt
@@ -2387,23 +2677,216 @@ class TheoryProgramBridge:
         domain: str = "calibration_shared",
         allowed_ir_kinds: tuple[str, ...] | list[str] | None = None,
     ) -> dict[str, Any]:
-        """Host-gated shared theory revision (`R3-03` / `P0-03` Closure).
+        """Host-gated shared theory revision (`R3-03` / `P0-03` & `C1` / `P0-A` Closure).
 
         Enforces:
           1. Independent `T0` IR failure check (`L_IR(T0; counter_ev) > tol`) — blocks `implementation_error`
              and `no_error` from EVER mutating `theory_version` or issuing a certificate!
           2. Role-binding permutation check — blocks `role_binding_error` from mutating shared IR!
           3. `Delta_theory = L_IR(T0; D) - L_IR(T1; D) > 0` computed strictly from independent IR!
-          4. Historical preservation across all `historical` batches & `ever_validated` obligations,
-             `TheoryEvidenceAdapter` registration, and concrete per-relation witnesses!
+          4. Host-derived mandatory retention set `R(a)` over ALL affected `ever_validated=True` obligations
+             in `theory.obligations` (never trusting caller `evidence_ledger['historical']` as exhaustive):
+             reconciles caller batches against immutable `h_D`, reconstructs any omitted `ever_validated`
+             obligations from persisted full-vector payloads, rejects fail-closed on conflicting or legacy
+             incomplete obligations, and requires 100% retention + certificate rebinding before commit!
         """
         prior_contract = self.get_active_contract(theory, domain=domain)
         prior_node = theory.nodes[prior_contract.theory_node_id]
-        hist_evs: list[dict[str, Any]] = list(evidence_ledger.get("historical") or [])
+        caller_hist_evs: list[dict[str, Any]] = list(evidence_ledger.get("historical") or [])
         counter_ev: dict[str, Any] = evidence_ledger["counterexample"]
         counter_ctx: TaskContextSpec = counter_ev["task_context"]
+        counter_obl_id = str(counter_ev.get("_explicit_observation_id") or f"obl:{counter_ctx.instance_id}")
 
-        # 0. HARD HOST AUTHORITY GATE (`R3-03` / `P0-03` Closure):
+        # 0a. Reconcile caller evidence & derive mandatory `ever_validated` retention set `R(a)` (`C1` / `P0-A`!):
+        affected_node_ids = {prior_node.node_id, *prior_node.child_node_ids, *prior_node.parent_node_ids}
+        mandatory_obligations: list[ExplanationObligation] = [
+            obl
+            for obl in theory.obligations.values()
+            if obl.ever_validated
+            and (obl.domain == domain or bool(set(obl.explanation_path) & affected_node_ids))
+        ]
+
+        # Check `counter_ev` against existing immutable obligation if already registered:
+        existing_counter_obl = theory.obligations.get(counter_obl_id)
+        if existing_counter_obl is not None:
+            ex_c_info = inspect_obligation_vector_evidence(existing_counter_obl)
+            if not ex_c_info["full_vector_payload_available"]:
+                theory.verification_receipts.record(
+                    "rejected_candidate_work",
+                    evidence_id=counter_obl_id,
+                    candidate_id=prior_contract.theory_node_id,
+                    stage="counterexample_evidence_reconciliation",
+                    reason="incomplete_legacy_vector_evidence",
+                )
+                return {
+                    "revised": False,
+                    "approved": False,
+                    "reason": f"incomplete_vector_evidence_for_obligation:{counter_obl_id}",
+                    "active_theory_node_id": prior_contract.theory_node_id,
+                    "candidate_audit": [],
+                }
+            c_obs_ctx = (
+                deepcopy(counter_ev["observation_context"])
+                if isinstance(counter_ev.get("observation_context"), dict)
+                else deepcopy(ex_c_info["payload"].get("observation_context") or {})
+            )
+            try:
+                _, c_h_d, _ = build_immutable_vector_evidence_payload(
+                    counter_ev,
+                    observation_id=counter_obl_id,
+                    observation_context=c_obs_ctx,
+                )
+            except Exception as exc:
+                theory.verification_receipts.record(
+                    "rejected_candidate_work",
+                    evidence_id=counter_obl_id,
+                    candidate_id=prior_contract.theory_node_id,
+                    stage="counterexample_evidence_reconciliation",
+                    reason=str(exc),
+                )
+                return {
+                    "revised": False,
+                    "approved": False,
+                    "reason": f"invalid_counterexample_evidence:{counter_obl_id}",
+                    "active_theory_node_id": prior_contract.theory_node_id,
+                    "candidate_audit": [],
+                }
+            if c_h_d != ex_c_info["evidence_digest_h_D"]:
+                theory.verification_receipts.record(
+                    "rejected_candidate_work",
+                    evidence_id=counter_obl_id,
+                    candidate_id=prior_contract.theory_node_id,
+                    stage="counterexample_evidence_reconciliation",
+                    reason="conflicting_evidence_payload",
+                )
+                return {
+                    "revised": False,
+                    "approved": False,
+                    "reason": f"conflicting_evidence_payload_for_obligation:{counter_obl_id}",
+                    "active_theory_node_id": prior_contract.theory_node_id,
+                    "candidate_audit": [],
+                }
+
+        effective_hist_evs: list[dict[str, Any]] = []
+        seen_hist_obl_ids: set[str] = set()
+        seen_hist_instance_ids: set[str] = set()
+
+        for h_ev in caller_hist_evs:
+            h_ctx: TaskContextSpec = h_ev["task_context"]
+            h_obl_id = str(h_ev.get("_explicit_observation_id") or f"obl:{h_ctx.instance_id}")
+            ex_h_obl = theory.obligations.get(h_obl_id)
+            if ex_h_obl is not None:
+                ex_h_info = inspect_obligation_vector_evidence(ex_h_obl)
+                if not ex_h_info["full_vector_payload_available"]:
+                    theory.verification_receipts.record(
+                        "rejected_candidate_work",
+                        evidence_id=h_obl_id,
+                        candidate_id=prior_contract.theory_node_id,
+                        stage="historical_evidence_reconciliation",
+                        reason="incomplete_legacy_vector_evidence",
+                    )
+                    return {
+                        "revised": False,
+                        "approved": False,
+                        "reason": f"incomplete_vector_evidence_for_validated_obligation:{h_obl_id}",
+                        "active_theory_node_id": prior_contract.theory_node_id,
+                        "candidate_audit": [],
+                    }
+                h_obs_ctx = (
+                    deepcopy(h_ev["observation_context"])
+                    if isinstance(h_ev.get("observation_context"), dict)
+                    else deepcopy(ex_h_info["payload"].get("observation_context") or {})
+                )
+                try:
+                    _, caller_h_d, _ = build_immutable_vector_evidence_payload(
+                        h_ev,
+                        observation_id=h_obl_id,
+                        observation_context=h_obs_ctx,
+                    )
+                except Exception as exc:
+                    theory.verification_receipts.record(
+                        "rejected_candidate_work",
+                        evidence_id=h_obl_id,
+                        candidate_id=prior_contract.theory_node_id,
+                        stage="historical_evidence_reconciliation",
+                        reason=str(exc),
+                    )
+                    return {
+                        "revised": False,
+                        "approved": False,
+                        "reason": f"invalid_historical_evidence:{h_obl_id}",
+                        "active_theory_node_id": prior_contract.theory_node_id,
+                        "candidate_audit": [],
+                    }
+                if caller_h_d != ex_h_info["evidence_digest_h_D"]:
+                    theory.verification_receipts.record(
+                        "rejected_candidate_work",
+                        evidence_id=h_obl_id,
+                        candidate_id=prior_contract.theory_node_id,
+                        stage="historical_evidence_reconciliation",
+                        reason="conflicting_historical_evidence_payload",
+                    )
+                    return {
+                        "revised": False,
+                        "approved": False,
+                        "reason": f"conflicting_historical_evidence_for_obligation:{h_obl_id}",
+                        "active_theory_node_id": prior_contract.theory_node_id,
+                        "candidate_audit": [],
+                    }
+            if h_obl_id not in seen_hist_obl_ids:
+                seen_hist_obl_ids.add(h_obl_id)
+                seen_hist_instance_ids.add(str(h_ctx.instance_id))
+                effective_hist_evs.append({**h_ev, "_explicit_observation_id": h_obl_id})
+
+        recovered_omitted_ids: list[str] = []
+        for req_obl in mandatory_obligations:
+            if req_obl.evidence_id in seen_hist_obl_ids:
+                continue
+            try:
+                req_info = inspect_obligation_vector_evidence(req_obl)
+            except EvidenceImmutabilityError as exc:
+                theory.verification_receipts.record(
+                    "rejected_candidate_work",
+                    evidence_id=req_obl.evidence_id,
+                    candidate_id=prior_contract.theory_node_id,
+                    stage="historical_evidence_reconciliation",
+                    reason=str(exc),
+                )
+                return {
+                    "revised": False,
+                    "approved": False,
+                    "reason": f"tampered_validated_obligation_payload:{req_obl.evidence_id}",
+                    "active_theory_node_id": prior_contract.theory_node_id,
+                    "candidate_audit": [],
+                }
+            if not req_info["full_vector_payload_available"] or req_info["evidence_batch"] is None:
+                theory.verification_receipts.record(
+                    "rejected_candidate_work",
+                    evidence_id=req_obl.evidence_id,
+                    candidate_id=prior_contract.theory_node_id,
+                    stage="historical_evidence_reconciliation",
+                    reason="incomplete_legacy_vector_evidence",
+                )
+                return {
+                    "revised": False,
+                    "approved": False,
+                    "reason": f"incomplete_vector_evidence_for_validated_obligation:{req_obl.evidence_id}",
+                    "active_theory_node_id": prior_contract.theory_node_id,
+                    "candidate_audit": [],
+                }
+            rec_batch = {
+                **req_info["evidence_batch"],
+                "_explicit_observation_id": req_obl.evidence_id,
+                "observation_context": deepcopy(req_info["payload"].get("observation_context") or {}),
+            }
+            seen_hist_obl_ids.add(req_obl.evidence_id)
+            seen_hist_instance_ids.add(str(rec_batch["task_context"].instance_id))
+            effective_hist_evs.append(rec_batch)
+            recovered_omitted_ids.append(req_obl.evidence_id)
+
+        hist_evs = effective_hist_evs
+
+        # 0b. HARD HOST AUTHORITY GATE (`R3-03` / `P0-03` Closure):
         host_diag = self.diagnose(
             theory,
             counterexample_receipt,
@@ -2419,12 +2902,12 @@ class TheoryProgramBridge:
                 task_context=counter_ctx,
             ),
             diagnostic_evidence=counter_ev,
-            historical_evidence=hist_evs,
+            historical_evidence=caller_hist_evs if recovered_omitted_ids else hist_evs,
         )
         if not host_diag["mutate_shared_theory"]:
             theory.verification_receipts.record(
                 "rejected_candidate_work",
-                evidence_id=f"obl:{counter_ctx.instance_id}",
+                evidence_id=counter_obl_id,
                 candidate_id=prior_contract.theory_node_id,
                 stage="host_revision_authority_gate",
                 failure_class=host_diag["failure_class"],
@@ -2432,6 +2915,7 @@ class TheoryProgramBridge:
             )
             return {
                 "revised": False,
+                "approved": False,
                 "reason": f"host_authority_blocked_shared_revision:{host_diag['failure_class']}",
                 "enforced_action": host_diag["recommended_action"],
                 "host_diagnosis": host_diag,
@@ -2451,6 +2935,7 @@ class TheoryProgramBridge:
         if not kinds_tuple:
             return {
                 "revised": False,
+                "approved": False,
                 "reason": "no_valid_candidate_ir_kinds",
                 "active_theory_node_id": prior_contract.theory_node_id,
                 "candidate_audit": [],
@@ -2462,6 +2947,18 @@ class TheoryProgramBridge:
             counterexample_ev=counter_ev,
             allowed_ir_kinds=kinds_tuple,
         )
+        if recovered_omitted_ids and caller_hist_evs:
+            seen_cand_dicts = {canonical_json_hash(c.to_dict(), length=64) for c in candidate_irs}
+            for extra_cand in self._fit_candidate_irs(
+                prior_ir=prior_contract.abstract_operator_ir,
+                historical_evidence=caller_hist_evs,
+                counterexample_ev=counter_ev,
+                allowed_ir_kinds=kinds_tuple,
+            ):
+                cd_hash = canonical_json_hash(extra_cand.to_dict(), length=64)
+                if cd_hash not in seen_cand_dicts:
+                    seen_cand_dicts.add(cd_hash)
+                    candidate_irs.append(extra_cand)
 
         max_abs_c = max(
             1.0,
@@ -2492,14 +2989,24 @@ class TheoryProgramBridge:
             hist_passed = True
             for h_ev in hist_evs:
                 h_ctx: TaskContextSpec = h_ev["task_context"]
+                h_obl_key = str(h_ev.get("_explicit_observation_id") or f"obl:{h_ctx.instance_id}")
                 h_eval = evaluate_independent_ir_on_evidence(probe_contract, h_ev)
                 rmse_h = float(h_eval["ir_rmse"])
                 hist_rmses.append(rmse_h / max(h_ctx.tolerance, 1e-6))
-                hist_witnesses[f"obl:{h_ctx.instance_id}"] = {
-                    "rmse": round(rmse_h, 8),
+                _, h_ev_hd, h_ref_dig = build_immutable_vector_evidence_payload(
+                    h_ev,
+                    observation_id=h_obl_key,
+                    observation_context=(
+                        h_ev["observation_context"] if isinstance(h_ev.get("observation_context"), dict) else None
+                    ),
+                )
+                hist_witnesses[h_obl_key] = {
+                    "rmse": round(rmse_h, 8) if math.isfinite(rmse_h) else None,
                     "tolerance": float(h_ctx.tolerance),
                     "in_scope": bool(h_eval["in_scope"]),
                     "numerical_constraints_ok": bool(h_eval["numerical_constraints_ok"]),
+                    "evidence_digest_h_D": h_ev_hd,
+                    "reference_targets_digest": h_ref_dig,
                 }
                 if not h_eval["ir_prediction_passed"] or not h_eval["in_scope"]:
                     hist_passed = False
@@ -2513,7 +3020,7 @@ class TheoryProgramBridge:
                 and delta_theory > 1e-6
             )
 
-            # Limiting-case / historical-subspace reduction witness on `P1, P2` empirical sensor inputs!
+            # Limiting-case / historical-subspace reduction witness on all validated historical sensor inputs!
             if hist_evs:
                 s_hist_all = np.vstack([np.asarray(h_ev["s_rows"], dtype=float) for h_ev in hist_evs])
                 c_hist_all = np.concatenate([np.asarray(h_ev["c_values"], dtype=float).reshape(-1) for h_ev in hist_evs])
@@ -2533,21 +3040,24 @@ class TheoryProgramBridge:
             )
             vr_cand = theory.verification_receipts.record(
                 "candidate_eval",
-                evidence_id=f"obl:{counter_ctx.instance_id}",
+                evidence_id=counter_obl_id,
                 candidate_id=cand_ir.ir_kind,
                 l_ir_t0=round(l_ir_t0, 6),
-                l_ir_t1=round(l_ir_t1, 6),
-                delta_theory=round(delta_theory, 6),
+                l_ir_t1=round(l_ir_t1, 6) if math.isfinite(l_ir_t1) else None,
+                delta_theory=round(delta_theory, 6) if math.isfinite(delta_theory) else None,
+                hist_obligation_count=len(hist_evs),
+                recovered_omitted_obligations=list(recovered_omitted_ids),
                 approved=bool(hist_passed and counter_passed and reduces_to_t0),
             )
             if not (hist_passed and counter_passed and reduces_to_t0):
                 theory.verification_receipts.record(
                     "rejected_candidate_work",
-                    evidence_id=f"obl:{counter_ctx.instance_id}",
+                    evidence_id=counter_obl_id,
                     candidate_id=cand_ir.ir_kind,
                     hist_passed=hist_passed,
                     counter_passed=counter_passed,
                     reduces_to_t0=reduces_to_t0,
+                    recovered_omitted_obligations=list(recovered_omitted_ids),
                 )
             scored_candidates.append(
                 {
@@ -2559,12 +3069,12 @@ class TheoryProgramBridge:
                     "reduces_to_t0": reduces_to_t0,
                     "limiting_defect_on_historical_scope": round(limiting_defect, 8),
                     "l_ir_t0": round(l_ir_t0, 6),
-                    "counterexample_rmse": round(l_ir_t1, 6),
-                    "delta_theory": round(delta_theory, 6),
+                    "counterexample_rmse": round(l_ir_t1, 6) if math.isfinite(l_ir_t1) else None,
+                    "delta_theory": round(delta_theory, 6) if math.isfinite(delta_theory) else None,
                     "max_cond_number": round(float(c_eval["max_cond_number"]), 6),
                     "ir_complexity_surrogate": round(comp_surr, 4),
                     "ir_description_bits": round(comp_surr, 4),
-                    "objective_score": round(obj_score, 6),
+                    "objective_score": round(obj_score, 6) if math.isfinite(obj_score) else None,
                     "candidate_receipt_id": vr_cand,
                     "approved": bool(hist_passed and counter_passed and reduces_to_t0),
                 }
@@ -2574,8 +3084,10 @@ class TheoryProgramBridge:
         if not approved:
             return {
                 "revised": False,
+                "approved": False,
                 "reason": "no_candidate_passed_conservative_extension_gate",
                 "contradiction_mode": contradiction_mode,
+                "recovered_omitted_obligations": recovered_omitted_ids,
                 "active_theory_node_id": prior_contract.theory_node_id,
                 "candidate_audit": [
                     {k: v for k, v in item.items() if k not in {"ir", "hist_witnesses"}}
@@ -2629,6 +3141,7 @@ class TheoryProgramBridge:
                 tx.rollback()
                 return {
                     "revised": False,
+                    "approved": False,
                     "reason": f"compiled_subprocess_verification_failed:{p3_rec.rmse:.6f}",
                     "active_theory_node_id": prior_contract.theory_node_id,
                 }
@@ -2645,24 +3158,33 @@ class TheoryProgramBridge:
             )
             theory.theory_version += 1
 
-            # Re-bind all historical obligations + counterexample obligation via `TheoryEvidenceAdapter`!
+            # Re-bind ALL historical obligations (including any recovered `ever_validated` obligations!) + counterexample!
             bound_ev_digests: dict[str, str] = {}
+            rebound_hist_witnesses = deepcopy(winner["hist_witnesses"])
             for step_i, h_ev in enumerate(hist_evs):
-                obl_h, _ = self._bind_evidence_via_adapter(
+                h_obl_key = str(h_ev.get("_explicit_observation_id") or f"obl:{h_ev['task_context'].instance_id}")
+                obl_h, ir_h_meta = self._bind_evidence_via_adapter(
                     theory=theory,
                     contract=t1_contract,
                     evidence_batch=h_ev,
                     step_index=step_i,
                     execution_receipt_ids=[],
+                    observation_id=h_obl_key,
                 )
                 if obl_h.ever_validated and not obl_h.is_currently_validated:
                     tx.rollback()
                     return {
                         "revised": False,
+                        "approved": False,
                         "reason": f"historical_obligation_retention_violated:{obl_h.evidence_id}",
                         "active_theory_node_id": prior_contract.theory_node_id,
                     }
                 bound_ev_digests[obl_h.evidence_id] = obl_h.observation_digest
+                if obl_h.evidence_id in rebound_hist_witnesses:
+                    rebound_hist_witnesses[obl_h.evidence_id]["verification_binding_h_V"] = obl_h.certificate_hash
+                    rebound_hist_witnesses[obl_h.evidence_id]["verification_receipt_id"] = str(
+                        ir_h_meta["verification_receipt_id"]
+                    )
 
             obl_c, ir_c_meta = self._bind_evidence_via_adapter(
                 theory=theory,
@@ -2670,15 +3192,29 @@ class TheoryProgramBridge:
                 evidence_batch=counter_ev,
                 step_index=len(hist_evs),
                 execution_receipt_ids=[p3_rec.receipt_id],
+                observation_id=counter_obl_id,
             )
             if not obl_c.is_currently_validated:
                 tx.rollback()
                 return {
                     "revised": False,
+                    "approved": False,
                     "reason": f"counterexample_obligation_validation_failed:{obl_c.evidence_id}",
                     "active_theory_node_id": prior_contract.theory_node_id,
                 }
             bound_ev_digests[obl_c.evidence_id] = obl_c.observation_digest
+
+            # Final hard check: EVERY `ever_validated` obligation in `R(a)` MUST be currently validated & in `bound_ev_digests`!
+            for req_obl in mandatory_obligations:
+                live_req = theory.obligations.get(req_obl.evidence_id)
+                if live_req is None or not live_req.is_currently_validated or req_obl.evidence_id not in bound_ev_digests:
+                    tx.rollback()
+                    return {
+                        "revised": False,
+                        "approved": False,
+                        "reason": f"mandatory_validated_obligation_uncovered:{req_obl.evidence_id}",
+                        "active_theory_node_id": prior_contract.theory_node_id,
+                    }
 
             # Compute `EXPLAINS_RESIDUAL` strictly from independent IR (`Delta_theory / L_IR(T0)`)!
             delta_theory_val = float(winner["delta_theory"])
@@ -2693,12 +3229,15 @@ class TheoryProgramBridge:
                 },
                 "EXPLAINS_RESIDUAL": {
                     "counterexample_obligation_id": obl_c.evidence_id,
+                    "evidence_digest_h_D": str(ir_c_meta["evidence_digest_h_D"]),
+                    "reference_targets_digest": str(ir_c_meta["reference_targets_digest"]),
+                    "verification_binding_h_V": obl_c.certificate_hash,
                     "L_IR_T0": round(l_ir_t0, 8),
                     "L_IR_T1": round(float(winner["counterexample_rmse"]), 8),
                     "delta_theory": round(delta_theory_val, 8),
                     "verification_receipt_id": str(ir_c_meta["verification_receipt_id"]),
                 },
-                "PRESERVES_SUCCESS_CASES": deepcopy(winner["hist_witnesses"]),
+                "PRESERVES_SUCCESS_CASES": rebound_hist_witnesses,
                 "MODIFIES_BOUNDARY_OF": {
                     "contradiction_mode": contradiction_mode,
                     "old_guard": deepcopy(prior_contract.applicability_guard),
@@ -2707,6 +3246,7 @@ class TheoryProgramBridge:
                 "PREDICTION_READY": {
                     "compiled_code_sha256": p3_recompiled.executable_code_sha256,
                     "subprocess_receipt_id": p3_rec.receipt_id,
+                    "reference_targets_digest": p3_rec.reference_targets_digest,
                     "max_cond_number_2": round(float(p3_rec.max_cond_number), 6),
                 },
             }
@@ -2759,6 +3299,7 @@ class TheoryProgramBridge:
                     "chosen_ir_kind": win_ir.ir_kind,
                     "delta_theory": round(delta_theory_val, 6),
                     "counterexample_instance_id": counter_ctx.instance_id,
+                    "recovered_omitted_obligations": recovered_omitted_ids,
                     "certificate_hash": cert.certificate_hash,
                 }
             )
@@ -2766,6 +3307,7 @@ class TheoryProgramBridge:
 
         return {
             "revised": True,
+            "approved": True,
             "enforced_action": "ExtendScope" if contradiction_mode == "scope_extension" else "ReviseSharedTheory",
             "contradiction_mode": contradiction_mode,
             "chosen_ir_kind": win_ir.ir_kind,
@@ -2773,6 +3315,7 @@ class TheoryProgramBridge:
             "old_theory_node_id": prior_node.node_id,
             "new_theory_node_id": new_node_id,
             "new_contract": t1_contract,
+            "recovered_omitted_obligations": recovered_omitted_ids,
             "certificate_hash": cert.certificate_hash,
             "candidate_audit": [
                 {k: v for k, v in item.items() if k not in {"ir", "hist_witnesses"}}
@@ -3487,15 +4030,20 @@ def run_zero_token_shared_ir_selector(
     p2_evidence: dict[str, Any],
     observed_stage_b_cases: list[tuple[ProgramExecutionReceipt, dict[str, Any]]],
     p4_unseen_instance: dict[str, Any],
+    reuse_validated_t0_prior: bool = False,
 ) -> dict[str, Any]:
-    """`ZeroToken_Shared_Selector` (`R3-08b`): deterministic pooled shared-IR model selector (no Hegel graph/cert).
+    """`ZeroToken_Shared_Selector` (`R3-08b`, `C4`): deterministic pooled shared-IR model selector (no Hegel graph/cert).
 
     Pools `P1, P2` with any failing calibration-domain Stage B batches, fits all 4 IR families jointly,
     picks minimum `mean(RMSE / tol) + lambda_ir_mdl * complexity_surrogate`, and re-instantiates `P1, P2, P4`.
+    When `reuse_validated_t0_prior=True`, anchors `(D, b)` for non-diagonal families to `t0_contract.abstract_operator_ir`
+    (matching `FullHegel` & `joint_family_preview`); default `False` preserves the historical v1 unanchored pooled baseline.
     """
-    # Steelmanned `ZeroToken_Shared_Selector`: filters to batches where `T0` IR itself failed AND
-    # where joint pooling with `P1, P2` satisfies tolerance (avoiding naive wrapper-bug/outlier corruption),
-    # then performs unanchored pooled joint refit (`prior_ir=None`) without Hegel graph/rebind/blanket/cert.
+    def _prior_for_kind(fk: str) -> CalibrationTheoryIR | None:
+        if reuse_validated_t0_prior and fk != "diagonal_calibration":
+            return t0_contract.abstract_operator_ir
+        return None
+
     compatible_new_batches: list[dict[str, Any]] = []
     for _rec, ev in observed_stage_b_cases:
         t0_ev = evaluate_independent_ir_on_evidence(t0_contract, ev)
@@ -3503,7 +4051,11 @@ def run_zero_token_shared_ir_selector(
             continue
         can_reconcile = False
         for fk in CALIBRATION_IR_KINDS:
-            c_try = fit_single_calibration_ir_family(ir_kind=fk, batches=[p1_evidence, p2_evidence, ev], prior_ir=None)
+            c_try = fit_single_calibration_ir_family(
+                ir_kind=fk,
+                batches=[p1_evidence, p2_evidence, ev],
+                prior_ir=_prior_for_kind(fk),
+            )
             pc_try = TheoryExecutableContract(
                 theory_node_id="zt_probe",
                 theory_node_version=1,
@@ -3535,7 +4087,7 @@ def run_zero_token_shared_ir_selector(
             cand_ir = fit_single_calibration_ir_family(
                 ir_kind=ir_kind,
                 batches=pooled_batches,
-                prior_ir=None,
+                prior_ir=_prior_for_kind(ir_kind),
             )
             probe_c = TheoryExecutableContract(
                 theory_node_id="zt_shared_sel",

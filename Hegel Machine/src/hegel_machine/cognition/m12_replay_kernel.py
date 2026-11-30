@@ -1,7 +1,8 @@
-"""M12.0–M12.1 — Trajectory Instrumentation & Exact Counterfactual Replay Kernel (`R3-04` / `R3-07c`).
+"""M12.0–M12.1 — Trajectory Instrumentation & Exact Counterfactual Replay Kernel (`R3-04` / `C2` / `C3`).
 
-Enforces three distinct cryptographic state/transition identities and atomic snapshot verification
-without mutating `m11_dialectical_engine.py` or `m11_theory_state.py`:
+Enforces cryptographic state/action/configuration identities, atomic snapshot verification, and
+exact `VerificationReceiptStore` delta cost accounting without mutating `m11_dialectical_engine.py`
+or `m11_theory_state.py`:
 
   1. **Three Cryptographic Identities (`R3-04`)**:
      - `theory_semantic_digest`: `theory.theory_sha256()` (structural theory semantics).
@@ -12,22 +13,23 @@ without mutating `m11_dialectical_engine.py` or `m11_theory_state.py`:
      - `transition_record_digest`: 64-hex SHA-256 binding `(pre_decision_state_digest, action_digest,
        config_digest, post_decision_state_digest, post_snapshot_digest, canonical_outcome, historical_cost)`.
 
-  2. **Collision-Free Lookup Key & Strict Conflict Rejection**:
-     - `K_new = SHA256(decision_state_digest, action_digest, config_digest)` where `action_digest` binds
-       the candidate patch or deterministic macro-action specification and `config_digest` binds
-       `(verifier_version, arm, allowed_actions, use_blanket, has_active_query_oracle, has_external_proposer)`.
-     - Inserting the same `K_new` with a differing post-state or outcome raises `ReplayKeyConflictError`
-       immediately (NEVER silent last-write-wins overwrite).
+  2. **Canonical v3 Replay Config Identity (`C2` — `m12_replay_config_v3`)**:
+     - Single canonical configuration schema shared across `extract_engine_replay_config`,
+       `build_single_action_replay_config`, `TrajectoryRecorder`, JSONL serialization, and
+       `ExactCounterfactualReplayKernel` lookup, binding ALL decision-affecting parameters:
+       `(config_schema_version, verifier_version, arm, allowed_actions, use_blanket, lambda_mdl,
+       mu_cost, tie_margin, local_expressions_enabled, has_active_query_oracle,
+       active_query_oracle_identity, has_external_proposer, external_proposer_identity,
+       fitter_solver_version, extra_config)`.
+     - Fails closed to `"unsupported_exact_replay_config"` (`executed=False`) on unidentifiable
+       callbacks, non-canonical/nondeterministic `extra_config`, or legacy pre-v3 incomplete records.
 
-  3. **Three Explicit Replay Outcomes & Dual Cost Accounting**:
-     - `"verified_exact_transition"` (`executed=True`): stored snapshot exists, content SHA-256 matches
-       `post_snapshot_digest`, temporary clone restore verifies `post_theory_sha256`,
-       `post_decision_state_digest`, graph integrity, historical retention on `ever_validated` obligations,
-       and `final_rmse` parity before committing atomically to `theory`.
-     - `"recorded_result_only"` (`executed=False`): transition record exists without `post_theory_snapshot`
-       (`store_post_snapshots=False`); returns recorded metrics with `executed=False` without mutating state.
-     - `"unknown_unrecorded"` (`executed=False`): unseen state, action, or config (`0` fabricated rewards).
-     - Records BOTH `actual_replay_cost` AND `replayed_historical_cost` on every `ReplayOutcome`.
+  3. **Separated Actual vs Historical Replay Cost Accounting (`C3`)**:
+     - Measures real verification work performed during `replay_step` via exact `VerificationReceiptStore`
+       event deltas across all paths (`verified_exact_transition`, `invalid_snapshot_integrity` rollbacks,
+       `recorded_result_only`, `unsupported_exact_replay_config`, `unknown_unrecorded`, and
+       `true_counterfactual_exec`), keeping `actual_replay_cost` strictly separate from
+       `replayed_historical_cost`.
 """
 
 from __future__ import annotations
@@ -41,18 +43,55 @@ import time
 from typing import Any, Callable
 
 from .m11_contracts import (
+    M11_ABLATION_ARMS,
     M11_ACTION_SPACE,
     M11StepReport,
+    VerificationReceiptStore,
     WorldObservation,
     canonical_json_hash,
 )
-from .m11_dialectical_engine import CandidateProposal, DialecticalRevisionEngine
+from .m11_dialectical_engine import ARM_ALLOWED_ACTIONS, CandidateProposal, DialecticalRevisionEngine
 from .m11_revision_blanket import ContradictionEngine
 from .m11_theory_state import GlobalTheoryState
 
 
 DEFAULT_VERIFIER_VERSION: str = "m11_v2"
-REPLAY_SCHEMA_VERSION: str = "m12_exact_replay_v2_r3"
+REPLAY_SCHEMA_VERSION: str = "m12_exact_replay_v3_c2_c3"
+REPLAY_CONFIG_SCHEMA_VERSION: str = "m12_replay_config_v3"
+BUILTIN_WORLD_ORACLE_ID: str = "builtin_deterministic_world_oracle_v1"
+
+DEFAULT_LAMBDA_MDL: float = 0.03
+DEFAULT_MU_COST: float = 0.005
+DEFAULT_TIE_MARGIN: float = 0.045
+FITTER_SOLVER_VERSION: str = "bounded_lsq_multistart_v2"
+
+REQUIRED_V3_CONFIG_KEYS: frozenset[str] = frozenset(
+    {
+        "config_schema_version",
+        "verifier_version",
+        "arm",
+        "allowed_actions",
+        "use_blanket",
+        "lambda_mdl",
+        "mu_cost",
+        "tie_margin",
+        "local_expressions_enabled",
+        "has_active_query_oracle",
+        "active_query_oracle_identity",
+        "has_external_proposer",
+        "external_proposer_identity",
+        "fitter_solver_version",
+        "extra_config",
+        "config_supported_for_exact_replay",
+    }
+)
+
+ALLOWED_INPUT_CONFIG_KEYS: frozenset[str] = REQUIRED_V3_CONFIG_KEYS | frozenset(
+    {
+        "unsupported_config_reason",
+        "schema_version",
+    }
+)
 
 
 class ReplayKeyConflictError(ValueError):
@@ -62,9 +101,42 @@ class ReplayKeyConflictError(ValueError):
 class ReplayIntegrityError(ValueError):
     """Raised when a stored replay record or snapshot fails cryptographic or post-restore verification."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        actual_replay_cost: dict[str, Any] | None = None,
+        verifier_calls_charged: int = 0,
+    ) -> None:
+        super().__init__(message)
+        self.actual_replay_cost: dict[str, Any] = actual_replay_cost or {
+            "explain_obligation_calls": 0,
+            "candidate_eval_calls": 0,
+            "rejected_candidate_work_calls": 0,
+            "cert_reuse_calls": 0,
+            "elapsed_ms": 0.0,
+        }
+        self.verifier_calls_charged: int = int(verifier_calls_charged)
+
 
 def _safe_float_json(val: float) -> float | None:
     return float(val) if math.isfinite(val) else None
+
+
+def _compute_receipt_delta_cost(
+    receipt_store: VerificationReceiptStore,
+    start_event_index: int,
+    elapsed_ms: float,
+) -> dict[str, Any]:
+    """Compute exact real verification work recorded in `receipt_store` since `start_event_index` (`C3`)."""
+    new_events = receipt_store.events[start_event_index:]
+    return {
+        "explain_obligation_calls": sum(1 for e in new_events if e["kind"] == "explain_obligation"),
+        "candidate_eval_calls": sum(1 for e in new_events if e["kind"] == "candidate_eval"),
+        "rejected_candidate_work_calls": sum(1 for e in new_events if e["kind"] == "rejected_candidate_work"),
+        "cert_reuse_calls": sum(1 for e in new_events if e["kind"] == "cert_reuse"),
+        "elapsed_ms": round(float(elapsed_ms), 4),
+    }
 
 
 def compute_theory_semantic_digest(theory: GlobalTheoryState) -> str:
@@ -167,36 +239,210 @@ def compute_action_spec_digest(
     )
 
 
-def compute_replay_config_digest(
+# ============================================================================
+# Canonical v3 Replay Configuration Schema (`C2` — `m12_replay_config_v3`)
+# ============================================================================
+
+
+def _canonicalize_json_value(value: Any) -> tuple[bool, Any]:
+    """Recursively normalize strict JSON-primitive values (rejecting NaN/Inf, callables, sets, objects)."""
+    if value is None or isinstance(value, (bool, str)):
+        return True, value
+    if isinstance(value, int):
+        return True, int(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return False, None
+        return True, round(float(value), 12)
+    if isinstance(value, (list, tuple)):
+        out_list: list[Any] = []
+        for item in value:
+            ok, norm_item = _canonicalize_json_value(item)
+            if not ok:
+                return False, None
+            out_list.append(norm_item)
+        return True, out_list
+    if isinstance(value, dict):
+        if not all(isinstance(k, str) for k in value.keys()):
+            return False, None
+        out_dict: dict[str, Any] = {}
+        for k in sorted(value.keys()):
+            ok, norm_val = _canonicalize_json_value(value[k])
+            if not ok:
+                return False, None
+            out_dict[str(k)] = norm_val
+        return True, out_dict
+    return False, None
+
+
+def _canonicalize_extra_config(extra_config: Any) -> tuple[bool, dict[str, Any], str]:
+    """Validate and normalize `extra_config`, failing closed on non-deterministic or unserializable inputs."""
+    if extra_config is None:
+        return True, {}, ""
+    if not isinstance(extra_config, dict):
+        return False, {}, "extra_config_must_be_mapping"
+    if extra_config.get("nondeterministic") is True or extra_config.get("allow_exact_replay") is False:
+        return False, {}, "extra_config_marked_nondeterministic"
+    ok, normalized = _canonicalize_json_value(extra_config)
+    if not ok or not isinstance(normalized, dict):
+        return False, {}, "extra_config_contains_unserializable_or_nonfinite_value"
+    try:
+        json.dumps(normalized, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError):
+        return False, {}, "extra_config_json_serialization_failed"
+    return True, normalized, ""
+
+
+def _identify_replay_callback(callback: Any, role: str) -> tuple[bool, str | None, str]:
+    """Identify a callback deterministically, or fail closed if unidentifiable (`C2`)."""
+    if callback is None:
+        return True, None, ""
+    declared = getattr(callback, "replay_callback_id", None) or getattr(callback, "__replay_config_id__", None)
+    if isinstance(declared, str) and declared.strip():
+        return True, f"declared:{declared.strip()}", ""
+    if (
+        role == "active_query_oracle"
+        and callable(callback)
+        and getattr(callback, "__module__", "")
+        in {
+            "hegel_machine.cognition.m11_benchmark_worlds",
+            "hegel_machine.cognition.m12_revision_policy",
+        }
+        and getattr(callback, "__name__", "") in {"active_query_oracle", "_oracle", "_wrapped_oracle"}
+    ):
+        return True, BUILTIN_WORLD_ORACLE_ID, ""
+    return False, f"unidentifiable:{type(callback).__qualname__}", f"unidentifiable_{role}_callback"
+
+
+def is_complete_v3_replay_config(cfg: Any) -> bool:
+    """Return `True` iff `cfg` is a complete, supported `m12_replay_config_v3` dictionary."""
+    if not isinstance(cfg, dict):
+        return False
+    if cfg.get("config_schema_version") != REPLAY_CONFIG_SCHEMA_VERSION:
+        return False
+    if not REQUIRED_V3_CONFIG_KEYS.issubset(cfg.keys()):
+        return False
+    if cfg.get("config_supported_for_exact_replay") is not True:
+        return False
+    for num_key in ("lambda_mdl", "mu_cost", "tie_margin"):
+        val = cfg.get(num_key)
+        if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
+            return False
+    if bool(cfg.get("has_active_query_oracle")):
+        oid = cfg.get("active_query_oracle_identity")
+        if not isinstance(oid, str) or not oid or oid.startswith("unidentifiable:"):
+            return False
+    if bool(cfg.get("has_external_proposer")):
+        pid = cfg.get("external_proposer_identity")
+        if not isinstance(pid, str) or not pid or pid.startswith("unidentifiable:"):
+            return False
+    ok_extra, _, _ = _canonicalize_extra_config(cfg.get("extra_config"))
+    return ok_extra
+
+
+def extract_engine_replay_config(
+    engine: DialecticalRevisionEngine,
     *,
     verifier_version: str = DEFAULT_VERIFIER_VERSION,
-    arm: str = "FullHegel",
-    allowed_actions: list[str] | tuple[str, ...] | frozenset[str] | None = None,
-    use_blanket: bool = True,
-    has_active_query_oracle: bool = False,
-    has_external_proposer: bool = False,
     extra_config: dict[str, Any] | None = None,
-) -> str:
-    """Compute 64-hex SHA-256 of the deterministic generator/fitter/verifier execution configuration."""
-    acts = (
-        sorted(str(a) for a in allowed_actions)
-        if allowed_actions is not None
-        else sorted(str(a) for a in M11_ACTION_SPACE)
+) -> dict[str, Any]:
+    """Extract the complete canonical `m12_replay_config_v3` dict from a live `DialecticalRevisionEngine`."""
+    reasons: list[str] = []
+    arm = str(engine.arm)
+    if arm not in M11_ABLATION_ARMS:
+        reasons.append(f"unknown_arm:{arm}")
+
+    raw_lambda = getattr(engine, "lambda_mdl", DEFAULT_LAMBDA_MDL)
+    raw_mu = getattr(engine, "mu_cost", DEFAULT_MU_COST)
+    raw_tie = getattr(engine, "tie_margin", DEFAULT_TIE_MARGIN)
+    numeric_ok = True
+    for name, val in (("lambda_mdl", raw_lambda), ("mu_cost", raw_mu), ("tie_margin", raw_tie)):
+        if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
+            reasons.append(f"nonfinite_{name}")
+            numeric_ok = False
+
+    lambda_val = round(float(raw_lambda), 12) if numeric_ok else 0.0
+    mu_val = round(float(raw_mu), 12) if numeric_ok else 0.0
+    tie_val = round(float(raw_tie), 12) if numeric_ok else 0.0
+
+    # Check whether `_propose_local_expressions` was monkeypatched outside `configure_single_action_engine`
+    m12_disabled = bool(getattr(engine, "_m12_local_expressions_disabled", False))
+    if "_propose_local_expressions" in getattr(engine, "__dict__", {}) and not m12_disabled:
+        reasons.append("unidentifiable_custom_local_expressions_override")
+    local_expr_enabled = (arm in {"EqualExprLocal", "FullHegel"}) and not m12_disabled
+
+    oracle_ok, oracle_id, oracle_reason = _identify_replay_callback(
+        getattr(engine, "active_query_oracle", None),
+        "active_query_oracle",
     )
-    return canonical_json_hash(
-        {
-            "schema_version": "m12_replay_config_v2",
-            "verifier_version": str(verifier_version),
-            "arm": str(arm),
-            "allowed_actions": acts,
-            "use_blanket": bool(use_blanket),
-            "has_active_query_oracle": bool(has_active_query_oracle),
-            "has_external_proposer": bool(has_external_proposer),
-            "fitter_solver_version": "bounded_lsq_multistart_v2",
-            "extra_config": extra_config or {},
-        },
-        length=64,
+    if not oracle_ok:
+        reasons.append(oracle_reason)
+
+    proposer_ok, proposer_id, proposer_reason = _identify_replay_callback(
+        getattr(engine, "external_proposer", None),
+        "external_proposer",
     )
+    if not proposer_ok:
+        reasons.append(proposer_reason)
+
+    engine_extra = getattr(engine, "replay_extra_config", None)
+    merged_extra: Any
+    if engine_extra is not None and extra_config is not None:
+        if isinstance(engine_extra, dict) and isinstance(extra_config, dict):
+            merged_extra = {**engine_extra, **extra_config}
+        else:
+            merged_extra = extra_config
+    elif extra_config is not None:
+        merged_extra = extra_config
+    else:
+        merged_extra = engine_extra
+
+    extra_ok, norm_extra, extra_reason = _canonicalize_extra_config(merged_extra)
+    if not extra_ok:
+        reasons.append(extra_reason)
+
+    # Check for unexpected ad-hoc decision attributes attached onto `engine.__dict__`
+    known_engine_attrs = {
+        "arm",
+        "allowed_actions",
+        "lambda_mdl",
+        "mu_cost",
+        "use_blanket",
+        "active_query_oracle",
+        "external_proposer",
+        "tie_margin",
+        "_propose_local_expressions",
+        "_m12_local_expressions_disabled",
+        "replay_extra_config",
+        "hegel_step",
+        "evaluate_candidate",
+        "_collect_all_proposals",
+    }
+    unexpected_attrs = sorted(set(getattr(engine, "__dict__", {}).keys()) - known_engine_attrs)
+    if unexpected_attrs:
+        reasons.append(f"unsupported_engine_instance_attributes:{','.join(unexpected_attrs)}")
+
+    dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
+    supported = len(dedup_reasons) == 0
+    return {
+        "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION,
+        "verifier_version": str(verifier_version),
+        "arm": arm,
+        "allowed_actions": sorted(str(a) for a in engine.allowed_actions),
+        "use_blanket": bool(engine.use_blanket),
+        "lambda_mdl": lambda_val,
+        "mu_cost": mu_val,
+        "tie_margin": tie_val,
+        "local_expressions_enabled": bool(local_expr_enabled),
+        "has_active_query_oracle": bool(getattr(engine, "active_query_oracle", None) is not None),
+        "active_query_oracle_identity": oracle_id,
+        "has_external_proposer": bool(getattr(engine, "external_proposer", None) is not None),
+        "external_proposer_identity": proposer_id,
+        "fitter_solver_version": FITTER_SOLVER_VERSION,
+        "extra_config": norm_extra,
+        "config_supported_for_exact_replay": bool(supported),
+        "unsupported_config_reason": ";".join(dedup_reasons),
+    }
 
 
 def build_single_action_replay_config(
@@ -205,33 +451,240 @@ def build_single_action_replay_config(
     verifier_version: str = DEFAULT_VERIFIER_VERSION,
     arm: str = "FullHegel",
     use_blanket: bool = True,
+    lambda_mdl: float = DEFAULT_LAMBDA_MDL,
+    mu_cost: float = DEFAULT_MU_COST,
+    tie_margin: float = DEFAULT_TIE_MARGIN,
     has_active_query_oracle: bool = False,
+    active_query_oracle_identity: str | None = None,
+    has_external_proposer: bool = False,
+    external_proposer_identity: str | None = None,
+    extra_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build canonical execution config dict matching `execute_single_action_counterfactual`."""
-    return {
+    """Build canonical `m12_replay_config_v3` dict matching `execute_single_action_counterfactual`."""
+    act = str(action_name)
+    resolved_oracle_id = (
+        active_query_oracle_identity
+        if active_query_oracle_identity is not None
+        else (BUILTIN_WORLD_ORACLE_ID if has_active_query_oracle else None)
+    )
+    raw = {
+        "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION,
         "verifier_version": str(verifier_version),
         "arm": str(arm),
-        "allowed_actions": [str(action_name)],
+        "allowed_actions": [act],
         "use_blanket": bool(use_blanket),
+        "lambda_mdl": lambda_mdl,
+        "mu_cost": mu_cost,
+        "tie_margin": tie_margin,
+        "local_expressions_enabled": bool(act == "Specialize" and str(arm) in {"EqualExprLocal", "FullHegel"}),
         "has_active_query_oracle": bool(has_active_query_oracle),
-        "has_external_proposer": False,
+        "active_query_oracle_identity": resolved_oracle_id,
+        "has_external_proposer": bool(has_external_proposer),
+        "external_proposer_identity": external_proposer_identity,
+        "fitter_solver_version": FITTER_SOLVER_VERSION,
+        "extra_config": extra_config if extra_config is not None else {},
     }
+    return normalize_replay_execution_config(raw, default_verifier_version=verifier_version)
 
 
-def extract_engine_replay_config(
-    engine: DialecticalRevisionEngine,
+def normalize_replay_execution_config(
+    raw_config: dict[str, Any] | DialecticalRevisionEngine,
     *,
-    verifier_version: str = DEFAULT_VERIFIER_VERSION,
+    default_verifier_version: str = DEFAULT_VERIFIER_VERSION,
+    require_explicit_v3_fields: bool = False,
 ) -> dict[str, Any]:
-    """Extract canonical execution config dict from a live `DialecticalRevisionEngine`."""
+    """Normalize an engine or config dict into canonical `m12_replay_config_v3` (fail-closed on invalid/legacy)."""
+    if isinstance(raw_config, DialecticalRevisionEngine):
+        return extract_engine_replay_config(raw_config, verifier_version=default_verifier_version)
+
+    if not isinstance(raw_config, dict):
+        return {
+            "config_schema_version": "invalid_non_mapping_config",
+            "verifier_version": str(default_verifier_version),
+            "arm": "FullHegel",
+            "allowed_actions": [],
+            "use_blanket": True,
+            "lambda_mdl": DEFAULT_LAMBDA_MDL,
+            "mu_cost": DEFAULT_MU_COST,
+            "tie_margin": DEFAULT_TIE_MARGIN,
+            "local_expressions_enabled": True,
+            "has_active_query_oracle": False,
+            "active_query_oracle_identity": None,
+            "has_external_proposer": False,
+            "external_proposer_identity": None,
+            "fitter_solver_version": FITTER_SOLVER_VERSION,
+            "extra_config": {},
+            "config_supported_for_exact_replay": False,
+            "unsupported_config_reason": "execution_config_not_dict_or_engine",
+        }
+
+    reasons: list[str] = []
+    unknown_keys = sorted(set(raw_config.keys()) - ALLOWED_INPUT_CONFIG_KEYS)
+    if unknown_keys:
+        reasons.append(f"unknown_execution_config_keys:{','.join(unknown_keys)}")
+
+    explicit_schema = raw_config.get("config_schema_version", raw_config.get("schema_version"))
+    if require_explicit_v3_fields:
+        missing = sorted(
+            {"config_schema_version", "verifier_version", "arm", "allowed_actions", "use_blanket", "lambda_mdl", "mu_cost", "tie_margin", "extra_config"}
+            - set(raw_config.keys())
+        )
+        if explicit_schema != REPLAY_CONFIG_SCHEMA_VERSION or missing:
+            reasons.append(f"legacy_incomplete_replay_config:schema={explicit_schema!r},missing={missing}")
+    elif explicit_schema is not None and explicit_schema != REPLAY_CONFIG_SCHEMA_VERSION:
+        reasons.append(f"unsupported_config_schema_version:{explicit_schema!r}")
+
+    if raw_config.get("config_supported_for_exact_replay") is False:
+        prior_raw = str(raw_config.get("unsupported_config_reason") or "explicitly_marked_unsupported")
+        for item in prior_raw.split(";"):
+            if item.strip():
+                reasons.append(item.strip())
+
+    arm = str(raw_config.get("arm", "FullHegel"))
+    if arm not in M11_ABLATION_ARMS:
+        reasons.append(f"unknown_arm:{arm}")
+
+    raw_allowed = raw_config.get("allowed_actions")
+    if raw_allowed is None:
+        allowed_list = sorted(str(a) for a in ARM_ALLOWED_ACTIONS.get(arm, M11_ACTION_SPACE))
+    elif isinstance(raw_allowed, (list, tuple, set, frozenset)):
+        allowed_list = sorted(str(a) for a in raw_allowed)
+    else:
+        allowed_list = []
+        reasons.append("invalid_allowed_actions_type")
+
+    def _parse_num(key: str, default: float) -> float:
+        val = raw_config.get(key, default)
+        if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
+            reasons.append(f"nonfinite_or_invalid_{key}")
+            return 0.0
+        return round(float(val), 12)
+
+    lam = _parse_num("lambda_mdl", DEFAULT_LAMBDA_MDL)
+    mu = _parse_num("mu_cost", DEFAULT_MU_COST)
+    tie = _parse_num("tie_margin", DEFAULT_TIE_MARGIN)
+
+    default_local_expr = (
+        (allowed_list == ["Specialize"] or len(allowed_list) > 1)
+        and arm in {"EqualExprLocal", "FullHegel"}
+    )
+    local_expr = bool(raw_config.get("local_expressions_enabled", default_local_expr))
+
+    has_oracle = bool(raw_config.get("has_active_query_oracle", False))
+    if "active_query_oracle_identity" in raw_config:
+        oracle_id = raw_config.get("active_query_oracle_identity")
+    else:
+        oracle_id = BUILTIN_WORLD_ORACLE_ID if has_oracle else None
+    if has_oracle:
+        if not isinstance(oracle_id, str) or not oracle_id or oracle_id.startswith("unidentifiable:"):
+            reasons.append("unidentifiable_active_query_oracle_callback")
+    else:
+        oracle_id = None
+
+    has_proposer = bool(raw_config.get("has_external_proposer", False))
+    proposer_id = raw_config.get("external_proposer_identity")
+    if has_proposer:
+        if not isinstance(proposer_id, str) or not proposer_id or proposer_id.startswith("unidentifiable:"):
+            reasons.append("unidentifiable_external_proposer_callback")
+    else:
+        proposer_id = None
+
+    extra_ok, norm_extra, extra_reason = _canonicalize_extra_config(raw_config.get("extra_config"))
+    if not extra_ok:
+        reasons.append(extra_reason)
+
+    dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
+    supported = len(dedup_reasons) == 0
+    schema_out = (
+        REPLAY_CONFIG_SCHEMA_VERSION
+        if (not require_explicit_v3_fields or explicit_schema == REPLAY_CONFIG_SCHEMA_VERSION)
+        else str(explicit_schema or "legacy_incomplete_pre_v3")
+    )
     return {
-        "verifier_version": str(verifier_version),
-        "arm": str(engine.arm),
-        "allowed_actions": sorted(str(a) for a in engine.allowed_actions),
-        "use_blanket": bool(engine.use_blanket),
-        "has_active_query_oracle": bool(engine.active_query_oracle is not None),
-        "has_external_proposer": bool(engine.external_proposer is not None),
+        "config_schema_version": schema_out,
+        "verifier_version": str(raw_config.get("verifier_version", default_verifier_version)),
+        "arm": arm,
+        "allowed_actions": allowed_list,
+        "use_blanket": bool(raw_config.get("use_blanket", True)),
+        "lambda_mdl": lam,
+        "mu_cost": mu,
+        "tie_margin": tie,
+        "local_expressions_enabled": local_expr,
+        "has_active_query_oracle": has_oracle,
+        "active_query_oracle_identity": oracle_id,
+        "has_external_proposer": has_proposer,
+        "external_proposer_identity": proposer_id,
+        "fitter_solver_version": str(raw_config.get("fitter_solver_version", FITTER_SOLVER_VERSION)),
+        "extra_config": norm_extra,
+        "config_supported_for_exact_replay": bool(supported),
+        "unsupported_config_reason": ";".join(dedup_reasons),
     }
+
+
+def compute_replay_config_digest(
+    *,
+    execution_config: dict[str, Any] | DialecticalRevisionEngine | None = None,
+    verifier_version: str = DEFAULT_VERIFIER_VERSION,
+    arm: str = "FullHegel",
+    allowed_actions: list[str] | tuple[str, ...] | frozenset[str] | None = None,
+    use_blanket: bool = True,
+    lambda_mdl: float = DEFAULT_LAMBDA_MDL,
+    mu_cost: float = DEFAULT_MU_COST,
+    tie_margin: float = DEFAULT_TIE_MARGIN,
+    local_expressions_enabled: bool | None = None,
+    has_active_query_oracle: bool = False,
+    active_query_oracle_identity: str | None = None,
+    has_external_proposer: bool = False,
+    external_proposer_identity: str | None = None,
+    extra_config: dict[str, Any] | None = None,
+) -> str:
+    """Compute 64-hex SHA-256 of the complete canonical `m12_replay_config_v3` execution configuration."""
+    if execution_config is not None:
+        norm = normalize_replay_execution_config(
+            execution_config,
+            default_verifier_version=verifier_version,
+        )
+    else:
+        acts = (
+            sorted(str(a) for a in allowed_actions)
+            if allowed_actions is not None
+            else sorted(str(a) for a in ARM_ALLOWED_ACTIONS.get(arm, M11_ACTION_SPACE))
+        )
+        loc_enabled = (
+            bool(local_expressions_enabled)
+            if local_expressions_enabled is not None
+            else ((acts == ["Specialize"] or len(acts) > 1) and str(arm) in {"EqualExprLocal", "FullHegel"})
+        )
+        raw = {
+            "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION,
+            "verifier_version": str(verifier_version),
+            "arm": str(arm),
+            "allowed_actions": acts,
+            "use_blanket": bool(use_blanket),
+            "lambda_mdl": lambda_mdl,
+            "mu_cost": mu_cost,
+            "tie_margin": tie_margin,
+            "local_expressions_enabled": loc_enabled,
+            "has_active_query_oracle": bool(has_active_query_oracle),
+            "active_query_oracle_identity": (
+                active_query_oracle_identity
+                if active_query_oracle_identity is not None
+                else (BUILTIN_WORLD_ORACLE_ID if has_active_query_oracle else None)
+            ),
+            "has_external_proposer": bool(has_external_proposer),
+            "external_proposer_identity": external_proposer_identity,
+            "fitter_solver_version": FITTER_SOLVER_VERSION,
+            "extra_config": extra_config if extra_config is not None else {},
+        }
+        norm = normalize_replay_execution_config(raw, default_verifier_version=verifier_version)
+
+    hash_payload = {
+        k: norm[k]
+        for k in sorted(REQUIRED_V3_CONFIG_KEYS)
+    }
+    if not norm["config_supported_for_exact_replay"]:
+        hash_payload["unsupported_config_reason"] = norm.get("unsupported_config_reason", "")
+    return canonical_json_hash(hash_payload, length=64)
 
 
 def compute_transition_lookup_key(
@@ -242,7 +695,7 @@ def compute_transition_lookup_key(
     """Compute `K_new = SHA256(decision_state_digest, action_digest, config_digest)`."""
     return canonical_json_hash(
         {
-            "schema_version": "m12_transition_key_v2",
+            "schema_version": "m12_transition_key_v3",
             "decision_state_digest": str(decision_state_digest),
             "action_digest": str(action_digest),
             "config_digest": str(config_digest),
@@ -356,16 +809,25 @@ class RevisionTrajectoryStep:
             else:
                 self.post_decision_state_digest = self.post_theory_sha256
         if not self.execution_config:
+            # Synthesized without explicit `execution_config` -> mark legacy incomplete (never silently fabricate v3!)
             self.execution_config = {
+                "config_schema_version": "legacy_incomplete_pre_v3",
                 "verifier_version": self.verifier_version,
                 "arm": "FullHegel",
                 "allowed_actions": (
-                    [self.action_key] if self.is_counterfactual_branch else sorted(str(a) for a in M11_ACTION_SPACE)
+                    [self.action_key]
+                    if self.is_counterfactual_branch
+                    else sorted(str(a) for a in ARM_ALLOWED_ACTIONS["FullHegel"])
                 ),
-                "use_blanket": True,
-                "has_active_query_oracle": False,
-                "has_external_proposer": False,
+                "config_supported_for_exact_replay": False,
+                "unsupported_config_reason": "missing_explicit_v3_execution_config",
             }
+        else:
+            self.execution_config = normalize_replay_execution_config(
+                self.execution_config,
+                default_verifier_version=self.verifier_version,
+                require_explicit_v3_fields=True,
+            )
         if not self.action_digest:
             self.action_digest = compute_action_spec_digest(
                 self.action_key,
@@ -373,14 +835,7 @@ class RevisionTrajectoryStep:
                 allowed_actions=self.execution_config.get("allowed_actions"),
             )
         if not self.config_digest:
-            self.config_digest = compute_replay_config_digest(
-                verifier_version=str(self.execution_config.get("verifier_version", self.verifier_version)),
-                arm=str(self.execution_config.get("arm", "FullHegel")),
-                allowed_actions=self.execution_config.get("allowed_actions"),
-                use_blanket=bool(self.execution_config.get("use_blanket", True)),
-                has_active_query_oracle=bool(self.execution_config.get("has_active_query_oracle", False)),
-                has_external_proposer=bool(self.execution_config.get("has_external_proposer", False)),
-            )
+            self.config_digest = compute_replay_config_digest(execution_config=self.execution_config)
         if self.post_snapshot_digest is None and self.post_theory_snapshot is not None:
             self.post_snapshot_digest = compute_snapshot_content_digest(self.post_theory_snapshot)
         if not self.historical_cost:
@@ -424,7 +879,12 @@ class RevisionTrajectoryStep:
         return self.transition_key_sha256
 
     def verify_record_integrity(self) -> None:
-        """Verify `transition_key_sha256`, `post_snapshot_digest`, and `transition_record_digest`."""
+        """Verify `config_digest`, `transition_key_sha256`, `post_snapshot_digest`, and `transition_record_digest`."""
+        expected_cfg_dig = compute_replay_config_digest(execution_config=self.execution_config)
+        if self.config_digest != expected_cfg_dig:
+            raise ReplayIntegrityError(
+                f"invalid_snapshot_integrity: config_digest mismatch ({self.config_digest} != {expected_cfg_dig})"
+            )
         expected_key = compute_transition_lookup_key(
             self.pre_decision_state_digest,
             self.action_digest,
@@ -492,6 +952,14 @@ class RevisionTrajectoryStep:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "RevisionTrajectoryStep":
+        raw_exec_cfg = deepcopy(data.get("execution_config") or {})
+        norm_exec_cfg = normalize_replay_execution_config(
+            raw_exec_cfg,
+            default_verifier_version=str(data.get("verifier_version", DEFAULT_VERIFIER_VERSION)),
+            require_explicit_v3_fields=True,
+        )
+        # Preserve original legacy digests when loading pre-v3 JSONL records; only recompute if absent
+        is_v3_schema = data.get("schema_version") == REPLAY_SCHEMA_VERSION and is_complete_v3_replay_config(norm_exec_cfg)
         return cls(
             step_index=int(data["step_index"]),
             pre_theory_sha256=str(data["pre_theory_sha256"]),
@@ -504,14 +972,14 @@ class RevisionTrajectoryStep:
             chosen_action=str(data["chosen_action"]),
             action_key=str(data.get("action_key") or data["chosen_action"]),
             action_digest=str(data.get("action_digest", "")),
-            config_digest=str(data.get("config_digest", "")),
-            execution_config=deepcopy(data.get("execution_config") or {}),
+            config_digest=str(data.get("config_digest", "")) if is_v3_schema else "",
+            execution_config=norm_exec_cfg,
             patch_spec=deepcopy(data.get("patch_spec")),
             post_theory_sha256=str(data["post_theory_sha256"]),
             post_decision_state_digest=str(data.get("post_decision_state_digest", "")),
             post_snapshot_digest=data.get("post_snapshot_digest"),
-            transition_key_sha256=str(data.get("transition_key_sha256", "")),
-            transition_record_digest=str(data.get("transition_record_digest", "")),
+            transition_key_sha256=str(data.get("transition_key_sha256", "")) if is_v3_schema else "",
+            transition_record_digest=str(data.get("transition_record_digest", "")) if is_v3_schema else "",
             historical_cost=deepcopy(data.get("historical_cost") or {}),
             verifier_version=str(data.get("verifier_version", DEFAULT_VERIFIER_VERSION)),
             step_report=deepcopy(data.get("step_report") or {}),
@@ -535,7 +1003,7 @@ def _deserialize_step_report(data: dict[str, Any]) -> M11StepReport:
 
 
 class TrajectoryRecorder:
-    """Non-invasive instance wrapper logging complete M12.0–M12.1 decision, identity, & cost traces."""
+    """Non-invasive instance wrapper logging complete M12.0–M12.1 decision, v3 config, & cost traces."""
 
     def __init__(
         self,
@@ -543,10 +1011,12 @@ class TrajectoryRecorder:
         *,
         verifier_version: str = DEFAULT_VERIFIER_VERSION,
         store_post_snapshots: bool = True,
+        extra_config: dict[str, Any] | None = None,
     ) -> None:
         self.jsonl_path: Path | None = Path(jsonl_path) if jsonl_path is not None else None
         self.verifier_version = str(verifier_version)
         self.store_post_snapshots = bool(store_post_snapshots)
+        self.extra_config = deepcopy(extra_config) if extra_config is not None else None
         self.steps: list[RevisionTrajectoryStep] = []
         if self.jsonl_path is not None:
             self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
@@ -567,22 +1037,28 @@ class TrajectoryRecorder:
         action_key_override: str | None = None,
         patch_spec: dict[str, Any] | None = None,
         is_counterfactual_branch: bool = False,
+        extra_config: dict[str, Any] | None = None,
     ) -> M11StepReport:
-        """Execute `engine.hegel_step(theory, obs)` while recording full `R3-04` state/action/config digests."""
+        """Execute `engine.hegel_step(theory, obs)` while recording full v3 state/action/config digests."""
         pre_sha = compute_theory_semantic_digest(theory)
         prefix_digest = compute_evidence_prefix_digest(theory, obs)
         pre_decision_digest = compute_decision_state_digest(theory, obs)
-        exec_cfg = extract_engine_replay_config(engine, verifier_version=self.verifier_version)
-        cfg_digest = compute_replay_config_digest(
-            verifier_version=exec_cfg["verifier_version"],
-            arm=exec_cfg["arm"],
-            allowed_actions=exec_cfg["allowed_actions"],
-            use_blanket=exec_cfg["use_blanket"],
-            has_active_query_oracle=exec_cfg["has_active_query_oracle"],
-            has_external_proposer=exec_cfg["has_external_proposer"],
-        )
 
-        # Capture pre-step diagnosis without mutating `theory.obligations` or `verification_receipts`
+        merged_extra: dict[str, Any] | None
+        if self.extra_config is not None and extra_config is not None:
+            merged_extra = {**self.extra_config, **extra_config}
+        elif extra_config is not None:
+            merged_extra = extra_config
+        else:
+            merged_extra = self.extra_config
+
+        exec_cfg = extract_engine_replay_config(
+            engine,
+            verifier_version=self.verifier_version,
+            extra_config=merged_extra,
+        )
+        cfg_digest = compute_replay_config_digest(execution_config=exec_cfg)
+
         pred_pre = theory.predict_observation_detailed(obs)
         diag_pre = ContradictionEngine.diagnose(theory, obs, prediction=pred_pre)
         diag_summary = {
@@ -646,14 +1122,11 @@ class TrajectoryRecorder:
             engine.evaluate_candidate = orig_eval_fn  # type: ignore[method-assign]
 
         step_elapsed_ms = (time.perf_counter() - t_step0) * 1000.0
-        step_events = theory.verification_receipts.events[step_ev_start:]
-        historical_cost = {
-            "explain_obligation_calls": sum(1 for e in step_events if e["kind"] == "explain_obligation"),
-            "candidate_eval_calls": sum(1 for e in step_events if e["kind"] == "candidate_eval"),
-            "rejected_candidate_work_calls": sum(1 for e in step_events if e["kind"] == "rejected_candidate_work"),
-            "cert_reuse_calls": sum(1 for e in step_events if e["kind"] == "cert_reuse"),
-            "elapsed_ms": round(float(step_elapsed_ms), 4),
-        }
+        historical_cost = _compute_receipt_delta_cost(
+            theory.verification_receipts,
+            step_ev_start,
+            step_elapsed_ms,
+        )
 
         post_sha = compute_theory_semantic_digest(theory)
         post_decision_digest = compute_decision_state_digest(theory)
@@ -738,7 +1211,7 @@ class TrajectoryRecorder:
 
 
 # ============================================================================
-# 2. Exact Counterfactual Replay Kernel (`M12.1` + `R3-04`)
+# 2. Exact Counterfactual Replay Kernel (`M12.1` + `R3-04` + `C2` + `C3`)
 # ============================================================================
 
 
@@ -749,6 +1222,7 @@ class ReplayOutcome:
     `source` is one of:
       - `"verified_exact_transition"` (`executed=True`)
       - `"recorded_result_only"` (`executed=False`, snapshot absent)
+      - `"unsupported_exact_replay_config"` (`executed=False`, unidentifiable/legacy/invalid config)
       - `"unknown_unrecorded"` (`executed=False`, state/action/config unrecorded)
       - `"true_counterfactual_exec"` (`executed=True`, live fallback executed)
       - `"invalid_snapshot_integrity"` (`executed=False`, when `strict_integrity_errors=False`)
@@ -786,7 +1260,7 @@ FallbackCounterfactualFn = Callable[
 
 
 class ExactCounterfactualReplayKernel:
-    """State-exact replay kernel enforcing `K_new` uniqueness, conflict rejection, and atomic restore."""
+    """State-exact replay kernel enforcing v3 `K_new` config binding, conflict rejection, and `C3` cost deltas."""
 
     def __init__(
         self,
@@ -860,11 +1334,17 @@ class ExactCounterfactualReplayKernel:
         *,
         verifier_version: str | None = None,
     ) -> list[str]:
-        """Return all actions with exact recorded transitions at `compute_decision_state_digest(theory, obs)`."""
+        """Return all actions with exact supported v3 recorded transitions at `(theory, obs)`."""
         v_ver = self.verifier_version if verifier_version is None else str(verifier_version)
         dec_dig = compute_decision_state_digest(theory, obs)
         candidates = self._by_decision_state.get(dec_dig, [])
-        return sorted({st.action_key for st in candidates if st.verifier_version == v_ver})
+        return sorted(
+            {
+                st.action_key
+                for st in candidates
+                if st.verifier_version == v_ver and is_complete_v3_replay_config(st.execution_config)
+            }
+        )
 
     def _diagnose_miss(
         self,
@@ -872,6 +1352,7 @@ class ExactCounterfactualReplayKernel:
         prefix_dig: str,
         pre_dec_dig: str,
         v_ver: str,
+        proposed_action: str,
     ) -> str:
         if pre_dec_dig not in self._seen_decision_states:
             if pre_sha not in self._seen_structural_shas:
@@ -881,7 +1362,30 @@ class ExactCounterfactualReplayKernel:
             return "divergent_decision_state"
         if (pre_dec_dig, v_ver) not in self._seen_state_verifiers:
             return "verifier_version_mismatch"
+        same_action = [
+            st
+            for st in self._by_decision_state.get(pre_dec_dig, [])
+            if st.action_key == str(proposed_action) and st.verifier_version == v_ver
+        ]
+        if same_action:
+            return "divergent_execution_config"
         return "unrecorded_counterfactual_action"
+
+    @staticmethod
+    def _is_standard_default_v3_config(cfg: dict[str, Any], v_ver: str) -> bool:
+        """Check whether `cfg` uses standard unmodified `DialecticalRevisionEngine()` v3 defaults."""
+        if not is_complete_v3_replay_config(cfg):
+            return False
+        return (
+            cfg.get("verifier_version") == v_ver
+            and cfg.get("arm") == "FullHegel"
+            and cfg.get("use_blanket") is True
+            and abs(float(cfg.get("lambda_mdl", -1.0)) - DEFAULT_LAMBDA_MDL) < 1e-12
+            and abs(float(cfg.get("mu_cost", -1.0)) - DEFAULT_MU_COST) < 1e-12
+            and abs(float(cfg.get("tie_margin", -1.0)) - DEFAULT_TIE_MARGIN) < 1e-12
+            and cfg.get("has_external_proposer") is False
+            and cfg.get("extra_config") == {}
+        )
 
     def _resolve_hit(
         self,
@@ -890,61 +1394,72 @@ class ExactCounterfactualReplayKernel:
         proposed_action: str,
         v_ver: str,
         patch_spec: dict[str, Any] | None,
-        execution_config: dict[str, Any] | DialecticalRevisionEngine | None,
-    ) -> tuple[RevisionTrajectoryStep | None, str, str, str]:
+        execution_config: Any,
+    ) -> tuple[RevisionTrajectoryStep | None, str, str, str, bool, str]:
+        """Resolve `(hit, action_digest, config_digest, k_new, config_supported, unsupported_reason)`."""
         if execution_config is not None:
-            cfg_dict = (
-                extract_engine_replay_config(execution_config, verifier_version=v_ver)
-                if isinstance(execution_config, DialecticalRevisionEngine)
-                else dict(execution_config)
+            norm_cfg = normalize_replay_execution_config(
+                execution_config,
+                default_verifier_version=v_ver,
             )
-            allowed = cfg_dict.get("allowed_actions")
+            allowed = norm_cfg["allowed_actions"]
             act_dig = compute_action_spec_digest(proposed_action, patch_spec=patch_spec, allowed_actions=allowed)
-            cfg_dig = compute_replay_config_digest(
-                verifier_version=str(cfg_dict.get("verifier_version", v_ver)),
-                arm=str(cfg_dict.get("arm", "FullHegel")),
-                allowed_actions=allowed,
-                use_blanket=bool(cfg_dict.get("use_blanket", True)),
-                has_active_query_oracle=bool(cfg_dict.get("has_active_query_oracle", False)),
-                has_external_proposer=bool(cfg_dict.get("has_external_proposer", False)),
-            )
+            cfg_dig = compute_replay_config_digest(execution_config=norm_cfg)
             k_new = compute_transition_lookup_key(pre_dec_dig, act_dig, cfg_dig)
-            return self._index.get(k_new), act_dig, cfg_dig, k_new
+            if not norm_cfg["config_supported_for_exact_replay"]:
+                return (
+                    None,
+                    act_dig,
+                    cfg_dig,
+                    k_new,
+                    False,
+                    str(norm_cfg.get("unsupported_config_reason") or "unsupported_exact_replay_config"),
+                )
+            return self._index.get(k_new), act_dig, cfg_dig, k_new, True, ""
 
-        # Default lookup at exact `pre_decision_state_digest` + `proposed_action` + `verifier_version`:
-        # prefers exact single-action counterfactual config (`allowed_actions == [proposed_action]`) when present.
-        candidates = [
+        # Default lookup (`execution_config=None`): ONLY matches standard default v3 `FullHegel` configs
+        # (`lambda_mdl=0.03, mu_cost=0.005, tie_margin=0.045, extra_config={}, use_blanket=True`).
+        # NEVER matches non-default hyperparameters (`C2`) and NEVER promotes legacy pre-v3 records!
+        all_at_state = [
             st
             for st in self._by_decision_state.get(pre_dec_dig, [])
             if st.action_key == str(proposed_action)
             and st.verifier_version == v_ver
             and st.patch_spec == patch_spec
         ]
-        if candidates:
+        valid_default_candidates = [
+            st
+            for st in all_at_state
+            if self._is_standard_default_v3_config(st.execution_config, v_ver)
+        ]
+        if valid_default_candidates:
             single_act_matches = [
                 st
-                for st in candidates
+                for st in valid_default_candidates
                 if list(st.execution_config.get("allowed_actions") or []) == [str(proposed_action)]
             ]
-            chosen = single_act_matches[0] if single_act_matches else candidates[0]
-            return chosen, chosen.action_digest, chosen.config_digest, chosen.transition_key_sha256
+            chosen = single_act_matches[0] if single_act_matches else valid_default_candidates[0]
+            return chosen, chosen.action_digest, chosen.config_digest, chosen.transition_key_sha256, True, ""
 
+        # If a record exists at this `(state, action)` ONLY with legacy/incomplete or unsupported config, fail closed!
+        unsupported_at_state = [
+            st for st in all_at_state if not is_complete_v3_replay_config(st.execution_config)
+        ]
         default_cfg = build_single_action_replay_config(proposed_action, verifier_version=v_ver)
         act_dig = compute_action_spec_digest(
             proposed_action,
             patch_spec=patch_spec,
             allowed_actions=default_cfg["allowed_actions"],
         )
-        cfg_dig = compute_replay_config_digest(
-            verifier_version=v_ver,
-            arm=default_cfg["arm"],
-            allowed_actions=default_cfg["allowed_actions"],
-            use_blanket=default_cfg["use_blanket"],
-            has_active_query_oracle=default_cfg["has_active_query_oracle"],
-            has_external_proposer=default_cfg["has_external_proposer"],
-        )
+        cfg_dig = compute_replay_config_digest(execution_config=default_cfg)
         k_new = compute_transition_lookup_key(pre_dec_dig, act_dig, cfg_dig)
-        return None, act_dig, cfg_dig, k_new
+        if unsupported_at_state:
+            reason = str(
+                unsupported_at_state[0].execution_config.get("unsupported_config_reason")
+                or "legacy_incomplete_or_unsupported_stored_config"
+            )
+            return None, act_dig, cfg_dig, k_new, False, reason
+        return None, act_dig, cfg_dig, k_new, True, ""
 
     @staticmethod
     def _verify_and_stage_snapshot_restore(
@@ -957,6 +1472,9 @@ class ExactCounterfactualReplayKernel:
         hit.verify_record_integrity()
         assert hit.post_theory_snapshot is not None
 
+        # Note: `prior_theory.clone()` shares `prior_theory.verification_receipts`, so every real
+        # `explain_obligation` re-verification call below is durably recorded in `prior_theory.verification_receipts`
+        # even if a subsequent check raises `ReplayIntegrityError` and rolls back the candidate state (`C3`)!
         tmp_state = prior_theory.clone()
         try:
             tmp_state.restore(hit.post_theory_snapshot)
@@ -1023,20 +1541,51 @@ class ExactCounterfactualReplayKernel:
         mutate_theory: bool = True,
         strict_integrity_errors: bool = True,
     ) -> ReplayOutcome:
-        """Replay `(theory, obs, proposed_action)` strictly on `K_new` match with atomic restore verification."""
+        """Replay `(theory, obs, proposed_action)` strictly on v3 `K_new` with `C3` receipt-delta cost accounting."""
         t0 = time.perf_counter()
+        ev_start = len(theory.verification_receipts.events)
         v_ver = self.verifier_version if verifier_version is None else str(verifier_version)
         pre_sha = compute_theory_semantic_digest(theory)
         prefix_dig = compute_evidence_prefix_digest(theory, obs)
         pre_dec_dig = compute_decision_state_digest(theory, obs)
 
-        hit, act_dig, cfg_dig, k_new = self._resolve_hit(
+        hit, act_dig, cfg_dig, k_new, cfg_supported, unsupported_reason = self._resolve_hit(
             pre_dec_dig=pre_dec_dig,
             proposed_action=str(proposed_action),
             v_ver=v_ver,
             patch_spec=patch_spec,
             execution_config=execution_config,
         )
+
+        # `C2` fail-closed gate: unidentifiable callbacks, invalid `extra_config`, or legacy pre-v3 config
+        if not cfg_supported or (hit is not None and not is_complete_v3_replay_config(hit.execution_config)):
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            actual_cost = _compute_receipt_delta_cost(theory.verification_receipts, ev_start, elapsed_ms)
+            reason_out = unsupported_reason or str(
+                hit.execution_config.get("unsupported_config_reason")  # type: ignore[union-attr]
+                or "legacy_incomplete_or_unsupported_replay_config"
+            )
+            return ReplayOutcome(
+                source="unsupported_exact_replay_config",
+                executed=False,
+                proposed_action=proposed_action,
+                pre_theory_sha256=pre_sha,
+                pre_decision_state_digest=pre_dec_dig,
+                evidence_prefix_digest=prefix_dig,
+                action_digest=act_dig,
+                config_digest=cfg_dig,
+                transition_key_sha256=k_new,
+                verifier_version=v_ver,
+                post_theory_sha256=None,
+                post_decision_state_digest=None,
+                transition_record_digest=hit.transition_record_digest if hit is not None else None,
+                step_report=None,
+                verifier_calls_charged=int(actual_cost["explain_obligation_calls"]),
+                actual_replay_cost=actual_cost,
+                replayed_historical_cost=None,
+                elapsed_ms=elapsed_ms,
+                reason=reason_out,
+            )
 
         if hit is not None:
             rep = _deserialize_step_report(hit.step_report) if hit.step_report else None
@@ -1046,9 +1595,12 @@ class ExactCounterfactualReplayKernel:
                 try:
                     hit.verify_record_integrity()
                 except ReplayIntegrityError as exc:
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    actual_cost = _compute_receipt_delta_cost(theory.verification_receipts, ev_start, elapsed_ms)
+                    exc.actual_replay_cost = actual_cost
+                    exc.verifier_calls_charged = int(actual_cost["explain_obligation_calls"])
                     if strict_integrity_errors:
                         raise
-                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     return ReplayOutcome(
                         source="invalid_snapshot_integrity",
                         executed=False,
@@ -1064,14 +1616,15 @@ class ExactCounterfactualReplayKernel:
                         post_decision_state_digest=None,
                         transition_record_digest=hit.transition_record_digest,
                         step_report=None,
-                        verifier_calls_charged=0,
-                        actual_replay_cost={"explain_obligation_calls": 0, "candidate_eval_calls": 0, "elapsed_ms": round(elapsed_ms, 4)},
+                        verifier_calls_charged=int(actual_cost["explain_obligation_calls"]),
+                        actual_replay_cost=actual_cost,
                         replayed_historical_cost=None,
                         elapsed_ms=elapsed_ms,
                         reason=str(exc),
                     )
 
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                actual_cost = _compute_receipt_delta_cost(theory.verification_receipts, ev_start, elapsed_ms)
                 return ReplayOutcome(
                     source="recorded_result_only",
                     executed=False,
@@ -1087,12 +1640,8 @@ class ExactCounterfactualReplayKernel:
                     post_decision_state_digest=hit.post_decision_state_digest,
                     transition_record_digest=hit.transition_record_digest,
                     step_report=rep,
-                    verifier_calls_charged=0,
-                    actual_replay_cost={
-                        "explain_obligation_calls": 0,
-                        "candidate_eval_calls": 0,
-                        "elapsed_ms": round(elapsed_ms, 4),
-                    },
+                    verifier_calls_charged=int(actual_cost["explain_obligation_calls"]),
+                    actual_replay_cost=actual_cost,
                     replayed_historical_cost=deepcopy(hit.historical_cost),
                     elapsed_ms=elapsed_ms,
                     reason="snapshot_missing_recorded_metrics_only",
@@ -1102,9 +1651,12 @@ class ExactCounterfactualReplayKernel:
             try:
                 self._verify_and_stage_snapshot_restore(theory, obs, hit, rep)
             except ReplayIntegrityError as exc:
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                actual_cost = _compute_receipt_delta_cost(theory.verification_receipts, ev_start, elapsed_ms)
+                exc.actual_replay_cost = actual_cost
+                exc.verifier_calls_charged = int(actual_cost["explain_obligation_calls"])
                 if strict_integrity_errors:
                     raise
-                elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 return ReplayOutcome(
                     source="invalid_snapshot_integrity",
                     executed=False,
@@ -1120,8 +1672,8 @@ class ExactCounterfactualReplayKernel:
                     post_decision_state_digest=None,
                     transition_record_digest=hit.transition_record_digest,
                     step_report=None,
-                    verifier_calls_charged=0,
-                    actual_replay_cost={"explain_obligation_calls": 0, "candidate_eval_calls": 0, "elapsed_ms": round(elapsed_ms, 4)},
+                    verifier_calls_charged=int(actual_cost["explain_obligation_calls"]),
+                    actual_replay_cost=actual_cost,
                     replayed_historical_cost=None,
                     elapsed_ms=elapsed_ms,
                     reason=str(exc),
@@ -1131,6 +1683,7 @@ class ExactCounterfactualReplayKernel:
                 theory.restore(hit.post_theory_snapshot)
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            actual_cost = _compute_receipt_delta_cost(theory.verification_receipts, ev_start, elapsed_ms)
             return ReplayOutcome(
                 source="verified_exact_transition",
                 executed=True,
@@ -1146,20 +1699,17 @@ class ExactCounterfactualReplayKernel:
                 post_decision_state_digest=hit.post_decision_state_digest,
                 transition_record_digest=hit.transition_record_digest,
                 step_report=rep,
-                verifier_calls_charged=0,
-                actual_replay_cost={
-                    "explain_obligation_calls": 0,
-                    "candidate_eval_calls": 0,
-                    "elapsed_ms": round(elapsed_ms, 4),
-                },
+                verifier_calls_charged=int(actual_cost["explain_obligation_calls"]),
+                actual_replay_cost=actual_cost,
                 replayed_historical_cost=deepcopy(hit.historical_cost),
                 elapsed_ms=elapsed_ms,
                 reason="verified_decision_state_action_config_snapshot_match",
             )
 
-        miss_reason = self._diagnose_miss(pre_sha, prefix_dig, pre_dec_dig, v_ver)
+        miss_reason = self._diagnose_miss(pre_sha, prefix_dig, pre_dec_dig, v_ver, proposed_action)
         if fallback_execute_fn is None:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            actual_cost = _compute_receipt_delta_cost(theory.verification_receipts, ev_start, elapsed_ms)
             return ReplayOutcome(
                 source="unknown_unrecorded",
                 executed=False,
@@ -1175,34 +1725,17 @@ class ExactCounterfactualReplayKernel:
                 post_decision_state_digest=None,
                 transition_record_digest=None,
                 step_report=None,
-                verifier_calls_charged=0,
-                actual_replay_cost={
-                    "explain_obligation_calls": 0,
-                    "candidate_eval_calls": 0,
-                    "elapsed_ms": round(elapsed_ms, 4),
-                },
+                verifier_calls_charged=int(actual_cost["explain_obligation_calls"]),
+                actual_replay_cost=actual_cost,
                 replayed_historical_cost=None,
                 elapsed_ms=elapsed_ms,
                 reason=miss_reason,
             )
 
         work_theory = theory if mutate_theory else theory.clone()
-        ev_before = len(work_theory.verification_receipts.events)
         live_rep = fallback_execute_fn(work_theory, obs, proposed_action)
-        new_events = work_theory.verification_receipts.events[ev_before:]
-        real_verifier_calls = max(
-            1,
-            sum(1 for e in new_events if e["kind"] == "explain_obligation"),
-        )
-        cand_eval_calls = sum(1 for e in new_events if e["kind"] == "candidate_eval")
-        rej_calls = sum(1 for e in new_events if e["kind"] == "rejected_candidate_work")
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        actual_cost = {
-            "explain_obligation_calls": int(real_verifier_calls),
-            "candidate_eval_calls": int(cand_eval_calls),
-            "rejected_candidate_work_calls": int(rej_calls),
-            "elapsed_ms": round(elapsed_ms, 4),
-        }
+        actual_cost = _compute_receipt_delta_cost(theory.verification_receipts, ev_start, elapsed_ms)
         return ReplayOutcome(
             source="true_counterfactual_exec",
             executed=True,
@@ -1218,7 +1751,7 @@ class ExactCounterfactualReplayKernel:
             post_decision_state_digest=compute_decision_state_digest(work_theory),
             transition_record_digest=None,
             step_report=live_rep,
-            verifier_calls_charged=int(real_verifier_calls),
+            verifier_calls_charged=int(actual_cost["explain_obligation_calls"]),
             actual_replay_cost=actual_cost,
             replayed_historical_cost=None,
             elapsed_ms=elapsed_ms,
@@ -1235,11 +1768,14 @@ def configure_single_action_engine(
     engine: DialecticalRevisionEngine,
     proposed_action: str,
 ) -> DialecticalRevisionEngine:
-    """Restrict `engine` strictly to `proposed_action` (suppressing `_propose_local_expressions` leakage when != `Specialize`)."""
+    """Restrict `engine` strictly to `proposed_action` (marking `_m12_local_expressions_disabled` when != `Specialize`)."""
     act = str(proposed_action)
     engine.allowed_actions = frozenset({act})
     if act != "Specialize":
+        engine._m12_local_expressions_disabled = True  # type: ignore[attr-defined]
         engine._propose_local_expressions = lambda *args, **kwargs: []  # type: ignore[method-assign]
+    else:
+        engine._m12_local_expressions_disabled = False  # type: ignore[attr-defined]
     return engine
 
 
@@ -1309,7 +1845,9 @@ def generate_branching_replay_dataset(
 
 
 __all__ = [
+    "BUILTIN_WORLD_ORACLE_ID",
     "DEFAULT_VERIFIER_VERSION",
+    "REPLAY_CONFIG_SCHEMA_VERSION",
     "REPLAY_SCHEMA_VERSION",
     "ExactCounterfactualReplayKernel",
     "FallbackCounterfactualFn",
@@ -1319,7 +1857,6 @@ __all__ = [
     "RevisionTrajectoryStep",
     "TrajectoryRecorder",
     "build_single_action_replay_config",
-    "configure_single_action_engine",
     "compute_action_spec_digest",
     "compute_decision_state_digest",
     "compute_evidence_prefix_digest",
@@ -1328,7 +1865,10 @@ __all__ = [
     "compute_theory_semantic_digest",
     "compute_transition_lookup_key",
     "compute_transition_record_digest",
+    "configure_single_action_engine",
     "execute_single_action_counterfactual",
     "extract_engine_replay_config",
     "generate_branching_replay_dataset",
+    "is_complete_v3_replay_config",
+    "normalize_replay_execution_config",
 ]

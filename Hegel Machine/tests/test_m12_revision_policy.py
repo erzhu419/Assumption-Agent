@@ -83,6 +83,8 @@ def test_p1_07_non_peeking_logged_support_check_reports_not_evaluated_on_zero_hi
     assert lsc_recorded["zero_drift_verified"] is True
     assert lsc_recorded["sha256_mismatches_on_hits"] == 0
     assert lsc_recorded["decision_state_mismatches_on_hits"] == 0
+    assert lsc_recorded["total_actual_replay_explain_calls"] >= lsc_recorded["exact_cache_hits"]
+    assert lsc_recorded["total_replayed_historical_explain_calls"] > lsc_recorded["total_actual_replay_explain_calls"]
 
     # 2. `P1-07` Closure: On unseen worlds with `exact_cache_hits == 0`, NEVER claim `zero_drift_verified = True`!
     lsc_unseen = evaluate_logged_support_transition_consistency(policy, unseen_worlds, kernel)
