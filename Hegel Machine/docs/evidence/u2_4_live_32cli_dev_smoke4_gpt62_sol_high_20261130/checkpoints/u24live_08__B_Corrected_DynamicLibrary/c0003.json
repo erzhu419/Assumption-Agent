@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c19a461c2218401e8eaa03ce998c6c9a",
+  "run_id": "1a1117d682e71a05",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1a1117d682e71a05_c0003_ibn_hhrp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c19a461c2218401e8eaa03ce998c6c9a",
+      "attempt_uuid": "bc032e25b3424b84a0e35743ca091e1c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_02",
+      "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+      "request_sha256": "325849858c935199e9d7965f8febcdba4eed2c001f2eebde414472594b5ae65c",
+      "known_usage": {
+        "input_tokens": 13441,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2604,
+        "scope1_v2_cost_units": 16369.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16369.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "89bd9fb68ed988b8df00bfdbbf85a2c27a4c342f96521abee02c0e120df3d44b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_08__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe3c138db9ad31e9a3cfab23cdafd82fc8a321938e6dd4388116fd9911daf0e6",
+  "mode": "live",
+  "prompt_tokens": 13441,
+  "uncached_prompt_tokens": 5121,
+  "cached_tokens": 8320,
+  "completion_tokens": 2604,
+  "total_tokens": 16045,
+  "proxy_v1_u_025c_1o": 9805,
+  "proxy_v2_u_010c_4o": 16369,
+  "scope1_v2_cost_units": 16369.0,
+  "wall_ms": 64969.28,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, rows with k_a near 0.95 differ in response by about 1.78 as k_b changes, so a unary donor is not sufficient. Across the observed k_a range, dividing the response by c_01(k_a) gives an approximately affine function of k_b. That supports transferring the saturation shape with a variable gain rather than adding an independent offset. The first candidate leaves both validated historical explanations untouched; the alternatives test a domain-specific saturation scale or package the gain modulation as a reusable operator.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * k_b) * c_01(k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated saturation curve transfers to dom_2, with output gain affine in k_b and no additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_b, y approaches zero linearly as k_a approaches zero.",
+          "regime": "Small positive k_a with k_b in its observed range"
+        },
+        {
+          "expected_behavior": "At fixed k_b, y approaches a plateau. Across k_b levels, plateau heights increase linearly with k_b.",
+          "regime": "Large k_a at several fixed k_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "k_a * (A + B * k_b) / sqrt(1 + K * k_a ** 2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_2 has the same saturation form and affine gain modulation, but its saturation scale may differ from that of the donor domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing by the fitted affine gain, responses at different k_b levels trace one curve. Its transition from linear growth to saturation may occur at a different k_a than in the donor domains.",
+          "regime": "A sweep of k_a repeated at several fixed k_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_sat(k_a, 1 + K * k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input operator separates the validated saturation response from its multiplicative gain. The earlier domains are consistent with constant-gain instances; dom_2 tests a gain that varies with a second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing only the gain multiplies the response by the same factor at every nonzero driver value; it does not shift the onset of saturation.",
+          "regime": "Driver sweeps at two distinct positive gain levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "325849858c935199e9d7965f8febcdba4eed2c001f2eebde414472594b5ae65c",
+  "started_at_utc": "2026-11-30T15:14:43.662447+00:00",
+  "ended_at_utc": "2026-11-30T15:15:47.278880+00:00"
+}

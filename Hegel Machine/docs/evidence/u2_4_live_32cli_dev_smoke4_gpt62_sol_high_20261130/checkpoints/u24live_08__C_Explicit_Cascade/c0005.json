@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "b12b7322ff6e4c2e8b72a92c46762033",
+  "run_id": "6937c22c753d1e1c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "a54cb08ca24c5b4f92caac3cb0b36b4dbe1d5a9763db470deb3e2c7f1943163d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6937c22c753d1e1c_c0005_v9nvgj_o",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b12b7322ff6e4c2e8b72a92c46762033",
+      "attempt_uuid": "22e0a2d39e1248b88d09bdd062bab5ae",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "a54cb08ca24c5b4f92caac3cb0b36b4dbe1d5a9763db470deb3e2c7f1943163d",
+      "request_sha256": "e8263409f9d956920598f0269ceabebdc8bdb8cf814ee29498a01ad4581f7263",
+      "known_usage": {
+        "input_tokens": 14804,
+        "cached_input_tokens": 0,
+        "output_tokens": 2575,
+        "scope1_v2_cost_units": 25104.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25104.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a27330a7b42dc39735f0292d97929c9768ace730a4b4efba65f03d92bf05c065",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_08__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14804,
+  "uncached_prompt_tokens": 14804,
+  "cached_tokens": 0,
+  "completion_tokens": 2575,
+  "total_tokens": 17379,
+  "proxy_v1_u_025c_1o": 17379,
+  "proxy_v2_u_010c_4o": 25104,
+  "scope1_v2_cost_units": 25104.0,
+  "wall_ms": 64416.88,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 observations, c_01(m_0) divided by the observed response is nearly affine and increasing in m_1. This supports reusing the validated driver saturation while giving dom_4 a reciprocal gain rather than transferring the increasing affine gain from dom_2 or dom_3. The zero-baseline law accounts for the small-driver response and remains bounded at large m_0; the offset alternative tests a baseline that the data at positive m_0 do not rule out. Neither patch changes any historical node or concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a54cb08ca24c5b4f92caac3cb0b36b4dbe1d5a9763db470deb3e2c7f1943163d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 shares the validated driver saturation, but m_1 suppresses the response through a reciprocal affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, rises nearly linearly, and approaches a finite plateau.",
+          "regime": "Sweep m_0 from zero to large values at fixed m_1."
+        },
+        {
+          "expected_behavior": "The response decreases, and its reciprocal is affine in m_1.",
+          "regime": "Sweep m_1 at fixed positive m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a54cb08ca24c5b4f92caac3cb0b36b4dbe1d5a9763db470deb3e2c7f1943163d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same inhibitory saturation may sit above a constant baseline; the five observations do not establish that the baseline is nonzero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All m_1 levels converge to the same baseline c0 as m_0 approaches zero.",
+          "regime": "Measure near m_0 = 0 at several m_1 levels."
+        },
+        {
+          "expected_behavior": "The response approaches c0 from above, and the reciprocal of the baseline-subtracted response is affine in m_1.",
+          "regime": "Increase m_1 at fixed positive m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e8263409f9d956920598f0269ceabebdc8bdb8cf814ee29498a01ad4581f7263",
+  "started_at_utc": "2026-11-30T15:16:35.958529+00:00",
+  "ended_at_utc": "2026-11-30T15:17:38.701362+00:00"
+}

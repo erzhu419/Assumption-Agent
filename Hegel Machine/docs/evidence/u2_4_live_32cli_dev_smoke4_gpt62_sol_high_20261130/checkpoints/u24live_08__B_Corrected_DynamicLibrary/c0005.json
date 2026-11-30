@@ -1,0 +1,276 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "23776a189f5242f3a5199937a2c818b1",
+  "run_id": "1a1117d682e71a05",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "32899cd8d6bbd12c27e1f660312cc76b501f468ea4ebfc799dcda2234b9065c4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1a1117d682e71a05_c0005_lxvqq6t7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "23776a189f5242f3a5199937a2c818b1",
+      "attempt_uuid": "96380acce6474ea680b869296eab4584",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "32899cd8d6bbd12c27e1f660312cc76b501f468ea4ebfc799dcda2234b9065c4",
+      "request_sha256": "45e9032e2b0a1b51ad25acd662ec92eeb12320aea7f0c78357240485ee3337aa",
+      "known_usage": {
+        "input_tokens": 14780,
+        "cached_input_tokens": 0,
+        "output_tokens": 3456,
+        "scope1_v2_cost_units": 28604.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28604.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ee590c72254905e602240b5bb3d15855b5ac448e30408e20d745e8fcea8ffb73",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_08__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14780,
+  "uncached_prompt_tokens": 14780,
+  "cached_tokens": 0,
+  "completion_tokens": 3456,
+  "total_tokens": 18236,
+  "proxy_v1_u_025c_1o": 18236,
+  "proxy_v2_u_010c_4o": 28604,
+  "scope1_v2_cost_units": 28604.0,
+  "wall_ms": 93896.99,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all five dom_4 rows, c_01(m_0) divided by the observed response is nearly affine and increasing in m_1. The unmodulated donors omit this dependence, while the bivariate donors have an increasing affine gain rather than reciprocal attenuation. Reusing c_01 as the driver kernel preserves the historical explanations and gives a zero-baseline law with a finite plateau. The five rows do not directly test the origin or independently establish the saturation scale, so the offset and driver-rescaling candidates test those assumptions separately. The nearly identical curvature parameters of c_01 and c_02 also motivate a reusable gain-ratio operator, without assuming that transfer through the new operator has already been validated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "32899cd8d6bbd12c27e1f660312cc76b501f468ea4ebfc799dcda2234b9065c4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 reuses the validated driver saturation, with a reciprocal affine gain in m_1 and no additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At every fixed positive m_0, the response decreases with m_1, and c_01(m_0) divided by the response follows the same rising straight line across driver levels.",
+          "regime": "Held-out sweeps of nonnegative m_1 at several fixed positive m_0 values"
+        },
+        {
+          "expected_behavior": "The response approaches zero linearly near the origin and levels off at a modifier-dependent plateau at large m_0.",
+          "regime": "Driver sweeps at fixed m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "32899cd8d6bbd12c27e1f660312cc76b501f468ea4ebfc799dcda2234b9065c4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_01(m_0) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common additive baseline is an alternative if the zero-origin prediction fails near m_0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All modifier levels approach the same intercept c0; after subtracting that intercept, the reciprocal affine gain still holds.",
+          "regime": "Repeated measurements near m_0 = 0 at several m_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "32899cd8d6bbd12c27e1f660312cc76b501f468ea4ebfc799dcda2234b9065c4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(K * m_0) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "K"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ],
+        "K": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation shape and reciprocal gain may transfer even if dom_4 has a different driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After normalizing each curve by its plateau, the curves coincide and have a single saturation scale independent of m_1.",
+          "regime": "Dense m_0 sweeps across the transition to saturation at multiple m_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "32899cd8d6bbd12c27e1f660312cc76b501f468ea4ebfc799dcda2234b9065c4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_sat_ratio(m_0, 0, B * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One saturation kernel with separate numerator and denominator gain inputs can represent the unmodulated, affine-enhanced, and reciprocally attenuated branches without changing the validated historical nodes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Setting both gain inputs to zero recovers the unmodulated saturation. With only the numerator input active, the plateau changes affinely; with only the denominator input active, the inverse plateau changes affinely.",
+          "regime": "Cross-domain tests of gain modulation over driver sweeps extending into saturation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_ratio",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1",
+          "__a2"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1) / (1 + __a2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a2",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "45e9032e2b0a1b51ad25acd662ec92eeb12320aea7f0c78357240485ee3337aa",
+  "started_at_utc": "2026-11-30T15:17:06.475115+00:00",
+  "ended_at_utc": "2026-11-30T15:18:38.156710+00:00"
+}

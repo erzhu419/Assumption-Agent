@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ee7cc5f1f3a142918c9e575d30660b5d",
+  "run_id": "41595fb5be9c71b9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "3b928c9a6c5fd90639c8979e88be35eae256e521e03e40b76a166ef26072d386",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_41595fb5be9c71b9_c0005_0vi7ba0m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ee7cc5f1f3a142918c9e575d30660b5d",
+      "attempt_uuid": "16cfd78e3ac94e30a90d89a548a50d5b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "3b928c9a6c5fd90639c8979e88be35eae256e521e03e40b76a166ef26072d386",
+      "request_sha256": "8781cd368106741b590e99e6b4955bbe099ecbcb1ed64d0dd70e6ebc3035d501",
+      "known_usage": {
+        "input_tokens": 14766,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2249,
+        "scope1_v2_cost_units": 16274.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16274.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a448ec12b33d9695fb71fc40ce9e8a9ca038118290bcdea22a564c504f3e7b20",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_08__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14766,
+  "uncached_prompt_tokens": 6446,
+  "cached_tokens": 8320,
+  "completion_tokens": 2249,
+  "total_tokens": 17015,
+  "proxy_v1_u_025c_1o": 10775,
+  "proxy_v2_u_010c_4o": 16274,
+  "scope1_v2_cost_units": 16274.0,
+  "wall_ms": 72101.02,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all five dom_4 rows, c_01(m_0) divided by the observed response is nearly a straight line in m_1. That supports reciprocal attenuation rather than direct affine gain. Reusing c_01 preserves the saturation shape without changing any historical explanation. The offset-free law is the simpler candidate and accounts for both the smallest and largest observed m_0 values; the baseline variant tests a near-zero limit that the current batch does not measure.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3b928c9a6c5fd90639c8979e88be35eae256e521e03e40b76a166ef26072d386",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 shares the validated c_01 saturation curve, but m_1 attenuates the response through a reciprocal gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive m_0, c_01(m_0) divided by the response is affine in m_1 with positive slope.",
+          "regime": "Vary m_1 while holding m_0 fixed."
+        },
+        {
+          "expected_behavior": "The response approaches zero with m_0 and rises toward a finite plateau. Increasing m_1 lowers that plateau.",
+          "regime": "Sweep m_0 from near zero into saturation at several fixed m_1 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3b928c9a6c5fd90639c8979e88be35eae256e521e03e40b76a166ef26072d386",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + B * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same reciprocal attenuation may act on a saturating response above a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All m_1 levels converge to the same baseline c0. A reproducibly nonzero limit distinguishes this model from the offset-free form.",
+          "regime": "Measure near m_0 = 0 at several m_1 levels."
+        },
+        {
+          "expected_behavior": "After subtracting the baseline, the reciprocal of the saturation plateau is affine in m_1.",
+          "regime": "Vary m_1 at large m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8781cd368106741b590e99e6b4955bbe099ecbcb1ed64d0dd70e6ebc3035d501",
+  "started_at_utc": "2026-11-30T15:16:52.482216+00:00",
+  "ended_at_utc": "2026-11-30T15:18:03.164644+00:00"
+}

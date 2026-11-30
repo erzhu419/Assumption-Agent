@@ -1,0 +1,99 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "351205c5285b4da0a100a594bd7657db",
+  "run_id": "73367f841d767d9e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4b752d1104619886edce54de3add435120dd137a37337457c54e7950b22157bc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_73367f841d767d9e_c0002_p1p08ymf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "351205c5285b4da0a100a594bd7657db",
+      "attempt_uuid": "f1e8272fca5246a3980f78e454cbe7cb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_01",
+      "base_theory_sha256": "4b752d1104619886edce54de3add435120dd137a37337457c54e7950b22157bc",
+      "request_sha256": "b5342a04f9ea848f42b11ab2af44cead92cdca3c697544a2e957fe947a8c6ee3",
+      "known_usage": {
+        "input_tokens": 11324,
+        "cached_input_tokens": 7552,
+        "output_tokens": 605,
+        "scope1_v2_cost_units": 6947.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6947.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d91ed5f744ed1eabd6b1812ae5fd58e0a0051664ca35f1bef3f61bc9b74cc5ee",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_00__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fb845ce7fd70056237ef948fb7e02fdf2253ed3fafde34d8af4ebb995d6457b7",
+  "mode": "live",
+  "prompt_tokens": 11324,
+  "uncached_prompt_tokens": 3772,
+  "cached_tokens": 7552,
+  "completion_tokens": 605,
+  "total_tokens": 11929,
+  "proxy_v1_u_025c_1o": 6265,
+  "proxy_v2_u_010c_4o": 6947,
+  "scope1_v2_cost_units": 6947.2,
+  "wall_ms": 28058.44,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response has a trough near the driver value where the dom_0 law peaks, consistent with an affine transformation that reverses the output sign. The diagnostic maps b_v to the donor driver and reports an RMSE of 0.040986, below the dom_1 tolerance of 0.045. This supports testing reuse before adding a separate law, but both batches still require host verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4b752d1104619886edce54de3add435120dd137a37337457c54e7950b22157bc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 rise-and-attenuation law in dom_1, mapping the driver to b_v and allowing an affine output transformation that turns the donor's peak into a trough.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As b_v increases, the response falls to one smooth minimum near 1.4 and then rises through the rest of the observed range.",
+          "regime": "dom_1 across the observed b_v range"
+        },
+        {
+          "expected_behavior": "At fixed b_v, varying b_u does not systematically change the response.",
+          "regime": "dom_1 at matched b_v values"
+        },
+        {
+          "expected_behavior": "The unified model still reproduces the positive peak and declining tail within the original batch tolerance of 0.042 RMSE.",
+          "regime": "Historical dom_0 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b5342a04f9ea848f42b11ab2af44cead92cdca3c697544a2e957fe947a8c6ee3",
+  "started_at_utc": "2026-11-30T15:14:39.876905+00:00",
+  "ended_at_utc": "2026-11-30T15:15:07.258661+00:00"
+}
