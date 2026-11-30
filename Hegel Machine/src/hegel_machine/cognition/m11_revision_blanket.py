@@ -28,14 +28,17 @@ from .m11_contracts import (
     ExplanationObligation,
     PredictionResult,
     RevisionBlanketResult,
+    SymbolicMechanism,
     TheoryNode,
     VALID_IN_SCOPE,
     WorldObservation,
 )
 from .m11_theory_state import (
     GlobalTheoryState,
+    build_feature_env,
     canonicalize_basis_skeleton,
     evaluate_basis_matrix,
+    evaluate_basis_term,
     extract_basis_variables,
 )
 
@@ -43,7 +46,7 @@ if TYPE_CHECKING:
     from .m11_dialectical_engine import DialecticalRevisionEngine
 
 
-M11_CONFLICT_CAUSES: tuple[str, ...] = (
+LEGACY_M11_CONFLICT_CAUSES: tuple[str, ...] = (
     "noise_only",
     "parametric_shift",
     "localized_regime_exception",
@@ -51,6 +54,11 @@ M11_CONFLICT_CAUSES: tuple[str, ...] = (
     "interventional_causal_refutation",
     "cross_domain_unification_opportunity",
     "multi_branch_generalization_opportunity",
+)
+
+M11_CONFLICT_CAUSES: tuple[str, ...] = (
+    *LEGACY_M11_CONFLICT_CAUSES,
+    "wormhole_morphism_mismatch",
 )
 
 
@@ -193,26 +201,96 @@ class ContradictionEngine:
 
         seen_digests: set[str] = set()
         for nd in theory.active_nodes():
-            if nd.domain == obs.domain or not nd.basis_terms:
+            if nd.domain == obs.domain or (not nd.basis_terms and not nd.metadata.get("symbolic_mechanism")):
                 continue
-            src_vars, abstract_terms, skel_digest = canonicalize_basis_skeleton(nd.basis_terms)
+            sym_raw = nd.metadata.get("symbolic_mechanism")
+            sym_mech: SymbolicMechanism | None = None
+            if sym_raw is not None:
+                try:
+                    sym_mech = sym_raw if isinstance(sym_raw, SymbolicMechanism) else SymbolicMechanism.from_dict(sym_raw)
+                    p_set = set(sym_mech.linear_parameters) | set(sym_mech.nonlinear_parameters)
+                    src_vars = [v for v in extract_basis_variables([sym_mech.expression]) if v not in p_set]
+                    abstract_terms = [sym_mech.expression]
+                    skel_digest = f"sym:{sym_mech.expression}"
+                except (TypeError, ValueError, SyntaxError):
+                    continue
+            else:
+                src_vars, abstract_terms, skel_digest = canonicalize_basis_skeleton(nd.basis_terms)
             k = len(src_vars)
             if k == 0 or k > n_feats or k > 4 or skel_digest in seen_digests:
                 continue
             seen_digests.add(skel_digest)
+
+            # Gather donor feature statistics if available for L3 affine/scale match probing
+            donor_obls = [
+                obl.observation
+                for obl in theory.obligations.values()
+                if obl.domain == nd.domain and obl.ever_validated and obl.observation.x_rows
+            ]
+            donor_stats: list[tuple[float, float]] = []
+            if donor_obls:
+                d_role_map = theory._effective_role_map(nd, nd.domain)
+                x_d_cat = np.vstack([np.asarray(b.x_rows, dtype=float) for b in donor_obls])
+                d_fnames = donor_obls[0].feature_names
+                for sv in src_vars:
+                    phys_col = d_role_map.get(sv, sv)
+                    if phys_col in d_fnames:
+                        col_vals = x_d_cat[:, d_fnames.index(phys_col)]
+                        donor_stats.append((float(np.mean(col_vals)), max(float(np.std(col_vals)), 1e-6)))
+                    else:
+                        donor_stats.append((0.0, 1.0))
+
             best_perm_rmse = float("inf")
             best_role_map: dict[str, str] = {}
+            best_kind = "role_permutation"
             for perm in permutations(obs.feature_names, k):
                 role_map = {f"__r{idx}": fname for idx, fname in enumerate(perm)}
-                try:
-                    design = evaluate_basis_matrix(abstract_terms, obs.feature_names, x_arr, feature_role_map=role_map)
-                    _, fit_rmse, _ = _ols_fit_rmse_and_r2(design, y_arr)
-                except (KeyError, ValueError):
-                    continue
-                if fit_rmse < best_perm_rmse:
-                    best_perm_rmse = fit_rmse
-                    best_role_map = role_map
-            if best_perm_rmse <= obs.tolerance * 1.10:
+                if sym_mech is None:
+                    try:
+                        design = evaluate_basis_matrix(abstract_terms, obs.feature_names, x_arr, feature_role_map=role_map)
+                        _, fit_rmse, _ = _ols_fit_rmse_and_r2(design, y_arr)
+                        if fit_rmse < best_perm_rmse:
+                            best_perm_rmse = fit_rmse
+                            best_role_map = role_map
+                            best_kind = "role_permutation"
+                    except (KeyError, ValueError):
+                        pass
+
+                # Also probe moment-standardized L3 affine/scale morphism `y_B ~ s_y * f_A(s_x * x_B + t_x) + t_y`
+                if len(donor_stats) == k and x_arr.shape[0] >= 3:
+                    try:
+                        z_env: dict[str, np.ndarray] = {}
+                        for idx_v, (sv, tgt_f) in enumerate(zip(src_vars, perm)):
+                            col_t = x_arr[:, obs.feature_names.index(tgt_f)]
+                            std_t = float(np.std(col_t))
+                            mu_d, std_d = donor_stats[idx_v]
+                            if std_t > 1e-6:
+                                z_col = (std_d / std_t) * (col_t - float(np.mean(col_t))) + mu_d
+                            else:
+                                z_col = col_t
+                            z_env[sv] = z_col
+                            z_env[f"__r{idx_v}"] = z_col
+                        if sym_mech is not None:
+                            g_pred = np.broadcast_to(
+                                evaluate_basis_term(sym_mech.expression, {**z_env, **sym_mech.parameter_values}, strict=False),
+                                (x_arr.shape[0],),
+                            )
+                        else:
+                            cols_g = [
+                                np.broadcast_to(evaluate_basis_term(t, z_env, strict=False), (x_arr.shape[0],))
+                                for t in abstract_terms
+                            ]
+                            g_pred = np.column_stack(cols_g) @ np.asarray(nd.weights, dtype=float)
+                        if np.all(np.isfinite(g_pred)) and float(np.std(g_pred)) > 1e-9:
+                            phi_aff = np.column_stack([g_pred, np.ones(x_arr.shape[0], dtype=float)])
+                            _, aff_rmse, _ = _ols_fit_rmse_and_r2(phi_aff, y_arr)
+                            if aff_rmse < best_perm_rmse:
+                                best_perm_rmse = aff_rmse
+                                best_role_map = role_map
+                                best_kind = "affine_scale"
+                    except (KeyError, ValueError, SyntaxError, ArithmeticError):
+                        pass
+            if best_perm_rmse <= obs.tolerance * 1.15:
                 matches.append(
                     {
                         "source_node_id": nd.node_id,
@@ -220,6 +298,7 @@ class ContradictionEngine:
                         "skeleton_digest": skel_digest,
                         "best_rmse": round(best_perm_rmse, 6),
                         "role_map": best_role_map,
+                        "morphism_kind": best_kind,
                     }
                 )
         matches.sort(key=lambda item: float(item["best_rmse"]))
@@ -321,13 +400,63 @@ class ContradictionEngine:
                     },
                 )
 
+        # 2b. Wormhole morphism mismatch (`U1.1`): target node bound by a `GeneralizedWormhole` fails while its
+        # source donor remains active and empirically validated on the donor domain!
+        if explanation_path and theory.wormholes:
+            for nid in reversed(explanation_path):
+                nd = theory.nodes.get(nid)
+                if nd is None or nd.domain != obs.domain:
+                    continue
+                bound_wh = None
+                b_wid = nd.metadata.get("bound_wormhole_id")
+                if b_wid is not None and str(b_wid) in theory.wormholes:
+                    cand_wh = theory.wormholes[str(b_wid)]
+                    if cand_wh.epistemic_status != "revoked":
+                        bound_wh = cand_wh
+                if bound_wh is None:
+                    for cand_wh in theory.wormholes.values():
+                        if cand_wh.target_node_id == nid and cand_wh.epistemic_status != "revoked":
+                            bound_wh = cand_wh
+                            break
+                if bound_wh is None:
+                    continue
+                donor_nd = theory.nodes.get(bound_wh.source_node_id)
+                if donor_nd is None or donor_nd.epistemic_status != "active":
+                    continue
+                donor_obls = [
+                    obl
+                    for obl in theory.obligations.values()
+                    if obl.ever_validated
+                    and (obl.domain == donor_nd.domain or donor_nd.node_id in obl.explanation_path)
+                ]
+                if donor_obls and all(obl.is_currently_validated for obl in donor_obls):
+                    return ConflictDiagnosis(
+                        conflict_kind="wormhole_morphism_mismatch",
+                        residual_rmse=rmse,
+                        tolerance=obs.tolerance,
+                        explanation_path=list(explanation_path),
+                        recommended_actions=["Unify", "Specialize", "LocalRefit"],
+                        candidate_causes=["wormhole_morphism_mismatch", "localized_regime_exception"],
+                        diagnostics={
+                            "wormhole_id": bound_wh.wormhole_id,
+                            "source_node_id": donor_nd.node_id,
+                            "source_domain": donor_nd.domain,
+                            "target_node_id": nid,
+                            "donor_validated_obligations": len(donor_obls),
+                        },
+                    )
+
         # 3. Cross-domain unification opportunity (especially when current domain is new or lacks nonlinear law)
         cross_matches = cls._find_cross_domain_matches(theory, obs, x_arr, y_arr)
         domain_active = theory.active_nodes(obs.domain)
         if cross_matches and (
             not domain_active
+            or cross_matches[0].get("morphism_kind") == "affine_scale"
             or len(cross_matches[0].get("role_map", {})) >= 1
-            and any("*" in t or "/" in t for t in theory.nodes[cross_matches[0]["source_node_id"]].basis_terms)
+            and (
+                bool(theory.nodes[cross_matches[0]["source_node_id"]].metadata.get("symbolic_mechanism"))
+                or any("*" in t or "/" in t for t in theory.nodes[cross_matches[0]["source_node_id"]].basis_terms)
+            )
         ):
             return ConflictDiagnosis(
                 conflict_kind="cross_domain_unification_opportunity",
@@ -555,6 +684,17 @@ class DynamicRevisionBlanket:
 
         if "wormhole_interface_vars" in v.metadata:
             return {str(x) for x in v.metadata["wormhole_interface_vars"]}, float(v.lipschitz_bound)
+
+        # Check first-class `GeneralizedWormhole` registry (`U1.1`)
+        for wh in theory.wormholes.values():
+            if wh.epistemic_status == "revoked":
+                continue
+            if {wh.source_node_id, wh.target_node_id} == {u.node_id, v.node_id}:
+                rmap = wh.input_mapping.get("role_map") or {}
+                lip = float(wh.preservation_contract.get("lipschitz_factor", 1.0))
+                if wh.source_node_id == u.node_id:
+                    return {str(k) for k in rmap.keys()}, lip
+                return {str(val) for val in rmap.values()}, lip
 
         # Check PhilosophicalForest HorizontalWormholeEdge registry
         for wh in theory.forest.horizontal_wormhole_edges.values():
@@ -870,23 +1010,45 @@ class DynamicRevisionBlanket:
 
         states = (theory, candidate_theory)
         children: dict[str, set[str]] = {}
+        wormhole_targets: dict[str, set[str]] = {}
         for state in states:
             for node in state.nodes.values():
                 for pid in node.parent_node_ids:
                     children.setdefault(pid, set()).add(node.node_id)
+            for wh in state.wormholes.values():
+                if wh.epistemic_status != "revoked":
+                    wormhole_targets.setdefault(wh.source_node_id, set()).add(wh.target_node_id)
 
-        b_verify_set = set(changed_ids)
-        b_inspect_set = set(changed_ids)
+        old_wh_ids = set(theory.wormholes)
+        new_wh_ids = set(candidate_theory.wormholes)
+        changed_wh_ids = old_wh_ids ^ new_wh_ids
+        for wid in old_wh_ids & new_wh_ids:
+            if theory.wormholes[wid].to_dict() != candidate_theory.wormholes[wid].to_dict():
+                changed_wh_ids.add(wid)
+
+        wormhole_affected_targets: set[str] = set()
+        for wid in changed_wh_ids:
+            for state in states:
+                wh_obj = state.wormholes.get(wid)
+                if wh_obj is not None:
+                    wormhole_affected_targets.add(wh_obj.target_node_id)
+
+        b_verify_set = set(changed_ids) | wormhole_affected_targets
+        b_inspect_set = set(b_verify_set)
         d_sep_stopped: set[str] = set()
-        queue: deque[str] = deque(sorted(changed_ids))
+        queue: deque[str] = deque(sorted(b_verify_set))
         while queue:
             nid = queue.popleft()
             for cid in sorted(children.get(nid, ())):
                 if cid not in b_verify_set:
                     b_verify_set.add(cid)
                     queue.append(cid)
+            for wt_id in sorted(wormhole_targets.get(nid, ())):
+                if wt_id not in b_verify_set:
+                    b_verify_set.add(wt_id)
+                    queue.append(wt_id)
 
-            # Parent lists are authoritative for prediction. Wormhole links only guide inspection.
+            # Parent lists & active GeneralizedWormholes govern prediction; peer links guide inspection.
             for state in states:
                 node = state.nodes.get(nid)
                 if node is None:
@@ -902,6 +1064,11 @@ class DynamicRevisionBlanket:
                         state, node, peer, is_interventional=is_interventional, intervened_var=intervened_var
                     ):
                         d_sep_stopped.add(wid)
+                for wh in state.wormholes.values():
+                    if wh.source_node_id == nid and wh.target_node_id in state.nodes:
+                        b_inspect_set.add(wh.target_node_id)
+                    elif wh.target_node_id == nid and wh.source_node_id in state.nodes:
+                        b_inspect_set.add(wh.source_node_id)
 
         d_sep_stopped -= b_verify_set
         b_inspect_set |= b_verify_set
@@ -941,15 +1108,25 @@ class DynamicRevisionBlanket:
                     affected_domains.add(node.domain)
 
         old_digests: dict[str, str] = {}
+        new_digests: dict[str, str] = {}
         old_predictors: dict[str, list[TheoryNode]] = {}
         changed_routes: dict[str, list[tuple[GlobalTheoryState, TheoryNode]]] = {}
+        route_check_ids = changed_ids | wormhole_affected_targets
+        wormhole_changed_domains = {
+            state.nodes[tid].domain
+            for tid in (b_verify_set - changed_ids) | wormhole_affected_targets
+            for state in states
+            if tid in state.nodes
+        }
         for domain in {obl.domain for obl in theory.obligations.values()}:
             old_digests[domain] = theory.domain_guard_digest(domain)
+            if domain in wormhole_changed_domains:
+                new_digests[domain] = candidate_theory.domain_guard_digest(domain)
             old_predictors[domain] = theory._predictive_routing_candidates(domain)
             routes: list[tuple[GlobalTheoryState, TheoryNode]] = []
             for state, other in ((theory, candidate_theory), (candidate_theory, theory)):
                 eligible_ids = {node.node_id for node in state.routing_candidates_for_domain(domain)}
-                for nid in sorted(changed_ids):
+                for nid in sorted(route_check_ids):
                     node = state.nodes.get(nid)
                     if node is None:
                         continue
@@ -970,12 +1147,14 @@ class DynamicRevisionBlanket:
                 nid in theory.nodes and theory.nodes[nid].version == version
                 for nid, version in obl.bound_node_versions.items()
             )
+            wh_domain_changed = domain in wormhole_changed_domains and new_digests.get(domain) != old_digests[domain]
             if (
                 eid == conflict_evidence_id
                 or not _has_reusable_prediction(obl)
                 or bound_changed
                 or not versions_match
                 or old_digests[domain] != obl.bound_guard_digest
+                or wh_domain_changed
                 or (
                     changed_routes[domain]
                     and cls._routing_rows_need_recheck(obl, theory, old_predictors[domain], changed_routes[domain])
@@ -987,7 +1166,7 @@ class DynamicRevisionBlanket:
 
         return RevisionBlanketResult(
             conflict_evidence_id=conflict_evidence_id,
-            b_edit_nodes=sorted(changed_ids),
+            b_edit_nodes=sorted(changed_ids | wormhole_affected_targets),
             b_verify_nodes=sorted(b_verify_set),
             b_inspect_nodes=sorted(b_inspect_set),
             b_boundary_nodes=sorted(boundary_certs),

@@ -58,12 +58,25 @@ from .m11_theory_state import GlobalTheoryState
 DEFAULT_VERIFIER_VERSION: str = "m11_v2"
 REPLAY_SCHEMA_VERSION: str = "m12_exact_replay_v3_c2_c3"
 REPLAY_CONFIG_SCHEMA_VERSION: str = "m12_replay_config_v3"
+REPLAY_CONFIG_SCHEMA_VERSION_V4: str = "m12_replay_config_v4"
 BUILTIN_WORLD_ORACLE_ID: str = "builtin_deterministic_world_oracle_v1"
 
 DEFAULT_LAMBDA_MDL: float = 0.03
 DEFAULT_MU_COST: float = 0.005
 DEFAULT_TIE_MARGIN: float = 0.045
 FITTER_SOLVER_VERSION: str = "bounded_lsq_multistart_v2"
+
+# Stage U1 (`U1.2`–`U1.4`) default execution parameters:
+DEFAULT_EPISTEMIC_SCORING_MODE: str = "legacy_mdl"
+VALID_EPISTEMIC_SCORING_MODES: frozenset[str] = frozenset({"legacy_mdl", "corroboration_aware"})
+DEFAULT_DOF_PENALTY_GAMMA: float = 0.25
+DEFAULT_ACTIVE_DISAMBIGUATION_MODE: str = "score_tie"
+VALID_ACTIVE_DISAMBIGUATION_MODES: frozenset[str] = frozenset({"score_tie", "predictive_underdetermination"})
+DEFAULT_MAX_ACTIVE_QUERIES: int = 2
+DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL: int = 3
+DEFAULT_DISAGREEMENT_TOL_MULTIPLIER: float = 3.0
+DEFAULT_POLICY_OBJECTIVE_MODE: str = "none"
+VALID_POLICY_OBJECTIVE_MODES: frozenset[str] = frozenset({"none", "legacy_log_cost", "cost_normalized_roi"})
 
 REQUIRED_V3_CONFIG_KEYS: frozenset[str] = frozenset(
     {
@@ -86,7 +99,21 @@ REQUIRED_V3_CONFIG_KEYS: frozenset[str] = frozenset(
     }
 )
 
-ALLOWED_INPUT_CONFIG_KEYS: frozenset[str] = REQUIRED_V3_CONFIG_KEYS | frozenset(
+U1_V4_EXTENSION_KEYS: frozenset[str] = frozenset(
+    {
+        "epistemic_scoring_mode",
+        "dof_penalty_gamma",
+        "active_disambiguation_mode",
+        "max_active_queries",
+        "active_query_points_per_call",
+        "disagreement_tol_multiplier",
+        "policy_objective_mode",
+    }
+)
+
+REQUIRED_V4_CONFIG_KEYS: frozenset[str] = REQUIRED_V3_CONFIG_KEYS | U1_V4_EXTENSION_KEYS
+
+ALLOWED_INPUT_CONFIG_KEYS: frozenset[str] = REQUIRED_V4_CONFIG_KEYS | frozenset(
     {
         "unsupported_config_reason",
         "schema_version",
@@ -184,23 +211,28 @@ def compute_decision_state_digest(
         if incoming_obs is not None
         else None
     )
-    return canonical_json_hash(
-        {
-            "schema_version": "m12_decision_state_v2",
-            "theory_semantic_digest": theory.theory_sha256(),
-            "theory_version": int(theory.theory_version),
-            "next_candidate_seq": int(theory.next_candidate_seq),
-            "node_order": [str(nid) for nid in theory.nodes.keys()],
-            "nodes": {str(nid): nd.to_dict() for nid, nd in theory.nodes.items()},
-            "forest": theory._serialize_forest(),
-            "certificates": [asdict(cert) for cert in theory.certificates],
-            "obligation_order": [str(eid) for eid in theory.obligations.keys()],
-            "obligations": obligations_payload,
-            "incoming_observation": incoming_payload,
-            "extra_decision_context": extra_decision_context or {},
-        },
-        length=64,
-    )
+    payload: dict[str, Any] = {
+        "schema_version": "m12_decision_state_v2",
+        "theory_semantic_digest": theory.theory_sha256(),
+        "theory_version": int(theory.theory_version),
+        "next_candidate_seq": int(theory.next_candidate_seq),
+        "node_order": [str(nid) for nid in theory.nodes.keys()],
+        "nodes": {str(nid): nd.to_dict() for nid, nd in theory.nodes.items()},
+        "forest": theory._serialize_forest(),
+        "certificates": [asdict(cert) for cert in theory.certificates],
+        "obligation_order": [str(eid) for eid in theory.obligations.keys()],
+        "obligations": obligations_payload,
+        "incoming_observation": incoming_payload,
+        "extra_decision_context": extra_decision_context or {},
+    }
+    # Preserve exact legacy digest when `wormholes` is empty; bind sorted `GeneralizedWormhole` state when non-empty!
+    wormholes_map = getattr(theory, "wormholes", None)
+    if isinstance(wormholes_map, dict) and wormholes_map:
+        payload["wormholes"] = {
+            str(wid): (wh.to_dict() if hasattr(wh, "to_dict") else deepcopy(wh))
+            for wid, wh in sorted(wormholes_map.items())
+        }
+    return canonical_json_hash(payload, length=64)
 
 
 def compute_snapshot_content_digest(snapshot: dict[str, Any] | None) -> str | None:
@@ -307,6 +339,8 @@ def _identify_replay_callback(callback: Any, role: str) -> tuple[bool, str | Non
         in {
             "hegel_machine.cognition.m11_benchmark_worlds",
             "hegel_machine.cognition.m12_revision_policy",
+            "run_u1_unified_kernel_validation",
+            "scripts.run_u1_unified_kernel_validation",
         }
         and getattr(callback, "__name__", "") in {"active_query_oracle", "_oracle", "_wrapped_oracle"}
     ):
@@ -314,12 +348,7 @@ def _identify_replay_callback(callback: Any, role: str) -> tuple[bool, str | Non
     return False, f"unidentifiable:{type(callback).__qualname__}", f"unidentifiable_{role}_callback"
 
 
-def is_complete_v3_replay_config(cfg: Any) -> bool:
-    """Return `True` iff `cfg` is a complete, supported `m12_replay_config_v3` dictionary."""
-    if not isinstance(cfg, dict):
-        return False
-    if cfg.get("config_schema_version") != REPLAY_CONFIG_SCHEMA_VERSION:
-        return False
+def _validate_base_v3_fields(cfg: dict[str, Any]) -> bool:
     if not REQUIRED_V3_CONFIG_KEYS.issubset(cfg.keys()):
         return False
     if cfg.get("config_supported_for_exact_replay") is not True:
@@ -340,13 +369,84 @@ def is_complete_v3_replay_config(cfg: Any) -> bool:
     return ok_extra
 
 
+def is_complete_v3_replay_config(cfg: Any) -> bool:
+    """Return `True` iff `cfg` is a complete, supported `m12_replay_config_v3` dictionary."""
+    if not isinstance(cfg, dict):
+        return False
+    if cfg.get("config_schema_version") != REPLAY_CONFIG_SCHEMA_VERSION:
+        return False
+    return _validate_base_v3_fields(cfg)
+
+
+def is_complete_v4_replay_config(cfg: Any) -> bool:
+    """Return `True` iff `cfg` is a complete, supported `m12_replay_config_v4` (`U1.4`) dictionary."""
+    if not isinstance(cfg, dict):
+        return False
+    if cfg.get("config_schema_version") != REPLAY_CONFIG_SCHEMA_VERSION_V4:
+        return False
+    if not REQUIRED_V4_CONFIG_KEYS.issubset(cfg.keys()):
+        return False
+    if not _validate_base_v3_fields(cfg):
+        return False
+    if cfg.get("epistemic_scoring_mode") not in VALID_EPISTEMIC_SCORING_MODES:
+        return False
+    gamma = cfg.get("dof_penalty_gamma")
+    if not isinstance(gamma, (int, float)) or isinstance(gamma, bool) or not math.isfinite(float(gamma)) or float(gamma) < 0.0:
+        return False
+    if cfg.get("active_disambiguation_mode") not in VALID_ACTIVE_DISAMBIGUATION_MODES:
+        return False
+    max_q = cfg.get("max_active_queries")
+    if not isinstance(max_q, int) or isinstance(max_q, bool) or max_q < 0:
+        return False
+    q_pts = cfg.get("active_query_points_per_call")
+    if not isinstance(q_pts, int) or isinstance(q_pts, bool) or q_pts < 1:
+        return False
+    tol_mult = cfg.get("disagreement_tol_multiplier")
+    if (
+        not isinstance(tol_mult, (int, float))
+        or isinstance(tol_mult, bool)
+        or not math.isfinite(float(tol_mult))
+        or float(tol_mult) <= 0.0
+    ):
+        return False
+    if cfg.get("policy_objective_mode") not in VALID_POLICY_OBJECTIVE_MODES:
+        return False
+    return True
+
+
+def is_supported_replay_config(cfg: Any) -> bool:
+    """Return `True` iff `cfg` is a complete, supported `v3` or `v4` replay execution configuration."""
+    return is_complete_v3_replay_config(cfg) or is_complete_v4_replay_config(cfg)
+
+
+def _has_nondefault_u1_values(
+    *,
+    epistemic_scoring_mode: str,
+    dof_penalty_gamma: float,
+    active_disambiguation_mode: str,
+    max_active_queries: int,
+    active_query_points_per_call: int,
+    disagreement_tol_multiplier: float,
+    policy_objective_mode: str,
+) -> bool:
+    return (
+        epistemic_scoring_mode != DEFAULT_EPISTEMIC_SCORING_MODE
+        or abs(float(dof_penalty_gamma) - DEFAULT_DOF_PENALTY_GAMMA) > 1e-12
+        or active_disambiguation_mode != DEFAULT_ACTIVE_DISAMBIGUATION_MODE
+        or int(max_active_queries) != DEFAULT_MAX_ACTIVE_QUERIES
+        or int(active_query_points_per_call) != DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL
+        or abs(float(disagreement_tol_multiplier) - DEFAULT_DISAGREEMENT_TOL_MULTIPLIER) > 1e-12
+        or policy_objective_mode != DEFAULT_POLICY_OBJECTIVE_MODE
+    )
+
+
 def extract_engine_replay_config(
     engine: DialecticalRevisionEngine,
     *,
     verifier_version: str = DEFAULT_VERIFIER_VERSION,
     extra_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Extract the complete canonical `m12_replay_config_v3` dict from a live `DialecticalRevisionEngine`."""
+    """Extract canonical `m12_replay_config_v3` (when U1 defaults hold) or `m12_replay_config_v4` (`U1.4`)."""
     reasons: list[str] = []
     arm = str(engine.arm)
     if arm not in M11_ABLATION_ARMS:
@@ -364,6 +464,74 @@ def extract_engine_replay_config(
     lambda_val = round(float(raw_lambda), 12) if numeric_ok else 0.0
     mu_val = round(float(raw_mu), 12) if numeric_ok else 0.0
     tie_val = round(float(raw_tie), 12) if numeric_ok else 0.0
+
+    # Parse and validate Stage U1 (`U1.2`–`U1.4`) engine parameters
+    u1_invalid = False
+    raw_scoring = getattr(engine, "epistemic_scoring_mode", DEFAULT_EPISTEMIC_SCORING_MODE)
+    if not isinstance(raw_scoring, str) or raw_scoring not in VALID_EPISTEMIC_SCORING_MODES:
+        reasons.append(f"invalid_epistemic_scoring_mode:{raw_scoring!r}")
+        scoring_val = str(raw_scoring)
+        u1_invalid = True
+    else:
+        scoring_val = raw_scoring
+
+    raw_gamma = getattr(engine, "dof_penalty_gamma", DEFAULT_DOF_PENALTY_GAMMA)
+    if (
+        not isinstance(raw_gamma, (int, float))
+        or isinstance(raw_gamma, bool)
+        or not math.isfinite(float(raw_gamma))
+        or float(raw_gamma) < 0.0
+    ):
+        reasons.append("invalid_dof_penalty_gamma")
+        gamma_val = 0.0
+        u1_invalid = True
+    else:
+        gamma_val = round(float(raw_gamma), 12)
+
+    raw_disamb = getattr(engine, "active_disambiguation_mode", DEFAULT_ACTIVE_DISAMBIGUATION_MODE)
+    if not isinstance(raw_disamb, str) or raw_disamb not in VALID_ACTIVE_DISAMBIGUATION_MODES:
+        reasons.append(f"invalid_active_disambiguation_mode:{raw_disamb!r}")
+        disamb_val = str(raw_disamb)
+        u1_invalid = True
+    else:
+        disamb_val = raw_disamb
+
+    raw_max_q = getattr(engine, "max_active_queries", DEFAULT_MAX_ACTIVE_QUERIES)
+    if not isinstance(raw_max_q, int) or isinstance(raw_max_q, bool) or raw_max_q < 0:
+        reasons.append("invalid_max_active_queries")
+        max_q_val = 0
+        u1_invalid = True
+    else:
+        max_q_val = int(raw_max_q)
+
+    raw_q_pts = getattr(engine, "active_query_points_per_call", DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL)
+    if not isinstance(raw_q_pts, int) or isinstance(raw_q_pts, bool) or raw_q_pts < 1:
+        reasons.append("invalid_active_query_points_per_call")
+        q_pts_val = 1
+        u1_invalid = True
+    else:
+        q_pts_val = int(raw_q_pts)
+
+    raw_tol_mult = getattr(engine, "disagreement_tol_multiplier", DEFAULT_DISAGREEMENT_TOL_MULTIPLIER)
+    if (
+        not isinstance(raw_tol_mult, (int, float))
+        or isinstance(raw_tol_mult, bool)
+        or not math.isfinite(float(raw_tol_mult))
+        or float(raw_tol_mult) <= 0.0
+    ):
+        reasons.append("invalid_disagreement_tol_multiplier")
+        tol_mult_val = 0.0
+        u1_invalid = True
+    else:
+        tol_mult_val = round(float(raw_tol_mult), 12)
+
+    raw_pol_obj = getattr(engine, "_m12_policy_objective_mode", DEFAULT_POLICY_OBJECTIVE_MODE)
+    if not isinstance(raw_pol_obj, str) or raw_pol_obj not in VALID_POLICY_OBJECTIVE_MODES:
+        reasons.append(f"invalid_policy_objective_mode:{raw_pol_obj!r}")
+        pol_obj_val = str(raw_pol_obj)
+        u1_invalid = True
+    else:
+        pol_obj_val = raw_pol_obj
 
     # Check whether `_propose_local_expressions` was monkeypatched outside `configure_single_action_engine`
     m12_disabled = bool(getattr(engine, "_m12_local_expressions_disabled", False))
@@ -411,6 +579,19 @@ def extract_engine_replay_config(
         "active_query_oracle",
         "external_proposer",
         "tie_margin",
+        "epistemic_scoring_mode",
+        "dof_penalty_gamma",
+        "active_disambiguation_mode",
+        "max_active_queries",
+        "active_query_points_per_call",
+        "disagreement_tol_multiplier",
+        "active_queries_used",
+        "last_disambiguation_telemetry",
+        "_last_disambiguation_telemetry",
+        "disambiguation_log",
+        "_disambiguation_log",
+        "_m12_policy_objective_mode",
+        "_m12_selective_stop_loss",
         "_propose_local_expressions",
         "_m12_local_expressions_disabled",
         "replay_extra_config",
@@ -422,10 +603,20 @@ def extract_engine_replay_config(
     if unexpected_attrs:
         reasons.append(f"unsupported_engine_instance_attributes:{','.join(unexpected_attrs)}")
 
+    use_v4 = u1_invalid or _has_nondefault_u1_values(
+        epistemic_scoring_mode=scoring_val,
+        dof_penalty_gamma=gamma_val,
+        active_disambiguation_mode=disamb_val,
+        max_active_queries=max_q_val,
+        active_query_points_per_call=q_pts_val,
+        disagreement_tol_multiplier=tol_mult_val,
+        policy_objective_mode=pol_obj_val,
+    )
+
     dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
     supported = len(dedup_reasons) == 0
-    return {
-        "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION,
+    base_cfg: dict[str, Any] = {
+        "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION_V4 if use_v4 else REPLAY_CONFIG_SCHEMA_VERSION,
         "verifier_version": str(verifier_version),
         "arm": arm,
         "allowed_actions": sorted(str(a) for a in engine.allowed_actions),
@@ -443,6 +634,19 @@ def extract_engine_replay_config(
         "config_supported_for_exact_replay": bool(supported),
         "unsupported_config_reason": ";".join(dedup_reasons),
     }
+    if use_v4:
+        base_cfg.update(
+            {
+                "epistemic_scoring_mode": scoring_val,
+                "dof_penalty_gamma": gamma_val,
+                "active_disambiguation_mode": disamb_val,
+                "max_active_queries": max_q_val,
+                "active_query_points_per_call": q_pts_val,
+                "disagreement_tol_multiplier": tol_mult_val,
+                "policy_objective_mode": pol_obj_val,
+            }
+        )
+    return base_cfg
 
 
 def build_single_action_replay_config(
@@ -458,17 +662,52 @@ def build_single_action_replay_config(
     active_query_oracle_identity: str | None = None,
     has_external_proposer: bool = False,
     external_proposer_identity: str | None = None,
+    epistemic_scoring_mode: str = DEFAULT_EPISTEMIC_SCORING_MODE,
+    dof_penalty_gamma: float = DEFAULT_DOF_PENALTY_GAMMA,
+    active_disambiguation_mode: str = DEFAULT_ACTIVE_DISAMBIGUATION_MODE,
+    max_active_queries: int = DEFAULT_MAX_ACTIVE_QUERIES,
+    active_query_points_per_call: int = DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL,
+    disagreement_tol_multiplier: float = DEFAULT_DISAGREEMENT_TOL_MULTIPLIER,
+    policy_objective_mode: str = DEFAULT_POLICY_OBJECTIVE_MODE,
     extra_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build canonical `m12_replay_config_v3` dict matching `execute_single_action_counterfactual`."""
+    """Build canonical `m12_replay_config_v3` or `m12_replay_config_v4` dict for single-action execution."""
     act = str(action_name)
     resolved_oracle_id = (
         active_query_oracle_identity
         if active_query_oracle_identity is not None
         else (BUILTIN_WORLD_ORACLE_ID if has_active_query_oracle else None)
     )
-    raw = {
-        "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION,
+    use_v4 = (
+        epistemic_scoring_mode not in VALID_EPISTEMIC_SCORING_MODES
+        or active_disambiguation_mode not in VALID_ACTIVE_DISAMBIGUATION_MODES
+        or policy_objective_mode not in VALID_POLICY_OBJECTIVE_MODES
+        or not isinstance(dof_penalty_gamma, (int, float))
+        or isinstance(dof_penalty_gamma, bool)
+        or not math.isfinite(float(dof_penalty_gamma))
+        or float(dof_penalty_gamma) < 0.0
+        or not isinstance(max_active_queries, int)
+        or isinstance(max_active_queries, bool)
+        or max_active_queries < 0
+        or not isinstance(active_query_points_per_call, int)
+        or isinstance(active_query_points_per_call, bool)
+        or active_query_points_per_call < 1
+        or not isinstance(disagreement_tol_multiplier, (int, float))
+        or isinstance(disagreement_tol_multiplier, bool)
+        or not math.isfinite(float(disagreement_tol_multiplier))
+        or float(disagreement_tol_multiplier) <= 0.0
+        or _has_nondefault_u1_values(
+            epistemic_scoring_mode=epistemic_scoring_mode,
+            dof_penalty_gamma=float(dof_penalty_gamma),
+            active_disambiguation_mode=active_disambiguation_mode,
+            max_active_queries=int(max_active_queries),
+            active_query_points_per_call=int(active_query_points_per_call),
+            disagreement_tol_multiplier=float(disagreement_tol_multiplier),
+            policy_objective_mode=policy_objective_mode,
+        )
+    )
+    raw: dict[str, Any] = {
+        "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION_V4 if use_v4 else REPLAY_CONFIG_SCHEMA_VERSION,
         "verifier_version": str(verifier_version),
         "arm": str(arm),
         "allowed_actions": [act],
@@ -484,6 +723,18 @@ def build_single_action_replay_config(
         "fitter_solver_version": FITTER_SOLVER_VERSION,
         "extra_config": extra_config if extra_config is not None else {},
     }
+    if use_v4:
+        raw.update(
+            {
+                "epistemic_scoring_mode": epistemic_scoring_mode,
+                "dof_penalty_gamma": dof_penalty_gamma,
+                "active_disambiguation_mode": active_disambiguation_mode,
+                "max_active_queries": max_active_queries,
+                "active_query_points_per_call": active_query_points_per_call,
+                "disagreement_tol_multiplier": disagreement_tol_multiplier,
+                "policy_objective_mode": policy_objective_mode,
+            }
+        )
     return normalize_replay_execution_config(raw, default_verifier_version=verifier_version)
 
 
@@ -493,7 +744,7 @@ def normalize_replay_execution_config(
     default_verifier_version: str = DEFAULT_VERIFIER_VERSION,
     require_explicit_v3_fields: bool = False,
 ) -> dict[str, Any]:
-    """Normalize an engine or config dict into canonical `m12_replay_config_v3` (fail-closed on invalid/legacy)."""
+    """Normalize an engine or config dict into canonical `m12_replay_config_v3` or `v4` (fail-closed on invalid/legacy)."""
     if isinstance(raw_config, DialecticalRevisionEngine):
         return extract_engine_replay_config(raw_config, verifier_version=default_verifier_version)
 
@@ -524,15 +775,44 @@ def normalize_replay_execution_config(
         reasons.append(f"unknown_execution_config_keys:{','.join(unknown_keys)}")
 
     explicit_schema = raw_config.get("config_schema_version", raw_config.get("schema_version"))
+    has_any_u1_keys = bool(set(raw_config.keys()) & U1_V4_EXTENSION_KEYS)
+    target_v4 = (explicit_schema == REPLAY_CONFIG_SCHEMA_VERSION_V4) or (
+        explicit_schema is None and has_any_u1_keys
+    )
+
     if require_explicit_v3_fields:
-        missing = sorted(
-            {"config_schema_version", "verifier_version", "arm", "allowed_actions", "use_blanket", "lambda_mdl", "mu_cost", "tie_margin", "extra_config"}
-            - set(raw_config.keys())
-        )
-        if explicit_schema != REPLAY_CONFIG_SCHEMA_VERSION or missing:
+        base_req = {
+            "config_schema_version",
+            "verifier_version",
+            "arm",
+            "allowed_actions",
+            "use_blanket",
+            "lambda_mdl",
+            "mu_cost",
+            "tie_margin",
+            "extra_config",
+        }
+        if explicit_schema == REPLAY_CONFIG_SCHEMA_VERSION_V4:
+            req_set = base_req | U1_V4_EXTENSION_KEYS
+            missing = sorted(req_set - set(raw_config.keys()))
+            if missing:
+                reasons.append(f"legacy_incomplete_replay_config:schema={explicit_schema!r},missing={missing}")
+        elif explicit_schema == REPLAY_CONFIG_SCHEMA_VERSION:
+            missing = sorted(base_req - set(raw_config.keys()))
+            if missing:
+                reasons.append(f"legacy_incomplete_replay_config:schema={explicit_schema!r},missing={missing}")
+            if has_any_u1_keys:
+                reasons.append("u1_fields_require_m12_replay_config_v4")
+        else:
+            missing = sorted(base_req - set(raw_config.keys()))
             reasons.append(f"legacy_incomplete_replay_config:schema={explicit_schema!r},missing={missing}")
-    elif explicit_schema is not None and explicit_schema != REPLAY_CONFIG_SCHEMA_VERSION:
+    elif explicit_schema is not None and explicit_schema not in {
+        REPLAY_CONFIG_SCHEMA_VERSION,
+        REPLAY_CONFIG_SCHEMA_VERSION_V4,
+    }:
         reasons.append(f"unsupported_config_schema_version:{explicit_schema!r}")
+    elif explicit_schema == REPLAY_CONFIG_SCHEMA_VERSION and has_any_u1_keys:
+        reasons.append("u1_fields_require_m12_replay_config_v4")
 
     if raw_config.get("config_supported_for_exact_replay") is False:
         prior_raw = str(raw_config.get("unsupported_config_reason") or "explicitly_marked_unsupported")
@@ -593,14 +873,87 @@ def normalize_replay_execution_config(
     if not extra_ok:
         reasons.append(extra_reason)
 
+    u1_dict: dict[str, Any] = {}
+    if target_v4:
+        sc = raw_config.get("epistemic_scoring_mode", DEFAULT_EPISTEMIC_SCORING_MODE)
+        if not isinstance(sc, str) or sc not in VALID_EPISTEMIC_SCORING_MODES:
+            reasons.append(f"invalid_epistemic_scoring_mode:{sc!r}")
+            sc = str(sc)
+        gm = raw_config.get("dof_penalty_gamma", DEFAULT_DOF_PENALTY_GAMMA)
+        if not isinstance(gm, (int, float)) or isinstance(gm, bool) or not math.isfinite(float(gm)) or float(gm) < 0.0:
+            reasons.append("invalid_dof_penalty_gamma")
+            gm_val = 0.0
+        else:
+            gm_val = round(float(gm), 12)
+        dm = raw_config.get("active_disambiguation_mode", DEFAULT_ACTIVE_DISAMBIGUATION_MODE)
+        if not isinstance(dm, str) or dm not in VALID_ACTIVE_DISAMBIGUATION_MODES:
+            reasons.append(f"invalid_active_disambiguation_mode:{dm!r}")
+            dm = str(dm)
+        mq = raw_config.get("max_active_queries", DEFAULT_MAX_ACTIVE_QUERIES)
+        if not isinstance(mq, int) or isinstance(mq, bool) or mq < 0:
+            reasons.append("invalid_max_active_queries")
+            mq_val = 0
+        else:
+            mq_val = int(mq)
+        qp = raw_config.get("active_query_points_per_call", DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL)
+        if not isinstance(qp, int) or isinstance(qp, bool) or qp < 1:
+            reasons.append("invalid_active_query_points_per_call")
+            qp_val = 1
+        else:
+            qp_val = int(qp)
+        tm = raw_config.get("disagreement_tol_multiplier", DEFAULT_DISAGREEMENT_TOL_MULTIPLIER)
+        if (
+            not isinstance(tm, (int, float))
+            or isinstance(tm, bool)
+            or not math.isfinite(float(tm))
+            or float(tm) <= 0.0
+        ):
+            reasons.append("invalid_disagreement_tol_multiplier")
+            tm_val = 0.0
+        else:
+            tm_val = round(float(tm), 12)
+        po = raw_config.get("policy_objective_mode", DEFAULT_POLICY_OBJECTIVE_MODE)
+        if not isinstance(po, str) or po not in VALID_POLICY_OBJECTIVE_MODES:
+            reasons.append(f"invalid_policy_objective_mode:{po!r}")
+            po = str(po)
+
+        # If caller supplied unversioned dict whose U1 keys are ALL default, canonicalize cleanly to v3 unless v4 was explicit!
+        if (
+            explicit_schema is None
+            and len(reasons) == 0
+            and not _has_nondefault_u1_values(
+                epistemic_scoring_mode=sc,
+                dof_penalty_gamma=gm_val,
+                active_disambiguation_mode=dm,
+                max_active_queries=mq_val,
+                active_query_points_per_call=qp_val,
+                disagreement_tol_multiplier=tm_val,
+                policy_objective_mode=po,
+            )
+        ):
+            target_v4 = False
+        else:
+            u1_dict = {
+                "epistemic_scoring_mode": sc,
+                "dof_penalty_gamma": gm_val,
+                "active_disambiguation_mode": dm,
+                "max_active_queries": mq_val,
+                "active_query_points_per_call": qp_val,
+                "disagreement_tol_multiplier": tm_val,
+                "policy_objective_mode": po,
+            }
+
     dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
     supported = len(dedup_reasons) == 0
-    schema_out = (
-        REPLAY_CONFIG_SCHEMA_VERSION
-        if (not require_explicit_v3_fields or explicit_schema == REPLAY_CONFIG_SCHEMA_VERSION)
-        else str(explicit_schema or "legacy_incomplete_pre_v3")
-    )
-    return {
+    if require_explicit_v3_fields and explicit_schema not in {
+        REPLAY_CONFIG_SCHEMA_VERSION,
+        REPLAY_CONFIG_SCHEMA_VERSION_V4,
+    }:
+        schema_out = str(explicit_schema or "legacy_incomplete_pre_v3")
+    else:
+        schema_out = REPLAY_CONFIG_SCHEMA_VERSION_V4 if target_v4 else REPLAY_CONFIG_SCHEMA_VERSION
+
+    out_cfg: dict[str, Any] = {
         "config_schema_version": schema_out,
         "verifier_version": str(raw_config.get("verifier_version", default_verifier_version)),
         "arm": arm,
@@ -619,6 +972,9 @@ def normalize_replay_execution_config(
         "config_supported_for_exact_replay": bool(supported),
         "unsupported_config_reason": ";".join(dedup_reasons),
     }
+    if target_v4:
+        out_cfg.update(u1_dict)
+    return out_cfg
 
 
 def compute_replay_config_digest(
@@ -636,9 +992,16 @@ def compute_replay_config_digest(
     active_query_oracle_identity: str | None = None,
     has_external_proposer: bool = False,
     external_proposer_identity: str | None = None,
+    epistemic_scoring_mode: str = DEFAULT_EPISTEMIC_SCORING_MODE,
+    dof_penalty_gamma: float = DEFAULT_DOF_PENALTY_GAMMA,
+    active_disambiguation_mode: str = DEFAULT_ACTIVE_DISAMBIGUATION_MODE,
+    max_active_queries: int = DEFAULT_MAX_ACTIVE_QUERIES,
+    active_query_points_per_call: int = DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL,
+    disagreement_tol_multiplier: float = DEFAULT_DISAGREEMENT_TOL_MULTIPLIER,
+    policy_objective_mode: str = DEFAULT_POLICY_OBJECTIVE_MODE,
     extra_config: dict[str, Any] | None = None,
 ) -> str:
-    """Compute 64-hex SHA-256 of the complete canonical `m12_replay_config_v3` execution configuration."""
+    """Compute 64-hex SHA-256 of the complete canonical `m12_replay_config_v3` or `v4` execution config."""
     if execution_config is not None:
         norm = normalize_replay_execution_config(
             execution_config,
@@ -655,8 +1018,17 @@ def compute_replay_config_digest(
             if local_expressions_enabled is not None
             else ((acts == ["Specialize"] or len(acts) > 1) and str(arm) in {"EqualExprLocal", "FullHegel"})
         )
-        raw = {
-            "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION,
+        use_v4 = _has_nondefault_u1_values(
+            epistemic_scoring_mode=epistemic_scoring_mode,
+            dof_penalty_gamma=dof_penalty_gamma,
+            active_disambiguation_mode=active_disambiguation_mode,
+            max_active_queries=max_active_queries,
+            active_query_points_per_call=active_query_points_per_call,
+            disagreement_tol_multiplier=disagreement_tol_multiplier,
+            policy_objective_mode=policy_objective_mode,
+        )
+        raw: dict[str, Any] = {
+            "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION_V4 if use_v4 else REPLAY_CONFIG_SCHEMA_VERSION,
             "verifier_version": str(verifier_version),
             "arm": str(arm),
             "allowed_actions": acts,
@@ -676,11 +1048,29 @@ def compute_replay_config_digest(
             "fitter_solver_version": FITTER_SOLVER_VERSION,
             "extra_config": extra_config if extra_config is not None else {},
         }
+        if use_v4:
+            raw.update(
+                {
+                    "epistemic_scoring_mode": epistemic_scoring_mode,
+                    "dof_penalty_gamma": dof_penalty_gamma,
+                    "active_disambiguation_mode": active_disambiguation_mode,
+                    "max_active_queries": max_active_queries,
+                    "active_query_points_per_call": active_query_points_per_call,
+                    "disagreement_tol_multiplier": disagreement_tol_multiplier,
+                    "policy_objective_mode": policy_objective_mode,
+                }
+            )
         norm = normalize_replay_execution_config(raw, default_verifier_version=verifier_version)
 
+    key_set = (
+        REQUIRED_V4_CONFIG_KEYS
+        if norm.get("config_schema_version") == REPLAY_CONFIG_SCHEMA_VERSION_V4
+        and REQUIRED_V4_CONFIG_KEYS.issubset(norm.keys())
+        else REQUIRED_V3_CONFIG_KEYS
+    )
     hash_payload = {
         k: norm[k]
-        for k in sorted(REQUIRED_V3_CONFIG_KEYS)
+        for k in sorted(key_set)
     }
     if not norm["config_supported_for_exact_replay"]:
         hash_payload["unsupported_config_reason"] = norm.get("unsupported_config_reason", "")
@@ -959,7 +1349,7 @@ class RevisionTrajectoryStep:
             require_explicit_v3_fields=True,
         )
         # Preserve original legacy digests when loading pre-v3 JSONL records; only recompute if absent
-        is_v3_schema = data.get("schema_version") == REPLAY_SCHEMA_VERSION and is_complete_v3_replay_config(norm_exec_cfg)
+        is_modern_schema = data.get("schema_version") == REPLAY_SCHEMA_VERSION and is_supported_replay_config(norm_exec_cfg)
         return cls(
             step_index=int(data["step_index"]),
             pre_theory_sha256=str(data["pre_theory_sha256"]),
@@ -972,14 +1362,14 @@ class RevisionTrajectoryStep:
             chosen_action=str(data["chosen_action"]),
             action_key=str(data.get("action_key") or data["chosen_action"]),
             action_digest=str(data.get("action_digest", "")),
-            config_digest=str(data.get("config_digest", "")) if is_v3_schema else "",
+            config_digest=str(data.get("config_digest", "")) if is_modern_schema else "",
             execution_config=norm_exec_cfg,
             patch_spec=deepcopy(data.get("patch_spec")),
             post_theory_sha256=str(data["post_theory_sha256"]),
             post_decision_state_digest=str(data.get("post_decision_state_digest", "")),
             post_snapshot_digest=data.get("post_snapshot_digest"),
-            transition_key_sha256=str(data.get("transition_key_sha256", "")) if is_v3_schema else "",
-            transition_record_digest=str(data.get("transition_record_digest", "")) if is_v3_schema else "",
+            transition_key_sha256=str(data.get("transition_key_sha256", "")) if is_modern_schema else "",
+            transition_record_digest=str(data.get("transition_record_digest", "")) if is_modern_schema else "",
             historical_cost=deepcopy(data.get("historical_cost") or {}),
             verifier_version=str(data.get("verifier_version", DEFAULT_VERIFIER_VERSION)),
             step_report=deepcopy(data.get("step_report") or {}),
@@ -988,8 +1378,18 @@ class RevisionTrajectoryStep:
         )
 
 
+def _sanitize_report_json(val: Any) -> Any:
+    if isinstance(val, float):
+        return _safe_float_json(val)
+    if isinstance(val, dict):
+        return {str(k): _sanitize_report_json(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_sanitize_report_json(x) for x in val]
+    return val
+
+
 def _serialize_step_report(report: M11StepReport) -> dict[str, Any]:
-    raw = asdict(report)
+    raw = _sanitize_report_json(asdict(report))
     raw["initial_rmse"] = _safe_float_json(report.initial_rmse)
     raw["final_rmse"] = _safe_float_json(report.final_rmse)
     return raw
@@ -999,7 +1399,9 @@ def _deserialize_step_report(data: dict[str, Any]) -> M11StepReport:
     d = deepcopy(data)
     d["initial_rmse"] = float("inf") if d.get("initial_rmse") is None else float(d["initial_rmse"])
     d["final_rmse"] = float("inf") if d.get("final_rmse") is None else float(d["final_rmse"])
-    return M11StepReport(**d)
+    allowed_fields = set(M11StepReport.__dataclass_fields__.keys())
+    filtered = {k: v for k, v in d.items() if k in allowed_fields}
+    return M11StepReport(**filtered)
 
 
 class TrajectoryRecorder:
@@ -1334,7 +1736,7 @@ class ExactCounterfactualReplayKernel:
         *,
         verifier_version: str | None = None,
     ) -> list[str]:
-        """Return all actions with exact supported v3 recorded transitions at `(theory, obs)`."""
+        """Return all actions with exact supported v3/v4 recorded transitions at `(theory, obs)`."""
         v_ver = self.verifier_version if verifier_version is None else str(verifier_version)
         dec_dig = compute_decision_state_digest(theory, obs)
         candidates = self._by_decision_state.get(dec_dig, [])
@@ -1342,7 +1744,7 @@ class ExactCounterfactualReplayKernel:
             {
                 st.action_key
                 for st in candidates
-                if st.verifier_version == v_ver and is_complete_v3_replay_config(st.execution_config)
+                if st.verifier_version == v_ver and is_supported_replay_config(st.execution_config)
             }
         )
 
@@ -1443,7 +1845,7 @@ class ExactCounterfactualReplayKernel:
 
         # If a record exists at this `(state, action)` ONLY with legacy/incomplete or unsupported config, fail closed!
         unsupported_at_state = [
-            st for st in all_at_state if not is_complete_v3_replay_config(st.execution_config)
+            st for st in all_at_state if not is_supported_replay_config(st.execution_config)
         ]
         default_cfg = build_single_action_replay_config(proposed_action, verifier_version=v_ver)
         act_dig = compute_action_spec_digest(
@@ -1558,7 +1960,7 @@ class ExactCounterfactualReplayKernel:
         )
 
         # `C2` fail-closed gate: unidentifiable callbacks, invalid `extra_config`, or legacy pre-v3 config
-        if not cfg_supported or (hit is not None and not is_complete_v3_replay_config(hit.execution_config)):
+        if not cfg_supported or (hit is not None and not is_supported_replay_config(hit.execution_config)):
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             actual_cost = _compute_receipt_delta_cost(theory.verification_receipts, ev_start, elapsed_ms)
             reason_out = unsupported_reason or str(
@@ -1848,6 +2250,7 @@ __all__ = [
     "BUILTIN_WORLD_ORACLE_ID",
     "DEFAULT_VERIFIER_VERSION",
     "REPLAY_CONFIG_SCHEMA_VERSION",
+    "REPLAY_CONFIG_SCHEMA_VERSION_V4",
     "REPLAY_SCHEMA_VERSION",
     "ExactCounterfactualReplayKernel",
     "FallbackCounterfactualFn",
@@ -1870,5 +2273,7 @@ __all__ = [
     "extract_engine_replay_config",
     "generate_branching_replay_dataset",
     "is_complete_v3_replay_config",
+    "is_complete_v4_replay_config",
+    "is_supported_replay_config",
     "normalize_replay_execution_config",
 ]

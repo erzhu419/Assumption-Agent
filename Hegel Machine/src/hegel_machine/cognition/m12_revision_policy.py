@@ -100,8 +100,18 @@ STATIC_HEURISTIC_FAMILY_ORDER: tuple[str, ...] = (
     "Merge",
 )
 
+LEGACY_V2_CONFLICT_CAUSES: tuple[str, ...] = (
+    "noise_only",
+    "parametric_shift",
+    "localized_regime_exception",
+    "shared_ancestor_failure",
+    "interventional_causal_refutation",
+    "cross_domain_unification_opportunity",
+    "multi_branch_generalization_opportunity",
+)
+
 PUBLIC_BASE_FEATURE_NAMES: tuple[str, ...] = (
-    *[f"conflict_is_{c}" for c in M11_CONFLICT_CAUSES],
+    *[f"conflict_is_{c}" for c in LEGACY_V2_CONFLICT_CAUSES],
     "has_active_explanation_path",
     "log_rmse_to_tol_ratio",
     "is_interventional",
@@ -122,17 +132,37 @@ PUBLIC_BASE_FEATURE_NAMES: tuple[str, ...] = (
     "estimated_verify_rows_log",
 )
 
+U1_EXTRA_FEATURE_NAMES: tuple[str, ...] = (
+    "conflict_is_wormhole_morphism_mismatch",
+    "target_sample_saturation_ratio",
+    "has_cross_domain_donor_candidate",
+    "estimated_blanket_reverify_ratio",
+    "has_active_wormholes",
+    "unresolved_obligation_ratio",
+)
 
-def extract_policy_state_features(
+U1_POLICY_FEATURE_NAMES: tuple[str, ...] = (
+    *PUBLIC_BASE_FEATURE_NAMES,
+    *U1_EXTRA_FEATURE_NAMES,
+)
+
+
+def _compute_public_feature_map(
     theory: GlobalTheoryState,
     obs: WorldObservation,
     diagnosis: ConflictDiagnosis,
     blanket: RevisionBlanketResult,
-) -> np.ndarray:
-    """Extract strictly public, zero-leakage 24-D state & cost vector `phi(H_t, obs_t, diag_t, blanket_t)`."""
-    conflict_onehot = [1.0 if diagnosis.conflict_kind == c else 0.0 for c in M11_CONFLICT_CAUSES]
-    has_path = 1.0 if bool(diagnosis.explanation_path) else 0.0
+) -> dict[str, float]:
+    """Compute strictly public, zero-leakage named state, saturation, wormhole, & blanket features."""
+    feat_map: dict[str, float] = {
+        f"conflict_is_{c}": (1.0 if diagnosis.conflict_kind == c else 0.0)
+        for c in LEGACY_V2_CONFLICT_CAUSES
+    }
+    feat_map["conflict_is_wormhole_morphism_mismatch"] = (
+        1.0 if diagnosis.conflict_kind == "wormhole_morphism_mismatch" else 0.0
+    )
 
+    has_path = 1.0 if bool(diagnosis.explanation_path) else 0.0
     raw_ratio = diagnosis.residual_rmse / max(float(obs.tolerance), 1e-6)
     log_ratio = math.log1p(min(50.0, raw_ratio)) if math.isfinite(raw_ratio) and raw_ratio >= 0.0 else 4.0
 
@@ -157,6 +187,7 @@ def extract_policy_state_features(
 
     donor_cnt = sum(1 for nd in theory.active_nodes() if nd.domain != obs.domain)
     donor_scaled = min(10.0, float(donor_cnt)) / 5.0
+    has_donor = 1.0 if donor_cnt > 0 else 0.0
 
     unresolved_cnt = sum(
         1 for obl in theory.obligations.values() if obl.epistemic_status in {"unresolved", "refuted"}
@@ -164,15 +195,16 @@ def extract_policy_state_features(
     unresolved_scaled = min(10.0, float(unresolved_cnt)) / 5.0
 
     n_obls = max(1, len(theory.obligations))
+    n_validated_obls = sum(1 for obl in theory.obligations.values() if obl.ever_validated)
     n_reverify = len(blanket.obligations_to_reverify)
     reverify_frac = min(1.0, float(n_reverify) / float(n_obls))
     exp_global = 1.0 if blanket.expanded_to_global else 0.0
 
-    # Public cost-aware features
     affected_obls_log = math.log1p(float(n_reverify))
     dep_closure_log = math.log1p(float(len(blanket.b_verify_nodes)))
     total_backlog_log = math.log1p(float(len(theory.obligations)))
-    param_dim_scaled = min(10.0, float(len(obs.feature_names) + 1)) / 5.0
+    k_lin_proxy = float(len(obs.feature_names) + 1)
+    param_dim_scaled = min(10.0, k_lin_proxy) / 5.0
     est_verify_rows = n_rows + sum(
         len(theory.obligations[eid].observation.x_rows)
         for eid in blanket.obligations_to_reverify
@@ -180,41 +212,104 @@ def extract_policy_state_features(
     )
     est_verify_rows_log = math.log1p(float(est_verify_rows))
 
-    return np.asarray(
-        [
-            *conflict_onehot,
-            has_path,
-            log_ratio,
-            is_int,
-            log_density,
-            is_sparse,
-            dom_active_scaled,
-            scoped_scaled,
-            has_shared_anc,
-            donor_scaled,
-            unresolved_scaled,
-            reverify_frac,
-            exp_global,
-            affected_obls_log,
-            dep_closure_log,
-            total_backlog_log,
-            param_dim_scaled,
-            est_verify_rows_log,
-        ],
-        dtype=float,
+    # Stage U1 (`U1.4`) zero-leakage public state features:
+    hist_dom_rows = sum(
+        len(obl.observation.x_rows)
+        for eid, obl in theory.obligations.items()
+        if eid != obs.evidence_id and obl.domain == obs.domain and obl.ever_validated
     )
+    n_target_total_rows = max(1, n_rows + hist_dom_rows)
+    target_saturation_ratio = min(2.0, k_lin_proxy / float(n_target_total_rows))
+    est_blanket_reverify_ratio = min(1.0, float(n_reverify) / float(max(1, n_validated_obls + 1)))
+
+    wormholes_dict = getattr(theory, "wormholes", None)
+    has_wh_objects = bool(
+        isinstance(wormholes_dict, dict)
+        and any(getattr(w, "epistemic_status", "validated") != "revoked" for w in wormholes_dict.values())
+    )
+    has_peer_links = any(bool(nd.wormhole_peer_ids) for nd in theory.active_nodes())
+    has_active_wormholes = 1.0 if (has_wh_objects or has_peer_links) else 0.0
+    unresolved_ratio = min(1.0, float(unresolved_cnt) / float(n_obls)) if len(theory.obligations) > 0 else 0.0
+
+    feat_map.update(
+        {
+            "has_active_explanation_path": has_path,
+            "log_rmse_to_tol_ratio": log_ratio,
+            "is_interventional": is_int,
+            "log_rows_per_feature": log_density,
+            "is_sparse_batch": is_sparse,
+            "active_domain_nodes_scaled": dom_active_scaled,
+            "active_scoped_branches_scaled": scoped_scaled,
+            "has_shared_ancestor_in_path": has_shared_anc,
+            "cross_domain_donor_nodes_scaled": donor_scaled,
+            "unresolved_backlog_scaled": unresolved_scaled,
+            "blanket_reverify_fraction": reverify_frac,
+            "blanket_expanded_global": exp_global,
+            "affected_obligations_log": affected_obls_log,
+            "dependency_closure_size_log": dep_closure_log,
+            "total_obligations_backlog_log": total_backlog_log,
+            "candidate_param_dim_scaled": param_dim_scaled,
+            "estimated_verify_rows_log": est_verify_rows_log,
+            "target_sample_saturation_ratio": target_saturation_ratio,
+            "has_cross_domain_donor_candidate": has_donor,
+            "estimated_blanket_reverify_ratio": est_blanket_reverify_ratio,
+            "has_active_wormholes": has_active_wormholes,
+            "unresolved_obligation_ratio": unresolved_ratio,
+        }
+    )
+    return feat_map
 
 
-def _expand_contextual_design(phi_norm: np.ndarray) -> np.ndarray:
-    """Expand standardized base features `phi` (`N, 24`) with structural & cost regime interactions + bias."""
+def extract_policy_state_features(
+    theory: GlobalTheoryState,
+    obs: WorldObservation,
+    diagnosis: ConflictDiagnosis,
+    blanket: RevisionBlanketResult,
+    *,
+    feature_names: tuple[str, ...] = PUBLIC_BASE_FEATURE_NAMES,
+) -> np.ndarray:
+    """Extract strictly public, zero-leakage state & cost vector gated by `feature_names` (`24`-D v2 default)."""
+    feat_map = _compute_public_feature_map(theory, obs, diagnosis, blanket)
+    return np.asarray([float(feat_map.get(name, 0.0)) for name in feature_names], dtype=float)
+
+
+def _expand_contextual_design(
+    phi_norm: np.ndarray,
+    feature_names: tuple[str, ...] | None = None,
+) -> np.ndarray:
+    """Expand standardized features `phi` (`N, D`) with structural & cost regime interactions + bias."""
     single = phi_norm.ndim == 1
     arr = phi_norm.reshape(1, -1) if single else phi_norm
     n = arr.shape[0]
 
-    # Conflict indicators (`0..6`) crossed with key structural & cost indicators:
-    # 7=has_path, 9=is_interventional, 11=is_sparse, 12=dom_active, 14=has_shared_anc, 15=donor, 19=affected_obls_log
-    conflicts = arr[:, :7]
-    key_indices = [idx for idx in (7, 9, 11, 12, 14, 15, 19) if idx < arr.shape[1]]
+    if feature_names is None or tuple(feature_names) == PUBLIC_BASE_FEATURE_NAMES:
+        # Exact legacy v2 design (`74`-D) for 100% backward weight compatibility!
+        conflicts = arr[:, :7]
+        key_indices = [idx for idx in (7, 9, 11, 12, 14, 15, 19) if idx < arr.shape[1]]
+        key_struct = arr[:, key_indices]
+        interactions = [conflicts * key_struct[:, [k]] for k in range(key_struct.shape[1])]
+        psi = np.hstack([arr, *interactions, np.ones((n, 1), dtype=float)])
+        return psi[0] if single else psi
+
+    name_to_idx = {name: i for i, name in enumerate(feature_names) if i < arr.shape[1]}
+    conflict_indices = [i for i, name in enumerate(feature_names) if name.startswith("conflict_is_") and i < arr.shape[1]]
+    if not conflict_indices:
+        conflict_indices = list(range(min(7, arr.shape[1])))
+    conflicts = arr[:, conflict_indices]
+
+    key_names = (
+        "has_active_explanation_path",
+        "is_interventional",
+        "is_sparse_batch",
+        "active_domain_nodes_scaled",
+        "has_shared_ancestor_in_path",
+        "has_cross_domain_donor_candidate",
+        "affected_obligations_log",
+        "target_sample_saturation_ratio",
+        "estimated_blanket_reverify_ratio",
+        "has_active_wormholes",
+    )
+    key_indices = [name_to_idx[kn] for kn in key_names if kn in name_to_idx]
     key_struct = arr[:, key_indices]
     interactions = [conflicts * key_struct[:, [k]] for k in range(key_struct.shape[1])]
     psi = np.hstack([arr, *interactions, np.ones((n, 1), dtype=float)])
@@ -276,6 +371,8 @@ class CounterfactualDecisionSnapshot:
     incoming_evidence_id: str
     state_features: list[float]
     family_outcomes: dict[str, dict[str, Any]]
+    u1_state_features: list[float] = field(default_factory=list)
+    world_id: str = ""
 
 
 def generate_proposals_for_family(
@@ -314,6 +411,7 @@ def collect_policy_training_dataset(
     jsonl_path: str | Path | None = None,
     max_snapshots_per_world: int = 24,
     verifier_version: str = DEFAULT_VERIFIER_VERSION,
+    engine_kwargs: dict[str, Any] | None = None,
 ) -> tuple[list[CounterfactualDecisionSnapshot], list[RevisionTrajectoryStep], ExactCounterfactualReplayKernel]:
     """Collect conflict-free M12.0–M12.1 branching trajectories & decision snapshots strictly from `train_worlds`."""
     recorder = TrajectoryRecorder(
@@ -322,14 +420,20 @@ def collect_policy_training_dataset(
         store_post_snapshots=True,
     )
     snapshots: list[CounterfactualDecisionSnapshot] = []
+    extra_eng_kwargs = dict(engine_kwargs or {})
 
-    for world in train_worlds:
+    for world_idx, world in enumerate(train_worlds):
+        w_id = str(getattr(world, "world_id", f"train_world_{world_idx:02d}"))
         observations: list[WorldObservation] = (
             list(world.observations) if hasattr(world, "observations") else list(world)
         )
         oracle = getattr(world, "active_query_oracle", None)
         theory = GlobalTheoryState()
-        primary_engine = DialecticalRevisionEngine(arm="FullHegel", active_query_oracle=oracle)
+        primary_engine = DialecticalRevisionEngine(
+            arm="FullHegel",
+            active_query_oracle=oracle,
+            **extra_eng_kwargs,
+        )
         snap_count = 0
 
         for obs in observations:
@@ -354,7 +458,20 @@ def collect_policy_training_dataset(
 
             if is_contradiction and snap_count < max_snapshots_per_world:
                 snap_count += 1
-                phi_vec = extract_policy_state_features(pre_clone, obs, diag, pre_blanket)
+                phi_vec = extract_policy_state_features(
+                    pre_clone,
+                    obs,
+                    diag,
+                    pre_blanket,
+                    feature_names=PUBLIC_BASE_FEATURE_NAMES,
+                )
+                u1_phi_vec = extract_policy_state_features(
+                    pre_clone,
+                    obs,
+                    diag,
+                    pre_blanket,
+                    feature_names=U1_POLICY_FEATURE_NAMES,
+                )
                 pre_sha = pre_clone.theory_sha256()
                 pre_dec_dig = compute_decision_state_digest(pre_clone, obs)
                 pref_dig = compute_evidence_prefix_digest(pre_clone, obs)
@@ -362,9 +479,20 @@ def collect_policy_training_dataset(
                 outcomes: dict[str, dict[str, Any]] = {}
                 for fam in POLICY_OPERATOR_FAMILIES:
                     cf_th = pre_clone.clone()
-                    cf_eng = DialecticalRevisionEngine(arm="FullHegel", active_query_oracle=oracle)
+                    cf_th.verification_receipts = deepcopy(pre_clone.verification_receipts)
+                    ev_gen_start = len(cf_th.verification_receipts.events)
+                    cf_eng = DialecticalRevisionEngine(
+                        arm="FullHegel",
+                        active_query_oracle=oracle,
+                        **extra_eng_kwargs,
+                    )
                     obs_bound = cf_th.append_observation(obs).observation
                     fam_props = generate_proposals_for_family(cf_eng, fam, cf_th, obs_bound, diag, init_rmse)
+                    gen_ver_calls = sum(
+                        1
+                        for e in cf_th.verification_receipts.events[ev_gen_start:]
+                        if e["kind"] == "explain_obligation"
+                    )
                     if not fam_props:
                         outcomes[fam] = {
                             "emitted": False,
@@ -373,6 +501,7 @@ def collect_policy_training_dataset(
                             "new_loss": None,
                             "mdl_bits": None,
                             "verifier_calls": 0,
+                            "attempt_verifier_calls": int(gen_ver_calls),
                             "candidate_eval_calls": 0,
                             "rejected_work_calls": 0,
                         }
@@ -381,8 +510,13 @@ def collect_policy_training_dataset(
                     if fam != "LocalExpr":
                         # Record exact single-action counterfactual step (`config_digest` binds `allowed_actions=[fam]`)
                         br_th = pre_clone.clone()
+                        br_th.verification_receipts = deepcopy(pre_clone.verification_receipts)
                         br_eng = configure_single_action_engine(
-                            DialecticalRevisionEngine(arm="FullHegel", active_query_oracle=oracle),
+                            DialecticalRevisionEngine(
+                                arm="FullHegel",
+                                active_query_oracle=oracle,
+                                **extra_eng_kwargs,
+                            ),
                             fam,
                         )
                         recorder.run_step(
@@ -409,6 +543,7 @@ def collect_policy_training_dataset(
                                 "new_loss": float(best_c["predicted_loss"]),
                                 "mdl_bits": float(best_c["mdl_bits"]),
                                 "verifier_calls": ver_calls,
+                                "attempt_verifier_calls": ver_calls,
                                 "candidate_eval_calls": cand_calls,
                                 "rejected_work_calls": rej_calls,
                             }
@@ -420,6 +555,7 @@ def collect_policy_training_dataset(
                                 "new_loss": None,
                                 "mdl_bits": None,
                                 "verifier_calls": ver_calls,
+                                "attempt_verifier_calls": ver_calls,
                                 "candidate_eval_calls": cand_calls,
                                 "rejected_work_calls": rej_calls,
                             }
@@ -430,6 +566,7 @@ def collect_policy_training_dataset(
                         ver_calls = sum(1 for e in new_ev if e["kind"] == "explain_obligation")
                         cand_calls = sum(1 for e in new_ev if e["kind"] == "candidate_eval")
                         rej_calls = sum(1 for e in new_ev if e["kind"] == "rejected_candidate_work")
+                        total_local_ver = int(gen_ver_calls + ver_calls)
                         valid_fam = [p for p in evaluated_fam if p.gate_passed]
                         if valid_fam:
                             best_p = min(valid_fam, key=cf_eng._winner_key)
@@ -440,6 +577,7 @@ def collect_policy_training_dataset(
                                 "new_loss": float(best_p.new_loss),
                                 "mdl_bits": float(best_p.mdl_bits),
                                 "verifier_calls": int(ver_calls),
+                                "attempt_verifier_calls": total_local_ver,
                                 "candidate_eval_calls": int(cand_calls),
                                 "rejected_work_calls": int(rej_calls),
                             }
@@ -451,6 +589,7 @@ def collect_policy_training_dataset(
                                 "new_loss": None,
                                 "mdl_bits": None,
                                 "verifier_calls": int(ver_calls),
+                                "attempt_verifier_calls": total_local_ver,
                                 "candidate_eval_calls": int(cand_calls),
                                 "rejected_work_calls": int(rej_calls),
                             }
@@ -463,6 +602,8 @@ def collect_policy_training_dataset(
                         incoming_evidence_id=obs.evidence_id,
                         state_features=[float(v) for v in phi_vec],
                         family_outcomes=outcomes,
+                        u1_state_features=[float(v) for v in u1_phi_vec],
+                        world_id=w_id,
                     )
                 )
 
@@ -475,9 +616,369 @@ def collect_policy_training_dataset(
 # ============================================================================
 
 
+POLICY_OBJECTIVE_MODES: frozenset[str] = frozenset({"legacy_log_cost", "cost_normalized_roi"})
+LEGACY_POLICY_SCHEMA_V2: str = "m12_2_learned_revision_policy_v2_r3"
+U1_POLICY_SCHEMA_V3: str = "m12_u1_cost_normalized_policy_v3"
+
+
+def _fit_heads_on_design(
+    snapshots: list[CounterfactualDecisionSnapshot],
+    psi_mat: np.ndarray,
+    j_mins: np.ndarray,
+    *,
+    l2_reg: float,
+    cost_penalty_alpha: float,
+    policy_objective_mode: str,
+) -> tuple[
+    dict[str, list[float]],
+    dict[str, list[float]],
+    dict[str, list[float]],
+    dict[str, float],
+    dict[str, float],
+]:
+    n_snaps, d_psi = psi_mat.shape
+    pass_weights: dict[str, list[float]] = {}
+    adv_weights: dict[str, list[float]] = {}
+    cost_weights: dict[str, list[float]] = {}
+    pass_priors: dict[str, float] = {}
+    util_cost_priors: dict[str, float] = {}
+
+    u_temp = 3.2 if policy_objective_mode == "cost_normalized_roi" else 2.5
+
+    for fam in POLICY_OPERATOR_FAMILIES:
+        y_pass = np.asarray(
+            [1.0 if s.family_outcomes.get(fam, {}).get("gate_passed", False) else 0.0 for s in snapshots],
+            dtype=float,
+        )
+        y_emitted = np.asarray(
+            [1.0 if s.family_outcomes.get(fam, {}).get("emitted", False) else 0.0 for s in snapshots],
+            dtype=float,
+        )
+        if policy_objective_mode == "cost_normalized_roi":
+            raw_v_arr = np.asarray(
+                [
+                    max(
+                        0.0,
+                        float(
+                            s.family_outcomes.get(fam, {}).get(
+                                "attempt_verifier_calls",
+                                s.family_outcomes.get(fam, {}).get("verifier_calls", 0),
+                            )
+                        ),
+                    )
+                    for s in snapshots
+                ],
+                dtype=float,
+            )
+            y_log_cost = np.log1p(raw_v_arr)
+        else:
+            raw_v_arr = np.asarray(
+                [max(0.0, float(s.family_outcomes.get(fam, {}).get("verifier_calls", 0))) for s in snapshots],
+                dtype=float,
+            )
+            y_log_cost = np.log1p(raw_v_arr)
+
+        prior_p = float(np.mean(y_pass))
+        pass_priors[fam] = round(prior_p, 6)
+
+        def _u1_epistemic_gain(out_f: dict[str, Any], j_min_val: float, fam_name: str) -> float:
+            j_gap = max(0.0, float(out_f["objective_score"]) - j_min_val)
+            n_loss = float(out_f.get("new_loss") if out_f.get("new_loss") is not None else 0.5)
+            fit_gain = max(0.10, 1.0 - 0.30 * min(1.0, n_loss))
+            mdl_gain = math.exp(-1.25 * j_gap)
+            base_u = 0.55 * fit_gain + 0.45 * mdl_gain
+            # Penalize piecewise `Specialize` when a non-fragmenting mechanism also passes at lower J
+            if fam_name == "Specialize" and j_gap > 0.05:
+                return 0.35 * base_u
+            return base_u
+
+        fam_static_vals: list[float] = []
+        for i, s in enumerate(snapshots):
+            out_f = s.family_outcomes.get(fam, {})
+            if out_f.get("gate_passed") and out_f.get("objective_score") is not None and math.isfinite(j_mins[i]):
+                if policy_objective_mode == "cost_normalized_roi":
+                    u_val = _u1_epistemic_gain(out_f, float(j_mins[i]), fam)
+                    fam_static_vals.append(u_val / ((max(0.5, float(raw_v_arr[i])) + 0.5) ** 0.70))
+                else:
+                    u_val = math.exp(-u_temp * max(0.0, float(out_f["objective_score"]) - j_mins[i]))
+                    fam_static_vals.append(u_val / (1.0 + float(cost_penalty_alpha) * float(y_log_cost[i])))
+            else:
+                fam_static_vals.append(0.0)
+        util_cost_priors[fam] = round(float(np.mean(fam_static_vals)), 6)
+
+        if float(np.sum(y_pass)) == 0.0:
+            w_p = np.zeros(d_psi, dtype=float)
+            w_p[-1] = -6.0
+            w_a = np.zeros(d_psi, dtype=float)
+            w_a[-1] = 0.2
+        elif float(np.sum(y_pass)) == float(n_snaps):
+            w_p = np.zeros(d_psi, dtype=float)
+            w_p[-1] = 6.0
+            y_opt = np.asarray(
+                [
+                    (
+                        _u1_epistemic_gain(s.family_outcomes[fam], float(j_mins[i]), fam)
+                        if policy_objective_mode == "cost_normalized_roi"
+                        else math.exp(-u_temp * max(0.0, float(s.family_outcomes[fam]["objective_score"]) - j_mins[i]))
+                    )
+                    for i, s in enumerate(snapshots)
+                ],
+                dtype=float,
+            )
+            w_a = _fit_l2_ridge(psi_mat, y_opt, l2_reg=l2_reg)
+        else:
+            w_p = _fit_l2_logistic_irls(psi_mat, y_pass, l2_reg=l2_reg)
+            pass_mask = y_pass > 0.5
+            y_opt_sub = np.asarray(
+                [
+                    (
+                        _u1_epistemic_gain(snapshots[i].family_outcomes[fam], float(j_mins[i]), fam)
+                        if policy_objective_mode == "cost_normalized_roi"
+                        else math.exp(-u_temp * max(0.0, float(snapshots[i].family_outcomes[fam]["objective_score"]) - j_mins[i]))
+                    )
+                    for i in np.flatnonzero(pass_mask)
+                ],
+                dtype=float,
+            )
+            w_a = _fit_l2_ridge(psi_mat[pass_mask], y_opt_sub, l2_reg=l2_reg)
+
+        if policy_objective_mode == "cost_normalized_roi":
+            cost_mask = (y_emitted > 0.5) | (raw_v_arr > 0.0)
+            if np.any(cost_mask):
+                w_c = _fit_l2_ridge(psi_mat[cost_mask], y_log_cost[cost_mask], l2_reg=l2_reg)
+            else:
+                w_c = np.zeros(d_psi, dtype=float)
+        else:
+            emit_mask = y_emitted > 0.5
+            if np.any(emit_mask):
+                w_c = _fit_l2_ridge(psi_mat[emit_mask], y_log_cost[emit_mask], l2_reg=l2_reg)
+            else:
+                w_c = np.zeros(d_psi, dtype=float)
+
+        pass_weights[fam] = [float(v) for v in w_p]
+        adv_weights[fam] = [float(v) for v in w_a]
+        cost_weights[fam] = [float(v) for v in w_c]
+
+    return pass_weights, adv_weights, cost_weights, pass_priors, util_cost_priors
+
+
+def _simulate_snapshot_guided_step(
+    snap: CounterfactualDecisionSnapshot,
+    ranked_families: list[str],
+    *,
+    j_min: float,
+    fam_components: dict[str, dict[str, float]] | None,
+    selective_stop_loss: bool,
+    selective_stop_margin: float,
+    cost_eps: float,
+    early_accept_new_loss: float = 0.85,
+    guided_family_budget: int = 2,
+) -> tuple[float, float]:
+    """Simulate 2-family guided search on a recorded training snapshot, returning `(verifier_calls, utility)`."""
+    total_v = 1.0
+    non_empty = 0
+    best_j: float | None = None
+    best_loss: float = float("inf")
+    best_fam: str = ""
+
+    for idx, fam in enumerate(ranked_families):
+        out = snap.family_outcomes.get(fam, {})
+        att_v = float(out.get("attempt_verifier_calls", out.get("verifier_calls", 0)))
+        total_v += att_v
+        if not out.get("emitted", False):
+            continue
+        non_empty += 1
+        if out.get("gate_passed", False) and out.get("objective_score") is not None:
+            j_val = float(out["objective_score"])
+            n_loss = float(out.get("new_loss") if out.get("new_loss") is not None else 0.5)
+            if best_j is None or j_val < best_j:
+                best_j = j_val
+                best_loss = n_loss
+                best_fam = fam
+
+        if best_j is not None and best_loss <= early_accept_new_loss and non_empty <= guided_family_budget:
+            if not selective_stop_loss or fam_components is None:
+                break
+            next_fams = [nf for nf in ranked_families[idx + 1 :] if nf in POLICY_OPERATOR_FAMILIES]
+            if not next_fams:
+                break
+            nf = next_fams[0]
+            comp = fam_components[nf]
+            u_curr = (
+                0.22 * max(0.05, 1.0 - 0.35 * best_loss)
+                if best_fam == "Specialize"
+                else max(0.15, 1.0 - 0.25 * best_loss)
+            )
+            marg_roi = max(0.0, comp["p_pass"] * comp["delta_u"] - u_curr) / (comp["expected_v"] + cost_eps)
+            if marg_roi <= selective_stop_margin:
+                break
+
+        if non_empty >= guided_family_budget and best_j is not None:
+            break
+
+    if best_j is None or not math.isfinite(j_min):
+        return total_v, 0.0
+    j_gap = max(0.0, best_j - j_min)
+    fit_g = max(0.10, 1.0 - 0.30 * min(1.0, best_loss))
+    mdl_g = math.exp(-1.25 * j_gap)
+    u_sim = 0.55 * fit_g + 0.45 * mdl_g
+    if best_fam == "Specialize" and j_gap > 0.05:
+        u_sim *= 0.35
+    return total_v, u_sim
+
+
+def _calibrate_u1_roi_hyperparameters(
+    snapshots: list[CounterfactualDecisionSnapshot],
+    raw_phi_mat: np.ndarray,
+    j_mins: np.ndarray,
+    *,
+    feature_names: tuple[str, ...],
+    l2_reg: float,
+    cost_penalty_alpha: float,
+    cost_eps: float = 0.5,
+) -> tuple[float, float, dict[str, Any]]:
+    """Calibrate `(cost_exponent_beta, selective_stop_margin)` strictly via train-only K-fold CV (`0` test peeking!)."""
+    n_snaps = len(snapshots)
+    if n_snaps < 4:
+        return 0.55, 0.04, {"cv_folds": 0, "selected_beta": 0.55, "selected_stop_margin": 0.04, "fallback": "small_sample"}
+
+    distinct_worlds = list(dict.fromkeys(s.world_id for s in snapshots if s.world_id))
+    folds: list[tuple[np.ndarray, np.ndarray]] = []
+    if len(distinct_worlds) >= 2:
+        n_folds = min(5, len(distinct_worlds))
+        world_buckets = [distinct_worlds[k::n_folds] for k in range(n_folds)]
+        for bucket in world_buckets:
+            bset = set(bucket)
+            val_idx = np.asarray([i for i, s in enumerate(snapshots) if s.world_id in bset], dtype=int)
+            tr_idx = np.asarray([i for i, s in enumerate(snapshots) if s.world_id not in bset], dtype=int)
+            if val_idx.size > 0 and tr_idx.size > 0:
+                folds.append((tr_idx, val_idx))
+    if not folds:
+        n_folds = min(4, n_snaps)
+        all_idx = np.arange(n_snaps, dtype=int)
+        for k in range(n_folds):
+            val_idx = all_idx[k::n_folds]
+            tr_idx = np.setdiff1d(all_idx, val_idx)
+            if val_idx.size > 0 and tr_idx.size > 0:
+                folds.append((tr_idx, val_idx))
+
+    fold_models: list[tuple[np.ndarray, np.ndarray, dict[str, np.ndarray], dict[str, np.ndarray], dict[str, np.ndarray]]] = []
+    random_v_by_snap = np.zeros(n_snaps, dtype=float)
+    for i, snap in enumerate(snapshots):
+        rv_list: list[float] = []
+        for rseed in (40401, 40402, 40403, 40404, 40405):
+            rng = np.random.default_rng(rseed + 17 * i)
+            perm = list(POLICY_OPERATOR_FAMILIES)
+            rng.shuffle(perm)
+            rv, _ = _simulate_snapshot_guided_step(
+                snap,
+                perm,
+                j_min=float(j_mins[i]),
+                fam_components=None,
+                selective_stop_loss=False,
+                selective_stop_margin=0.0,
+                cost_eps=cost_eps,
+                early_accept_new_loss=0.65,
+            )
+            rv_list.append(rv)
+        random_v_by_snap[i] = float(np.mean(rv_list))
+
+    for tr_idx, val_idx in folds:
+        tr_snaps = [snapshots[int(i)] for i in tr_idx]
+        f_mean = np.mean(raw_phi_mat[tr_idx], axis=0)
+        f_std = np.std(raw_phi_mat[tr_idx], axis=0)
+        f_std_safe = np.where(f_std < 1e-6, 1.0, f_std)
+        psi_tr = _expand_contextual_design((raw_phi_mat[tr_idx] - f_mean[None, :]) / f_std_safe[None, :], feature_names)
+        psi_val = _expand_contextual_design((raw_phi_mat[val_idx] - f_mean[None, :]) / f_std_safe[None, :], feature_names)
+        pw, aw, cw, _, _ = _fit_heads_on_design(
+            tr_snaps,
+            psi_tr,
+            j_mins[tr_idx],
+            l2_reg=l2_reg,
+            cost_penalty_alpha=cost_penalty_alpha,
+            policy_objective_mode="cost_normalized_roi",
+        )
+        fold_models.append(
+            (
+                val_idx,
+                psi_val,
+                {k: np.asarray(v, dtype=float) for k, v in pw.items()},
+                {k: np.asarray(v, dtype=float) for k, v in aw.items()},
+                {k: np.asarray(v, dtype=float) for k, v in cw.items()},
+            )
+        )
+
+    beta_grid = (0.35, 0.55, 0.75, 0.95, 1.15)
+    margin_grid = (0.015, 0.035, 0.060, 0.095, 0.140)
+    grid_records: list[dict[str, float]] = []
+
+    for beta in beta_grid:
+        for stop_margin in margin_grid:
+            rel_savings_all: list[float] = []
+            utils_all: list[float] = []
+            for val_idx, psi_val, pw_np, aw_np, cw_np in fold_models:
+                for row_pos, snap_i in enumerate(val_idx):
+                    psi_row = psi_val[row_pos]
+                    comps: dict[str, dict[str, float]] = {}
+                    for fam in POLICY_OPERATOR_FAMILIES:
+                        p_hat = float(_sigmoid(np.asarray(float(np.dot(pw_np[fam], psi_row)))).item())
+                        u_hat = float(np.clip(float(np.dot(aw_np[fam], psi_row)), 0.05, 1.50))
+                        c_log = float(np.clip(float(np.dot(cw_np[fam], psi_row)), 0.0, 8.0))
+                        e_v = max(0.5, math.exp(c_log) - 1.0)
+                        prio = (p_hat * u_hat) / ((e_v + cost_eps) ** beta)
+                        comps[fam] = {
+                            "p_pass": p_hat,
+                            "delta_u": u_hat,
+                            "expected_v": e_v,
+                            "priority": prio,
+                        }
+                    ranked = sorted(
+                        POLICY_OPERATOR_FAMILIES,
+                        key=lambda f: (-comps[f]["priority"], POLICY_OPERATOR_FAMILIES.index(f)),
+                    )
+                    lv, lu = _simulate_snapshot_guided_step(
+                        snapshots[int(snap_i)],
+                        ranked,
+                        j_min=float(j_mins[int(snap_i)]),
+                        fam_components=comps,
+                        selective_stop_loss=True,
+                        selective_stop_margin=stop_margin,
+                        cost_eps=cost_eps,
+                        early_accept_new_loss=0.85,
+                    )
+                    rv = random_v_by_snap[int(snap_i)]
+                    rel_savings_all.append((rv - lv) / max(1.0, rv))
+                    utils_all.append(lu)
+
+            grid_records.append(
+                {
+                    "beta": float(beta),
+                    "stop_margin": float(stop_margin),
+                    "cv_mean_delta_12": round(float(np.mean(rel_savings_all)), 6),
+                    "cv_mean_utility": round(float(np.mean(utils_all)), 6),
+                }
+            )
+
+    max_cv_util = max(r["cv_mean_utility"] for r in grid_records)
+    eligible = [r for r in grid_records if r["cv_mean_utility"] >= max_cv_util - 0.06]
+    best_rec = max(eligible or grid_records, key=lambda r: (r["cv_mean_delta_12"], r["cv_mean_utility"]))
+    return (
+        float(best_rec["beta"]),
+        float(best_rec["stop_margin"]),
+        {
+            "cv_folds": len(folds),
+            "max_cv_utility": round(float(max_cv_util), 6),
+            "selected_beta": float(best_rec["beta"]),
+            "selected_stop_margin": float(best_rec["stop_margin"]),
+            "selected_cv_mean_delta_12": float(best_rec["cv_mean_delta_12"]),
+            "selected_cv_mean_utility": float(best_rec["cv_mean_utility"]),
+        },
+    )
+
+
 @dataclass
 class LearnedRevisionPolicy:
-    """Deterministic contextual ranking policy over `POLICY_OPERATOR_FAMILIES` with canonical weight SHA-256."""
+    """Deterministic contextual ranking policy over `POLICY_OPERATOR_FAMILIES` (`v2` legacy & `v3` U1 ROI)."""
 
     operator_families: tuple[str, ...] = POLICY_OPERATOR_FAMILIES
     feature_names: tuple[str, ...] = PUBLIC_BASE_FEATURE_NAMES
@@ -490,6 +991,11 @@ class LearnedRevisionPolicy:
     empirical_utility_over_cost_prior: dict[str, float] = field(default_factory=dict)
     train_only_static_order: tuple[str, ...] = STATIC_HEURISTIC_FAMILY_ORDER
     cost_penalty_alpha: float = 0.12
+    policy_objective_mode: str = "legacy_log_cost"
+    cost_exponent_beta: float = 0.55
+    selective_stop_margin: float = 0.04
+    cost_eps: float = 0.5
+    inner_cv_summary: dict[str, Any] = field(default_factory=dict)
     train_snapshot_count: int = 0
     training_seed_tag: str = ""
     weights_sha256: str = ""
@@ -498,15 +1004,49 @@ class LearnedRevisionPolicy:
     def canonical_weights_sha256(self) -> str:
         return self.weights_sha256
 
+    @property
+    def schema_version(self) -> str:
+        return (
+            U1_POLICY_SCHEMA_V3
+            if self.policy_objective_mode == "cost_normalized_roi"
+            else LEGACY_POLICY_SCHEMA_V2
+        )
+
     def compute_weights_sha256(self) -> str:
-        """Compute canonical rounded-parameter SHA-256 (distinct from raw JSON `file_bytes_sha256`)."""
+        """Compute canonical rounded-parameter SHA-256 (`v2` legacy exact or `v3` U1 ROI)."""
+        if self.policy_objective_mode == "legacy_log_cost":
+            return canonical_json_hash(
+                {
+                    "schema_version": LEGACY_POLICY_SCHEMA_V2,
+                    "operator_families": list(self.operator_families),
+                    "feature_names": list(self.feature_names),
+                    "train_only_static_order": list(self.train_only_static_order),
+                    "cost_penalty_alpha": round(float(self.cost_penalty_alpha), 8),
+                    "feature_mean": [round(v, 10) for v in self.feature_mean],
+                    "feature_std": [round(v, 10) for v in self.feature_std],
+                    "pass_weights": {
+                        k: [round(v, 10) for v in vals] for k, vals in sorted(self.pass_weights.items())
+                    },
+                    "advantage_weights": {
+                        k: [round(v, 10) for v in vals] for k, vals in sorted(self.advantage_weights.items())
+                    },
+                    "cost_weights": {
+                        k: [round(v, 10) for v in vals] for k, vals in sorted(self.cost_weights.items())
+                    },
+                },
+                length=64,
+            )
+
         return canonical_json_hash(
             {
-                "schema_version": "m12_2_learned_revision_policy_v2_r3",
+                "schema_version": U1_POLICY_SCHEMA_V3,
+                "policy_objective_mode": self.policy_objective_mode,
                 "operator_families": list(self.operator_families),
                 "feature_names": list(self.feature_names),
                 "train_only_static_order": list(self.train_only_static_order),
-                "cost_penalty_alpha": round(float(self.cost_penalty_alpha), 8),
+                "cost_exponent_beta": round(float(self.cost_exponent_beta), 8),
+                "selective_stop_margin": round(float(self.selective_stop_margin), 8),
+                "cost_eps": round(float(self.cost_eps), 8),
                 "feature_mean": [round(v, 10) for v in self.feature_mean],
                 "feature_std": [round(v, 10) for v in self.feature_std],
                 "pass_weights": {
@@ -530,23 +1070,28 @@ class LearnedRevisionPolicy:
         training_seed_tag: str = "train_seed_7026",
         l2_reg: float = 1.0,
         cost_penalty_alpha: float = 0.12,
+        policy_objective_mode: str = "legacy_log_cost",
     ) -> "LearnedRevisionPolicy":
         if not snapshots:
             raise ValueError("LearnedRevisionPolicy.fit requires non-empty CounterfactualDecisionSnapshots")
+        if policy_objective_mode not in POLICY_OBJECTIVE_MODES:
+            raise ValueError(f"Unsupported policy_objective_mode: {policy_objective_mode!r}")
 
-        phi_mat = np.asarray([s.state_features for s in snapshots], dtype=float)
+        use_u1_feats = (
+            policy_objective_mode == "cost_normalized_roi"
+            and all(len(s.u1_state_features) == len(U1_POLICY_FEATURE_NAMES) for s in snapshots)
+        )
+        chosen_feat_names = U1_POLICY_FEATURE_NAMES if use_u1_feats else PUBLIC_BASE_FEATURE_NAMES
+        phi_mat = np.asarray(
+            [s.u1_state_features if use_u1_feats else s.state_features for s in snapshots],
+            dtype=float,
+        )
         f_mean = np.mean(phi_mat, axis=0)
         f_std = np.std(phi_mat, axis=0)
         f_std_safe = np.where(f_std < 1e-6, 1.0, f_std)
         phi_norm = (phi_mat - f_mean[None, :]) / f_std_safe[None, :]
-        psi_mat = _expand_contextual_design(phi_norm)
-        n_snaps, d_psi = psi_mat.shape
-
-        pass_weights: dict[str, list[float]] = {}
-        adv_weights: dict[str, list[float]] = {}
-        cost_weights: dict[str, list[float]] = {}
-        pass_priors: dict[str, float] = {}
-        util_cost_priors: dict[str, float] = {}
+        psi_mat = _expand_contextual_design(phi_norm, chosen_feat_names)
+        n_snaps = psi_mat.shape[0]
 
         j_mins = np.full(n_snaps, np.nan, dtype=float)
         for idx, snap in enumerate(snapshots):
@@ -558,74 +1103,14 @@ class LearnedRevisionPolicy:
             if passing_js:
                 j_mins[idx] = min(passing_js)
 
-        for fam in POLICY_OPERATOR_FAMILIES:
-            y_pass = np.asarray(
-                [1.0 if s.family_outcomes.get(fam, {}).get("gate_passed", False) else 0.0 for s in snapshots],
-                dtype=float,
-            )
-            y_emitted = np.asarray(
-                [1.0 if s.family_outcomes.get(fam, {}).get("emitted", False) else 0.0 for s in snapshots],
-                dtype=float,
-            )
-            y_log_cost = np.asarray(
-                [
-                    math.log1p(max(0.0, float(s.family_outcomes.get(fam, {}).get("verifier_calls", 0))))
-                    for s in snapshots
-                ],
-                dtype=float,
-            )
-
-            prior_p = float(np.mean(y_pass))
-            pass_priors[fam] = round(prior_p, 6)
-
-            # Empirical train-only static prior score (`gate_passed * utility / (1 + alpha * log_cost)`)
-            fam_static_vals: list[float] = []
-            for i, s in enumerate(snapshots):
-                out_f = s.family_outcomes.get(fam, {})
-                if out_f.get("gate_passed") and out_f.get("objective_score") is not None and math.isfinite(j_mins[i]):
-                    u_val = math.exp(-2.5 * max(0.0, float(out_f["objective_score"]) - j_mins[i]))
-                    fam_static_vals.append(u_val / (1.0 + float(cost_penalty_alpha) * float(y_log_cost[i])))
-                else:
-                    fam_static_vals.append(0.0)
-            util_cost_priors[fam] = round(float(np.mean(fam_static_vals)), 6)
-
-            if float(np.sum(y_pass)) == 0.0:
-                w_p = np.zeros(d_psi, dtype=float)
-                w_p[-1] = -6.0
-                w_a = np.zeros(d_psi, dtype=float)
-                w_a[-1] = 0.2
-            elif float(np.sum(y_pass)) == float(n_snaps):
-                w_p = np.zeros(d_psi, dtype=float)
-                w_p[-1] = 6.0
-                y_opt = np.asarray(
-                    [
-                        math.exp(-2.5 * max(0.0, float(s.family_outcomes[fam]["objective_score"]) - j_mins[i]))
-                        for i, s in enumerate(snapshots)
-                    ],
-                    dtype=float,
-                )
-                w_a = _fit_l2_ridge(psi_mat, y_opt, l2_reg=l2_reg)
-            else:
-                w_p = _fit_l2_logistic_irls(psi_mat, y_pass, l2_reg=l2_reg)
-                pass_mask = y_pass > 0.5
-                y_opt_sub = np.asarray(
-                    [
-                        math.exp(-2.5 * max(0.0, float(snapshots[i].family_outcomes[fam]["objective_score"]) - j_mins[i]))
-                        for i in np.flatnonzero(pass_mask)
-                    ],
-                    dtype=float,
-                )
-                w_a = _fit_l2_ridge(psi_mat[pass_mask], y_opt_sub, l2_reg=l2_reg)
-
-            emit_mask = y_emitted > 0.5
-            if np.any(emit_mask):
-                w_c = _fit_l2_ridge(psi_mat[emit_mask], y_log_cost[emit_mask], l2_reg=l2_reg)
-            else:
-                w_c = np.zeros(d_psi, dtype=float)
-
-            pass_weights[fam] = [float(v) for v in w_p]
-            adv_weights[fam] = [float(v) for v in w_a]
-            cost_weights[fam] = [float(v) for v in w_c]
+        pass_weights, adv_weights, cost_weights, pass_priors, util_cost_priors = _fit_heads_on_design(
+            snapshots,
+            psi_mat,
+            j_mins,
+            l2_reg=l2_reg,
+            cost_penalty_alpha=cost_penalty_alpha,
+            policy_objective_mode=policy_objective_mode,
+        )
 
         train_static_order = tuple(
             sorted(
@@ -634,9 +1119,23 @@ class LearnedRevisionPolicy:
             )
         )
 
+        cal_beta = 0.55
+        cal_margin = 0.04
+        cv_summary: dict[str, Any] = {}
+        if policy_objective_mode == "cost_normalized_roi":
+            cal_beta, cal_margin, cv_summary = _calibrate_u1_roi_hyperparameters(
+                snapshots,
+                phi_mat,
+                j_mins,
+                feature_names=chosen_feat_names,
+                l2_reg=l2_reg,
+                cost_penalty_alpha=cost_penalty_alpha,
+                cost_eps=0.5,
+            )
+
         policy = cls(
             operator_families=POLICY_OPERATOR_FAMILIES,
-            feature_names=PUBLIC_BASE_FEATURE_NAMES,
+            feature_names=chosen_feat_names,
             feature_mean=[float(v) for v in f_mean],
             feature_std=[float(v) for v in f_std_safe],
             pass_weights=pass_weights,
@@ -646,11 +1145,66 @@ class LearnedRevisionPolicy:
             empirical_utility_over_cost_prior=util_cost_priors,
             train_only_static_order=train_static_order,
             cost_penalty_alpha=float(cost_penalty_alpha),
+            policy_objective_mode=policy_objective_mode,
+            cost_exponent_beta=float(cal_beta),
+            selective_stop_margin=float(cal_margin),
+            cost_eps=0.5,
+            inner_cv_summary=cv_summary,
             train_snapshot_count=n_snaps,
             training_seed_tag=training_seed_tag,
         )
         policy.weights_sha256 = policy.compute_weights_sha256()
         return policy
+
+    def predict_family_components(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult,
+    ) -> dict[str, dict[str, float]]:
+        """Predict `(p_pass, delta_u, expected_v, priority)` per operator family using `self.feature_names`."""
+        phi = extract_policy_state_features(
+            theory,
+            obs,
+            diagnosis,
+            blanket,
+            feature_names=self.feature_names,
+        )
+        mean_arr = np.asarray(self.feature_mean, dtype=float)
+        std_arr = np.asarray(self.feature_std, dtype=float)
+        if phi.shape[0] != mean_arr.shape[0]:
+            phi = phi[: mean_arr.shape[0]]
+        phi_norm = (phi - mean_arr) / np.where(std_arr < 1e-6, 1.0, std_arr)
+        psi = _expand_contextual_design(phi_norm, self.feature_names)
+
+        comps: dict[str, dict[str, float]] = {}
+        for fam in self.operator_families:
+            wp = np.asarray(self.pass_weights[fam], dtype=float)
+            wa = np.asarray(self.advantage_weights[fam], dtype=float)
+            p_hat = float(_sigmoid(np.asarray(float(np.dot(wp, psi)))).item())
+            r_hat = float(np.clip(float(np.dot(wa, psi)), 0.05, 1.50))
+            if fam in self.cost_weights and len(self.cost_weights[fam]) == len(psi):
+                wc = np.asarray(self.cost_weights[fam], dtype=float)
+                c_log_hat = float(np.clip(float(np.dot(wc, psi)), 0.0, 8.0))
+            else:
+                c_log_hat = 0.0
+
+            if self.policy_objective_mode == "cost_normalized_roi":
+                expected_v = max(0.5, math.exp(c_log_hat) - 1.0)
+                prio = (p_hat * r_hat) / ((expected_v + float(self.cost_eps)) ** float(self.cost_exponent_beta))
+            else:
+                expected_v = max(0.0, math.exp(c_log_hat) - 1.0)
+                prio = (p_hat * r_hat) / (1.0 + float(self.cost_penalty_alpha) * c_log_hat)
+
+            comps[fam] = {
+                "p_pass": p_hat,
+                "delta_u": r_hat,
+                "c_log_hat": c_log_hat,
+                "expected_v": expected_v,
+                "priority": prio,
+            }
+        return comps
 
     def score_families(
         self,
@@ -659,27 +1213,8 @@ class LearnedRevisionPolicy:
         diagnosis: ConflictDiagnosis,
         blanket: RevisionBlanketResult,
     ) -> dict[str, float]:
-        phi = extract_policy_state_features(theory, obs, diagnosis, blanket)
-        mean_arr = np.asarray(self.feature_mean, dtype=float)
-        std_arr = np.asarray(self.feature_std, dtype=float)
-        if phi.shape[0] != mean_arr.shape[0]:
-            phi = phi[: mean_arr.shape[0]]
-        phi_norm = (phi - mean_arr) / np.where(std_arr < 1e-6, 1.0, std_arr)
-        psi = _expand_contextual_design(phi_norm)
-
-        scores: dict[str, float] = {}
-        for fam in self.operator_families:
-            wp = np.asarray(self.pass_weights[fam], dtype=float)
-            wa = np.asarray(self.advantage_weights[fam], dtype=float)
-            p_hat = float(_sigmoid(np.asarray(float(np.dot(wp, psi)))).item())
-            r_hat = float(np.clip(float(np.dot(wa, psi)), 0.05, 1.50))
-            if fam in self.cost_weights and len(self.cost_weights[fam]) == len(psi):
-                wc = np.asarray(self.cost_weights[fam], dtype=float)
-                c_hat = float(np.clip(float(np.dot(wc, psi)), 0.0, 8.0))
-            else:
-                c_hat = 0.0
-            scores[fam] = (p_hat * r_hat) / (1.0 + float(self.cost_penalty_alpha) * c_hat)
-        return scores
+        comps = self.predict_family_components(theory, obs, diagnosis, blanket)
+        return {fam: vals["priority"] for fam, vals in comps.items()}
 
     def rank_families(
         self,
@@ -695,8 +1230,9 @@ class LearnedRevisionPolicy:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "schema_version": "m12_2_learned_revision_policy_v2_r3",
+        payload: dict[str, Any] = {
+            "schema_version": self.schema_version,
+            "policy_objective_mode": self.policy_objective_mode,
             "operator_families": list(self.operator_families),
             "feature_names": list(self.feature_names),
             "train_only_static_order": list(self.train_only_static_order),
@@ -717,6 +1253,16 @@ class LearnedRevisionPolicy:
                 "use compute_file_bytes_sha256(path) for raw JSON file byte digest."
             ),
         }
+        if self.policy_objective_mode == "cost_normalized_roi":
+            payload.update(
+                {
+                    "cost_exponent_beta": float(self.cost_exponent_beta),
+                    "selective_stop_margin": float(self.selective_stop_margin),
+                    "cost_eps": float(self.cost_eps),
+                    "inner_cv_summary": deepcopy(self.inner_cv_summary),
+                }
+            )
+        return payload
 
     def save_json(self, path: str | Path) -> Path:
         target = Path(path)
@@ -730,6 +1276,13 @@ class LearnedRevisionPolicy:
     def load_json(cls, path: str | Path) -> "LearnedRevisionPolicy":
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         saved_sha = str(data.get("canonical_weights_sha256") or data["weights_sha256"])
+        schema_ver = str(data.get("schema_version", LEGACY_POLICY_SCHEMA_V2))
+        obj_mode = str(
+            data.get(
+                "policy_objective_mode",
+                "cost_normalized_roi" if schema_ver == U1_POLICY_SCHEMA_V3 else "legacy_log_cost",
+            )
+        )
         pol = cls(
             operator_families=tuple(str(x) for x in data["operator_families"]),
             feature_names=tuple(str(x) for x in data.get("feature_names", PUBLIC_BASE_FEATURE_NAMES)),
@@ -746,6 +1299,11 @@ class LearnedRevisionPolicy:
                 str(x) for x in data.get("train_only_static_order", STATIC_HEURISTIC_FAMILY_ORDER)
             ),
             cost_penalty_alpha=float(data.get("cost_penalty_alpha", 0.12)),
+            policy_objective_mode=obj_mode,
+            cost_exponent_beta=float(data.get("cost_exponent_beta", 0.55)),
+            selective_stop_margin=float(data.get("selective_stop_margin", 0.04)),
+            cost_eps=float(data.get("cost_eps", 0.5)),
+            inner_cv_summary=deepcopy(data.get("inner_cv_summary") or {}),
             train_snapshot_count=int(data["train_snapshot_count"]),
             training_seed_tag=str(data.get("training_seed_tag", "")),
             weights_sha256=saved_sha,
@@ -766,7 +1324,8 @@ class PolicyGuidedRevisionEngine:
     All guided modes share identical candidate generators, `guided_family_budget` (non-empty operator
     family budget before fail-safe fallback), `early_accept_new_loss`, `max_candidate_evals_per_step`
     hard evaluation cap, and M11 consistency/retention gates:
-      - `mode="learned"`: contextual ranking via `LearnedRevisionPolicy`
+      - `mode="learned"`: contextual ranking via `LearnedRevisionPolicy` (with optional 0-LLM
+        `selective_stop_loss` gate auto-enabled for `policy_objective_mode="cost_normalized_roi"`)
       - `mode="static_train_prior"`: fixed global priority learned strictly from training snapshots
       - `mode="static_heuristic"`: fixed local-to-global order
       - `mode="random"`: seeded deterministic uniform random operator order per step
@@ -780,7 +1339,8 @@ class PolicyGuidedRevisionEngine:
         learned_policy: LearnedRevisionPolicy | None = None,
         guided_family_budget: int = 2,
         top_k_families: int | None = None,
-        early_accept_new_loss: float = 0.65,
+        early_accept_new_loss: float | None = None,
+        selective_stop_loss: bool | None = None,
         max_candidate_evals_per_step: int = 24,
         random_seed: int = 202612,
         static_family_order: tuple[str, ...] | None = None,
@@ -792,13 +1352,26 @@ class PolicyGuidedRevisionEngine:
         if mode == "static_train_prior" and learned_policy is None and static_family_order is None:
             raise ValueError("mode='static_train_prior' requires learned_policy or static_family_order")
 
+        auto_stop_loss = (
+            mode == "learned"
+            and learned_policy is not None
+            and learned_policy.policy_objective_mode == "cost_normalized_roi"
+        )
+        resolved_stop_loss = bool(auto_stop_loss if selective_stop_loss is None else selective_stop_loss)
+        resolved_early_loss = (
+            float(early_accept_new_loss)
+            if early_accept_new_loss is not None
+            else (0.85 if resolved_stop_loss else 0.65)
+        )
+
         resolved_budget = int(top_k_families) if top_k_families is not None else int(guided_family_budget)
         self.engine = base_engine
         self.mode = mode
         self.learned_policy = learned_policy
         self.guided_family_budget = max(1, resolved_budget)
         self.top_k_families = self.guided_family_budget  # legacy attribute alias
-        self.early_accept_new_loss = float(early_accept_new_loss)
+        self.early_accept_new_loss = resolved_early_loss
+        self.selective_stop_loss = resolved_stop_loss
         self.max_candidate_evals_per_step = max(2, int(max_candidate_evals_per_step))
         self.random_seed = int(random_seed)
         self.static_family_order = (
@@ -810,6 +1383,10 @@ class PolicyGuidedRevisionEngine:
                 else STATIC_HEURISTIC_FAMILY_ORDER
             )
         )
+        if mode == "learned" and learned_policy is not None and learned_policy.policy_objective_mode != "legacy_log_cost":
+            setattr(self.engine, "_m12_policy_objective_mode", learned_policy.policy_objective_mode)
+            setattr(self.engine, "_m12_selective_stop_loss", self.selective_stop_loss)
+
         self._step_counter: int = 0
         self.policy_cpu_ms_total: float = 0.0
         self.fit_eval_cpu_ms_total: float = 0.0
@@ -821,6 +1398,7 @@ class PolicyGuidedRevisionEngine:
             "mode": self.mode,
             "guided_family_budget": self.guided_family_budget,
             "early_accept_new_loss": self.early_accept_new_loss,
+            "selective_stop_loss": self.selective_stop_loss,
             "fail_safe_fallback_enabled": True,
             "max_candidate_evals_per_step": self.max_candidate_evals_per_step,
             "budget_semantics": (
@@ -830,6 +1408,34 @@ class PolicyGuidedRevisionEngine:
             ),
         }
 
+    def _rank_and_components_for_step(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult,
+    ) -> tuple[list[str], dict[str, dict[str, float]]]:
+        t_p0 = time.process_time()
+        try:
+            if self.mode == "learned":
+                assert self.learned_policy is not None
+                comps = self.learned_policy.predict_family_components(theory, obs, diagnosis, blanket)
+                ranked = sorted(
+                    self.learned_policy.operator_families,
+                    key=lambda fam: (-comps[fam]["priority"], self.learned_policy.operator_families.index(fam)),
+                )
+                return ranked, comps
+            if self.mode == "static_train_prior":
+                return list(self.static_family_order), {}
+            if self.mode == "static_heuristic":
+                return list(STATIC_HEURISTIC_FAMILY_ORDER), {}
+            rng = np.random.default_rng(self.random_seed + 1009 * self._step_counter + int(obs.step_index))
+            perm = list(POLICY_OPERATOR_FAMILIES)
+            rng.shuffle(perm)
+            return perm, {}
+        finally:
+            self.policy_cpu_ms_total += (time.process_time() - t_p0) * 1000.0
+
     def _rank_for_step(
         self,
         theory: GlobalTheoryState,
@@ -837,21 +1443,8 @@ class PolicyGuidedRevisionEngine:
         diagnosis: ConflictDiagnosis,
         blanket: RevisionBlanketResult,
     ) -> list[str]:
-        t_p0 = time.process_time()
-        try:
-            if self.mode == "learned":
-                assert self.learned_policy is not None
-                return self.learned_policy.rank_families(theory, obs, diagnosis, blanket)
-            if self.mode == "static_train_prior":
-                return list(self.static_family_order)
-            if self.mode == "static_heuristic":
-                return list(STATIC_HEURISTIC_FAMILY_ORDER)
-            rng = np.random.default_rng(self.random_seed + 1009 * self._step_counter + int(obs.step_index))
-            perm = list(POLICY_OPERATOR_FAMILIES)
-            rng.shuffle(perm)
-            return perm
-        finally:
-            self.policy_cpu_ms_total += (time.process_time() - t_p0) * 1000.0
+        ranked, _ = self._rank_and_components_for_step(theory, obs, diagnosis, blanket)
+        return ranked
 
     def _install_hooks(self) -> None:
         orig_eval = self.engine.evaluate_candidate
@@ -885,18 +1478,24 @@ class PolicyGuidedRevisionEngine:
 
             t_f0 = time.process_time()
             proposals.extend(self.engine._propose_reuse_or_nochange(theory, obs, diagnosis, initial_rmse))
-            if "Collapse" in self.engine.allowed_actions:
+            if not self.selective_stop_loss and "Collapse" in self.engine.allowed_actions:
                 proposals.extend(self.engine._propose_collapse(theory, obs, initial_rmse))
 
             # Match `DialecticalRevisionEngine._collect_all_proposals` sparse `Unify` eligibility (`m11_dialectical_engine.py:3084-3090`)
             if initial_rmse <= obs.tolerance and diagnosis.explanation_path:
+                if self.selective_stop_loss and "Collapse" in self.engine.allowed_actions:
+                    proposals.extend(self.engine._propose_collapse(theory, obs, initial_rmse))
                 if self.engine.arm in {"WormholeDAG", "FullHegel"} and len(obs.x_rows) <= len(obs.feature_names) + 2:
+                    sym_only = (
+                        self.engine.arm == "FullHegel"
+                        and getattr(self.engine, "epistemic_scoring_mode", "legacy_mdl") == "legacy_mdl"
+                    )
                     proposals.extend(
                         self.engine._propose_unify(
                             theory,
                             obs,
                             initial_rmse,
-                            symbolic_only=(self.engine.arm == "FullHegel"),
+                            symbolic_only=sym_only,
                         )
                     )
                 self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
@@ -907,15 +1506,23 @@ class PolicyGuidedRevisionEngine:
                 return proposals
             self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
 
-            ranked_families = self._rank_for_step(theory, obs, diagnosis, pre_blanket)
+            ranked_families, fam_components = self._rank_and_components_for_step(
+                theory,
+                obs,
+                diagnosis,
+                pre_blanket,
+            )
             non_empty_evaluated = 0
             step_cand_evals = 0
             any_gate_passed = False
+            best_overall_passed: CandidateProposal | None = None
             visited_families: list[str] = []
             fallback_triggered = False
             hard_eval_cap_hit = False
+            selective_stop_triggered = False
+            had_prior_domain_nodes = len(theory.active_nodes(obs.domain)) >= 1
 
-            for fam in ranked_families:
+            for fam_idx, fam in enumerate(ranked_families):
                 if step_cand_evals >= self.max_candidate_evals_per_step:
                     hard_eval_cap_hit = True
                     break
@@ -951,13 +1558,48 @@ class PolicyGuidedRevisionEngine:
                         any_gate_passed = True
                         if fam_best_passed is None or ev_p.objective_score < fam_best_passed.objective_score:
                             fam_best_passed = ev_p
-                        if (
+                        if best_overall_passed is None or ev_p.objective_score < best_overall_passed.objective_score:
+                            best_overall_passed = ev_p
+                        if self.selective_stop_loss:
+                            if (
+                                ev_p.new_loss <= self.early_accept_new_loss
+                                and ev_p.history_loss <= self.early_accept_new_loss
+                            ):
+                                break
+                        elif (
                             ev_p.new_loss <= self.early_accept_new_loss
                             and non_empty_evaluated <= self.guided_family_budget
                         ):
                             break
 
-                if (
+                if self.selective_stop_loss:
+                    if (
+                        best_overall_passed is not None
+                        and best_overall_passed.new_loss <= self.early_accept_new_loss
+                        and best_overall_passed.history_loss <= self.early_accept_new_loss
+                        and non_empty_evaluated <= self.guided_family_budget
+                    ):
+                        remaining = ranked_families[fam_idx + 1 :]
+                        if not remaining or not fam_components or self.learned_policy is None:
+                            selective_stop_triggered = True
+                            break
+                        next_fam = remaining[0]
+                        comp_next = fam_components.get(next_fam)
+                        if comp_next is None:
+                            selective_stop_triggered = True
+                            break
+                        u_curr = (
+                            0.22 * max(0.05, 1.0 - 0.35 * best_overall_passed.new_loss)
+                            if (best_overall_passed.action == "Specialize" and had_prior_domain_nodes)
+                            else max(0.15, 1.0 - 0.25 * best_overall_passed.new_loss)
+                        )
+                        marginal_roi_next = max(0.0, comp_next["p_pass"] * comp_next["delta_u"] - u_curr) / (
+                            comp_next["expected_v"] + float(self.learned_policy.cost_eps)
+                        )
+                        if marginal_roi_next <= float(self.learned_policy.selective_stop_margin):
+                            selective_stop_triggered = True
+                            break
+                elif (
                     fam_best_passed is not None
                     and fam_best_passed.new_loss <= self.early_accept_new_loss
                     and non_empty_evaluated <= self.guided_family_budget
@@ -981,6 +1623,8 @@ class PolicyGuidedRevisionEngine:
                     "proposals_evaluated": len(proposals),
                     "step_candidate_evals": step_cand_evals,
                     "guided_family_budget": self.guided_family_budget,
+                    "selective_stop_loss": self.selective_stop_loss,
+                    "selective_stop_triggered": selective_stop_triggered,
                     "fallback_triggered": fallback_triggered,
                     "hard_eval_cap_hit": hard_eval_cap_hit,
                 }

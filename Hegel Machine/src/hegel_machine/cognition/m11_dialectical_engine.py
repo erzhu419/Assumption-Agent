@@ -30,7 +30,7 @@ import time
 from typing import Any, Callable
 
 import numpy as np
-from scipy.optimize import minimize_scalar
+from scipy.optimize import least_squares, minimize_scalar
 
 from .m6_causal_wormhole_sandbox import (
     partial_corr_xy_given_z,
@@ -40,6 +40,7 @@ from .m11_contracts import (
     ActiveQueryOracleFn,
     ConservativeExtensionCert,
     ExplanationObligation,
+    GeneralizedWormhole,
     M11_ABLATION_ARMS,
     M11_ACTION_SPACE,
     M11_REQUIRED_PROMOTION_RELATIONS,
@@ -122,6 +123,10 @@ class CandidateProposal:
     objective_score: float = float("inf")
     unresolved_loss: float = 0.0
     verification_results: dict[str, ExplanationObligation] = field(default_factory=dict)
+    overfit_penalty: float = 0.0
+    k_free_target: int = 0
+    donor_support_rows: int = 0
+    effective_mdl_bits: float = float("inf")
 
     @property
     def obligation_predictions(self) -> dict[str, PredictionResult]:
@@ -883,9 +888,28 @@ class DialecticalRevisionEngine:
         active_query_oracle: ActiveQueryOracleFn | None = None,
         external_proposer: Callable[..., TheoryPatch | dict | list[TheoryPatch | dict] | None] | None = None,
         tie_margin: float = 0.045,
+        epistemic_scoring_mode: str = "legacy_mdl",
+        dof_penalty_gamma: float = 0.25,
+        active_disambiguation_mode: str = "score_tie",
+        max_active_queries: int = 2,
+        active_query_points_per_call: int = 3,
+        disagreement_tol_multiplier: float = 3.0,
     ) -> None:
         if arm not in M11_ABLATION_ARMS:
             raise ValueError(f"Unknown M11 ablation arm {arm!r}; expected one of {M11_ABLATION_ARMS}")
+        if epistemic_scoring_mode not in {"legacy_mdl", "corroboration_aware"}:
+            raise ValueError(f"Unsupported epistemic_scoring_mode: {epistemic_scoring_mode!r}")
+        if active_disambiguation_mode not in {"score_tie", "predictive_underdetermination"}:
+            raise ValueError(f"Unsupported active_disambiguation_mode: {active_disambiguation_mode!r}")
+        if not math.isfinite(float(dof_penalty_gamma)) or float(dof_penalty_gamma) < 0.0:
+            raise ValueError("dof_penalty_gamma must be finite and >= 0")
+        if int(max_active_queries) < 0:
+            raise ValueError("max_active_queries must be >= 0")
+        if int(active_query_points_per_call) < 1:
+            raise ValueError("active_query_points_per_call must be >= 1")
+        if not math.isfinite(float(disagreement_tol_multiplier)) or float(disagreement_tol_multiplier) <= 0.0:
+            raise ValueError("disagreement_tol_multiplier must be finite and > 0")
+
         self.arm = arm
         self.allowed_actions: frozenset[str] = frozenset(ARM_ALLOWED_ACTIONS[arm])
         self.lambda_mdl = float(lambda_mdl)
@@ -894,6 +918,17 @@ class DialecticalRevisionEngine:
         self.active_query_oracle = active_query_oracle
         self.external_proposer = external_proposer
         self.tie_margin = float(tie_margin)
+        self.epistemic_scoring_mode = str(epistemic_scoring_mode)
+        self.dof_penalty_gamma = float(dof_penalty_gamma)
+        self.active_disambiguation_mode = str(active_disambiguation_mode)
+        self.max_active_queries = int(max_active_queries)
+        self.active_query_points_per_call = int(active_query_points_per_call)
+        self.disagreement_tol_multiplier = float(disagreement_tol_multiplier)
+        self.active_queries_used: int = 0
+
+    def reset_active_query_budget(self) -> None:
+        """Reset cumulative `active_queries_used` counter (e.g. across independent world episodes)."""
+        self.active_queries_used = 0
 
     def verify_new_case(
         self, theory: GlobalTheoryState, cert: ConservativeExtensionCert, obs: WorldObservation,
@@ -1038,7 +1073,12 @@ class DialecticalRevisionEngine:
 
         # Case 1: Brand-new domain -> initialize compact linear mid_mechanism
         if not active_dom and not explanation_path:
-            terms, weights = _select_initial_linear_basis(obs)
+            aq_obl = theory.obligations.get(f"{obs.evidence_id}_active_query")
+            fit_batches = [obs]
+            if aq_obl is not None and not aq_obl.observation.is_interventional and aq_obl.observation.x_rows:
+                fit_batches.append(aq_obl.observation)
+            terms, _ = _select_initial_linear_basis(obs)
+            terms, weights, _, _ = _prune_redundant_intercept(terms, fit_batches)
             nid = self._next_node_id(theory, f"mid_{obs.domain}")
             x_arr = np.asarray(obs.x_rows, dtype=float)
             node = TheoryNode(
@@ -1055,18 +1095,122 @@ class DialecticalRevisionEngine:
             )
             node.lipschitz_bound = estimate_node_lipschitz_bound(node, x_arr, obs.feature_names)
             cand_th.upsert_node(node)
-            return [CandidateProposal(action="LocalRefit", candidate_theory=cand_th, primary_node_id=nid)]
+            init_proposals = [CandidateProposal(action="LocalRefit", candidate_theory=cand_th, primary_node_id=nid)]
+
+            # In predictive_underdetermination mode with active falsification enabled, also surface
+            # competing single-feature linear coordinates when collinearity leaves passive data underdetermined.
+            can_disambiguate = (
+                self.active_disambiguation_mode == "predictive_underdetermination"
+                and "AcquireObservation" in self.allowed_actions
+                and (
+                    (self.active_query_oracle is not None and self.active_queries_used < self.max_active_queries)
+                    or aq_obl is not None
+                )
+            )
+            if can_disambiguate and x_arr.shape[0] >= 6 and len(obs.feature_names) >= 2:
+                primary_vars = set(extract_basis_variables(terms))
+                for fj in obs.feature_names:
+                    if {fj} == primary_vars:
+                        continue
+                    alt_terms, alt_w, _, alt_mr = _prune_redundant_intercept(["1", fj], fit_batches)
+                    if not math.isfinite(alt_mr) or alt_mr > 0.92:
+                        continue
+                    alt_th = theory.clone()
+                    alt_id = self._next_node_id(theory, f"mid_{obs.domain}_{fj}")
+                    alt_node = TheoryNode(
+                        node_id=alt_id,
+                        domain=obs.domain,
+                        layer_role="mid_mechanism",
+                        claim=f"Alternative coordinate linear mechanism in {obs.domain}: {' + '.join(alt_terms)}",
+                        basis_terms=alt_terms,
+                        weights=alt_w,
+                        causal_parents=extract_basis_variables(alt_terms),
+                        version=1,
+                        epistemic_status="active",
+                        metadata={"tolerance": obs.tolerance, "created_step": obs.step_index},
+                    )
+                    alt_node.lipschitz_bound = estimate_node_lipschitz_bound(alt_node, x_arr, obs.feature_names)
+                    alt_th.upsert_node(alt_node)
+                    init_proposals.append(
+                        CandidateProposal(action="LocalRefit", candidate_theory=alt_th, primary_node_id=alt_id)
+                    )
+            return init_proposals
 
         # Case 2: Refit weights of active leaf node in `explanation_path` keeping `basis_terms` fixed!
         target_id = explanation_path[-1] if explanation_path else active_dom[0].node_id
         target_nd = cand_th.nodes.get(target_id)
-        if target_nd is None or not (target_nd.basis_terms or target_nd.metadata.get("symbolic_mechanism")):
+        if target_nd is None or not (
+            target_nd.basis_terms or target_nd.metadata.get("symbolic_mechanism") or target_nd.metadata.get("bound_wormhole_id")
+        ):
             return []
-        if target_nd.metadata.get("symbolic_mechanism") and target_nd.domain == obs.domain:
+
+        # If `target_nd` is bound by a `GeneralizedWormhole` that has broken down on `obs.domain`,
+        # prepare clean wormhole revocation + standalone local recovery without mutating the valid donor!
+        bound_wid = target_nd.metadata.get("bound_wormhole_id")
+        wormhole_revoke_candidates: list[CandidateProposal] = []
+        if bound_wid is not None and str(bound_wid) in theory.wormholes:
+            wh_existing = theory.wormholes[str(bound_wid)]
+            if wh_existing.epistemic_status != "revoked":
+                dom_hist_for_rev = [
+                    obl.observation
+                    for obl in theory.obligations.values()
+                    if obl.evidence_id != obs.evidence_id
+                    and obl.domain == obs.domain
+                    and obl.epistemic_status in {"explained", "reinterpreted"}
+                ]
+                rev_batches = [*dom_hist_for_rev, obs]
+                rev_specs: list[tuple[list[str], list[float], float]] = []
+                l_terms, _ = _select_initial_linear_basis(obs)
+                l_w, _, l_mr = _fit_basis_across_batches(l_terms, rev_batches)
+                rev_specs.append((l_terms, l_w, l_mr))
+                for g_terms, g_w, g_mr in _discover_generalized_basis_candidates(rev_batches, obs.feature_names)[:2]:
+                    rev_specs.append((g_terms, g_w, g_mr))
+                for r_terms, r_weights, r_mr in rev_specs:
+                    if not math.isfinite(r_mr) or r_mr > 1.02:
+                        continue
+                    rev_th = theory.clone()
+                    rev_local_id = self._next_node_id(theory, f"revoked_local_{obs.domain}")
+                    old_tgt = rev_th.nodes[target_id]
+                    old_tgt.epistemic_status = "limiting_case"
+                    old_tgt.limiting_case_of = rev_local_id
+                    old_tgt.version += 1
+                    # `upsert_node` automatically transitions `rev_th.wormholes[bound_wid]` to `revoked`
+                    # while leaving `wh_existing.source_node_id` 100% untouched!
+                    rev_th.upsert_node(old_tgt)
+                    rev_node = TheoryNode(
+                        node_id=rev_local_id,
+                        domain=obs.domain,
+                        layer_role="mid_mechanism",
+                        claim=f"Standalone mechanism in {obs.domain} after revoking wormhole {bound_wid}",
+                        basis_terms=r_terms,
+                        weights=r_weights,
+                        scope_guard=list(target_nd.scope_guard),
+                        causal_parents=extract_basis_variables(r_terms),
+                        version=1,
+                        epistemic_status="active",
+                        metadata={"tolerance": obs.tolerance, "created_step": obs.step_index, "revoked_wormhole_id": str(bound_wid)},
+                    )
+                    rev_node.lipschitz_bound = estimate_node_lipschitz_bound(
+                        rev_node, np.asarray(obs.x_rows, dtype=float), obs.feature_names
+                    )
+                    rev_th.upsert_node(rev_node)
+                    wormhole_revoke_candidates.append(
+                        CandidateProposal(
+                            action="LocalRefit",
+                            candidate_theory=rev_th,
+                            primary_node_id=rev_local_id,
+                            k_free_target=len(r_weights),
+                        )
+                    )
+                    break
+
+        if target_nd.metadata.get("symbolic_mechanism") and target_nd.domain == obs.domain and not target_nd.metadata.get("wormhole_sync_donor"):
             try:
-                return self._refit_external_target(theory, obs, target_nd)
+                return [*wormhole_revoke_candidates, *self._refit_external_target(theory, obs, target_nd)]
             except (ArithmeticError, KeyError, ValueError, np.linalg.LinAlgError):
-                return []
+                return wormhole_revoke_candidates
+        if target_nd.metadata.get("wormhole_sync_donor") and not target_nd.basis_terms:
+            return wormhole_revoke_candidates
 
         # If `target_nd` is a cross-domain global node (`domain="*"`) serving >=2 domains,
         # fork a domain-local `mid_mechanism` for `obs.domain` so local parameter shift doesn't corrupt peer domains!
@@ -1136,7 +1280,7 @@ class DialecticalRevisionEngine:
             and target_id in obl.explanation_path
         ]
         all_batches = [*hist_batches, obs]
-        recovery: list[CandidateProposal] = []
+        recovery: list[CandidateProposal] = list(wormhole_revoke_candidates)
         if obs.is_interventional and target_nd.metadata.get("wormhole_skeleton_digest"):
             # Refit an ordinary local basis when the intervention breaks a
             # transferred proxy. Keep the old wormhole as a historical link.
@@ -1848,6 +1992,288 @@ class DialecticalRevisionEngine:
             return max_univ_ratio, mechanism, True
         return mr_cal, calibrated, False
 
+    @staticmethod
+    def _donor_support_info(theory: GlobalTheoryState, src_nd: TheoryNode) -> tuple[int, list[str]]:
+        """Count total empirically validated rows & obligation IDs corroborating `src_nd` (plus upstream chain donor)."""
+        rel_domains = {src_nd.domain}
+        rel_nodes = {src_nd.node_id}
+        b_wid = src_nd.metadata.get("bound_wormhole_id")
+        if b_wid is not None and str(b_wid) in theory.wormholes:
+            wh_up = theory.wormholes[str(b_wid)]
+            if wh_up.epistemic_status == "validated" and wh_up.source_node_id in theory.nodes:
+                up_nd = theory.nodes[wh_up.source_node_id]
+                rel_domains.add(up_nd.domain)
+                rel_nodes.add(up_nd.node_id)
+        rows = 0
+        ev_ids: list[str] = []
+        for eid, obl in theory.obligations.items():
+            if obl.ever_validated and (obl.domain in rel_domains or bool(set(obl.explanation_path) & rel_nodes)):
+                rows += len(obl.observation.x_rows)
+                ev_ids.append(eid)
+        return rows, ev_ids
+
+    @staticmethod
+    def _fit_l3_wormhole_morphism(
+        theory: GlobalTheoryState,
+        src_nd: TheoryNode,
+        src_vars: list[str],
+        role_names: list[str],
+        perm: tuple[str, ...],
+        fit_batches: list[WorldObservation],
+    ) -> tuple[float, dict[str, Any], dict[str, Any], str, int, float] | None:
+        """Fit compact L3 affine/scale morphism `y_B ~ s_y * f_A(s_x * x_B + t_x) + t_y` (`U1.2`).
+
+        Searches in strict parsimony order (`k_free = 0 -> 1 -> 2 -> k+1 -> k+2 -> 2k+2`), capping
+        `k_free <= total_rows - 1` on sparse batches so false commonalities cannot zero-DoF interpolate!
+        Returns `(max_ratio, input_mapping, output_mapping, morphism_kind, k_free, max_rmse)` or `None`.
+        """
+        batches = [b for b in fit_batches if b.x_rows]
+        if not batches:
+            return None
+        k = len(role_names)
+        x_cat = np.vstack([_observation_columns(b, perm) for b in batches])
+        y_cat = np.concatenate([np.asarray(b.y_values, dtype=float) for b in batches])
+        n_rows = x_cat.shape[0]
+        offsets = np.cumsum([len(b.x_rows) for b in batches[:-1]])
+        tols = [max(float(b.tolerance), 1e-6) for b in batches]
+        role_map = dict(zip(role_names, perm))
+
+        # Build exact frozen donor evaluator on `(N, k)` latent role matrix `z_mat`
+        b_wid = src_nd.metadata.get("bound_wormhole_id")
+        has_bound_wh = b_wid is not None and str(b_wid) in theory.wormholes and theory.wormholes[str(b_wid)].epistemic_status != "revoked"
+        sym_raw = src_nd.metadata.get("symbolic_mechanism")
+        sym_mech = (
+            (sym_raw if isinstance(sym_raw, SymbolicMechanism) else SymbolicMechanism.from_dict(sym_raw))
+            if sym_raw is not None
+            else None
+        )
+        _, abs_terms, _ = canonicalize_basis_skeleton(src_nd.basis_terms) if src_nd.basis_terms else ([], [], "")
+        w_donor = np.asarray(src_nd.weights, dtype=float) if src_nd.weights else np.zeros(0, dtype=float)
+
+        def eval_donor(z_mat: np.ndarray) -> np.ndarray:
+            if has_bound_wh:
+                # `src_nd` is itself a wormhole-mapped intermediate node (e.g. `B` in `A -> B -> C`):
+                # evaluate `src_nd` on synthetic columns matching `src_vars`!
+                return theory.evaluate_single_node(src_nd, src_nd.domain, tuple(src_vars), z_mat, strict=True)
+            z_env: dict[str, Any] = {}
+            for idx_c in range(k):
+                z_env[src_vars[idx_c]] = z_mat[:, idx_c]
+                z_env[role_names[idx_c]] = z_mat[:, idx_c]
+            if sym_mech is not None:
+                return np.asarray(
+                    np.broadcast_to(evaluate_basis_term(sym_mech.expression, {**z_env, **sym_mech.parameter_values}, strict=True), (z_mat.shape[0],)),
+                    dtype=float,
+                )
+            cols = [np.broadcast_to(evaluate_basis_term(t, z_env, strict=True), (z_mat.shape[0],)) for t in abs_terms]
+            return np.column_stack(cols) @ w_donor
+
+        def score_pred(y_hat: np.ndarray) -> tuple[float, float]:
+            if not np.all(np.isfinite(y_hat)):
+                return float("inf"), float("inf")
+            splits = np.split(y_cat - y_hat, offsets)
+            rmses = [float(np.sqrt(np.mean(r**2))) for r in splits]
+            ratios = [rm / tl for rm, tl in zip(rmses, tols)]
+            return max(ratios), max(rmses)
+
+        def solve_out_affine(g_vec: np.ndarray, allow_shift: bool) -> tuple[float, float] | None:
+            if not np.all(np.isfinite(g_vec)):
+                return None
+            if not allow_shift:
+                denom = float(np.dot(g_vec, g_vec))
+                if denom < 1e-12:
+                    return None
+                sy = float(np.dot(g_vec, y_cat) / denom)
+                if abs(sy) < 1e-6 or not math.isfinite(sy):
+                    return None
+                return sy, 0.0
+            if float(np.std(g_vec)) < 1e-10:
+                return None
+            phi = np.column_stack([g_vec, np.ones(n_rows, dtype=float)])
+            sol = np.linalg.lstsq(phi, y_cat, rcond=None)[0]
+            sy, ty = float(sol[0]), float(sol[1])
+            if abs(sy) < 1e-6 or not (math.isfinite(sy) and math.isfinite(ty)):
+                return None
+            return sy, ty
+
+        candidates: list[tuple[float, dict[str, Any], dict[str, Any], str, int, float]] = []
+
+        def try_record(
+            sx: np.ndarray,
+            tx: np.ndarray,
+            sy: float,
+            ty: float,
+            m_kind: str,
+            k_free: int,
+        ) -> None:
+            if any(abs(float(v)) < 1e-6 or not math.isfinite(float(v)) for v in sx):
+                return
+            if any(not math.isfinite(float(v)) for v in tx):
+                return
+            if abs(sy) < 1e-6 or not (math.isfinite(sy) and math.isfinite(ty)):
+                return
+            try:
+                z_m = x_cat * sx[None, :] + tx[None, :]
+                y_h = sy * eval_donor(z_m) + ty
+            except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                return
+            mr, m_rmse = score_pred(y_h)
+            if not math.isfinite(mr):
+                return
+            in_map = {
+                "role_map": dict(role_map),
+                "scales": {role_names[i]: float(sx[i]) for i in range(k) if abs(float(sx[i]) - 1.0) > 1e-9},
+                "shifts": {role_names[i]: float(tx[i]) for i in range(k) if abs(float(tx[i])) > 1e-9},
+            }
+            out_map = {"scale": float(sy), "shift": float(ty)}
+            candidates.append((mr, in_map, out_map, m_kind, k_free, m_rmse))
+
+        ones_k = np.ones(k, dtype=float)
+        zeros_k = np.zeros(k, dtype=float)
+
+        # Tier 0: Exact universal role permutation (`k_free = 0`)
+        try_record(ones_k, zeros_k, 1.0, 0.0, "role_permutation", 0)
+
+        # Tier 1: Output scale (`k_free = 1`) and output affine (`k_free = 2`)
+        try:
+            g0 = eval_donor(x_cat)
+            if n_rows >= 2:
+                out1 = solve_out_affine(g0, allow_shift=False)
+                if out1 is not None:
+                    try_record(ones_k, zeros_k, out1[0], 0.0, "affine_scale", 1)
+            if n_rows >= 3:
+                out2 = solve_out_affine(g0, allow_shift=True)
+                if out2 is not None:
+                    try_record(ones_k, zeros_k, out2[0], out2[1], "affine_scale", 2)
+        except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+            pass
+
+        # Compute empirical donor column statistics if available for moment-aligned initialization
+        donor_obls = [
+            obl.observation
+            for obl in theory.obligations.values()
+            if obl.domain == src_nd.domain and obl.ever_validated and obl.observation.x_rows
+        ]
+        sx_mom = ones_k.copy()
+        tx_mom = zeros_k.copy()
+        has_mom = False
+        if donor_obls:
+            d_rmap = theory._effective_role_map(src_nd, src_nd.domain)
+            x_d_all = np.vstack([np.asarray(b.x_rows, dtype=float) for b in donor_obls])
+            d_fnames = donor_obls[0].feature_names
+            ok_cols = True
+            for idx_v, sv in enumerate(src_vars):
+                p_col = d_rmap.get(sv, sv)
+                if p_col not in d_fnames:
+                    ok_cols = False
+                    break
+                d_vals = x_d_all[:, d_fnames.index(p_col)]
+                t_vals = x_cat[:, idx_v]
+                std_d = float(np.std(d_vals))
+                std_t = float(np.std(t_vals))
+                if std_d > 1e-6 and std_t > 1e-6:
+                    sx_mom[idx_v] = std_d / std_t
+                    tx_mom[idx_v] = float(np.mean(d_vals)) - sx_mom[idx_v] * float(np.mean(t_vals))
+            has_mom = ok_cols
+
+        # Tier 2: Moment-aligned input affine + output scale/affine (`k_free = 1` or `2` target-y DoF!)
+        if has_mom and n_rows >= 3:
+            for use_tx in (False, True):
+                tx_use = tx_mom if use_tx else zeros_k
+                try:
+                    g_mom = eval_donor(x_cat * sx_mom[None, :] + tx_use[None, :])
+                    out_m1 = solve_out_affine(g_mom, allow_shift=False)
+                    if out_m1 is not None:
+                        try_record(sx_mom, tx_use, out_m1[0], 0.0, "affine_scale", 1)
+                    out_m2 = solve_out_affine(g_mom, allow_shift=True)
+                    if out_m2 is not None:
+                        try_record(sx_mom, tx_use, out_m2[0], out_m2[1], "affine_scale", 2)
+                except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                    pass
+
+        min_abs_sx = np.maximum(0.15, 0.20 * np.abs(sx_mom)) if has_mom else np.full(k, 0.15)
+
+        # Tier 3: Variable-projected input scale `s_x` + output scale/affine (`k_free = k + 1` or `k + 2 <= n_rows - 1`)
+        best_so_far = min((c[0] for c in candidates), default=float("inf"))
+        if best_so_far > 0.30 and n_rows >= k + 2:
+            allow_out_shift = n_rows >= k + 3
+            k_f_scale = k + (2 if allow_out_shift else 1)
+
+            def _res_scale(sx_vec: np.ndarray) -> np.ndarray:
+                if np.any(np.abs(sx_vec) < min_abs_sx):
+                    return np.full(n_rows, 1e3, dtype=float)
+                try:
+                    g_v = eval_donor(x_cat * sx_vec[None, :])
+                    out_st = solve_out_affine(g_v, allow_shift=allow_out_shift)
+                    if out_st is None:
+                        return np.full(n_rows, 1e3, dtype=float)
+                    return (out_st[0] * g_v + out_st[1]) - y_cat
+                except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                    return np.full(n_rows, 1e3, dtype=float)
+
+            starts_sx = [ones_k, sx_mom if has_mom else np.full(k, 2.0), np.full(k, 0.5)]
+            for s0 in starts_sx:
+                s0_clip = np.clip(np.where(np.abs(s0) < min_abs_sx, np.maximum(1.0, min_abs_sx), s0), -25.0, 25.0)
+                opt = least_squares(_res_scale, s0_clip, bounds=(-30.0, 30.0), max_nfev=45)
+                if np.all(np.abs(opt.x) >= min_abs_sx):
+                    try:
+                        g_opt = eval_donor(x_cat * opt.x[None, :])
+                        out_opt = solve_out_affine(g_opt, allow_shift=allow_out_shift)
+                        if out_opt is not None:
+                            try_record(opt.x, zeros_k, out_opt[0], out_opt[1], "affine_scale", k_f_scale)
+                    except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                        pass
+
+        # Tier 4: Full input affine `(s_x, t_x)` + output scale/affine when `n_rows` leaves >= 1 strict DoF!
+        best_so_far = min((c[0] for c in candidates), default=float("inf"))
+        if best_so_far > 0.30 and n_rows >= 2 * k + 2:
+            allow_ty_full = n_rows >= 2 * k + 3
+            k_f_full = 2 * k + (2 if allow_ty_full else 1)
+
+            def _res_full(theta: np.ndarray) -> np.ndarray:
+                sx_v = theta[:k]
+                tx_v = theta[k:]
+                if np.any(np.abs(sx_v) < min_abs_sx):
+                    return np.full(n_rows, 1e3, dtype=float)
+                try:
+                    g_v = eval_donor(x_cat * sx_v[None, :] + tx_v[None, :])
+                    out_st = solve_out_affine(g_v, allow_shift=allow_ty_full)
+                    if out_st is None:
+                        return np.full(n_rows, 1e3, dtype=float)
+                    return (out_st[0] * g_v + out_st[1]) - y_cat
+                except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                    return np.full(n_rows, 1e3, dtype=float)
+
+            init_thetas = [
+                np.concatenate([sx_mom if has_mom else ones_k, tx_mom if has_mom else zeros_k]),
+                np.concatenate([ones_k, zeros_k]),
+            ]
+            lo_b = np.concatenate([np.full(k, -30.0), np.full(k, -50.0)])
+            hi_b = np.concatenate([np.full(k, 30.0), np.full(k, 50.0)])
+            for th0 in init_thetas:
+                th0_c = np.clip(th0, lo_b + 1e-3, hi_b - 1e-3)
+                th0_c[:k] = np.where(np.abs(th0_c[:k]) < min_abs_sx, np.maximum(1.0, min_abs_sx), th0_c[:k])
+                opt_f = least_squares(_res_full, th0_c, bounds=(lo_b, hi_b), max_nfev=55)
+                sx_opt, tx_opt = opt_f.x[:k], opt_f.x[k:]
+                if np.all(np.abs(sx_opt) >= min_abs_sx):
+                    try:
+                        g_opt = eval_donor(x_cat * sx_opt[None, :] + tx_opt[None, :])
+                        out_opt = solve_out_affine(g_opt, allow_shift=allow_ty_full)
+                        if out_opt is not None:
+                            try_record(sx_opt, tx_opt, out_opt[0], out_opt[1], "conjugate_transform", k_f_full)
+                    except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                        pass
+
+        valid_cands = [c for c in candidates if c[0] <= 1.0]
+        if not valid_cands:
+            return None
+        # Parsimony selection: prefer lowest `k_free` when already well within noise (`<= 0.35`), else min `ratio + 0.04*k_free`
+        valid_cands.sort(key=lambda item: (item[4], item[0]))
+        best_parsimonious = next((c for c in valid_cands if c[0] <= 0.35), None)
+        best_overall = min(valid_cands, key=lambda item: item[0] + 0.04 * item[4])
+        if best_parsimonious is not None and best_parsimonious[0] <= 1.35 * max(best_overall[0], 1e-4):
+            return best_parsimonious
+        return best_overall
+
     def _propose_unify(
         self,
         theory: GlobalTheoryState,
@@ -1859,6 +2285,92 @@ class DialecticalRevisionEngine:
     ) -> list[CandidateProposal]:
         if "Unify" not in self.allowed_actions or obs.is_interventional or not obs.x_rows:
             return []
+
+        domain_obls = [
+            obl
+            for obl in theory.obligations.values()
+            if obl.domain == obs.domain
+            and obl.evidence_id != obs.evidence_id
+            and obl.epistemic_status in {"explained", "reinterpreted"}
+        ]
+        target_batches = [obl.observation for obl in domain_obls] + [obs]
+        total_target_rows = sum(len(b.x_rows) for b in target_batches)
+        local_terms, _ = _select_initial_linear_basis(obs)
+        _, _, local_ratio = _fit_basis_across_batches(local_terms, target_batches)
+        local_adequate = local_ratio <= 1.0
+        n_target_feats = len(obs.feature_names)
+        proposals: list[CandidateProposal] = []
+
+        # 0. Targeted Wormhole Morphism Repair (`U1.2`): if `obs.domain` already has an active node bound by a
+        # `GeneralizedWormhole` whose donor remains active, try re-fitting the morphism `(input_mapping, output_mapping)`
+        # WITHOUT mutating the valid donor!
+        for dom_nd in theory.active_nodes(obs.domain):
+            b_wid = dom_nd.metadata.get("bound_wormhole_id")
+            if b_wid is None or str(b_wid) not in theory.wormholes or initial_rmse <= obs.tolerance:
+                continue
+            wh_old = theory.wormholes[str(b_wid)]
+            if wh_old.epistemic_status == "revoked" or wh_old.source_node_id not in theory.nodes:
+                continue
+            donor_nd = theory.nodes[wh_old.source_node_id]
+            if donor_nd.epistemic_status != "active":
+                continue
+            sym_d = donor_nd.metadata.get("symbolic_mechanism")
+            if sym_d is not None:
+                m_d = sym_d if isinstance(sym_d, SymbolicMechanism) else SymbolicMechanism.from_dict(sym_d)
+                d_vars = _symbolic_input_roles(m_d)
+            else:
+                d_vars, _, _ = canonicalize_basis_skeleton(donor_nd.basis_terms)
+            if not (1 <= len(d_vars) <= n_target_feats):
+                continue
+            r_names = [f"__r{idx}" for idx in range(len(d_vars))]
+            best_rep: tuple[float, dict[str, Any], dict[str, Any], str, int, float] | None = None
+            for perm in permutations(obs.feature_names, len(d_vars)):
+                l3_fit = self._fit_l3_wormhole_morphism(theory, donor_nd, d_vars, r_names, perm, target_batches)
+                if l3_fit is not None and (best_rep is None or l3_fit[0] + 0.03 * l3_fit[4] < best_rep[0] + 0.03 * best_rep[4]):
+                    best_rep = l3_fit
+            if best_rep is not None:
+                _, rep_in, rep_out, rep_kind, rep_k_free, rep_rmse = best_rep
+                donor_rows, donor_eids = self._donor_support_info(theory, donor_nd)
+                rep_th = theory.clone()
+                live_tgt = rep_th.nodes[dom_nd.node_id]
+                live_tgt.feature_role_map = dict(rep_in["role_map"])
+                live_tgt.metadata["wormhole_input_mapping"] = deepcopy(rep_in)
+                live_tgt.metadata["wormhole_output_mapping"] = deepcopy(rep_out)
+                live_tgt.metadata["wormhole_sync_donor"] = True
+                live_tgt.version += 1
+                live_tgt.lipschitz_bound = estimate_node_lipschitz_bound(
+                    live_tgt, np.asarray(obs.x_rows, dtype=float), obs.feature_names
+                )
+                rep_th.upsert_node(live_tgt)
+                repaired_wh = replace(
+                    wh_old,
+                    version=wh_old.version + 1,
+                    source_node_version=rep_th.nodes[donor_nd.node_id].version,
+                    target_node_version=live_tgt.version,
+                    morphism_kind=rep_kind,
+                    input_mapping=rep_in,
+                    output_mapping=rep_out,
+                    preservation_contract={
+                        **wh_old.preservation_contract,
+                        "hop_error_budget": float(rep_rmse),
+                        "lipschitz_factor": max(1.0, live_tgt.lipschitz_bound),
+                        "donor_support_rows": donor_rows,
+                        "commutativity_error_bound": float(rep_rmse),
+                    },
+                    epistemic_status="validated",
+                    source_evidence_ids=donor_eids,
+                )
+                rep_th.register_wormhole(repaired_wh)
+                proposals.append(
+                    CandidateProposal(
+                        action="Unify",
+                        candidate_theory=rep_th,
+                        primary_node_id=live_tgt.node_id,
+                        parent_node_ids=[donor_nd.node_id],
+                        k_free_target=rep_k_free,
+                        donor_support_rows=donor_rows,
+                    )
+                )
 
         shared_domains = {"*", "global"}
         transfer_layers = {"abstract_principle", "mid_mechanism"}
@@ -1875,7 +2387,7 @@ class DialecticalRevisionEngine:
             and (
                 not theory._executable_parent_ids(nd)
                 if nd.metadata.get("symbolic_mechanism")
-                else not symbolic_only and nd.basis_terms
+                else not symbolic_only and (nd.basis_terms or nd.metadata.get("bound_wormhole_id"))
             )
             and obs.domain not in nd.metadata.get("excluded_routing_domains", ())
             and (
@@ -1884,25 +2396,11 @@ class DialecticalRevisionEngine:
             )
         ]
         if not other_nodes:
-            return []
+            return proposals
 
-        domain_obls = [
-            obl
-            for obl in theory.obligations.values()
-            if obl.domain == obs.domain
-            and obl.evidence_id != obs.evidence_id
-            and obl.epistemic_status in {"explained", "reinterpreted"}
-        ]
-        target_batches = [obl.observation for obl in domain_obls] + [obs]
-        local_terms, _ = _select_initial_linear_basis(obs)
-        _, _, local_ratio = _fit_basis_across_batches(local_terms, target_batches)
-        local_adequate = local_ratio <= 1.0
-        n_target_feats = len(obs.feature_names)
-
-        proposals: list[CandidateProposal] = []
         seen_skeletons: set[str] = set()
 
-        # Prioritize richer nonlinear / multi-term source laws first
+        # Prioritize richer nonlinear / multi-term source laws & validated wormhole relay nodes first
         ranked_sources = sorted(
             other_nodes,
             key=lambda nd: (
@@ -1915,16 +2413,44 @@ class DialecticalRevisionEngine:
 
         for src_nd in ranked_sources:
             extend_shared = src_nd.domain in shared_domains and not src_nd.scope_guard
+            incoming_wh_ab: GeneralizedWormhole | None = None
+            src_b_wid = src_nd.metadata.get("bound_wormhole_id")
+            if src_b_wid is not None and str(src_b_wid) in theory.wormholes:
+                cand_w_ab = theory.wormholes[str(src_b_wid)]
+                if (
+                    cand_w_ab.epistemic_status == "validated"
+                    and cand_w_ab.source_node_id in theory.nodes
+                    and theory.nodes[cand_w_ab.source_node_id].domain != obs.domain
+                ):
+                    incoming_wh_ab = cand_w_ab
+            if incoming_wh_ab is None:
+                for cand_w_ab in theory.wormholes.values():
+                    if (
+                        cand_w_ab.target_node_id == src_nd.node_id
+                        and cand_w_ab.epistemic_status == "validated"
+                        and cand_w_ab.source_node_id in theory.nodes
+                        and theory.nodes[cand_w_ab.source_node_id].domain != obs.domain
+                    ):
+                        incoming_wh_ab = cand_w_ab
+                        break
+
             symbolic = src_nd.metadata.get("symbolic_mechanism")
             transfer_mechanism = None
+            is_sat, sat_has_intercept = False, False
             if symbolic:
                 try:
                     transfer_mechanism = SymbolicMechanism.from_dict(symbolic)
                     src_vars = _symbolic_input_roles(transfer_mechanism)
                 except (TypeError, ValueError, SyntaxError):
                     continue
-            else:
+            elif src_nd.basis_terms:
                 src_vars, abstract_terms, skel_digest = canonicalize_basis_skeleton(src_nd.basis_terms)
+            elif incoming_wh_ab is not None:
+                src_vars = list((incoming_wh_ab.input_mapping.get("role_map") or {}).values())
+                abstract_terms = []
+                skel_digest = f"relay:{src_nd.node_id}"
+            else:
+                continue
             k = len(src_vars)
             if k == 0 or k > n_target_feats or k > 4:
                 continue
@@ -1947,19 +2473,80 @@ class DialecticalRevisionEngine:
                 })
             else:
                 transfer_terms = src_nd.basis_terms if extend_shared else abstract_terms
-                is_sat, sat_has_intercept = _is_rational_saturation_skeleton(abstract_terms)
-            if not extend_shared and not src_nd.scope_guard and skel_digest in seen_skeletons:
+                if abstract_terms:
+                    is_sat, sat_has_intercept = _is_rational_saturation_skeleton(abstract_terms)
+            if incoming_wh_ab is None and not extend_shared and not src_nd.scope_guard and skel_digest in seen_skeletons:
                 continue
-            if not extend_shared and not src_nd.scope_guard and transfer_mechanism is None:
+            if incoming_wh_ab is None and not extend_shared and not src_nd.scope_guard and transfer_mechanism is None:
                 seen_skeletons.add(skel_digest)
 
             best_transfer: tuple[float, dict[str, str], list[str], list[float], bool] | None = None
+            best_l3_morphism: tuple[float, dict[str, Any], dict[str, Any], str, int, float] | None = None
             win_symbolic = None
             win_guard: list[dict[str, Any]] = []
+            win_l3_guard: list[dict[str, Any]] = []
             source_binding = theory._effective_role_map(src_nd, src_nd.domain)
 
             for perm in permutations(obs.feature_names, k):
                 role_map = dict(zip(role_names, perm))
+
+                # Probe L3 affine/scale morphism (`U1.2` + `L4` chain intermediate nodes) BEFORE unscaled s=1 guard filter,
+                # pulling `src_nd.scope_guard` back EXACTLY through the fitted affine input morphism `u = s * q + t`!
+                if not extend_shared and (self.epistemic_scoring_mode == "corroboration_aware" or incoming_wh_ab is not None):
+                    l3_cand = self._fit_l3_wormhole_morphism(theory, src_nd, src_vars, role_names, perm, target_batches)
+                    if l3_cand is not None:
+                        _, cand_in, _, _, _, _ = l3_cand
+                        l3_guard: list[dict[str, Any]] = []
+                        l3_guard_ok = True
+                        if src_nd.scope_guard:
+                            sc_map = cand_in.get("scales") or {}
+                            sh_map = cand_in.get("shifts") or {}
+                            donor_to_aff: dict[str, tuple[str, float, float]] = {}
+                            for sv, rn, tf in zip(src_vars, role_names, perm):
+                                s_val = float(sc_map.get(rn, sc_map.get(tf, 1.0)))
+                                t_val = float(sh_map.get(rn, sh_map.get(tf, 0.0)))
+                                donor_to_aff[sv] = (tf, s_val, t_val)
+                                donor_to_aff[source_binding.get(sv, sv)] = (tf, s_val, t_val)
+                            flip_ops = {">=": "<=", "<=": ">=", ">": "<", "<": ">"}
+                            try:
+                                for rule in src_nd.scope_guard:
+                                    f_raw = str(rule["field"]).strip()
+                                    r_op = str(rule.get("op", ""))
+                                    r_val = rule.get("value")
+                                    if (
+                                        f_raw in donor_to_aff
+                                        and r_op in {">=", ">", "<=", "<"}
+                                        and isinstance(r_val, (int, float))
+                                        and not isinstance(r_val, bool)
+                                    ):
+                                        tf, s_v, t_v = donor_to_aff[f_raw]
+                                        pulled_val = (float(r_val) - t_v) / s_v
+                                        pulled_op = flip_ops[r_op] if s_v < 0.0 else r_op
+                                        l3_guard.append({**rule, "field": tf, "op": pulled_op, "value": round(pulled_val, 9)})
+                                    else:
+                                        vars_in_f = extract_basis_variables([f_raw])
+                                        if not set(vars_in_f) <= donor_to_aff.keys():
+                                            raise ValueError("Guard contains unmapped donor variable")
+                                        expr_sub = f_raw
+                                        for dv in sorted(vars_in_f, key=len, reverse=True):
+                                            tf, s_v, t_v = donor_to_aff[dv]
+                                            expr_sub = ast.unparse(
+                                                _rewrite_ast_names(ast.parse(expr_sub, mode="eval"), {dv: f"__aff_{dv}"})
+                                            )
+                                            expr_sub = expr_sub.replace(f"__aff_{dv}", f"({s_v} * {tf} + {t_v})")
+                                        l3_guard.append({**rule, "field": expr_sub})
+                                obs_rows_arr = np.asarray(obs.x_rows, dtype=float).reshape(-1, len(obs.feature_names))
+                                if not np.all(evaluate_scope_guard_mask(l3_guard, obs.feature_names, obs_rows_arr)):
+                                    l3_guard_ok = False
+                            except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                                l3_guard_ok = False
+                        if l3_guard_ok and (
+                            best_l3_morphism is None
+                            or l3_cand[0] + 0.03 * l3_cand[4] < best_l3_morphism[0] + 0.03 * best_l3_morphism[4]
+                        ):
+                            best_l3_morphism = l3_cand
+                            win_l3_guard = l3_guard
+
                 guard = []
                 fit_batches = target_batches
                 if src_nd.scope_guard:
@@ -1988,6 +2575,7 @@ class DialecticalRevisionEngine:
                                 ))
                     except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
                         continue
+
                 if transfer_mechanism is not None:
                     try:
                         ratio, fitted, is_universal = self._fit_symbolic_transfer(
@@ -1999,6 +2587,9 @@ class DialecticalRevisionEngine:
                         best_transfer = (ratio, role_map, transfer_terms, [], is_universal)
                         win_symbolic = fitted
                         win_guard = guard
+                    continue
+
+                if not transfer_terms:
                     continue
 
                 total_fit_rows = sum(len(batch.x_rows) for batch in fit_batches)
@@ -2027,7 +2618,6 @@ class DialecticalRevisionEngine:
 
                 # Scale-covariant / family isomorphism: fit calibrated parameters on target domain using transferred skeleton
                 if is_sat and k == 1:
-                    # First evaluate inherited saturation denominator scale (`abstract_terms`) with refitted linear amplitude
                     ridge_inh = 1e-3 if total_fit_rows <= len(abstract_terms) else 1e-8
                     w_inh, _, mr_inh = _fit_basis_across_batches(
                         abstract_terms,
@@ -2043,13 +2633,11 @@ class DialecticalRevisionEngine:
                         leading_terms=("1",) if sat_has_intercept else (),
                         role_map=role_map,
                     )
-                    # Parsimony shrinkage: retain inherited denominator scale unless free nonlinear `b` gives substantial gain
                     if mr_inh <= 0.35 and mr_inh <= 1.25 * max(mr_grid, 1e-4):
                         t_cal, w_cal, mr_cal = abstract_terms, w_inh, mr_inh
                     else:
                         t_cal, w_cal, mr_cal = t_grid, w_grid, mr_grid
                 else:
-                    # Regularize weakly when target samples are ultra-sparse (`n <= len(abstract_terms)`)
                     ridge_reg = 1e-3 if total_fit_rows <= len(abstract_terms) else 1e-8
                     w_cal, _, mr_cal = _fit_basis_across_batches(
                         abstract_terms,
@@ -2059,7 +2647,6 @@ class DialecticalRevisionEngine:
                     )
                     t_cal = abstract_terms
 
-                # Only prefer uncalibrated universal weights when they match within noise AND near calibrated fit!
                 if max_univ_ratio <= 0.35 and max_univ_ratio <= 1.35 * max(mr_cal, 1e-4):
                     cand_tuple = (max_univ_ratio, role_map, abstract_terms, list(src_nd.weights), True)
                 else:
@@ -2069,26 +2656,190 @@ class DialecticalRevisionEngine:
                     best_transfer = cand_tuple
                     win_guard = guard
 
-            if best_transfer is None or best_transfer[0] > 1.0:
+            donor_rows, donor_eids = self._donor_support_info(theory, src_nd)
+            has_legacy_win = best_transfer is not None and best_transfer[0] <= 1.0
+            use_l3_wormhole = False
+            if best_l3_morphism is not None and (
+                not has_legacy_win
+                or incoming_wh_ab is not None
+                or (
+                    self.epistemic_scoring_mode == "corroboration_aware"
+                    and best_l3_morphism[4] < len(best_transfer[3] or role_names)
+                    and best_l3_morphism[0] <= 1.15 * max(best_transfer[0], 0.15)
+                )
+            ):
+                use_l3_wormhole = True
+
+            if not has_legacy_win and not use_l3_wormhole:
                 continue
 
+            if use_l3_wormhole and best_l3_morphism is not None:
+                l3_mr, l3_in, l3_out, l3_kind, l3_k_free, l3_rmse = best_l3_morphism
+                cand_th = theory.clone()
+                demoted_target_nodes: list[TheoryNode] = []
+                for old_t in ([] if win_l3_guard else cand_th.active_nodes(obs.domain)):
+                    old_t.epistemic_status = "limiting_case"
+                    old_t.version += 1
+                    cand_th.upsert_node(old_t)
+                    demoted_target_nodes.append(theory.nodes[old_t.node_id])
+
+                target_id = self._next_node_id(theory, f"unify_{obs.domain}")
+                for dt in demoted_target_nodes:
+                    cand_th.nodes[dt.node_id].limiting_case_of = target_id
+                    cand_th.upsert_node(cand_th.nodes[dt.node_id])
+
+                # Determine underlying donor node (`node_A` if 2-hop chain `A -> B -> C`, else `src_nd`)
+                root_donor = cand_th.nodes[incoming_wh_ab.source_node_id] if incoming_wh_ab is not None else cand_th.nodes[src_nd.node_id]
+                root_sym = root_donor.metadata.get("symbolic_mechanism")
+                root_terms: list[str] = []
+                root_weights: list[float] = []
+                if root_sym is None and root_donor.basis_terms:
+                    _, root_terms, _ = canonicalize_basis_skeleton(root_donor.basis_terms)
+                    root_weights = list(root_donor.weights)
+                elif root_sym is not None:
+                    m_rt = root_sym if isinstance(root_sym, SymbolicMechanism) else SymbolicMechanism.from_dict(root_sym)
+                    rt_vars = _symbolic_input_roles(m_rt)
+                    rt_roles = [f"__r{idx}" for idx in range(len(rt_vars))]
+                    root_terms = [ast.unparse(_rewrite_ast_names(ast.parse(m_rt.expression, mode="eval"), dict(zip(rt_vars, rt_roles))))]
+
+                wid_bc = f"wh:{src_nd.node_id}->{target_id}"
+                target_node = TheoryNode(
+                    node_id=target_id,
+                    domain=obs.domain,
+                    layer_role="scoped_branch" if win_l3_guard else "mid_mechanism",
+                    claim=f"GeneralizedWormhole ({l3_kind}) from {src_nd.node_id} to {obs.domain}",
+                    basis_terms=root_terms,
+                    weights=root_weights,
+                    feature_role_map=dict(l3_in["role_map"]),
+                    scope_guard=win_l3_guard,
+                    causal_parents=list(l3_in["role_map"].values()),
+                    parent_node_ids=[],
+                    wormhole_peer_ids=[src_nd.node_id],
+                    version=1,
+                    epistemic_status="active",
+                    metadata={
+                        "tolerance": obs.tolerance,
+                        "created_step": obs.step_index,
+                        "wormhole_skeleton_digest": skel_digest,
+                        "wormhole_input_mapping": deepcopy(l3_in),
+                        "wormhole_output_mapping": deepcopy(l3_out),
+                        "bound_wormhole_id": wid_bc,
+                        "wormhole_sync_donor": True,
+                        **({"require_scope_match": True} if win_l3_guard else {}),
+                    },
+                )
+                if root_sym is not None:
+                    m_rt = root_sym if isinstance(root_sym, SymbolicMechanism) else SymbolicMechanism.from_dict(root_sym)
+                    rt_vars = _symbolic_input_roles(m_rt)
+                    rt_roles = [f"__r{idx}" for idx in range(len(rt_vars))]
+                    rew_sym = replace(
+                        m_rt,
+                        expression=ast.unparse(_rewrite_ast_names(ast.parse(m_rt.expression, mode="eval"), dict(zip(rt_vars, rt_roles)))),
+                    )
+                    target_node.metadata["symbolic_mechanism"] = rew_sym.to_dict()
+
+                cand_th.upsert_node(target_node)
+                wh_bc = GeneralizedWormhole(
+                    wormhole_id=wid_bc,
+                    version=1,
+                    source_node_id=src_nd.node_id,
+                    source_node_version=cand_th.nodes[src_nd.node_id].version,
+                    target_node_id=target_id,
+                    target_node_version=target_node.version,
+                    morphism_kind=l3_kind,
+                    input_mapping=l3_in,
+                    output_mapping=l3_out,
+                    applicability_guard=win_l3_guard,
+                    preservation_contract={
+                        "hop_error_budget": float(l3_rmse),
+                        "lipschitz_factor": 1.0,
+                        "donor_support_rows": donor_rows,
+                        "commutativity_error_bound": float(l3_rmse),
+                    },
+                    permission_tier="local_solver_guidance",
+                    epistemic_status="validated",
+                    source_evidence_ids=donor_eids,
+                )
+                cand_th.register_wormhole(wh_bc)
+
+                if incoming_wh_ab is not None:
+                    # L4 2-hop composition `A -> B -> C` with non-transitive Lipschitz error amplification!
+                    lip_c = estimate_node_lipschitz_bound(target_node, np.asarray(obs.x_rows, dtype=float), obs.feature_names)
+                    if not math.isfinite(lip_c) or lip_c <= 0.0:
+                        lip_c = 1.0
+                    wh_bc_updated = replace(
+                        wh_bc,
+                        preservation_contract={**wh_bc.preservation_contract, "lipschitz_factor": max(1.0, lip_c)},
+                    )
+                    cand_th.register_wormhole(wh_bc_updated)
+                    wh_ac = cand_th.compose_wormhole_chain_edge(
+                        incoming_wh_ab.wormhole_id,
+                        wid_bc,
+                        target_tolerance=obs.tolerance,
+                        new_wormhole_id=f"wh_chain:{incoming_wh_ab.source_node_id}->{src_nd.node_id}->{target_id}",
+                    )
+                    target_node.feature_role_map = dict(wh_ac.input_mapping["role_map"])
+                    target_node.metadata["wormhole_input_mapping"] = deepcopy(wh_ac.input_mapping)
+                    target_node.metadata["wormhole_output_mapping"] = deepcopy(wh_ac.output_mapping)
+                    target_node.metadata["bound_wormhole_id"] = wh_ac.wormhole_id
+                    target_node.lipschitz_bound = max(1.0, float(wh_ac.preservation_contract["lipschitz_factor"]))
+                    cand_th.upsert_node(target_node)
+                else:
+                    lip_t = estimate_node_lipschitz_bound(target_node, np.asarray(obs.x_rows, dtype=float), obs.feature_names)
+                    if math.isfinite(lip_t) and lip_t > 0.0:
+                        target_node.lipschitz_bound = lip_t
+                        cand_th.upsert_node(target_node)
+                        cand_th.register_wormhole(
+                            replace(
+                                cand_th.wormholes[wid_bc],
+                                target_node_version=target_node.version,
+                                preservation_contract={
+                                    **wh_bc.preservation_contract,
+                                    "lipschitz_factor": max(1.0, lip_t),
+                                },
+                            )
+                        )
+
+                proposals.append(
+                    CandidateProposal(
+                        action="Unify",
+                        candidate_theory=cand_th,
+                        primary_node_id=target_id,
+                        parent_node_ids=[src_nd.node_id, *[d.node_id for d in demoted_target_nodes]],
+                        k_free_target=l3_k_free,
+                        donor_support_rows=donor_rows,
+                    )
+                )
+                if not has_legacy_win:
+                    continue
+
+            assert best_transfer is not None
             _, win_role_map, win_terms, win_weights, is_universal = best_transfer
             promote_shared = not extend_shared and not win_guard and is_universal and self.arm == "FullHegel"
             if (
-                win_symbolic is None and not extend_shared and local_adequate
+                win_symbolic is None
+                and not extend_shared
+                and local_adequate
+                and (self.epistemic_scoring_mode == "legacy_mdl" or total_target_rows > n_target_feats + 4)
                 and set(win_role_map.values()) != set(extract_basis_variables(local_terms))
             ):
                 continue
             cand_th = theory.clone()
-            demoted_target_nodes: list[TheoryNode] = []
+            demoted_target_nodes = []
             for old_t in ([] if win_guard else cand_th.active_nodes(obs.domain)):
                 old_t.epistemic_status = "limiting_case"
                 old_t.version += 1
                 cand_th.upsert_node(old_t)
                 demoted_target_nodes.append(theory.nodes[old_t.node_id])
 
+            unify_k_free = 0 if is_universal else (
+                len([name for name, bounds in win_symbolic.parameter_constraints.items() if bounds[0] != bounds[1]])
+                + len([name for name in (*win_symbolic.linear_parameters, *win_symbolic.nonlinear_parameters) if name not in win_symbolic.parameter_constraints])
+                if win_symbolic is not None
+                else len(win_weights)
+            )
+
             if extend_shared:
-                # Extending a binding keeps the installed law and lets the candidate gate recheck its domains.
                 primary_node = cand_th.nodes[src_nd.node_id]
                 primary_id = primary_node.node_id
                 primary_node.metadata["domain_role_maps"] = {
@@ -2102,8 +2853,8 @@ class DialecticalRevisionEngine:
                     cand_th.nodes[dt.node_id].limiting_case_of = primary_id
                     cand_th.upsert_node(cand_th.nodes[dt.node_id])
                 cand_th.upsert_node(primary_node)
+                unify_k_free = 0
             elif promote_shared:
-                # Universal dimensionless law with identical weights: promote 1 shared `abstract_principle` (`domain="*"`)!
                 src_role_map = {f"__r{idx}": src_nd.feature_role_map.get(vname, vname)
                                 for idx, vname in enumerate(src_vars)}
                 if win_symbolic is not None:
@@ -2148,16 +2899,41 @@ class DialecticalRevisionEngine:
                     role_map=win_role_map,
                 )
                 cand_th.upsert_node(abs_node)
+                cand_th.register_wormhole(
+                    GeneralizedWormhole(
+                        wormhole_id=f"wh:{src_nd.node_id}->{abs_id}:{obs.domain}",
+                        version=1,
+                        source_node_id=src_nd.node_id,
+                        source_node_version=cand_th.nodes[src_nd.node_id].version,
+                        target_node_id=abs_id,
+                        target_node_version=abs_node.version,
+                        morphism_kind="role_permutation",
+                        input_mapping={"role_map": dict(win_role_map), "scales": {}, "shifts": {}},
+                        output_mapping={"scale": 1.0, "shift": 0.0},
+                        preservation_contract={
+                            "hop_error_budget": float(best_transfer[0] * obs.tolerance),
+                            "lipschitz_factor": max(1.0, abs_node.lipschitz_bound),
+                            "donor_support_rows": donor_rows,
+                            "commutativity_error_bound": float(best_transfer[0] * obs.tolerance),
+                        },
+                        permission_tier="local_solver_guidance",
+                        epistemic_status="validated",
+                        source_evidence_ids=donor_eids,
+                    ),
+                    sync_forest=False,
+                    sync_peer_lists=False,
+                )
                 primary_id = abs_id
                 primary_node = abs_node
                 parents_for_cert = [theory.nodes[src_nd.node_id], *demoted_target_nodes]
+                unify_k_free = 0
             else:
-                # Scale-covariant wormhole lift: calibrated target `mid_mechanism` linked via `HorizontalWormholeEdge`
                 target_id = self._next_node_id(theory, f"unify_{obs.domain}")
                 for dt in demoted_target_nodes:
                     cand_th.nodes[dt.node_id].limiting_case_of = target_id
                     cand_th.upsert_node(cand_th.nodes[dt.node_id])
 
+                wid_leg = f"wh:{src_nd.node_id}<->{target_id}"
                 target_node = TheoryNode(
                     node_id=target_id,
                     domain=obs.domain,
@@ -2178,6 +2954,7 @@ class DialecticalRevisionEngine:
                         "tolerance": obs.tolerance,
                         "created_step": obs.step_index,
                         "wormhole_skeleton_digest": skel_digest,
+                        "bound_wormhole_id": wid_leg,
                         **({"require_scope_match": True} if win_guard else {}),
                     },
                 )
@@ -2202,7 +2979,39 @@ class DialecticalRevisionEngine:
                         role_map=win_role_map,
                         hop_error_budget=obs.tolerance,
                         lipschitz_factor=max(1.0, target_node.lipschitz_bound),
+                        wormhole_id=wid_leg,
                     )
+                    cand_th.register_wormhole(
+                        GeneralizedWormhole(
+                            wormhole_id=wid_leg,
+                            version=1,
+                            source_node_id=src_nd.node_id,
+                            source_node_version=cand_th.nodes[src_nd.node_id].version,
+                            target_node_id=target_id,
+                            target_node_version=target_node.version,
+                            morphism_kind="role_permutation" if is_universal else "affine_scale",
+                            input_mapping={"role_map": dict(win_role_map), "scales": {}, "shifts": {}},
+                            output_mapping={"scale": 1.0, "shift": 0.0},
+                            applicability_guard=win_guard,
+                            preservation_contract={
+                                "hop_error_budget": float(best_transfer[0] * obs.tolerance),
+                                "lipschitz_factor": max(1.0, target_node.lipschitz_bound),
+                                "donor_support_rows": donor_rows,
+                                "commutativity_error_bound": float(best_transfer[0] * obs.tolerance),
+                            },
+                            permission_tier="local_solver_guidance",
+                            epistemic_status="validated",
+                            source_evidence_ids=donor_eids,
+                        ),
+                        sync_forest=False,
+                    )
+                    if incoming_wh_ab is not None:
+                        cand_th.compose_wormhole_chain_edge(
+                            incoming_wh_ab.wormhole_id,
+                            wid_leg,
+                            target_tolerance=obs.tolerance,
+                            new_wormhole_id=f"wh_chain:{incoming_wh_ab.source_node_id}->{src_nd.node_id}->{target_id}",
+                        )
                 primary_id = target_id
                 primary_node = target_node
 
@@ -2230,6 +3039,8 @@ class DialecticalRevisionEngine:
                     primary_node_id=primary_id,
                     parent_node_ids=[src_nd.node_id, *[d.node_id for d in demoted_target_nodes]],
                     certificate=cert,
+                    k_free_target=unify_k_free,
+                    donor_support_rows=donor_rows,
                 )
             )
         return proposals
@@ -2497,16 +3308,33 @@ class DialecticalRevisionEngine:
         parent = theory.nodes.get(diagnosis.explanation_path[-1]) if diagnosis.explanation_path else None
         if parent is None or parent.domain != obs.domain:
             parent = active[0] if active else None
+        rows = np.concatenate([np.asarray(batch.x_rows) for batch in batches])
+        aq_present = f"{obs.evidence_id}_active_query" in theory.obligations
+        allow_underdetermined_probe = (
+            self.active_disambiguation_mode == "predictive_underdetermination"
+            and "AcquireObservation" in self.allowed_actions
+            and (
+                (self.active_query_oracle is not None and self.active_queries_used < self.max_active_queries)
+                or aq_present
+            )
+            and rows.shape[0] >= 6
+        )
         if parent is None:
             linear_terms, _ = _select_initial_linear_basis(obs)
-            if _fit_basis_across_batches(linear_terms, batches)[2] <= 1.0:
+            if _fit_basis_across_batches(linear_terms, batches)[2] <= 1.0 and not allow_underdetermined_probe:
                 return []
-        rows = np.concatenate([np.asarray(batch.x_rows) for batch in batches])
-        guard = [
-            {"field": obs.feature_names[0], "op": ">=", "value": float(np.min(rows[:, 0]))},
-        ]
-        if parent is not None:
-            guard = [*parent.scope_guard, *guard]
+        if parent is None and allow_underdetermined_probe:
+            guard: list[dict[str, Any]] = []
+            layer_role = "mid_mechanism"
+            prop_action = "LocalRefit"
+        else:
+            guard = [
+                {"field": obs.feature_names[0], "op": ">=", "value": float(np.min(rows[:, 0]))},
+            ]
+            if parent is not None:
+                guard = [*parent.scope_guard, *guard]
+            layer_role = "scoped_branch"
+            prop_action = "Specialize"
 
         proposals = []
         for terms, weights, ratio in _discover_generalized_basis_candidates(batches, obs.feature_names)[:3]:
@@ -2515,16 +3343,19 @@ class DialecticalRevisionEngine:
                 or (parent is not None and terms == parent.basis_terms)
             ):
                 continue
+            if parent is None and allow_underdetermined_probe and len(terms) > 3:
+                continue
             candidate = theory.clone()
             nid = self._next_node_id(theory, f"expr_{obs.domain}")
             node = TheoryNode(
-                nid, obs.domain, "scoped_branch", f"Domain-local law: {' + '.join(terms)}",
+                nid, obs.domain, layer_role, f"Domain-local law: {' + '.join(terms)}",
                 basis_terms=terms, weights=weights, scope_guard=guard,
                 causal_parents=extract_basis_variables(terms), parent_node_ids=[parent.node_id] if parent else [],
                 metadata={"created_step": obs.step_index, "tolerance": obs.tolerance},
             )
+            node.lipschitz_bound = estimate_node_lipschitz_bound(node, rows, obs.feature_names)
             candidate.upsert_node(node)
-            proposals.append(CandidateProposal("Specialize", candidate, nid, list(node.parent_node_ids)))
+            proposals.append(CandidateProposal(prop_action, candidate, nid, list(node.parent_node_ids)))
         return proposals
 
     def _apply_external_patch(
@@ -2924,10 +3755,32 @@ class DialecticalRevisionEngine:
         proposal.unresolved_loss = float(np.mean(unresolved_ratios)) if unresolved_ratios else 0.0
         proposal.new_loss = self._normalized_obligation_loss(new_ev)
         proposal.mdl_bits = cand_th.total_mdl_bits()
-        proposal.objective_score = (
-            proposal.history_loss + 0.75 * proposal.unresolved_loss + proposal.new_loss
-            + self.lambda_mdl * proposal.mdl_bits + self.mu_cost * INTRINSIC_ACTION_COSTS[proposal.action]
-        )
+        if self.epistemic_scoring_mode == "corroboration_aware":
+            eff_mdl, overfit_pen, k_free_t, donor_rows_t = self._compute_corroboration_objective_terms(
+                theory=theory,
+                obs=obs,
+                proposal=proposal,
+                raw_mdl_bits=proposal.mdl_bits,
+            )
+            proposal.effective_mdl_bits = eff_mdl
+            proposal.overfit_penalty = overfit_pen
+            proposal.k_free_target = k_free_t
+            proposal.donor_support_rows = donor_rows_t
+            proposal.objective_score = (
+                proposal.history_loss
+                + 0.75 * proposal.unresolved_loss
+                + proposal.new_loss
+                + self.lambda_mdl * proposal.effective_mdl_bits
+                + proposal.overfit_penalty
+                + self.mu_cost * INTRINSIC_ACTION_COSTS[proposal.action]
+            )
+        else:
+            proposal.effective_mdl_bits = proposal.mdl_bits
+            proposal.overfit_penalty = 0.0
+            proposal.objective_score = (
+                proposal.history_loss + 0.75 * proposal.unresolved_loss + proposal.new_loss
+                + self.lambda_mdl * proposal.mdl_bits + self.mu_cost * INTRINSIC_ACTION_COSTS[proposal.action]
+            )
 
         if certificate_failure or retention_failure:
             return reject(certificate_failure or retention_failure)
@@ -2936,6 +3789,83 @@ class DialecticalRevisionEngine:
         proposal.gate_passed = True
         proposal.gate_reason = "ok"
         return proposal
+
+    def _compute_corroboration_objective_terms(
+        self,
+        *,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        proposal: CandidateProposal,
+        raw_mdl_bits: float,
+    ) -> tuple[float, float, int, int]:
+        """Compute `(effective_mdl_bits, overfit_penalty, k_free_target, donor_support_rows)` (`U1.2`)."""
+        cand_th = proposal.candidate_theory
+        p_node = cand_th.nodes.get(proposal.primary_node_id)
+
+        n_target = len(obs.x_rows) + sum(
+            len(obl.observation.x_rows)
+            for eid, obl in theory.obligations.items()
+            if eid != obs.evidence_id and obl.domain == obs.domain and (obl.ever_validated or eid.endswith("_active_query"))
+        )
+
+        if proposal.action in {"Reuse", "NoChange", "Collapse"}:
+            k_free = 0
+        elif proposal.action == "Unify":
+            k_free = max(0, int(proposal.k_free_target))
+        elif p_node is None:
+            k_free = max(0, int(proposal.k_free_target))
+        else:
+            sym_raw = p_node.metadata.get("symbolic_mechanism")
+            if sym_raw is not None:
+                m_obj = sym_raw if isinstance(sym_raw, SymbolicMechanism) else SymbolicMechanism.from_dict(sym_raw)
+                free_sym = sum(
+                    1
+                    for p_name in (*m_obj.linear_parameters, *m_obj.nonlinear_parameters)
+                    if m_obj.parameter_constraints.get(p_name, (None, None))[0]
+                    != m_obj.parameter_constraints.get(p_name, (0.0, 1.0))[1]
+                )
+                base_k = free_sym
+            else:
+                base_k = len(p_node.weights)
+                if any("/" in t or "**" in t for t in p_node.basis_terms):
+                    base_k += 1
+            if proposal.action == "Specialize":
+                k_free = max(int(proposal.k_free_target), base_k + len(p_node.scope_guard))
+            else:
+                k_free = max(int(proposal.k_free_target), base_k)
+
+        donor_rows = max(0, int(proposal.donor_support_rows))
+        if donor_rows == 0 and proposal.action in {"Unify", "AncestorReweight", "Generalize", "Reground"}:
+            ref_ids = {proposal.primary_node_id, *proposal.parent_node_ids}
+            donor_rows = sum(
+                len(obl.observation.x_rows)
+                for obl in theory.obligations.values()
+                if obl.domain != obs.domain and obl.ever_validated and bool(set(obl.explanation_path) & ref_ids)
+            )
+
+        if k_free <= 0:
+            overfit_penalty = 0.0
+        else:
+            ht_num = float(k_free) * (float(k_free) + 1.0)
+            ht_den = max(1.0, float(n_target) - float(k_free) - 1.0) + 0.5
+            corrob_factor = 1.0 + math.log1p(float(donor_rows) / max(1.0, float(n_target)))
+            overfit_penalty = self.dof_penalty_gamma * (ht_num / ht_den) / corrob_factor
+
+        eff_mdl = raw_mdl_bits
+        if (
+            proposal.action == "Unify"
+            and donor_rows >= 2 * max(1, k_free)
+            and p_node is not None
+            and p_node.domain == obs.domain
+        ):
+            b_wid = p_node.metadata.get("bound_wormhole_id")
+            if b_wid is not None and str(b_wid) in cand_th.wormholes:
+                wh_mdl = cand_th.wormholes[str(b_wid)].mdl_bits()
+            else:
+                wh_mdl = 1.5 + float(len(p_node.feature_role_map)) + float(k_free)
+            eff_mdl = max(0.0, raw_mdl_bits - p_node.mdl_bits()) + wh_mdl
+
+        return eff_mdl, overfit_penalty, k_free, donor_rows
 
     @staticmethod
     def _normalized_obligation_loss(obligation: ExplanationObligation) -> float:
@@ -2948,11 +3878,37 @@ class DialecticalRevisionEngine:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _node_used_variables(node: TheoryNode | None) -> tuple[str, ...]:
+        if node is None:
+            return ()
+        vars_found = list(extract_basis_variables(node.basis_terms))
+        sym = node.metadata.get("symbolic_mechanism")
+        if isinstance(sym, dict) and sym.get("expression"):
+            try:
+                mech = SymbolicMechanism.from_dict(sym)
+                for r in _symbolic_input_roles(mech):
+                    mapped = node.feature_role_map.get(r, r)
+                    if mapped not in vars_found:
+                        vars_found.append(mapped)
+            except (TypeError, ValueError, SyntaxError):
+                pass
+        return tuple(vars_found)
+
+    @staticmethod
     def _proposal_structure(proposal: CandidateProposal) -> tuple[Any, ...]:
         node = proposal.candidate_theory.nodes.get(proposal.primary_node_id)
         if node is None:
             return (proposal.action,)
         variables, _, skeleton = canonicalize_basis_skeleton(node.basis_terms)
+        sym = node.metadata.get("symbolic_mechanism")
+        sym_expr = sym.get("expression", "") if isinstance(sym, dict) else ""
+        b_wid = node.metadata.get("bound_wormhole_id")
+        wh_sig = ""
+        if b_wid is not None and str(b_wid) in proposal.candidate_theory.wormholes:
+            wh_obj = proposal.candidate_theory.wormholes[str(b_wid)]
+            wh_sig = canonical_json_hash(
+                (wh_obj.source_node_id, wh_obj.morphism_kind, wh_obj.input_mapping, wh_obj.output_mapping)
+            )
         return (
             proposal.action,
             node.domain,
@@ -2964,47 +3920,71 @@ class DialecticalRevisionEngine:
             node.guard_digest(),
             canonical_json_hash(node.feature_role_map),
             canonical_json_hash(node.metadata.get("domain_role_maps", {})),
+            sym_expr,
+            wh_sig,
         )
 
     @staticmethod
     def _winner_key(proposal: CandidateProposal) -> tuple[float, float]:
         return proposal.objective_score, INTRINSIC_ACTION_COSTS.get(proposal.action, 1.0)
 
-    def _tied_candidate_pair(
+    def _underdetermined_competitors(
         self, valid_proposals: list[CandidateProposal]
-    ) -> tuple[CandidateProposal, CandidateProposal] | None:
+    ) -> list[tuple[CandidateProposal, CandidateProposal]]:
         if len(valid_proposals) < 2:
-            return None
+            return []
         ranked = sorted(valid_proposals, key=self._winner_key)
         winner = ranked[0]
         winner_structure = self._proposal_structure(winner)[1:]
-        for other in ranked[1:]:
-            if self._proposal_structure(other)[1:] == winner_structure:
-                continue
-            loss_gap = abs((winner.history_loss + winner.new_loss) - (other.history_loss + other.new_loss))
-            score_gap = abs(winner.objective_score - other.objective_score)
-            if loss_gap < self.tie_margin and score_gap < self.tie_margin * 1.5:
-                return winner, other
-            break
-        return None
+        winner_loss = winner.history_loss + winner.new_loss
 
-    def _maybe_disambiguate_tied_candidates(
+        if self.active_disambiguation_mode == "score_tie":
+            for other in ranked[1:]:
+                if self._proposal_structure(other)[1:] == winner_structure:
+                    continue
+                loss_gap = abs(winner_loss - (other.history_loss + other.new_loss))
+                score_gap = abs(winner.objective_score - other.objective_score)
+                if loss_gap < self.tie_margin and score_gap < self.tie_margin * 1.5:
+                    return [(winner, other)]
+                break
+            return []
+
+        # `predictive_underdetermination` mode: any structurally distinct valid candidate
+        # that fits passive obligations cleanly (within `tie_margin` or cleaner than `winner`,
+        # even when MDL favored the simpler-looking `winner`) is checked for OOD/interventional disagreement!
+        pairs: list[tuple[CandidateProposal, CandidateProposal]] = []
+        seen_structures = {winner_structure}
+        for other in ranked[1:]:
+            other_struct = self._proposal_structure(other)[1:]
+            if other_struct in seen_structures:
+                continue
+            other_loss = other.history_loss + other.new_loss
+            # Do not burn active query budget when `winner` is already strongly corroborated by a donor
+            # while `other` is an uncorroborated local fit with a large objective deficit.
+            if (
+                winner.donor_support_rows >= 12
+                and other.donor_support_rows == 0
+                and (other.objective_score - winner.objective_score) > 0.25
+            ):
+                continue
+            if other_loss <= winner_loss + max(self.tie_margin, 0.45) and other.new_loss <= 0.92:
+                seen_structures.add(other_struct)
+                pairs.append((winner, other))
+                if len(pairs) >= 5:
+                    break
+        return pairs
+
+    def _tied_candidate_pair(
+        self, valid_proposals: list[CandidateProposal]
+    ) -> tuple[CandidateProposal, CandidateProposal] | None:
+        pairs = self._underdetermined_competitors(valid_proposals)
+        return pairs[0] if pairs else None
+
+    def _build_probe_pool(
         self,
         theory: GlobalTheoryState,
         obs: WorldObservation,
-        valid_proposals: list[CandidateProposal],
-    ) -> tuple[WorldObservation, ExplanationObligation] | None:
-        """Query maximal disagreement between the two leading distinct explanations."""
-        if "AcquireObservation" not in self.allowed_actions or self.active_query_oracle is None:
-            return None
-        tied = self._tied_candidate_pair(valid_proposals)
-        if tied is None:
-            return None
-        c1, c2 = tied
-        n1 = c1.candidate_theory.nodes.get(c1.primary_node_id)
-        vars_1 = tuple(extract_basis_variables(n1.basis_terms)) if n1 else ()
-
-        # Construct deterministic query pool spanning and moderately extending observed domain range
+    ) -> np.ndarray | None:
         dom_batches = [
             obl.observation
             for obl in theory.obligations.values()
@@ -3013,19 +3993,48 @@ class DialecticalRevisionEngine:
         ]
         if not dom_batches:
             return None
-
         x_obs_cat = np.vstack([np.asarray(b.x_rows, dtype=float) for b in dom_batches])
         d = x_obs_cat.shape[1]
         lo = np.min(x_obs_cat, axis=0)
         hi = np.max(x_obs_cat, axis=0)
         span = np.maximum(hi - lo, 0.25)
 
+        hi_alpha = 2.25 if self.active_disambiguation_mode == "predictive_underdetermination" else 1.75
+        grid_t = np.linspace(-0.15, hi_alpha, 48)
+        pool_rows = np.zeros((48, d), dtype=float)
+        for j in range(d):
+            primes = (2, 3, 5, 7, 11, 13)
+            p_base = primes[j % len(primes)]
+            vals_j = []
+            for idx in range(48):
+                f_rad = 0.0
+                denom = float(p_base)
+                n_tmp = idx + 1
+                while n_tmp > 0:
+                    f_rad += (n_tmp % p_base) / denom
+                    n_tmp //= p_base
+                    denom *= p_base
+                rad_span = 2.15 if self.active_disambiguation_mode == "predictive_underdetermination" else 1.70
+                alpha = -0.10 + rad_span * f_rad if d > 1 else float(grid_t[idx])
+                vals_j.append(max(0.02, lo[j] + alpha * span[j]) if lo[j] >= 0.0 else (lo[j] + alpha * span[j]))
+            pool_rows[:, j] = np.asarray(vals_j, dtype=float)
+        return pool_rows
+
+    def _pair_probe_disagreement(
+        self,
+        obs: WorldObservation,
+        pool_rows: np.ndarray,
+        c1: CandidateProposal,
+        c2: CandidateProposal,
+    ) -> tuple[float, np.ndarray, np.ndarray, bool, str | None]:
+        n1 = c1.candidate_theory.nodes.get(c1.primary_node_id)
         n2 = c2.candidate_theory.nodes.get(c2.primary_node_id)
-        vars_2 = tuple(extract_basis_variables(n2.basis_terms)) if n2 else ()
+        vars_1 = self._node_used_variables(n1)
+        vars_2 = self._node_used_variables(n2)
+        d = pool_rows.shape[1]
         q_is_int = False
         q_int_var: str | None = None
 
-        # If candidates use distinct collinear variables on observational data, design an interventional query!
         if (
             not obs.is_interventional
             and vars_1
@@ -3034,30 +4043,12 @@ class DialecticalRevisionEngine:
             and d >= 2
         ):
             diff_vars = sorted(set(vars_1) ^ set(vars_2))
-            if diff_vars and diff_vars[0] in obs.feature_names:
+            # Prefer intervening on a variable used by `c1` (current winner) so a spurious winner is directly falsified
+            c1_only = [v for v in vars_1 if v not in set(vars_2) and v in obs.feature_names]
+            pick_list = c1_only if c1_only else [v for v in diff_vars if v in obs.feature_names]
+            if pick_list:
                 q_is_int = True
-                q_int_var = diff_vars[0]
-
-        # Generate 48 deterministic probe candidates across interpolation & mild extrapolation `[lo - 0.2*span, hi + 0.8*span]`
-        grid_t = np.linspace(-0.15, 1.75, 48)
-        pool_rows = np.zeros((48, d), dtype=float)
-        for j in range(d):
-            # Halton-like deterministic phase shift per dimension so features are decoupled!
-            primes = (2, 3, 5, 7, 11, 13)
-            p_base = primes[j % len(primes)]
-            vals_j = []
-            for idx in range(48):
-                # Radical inverse in base `p_base`
-                f_rad = 0.0
-                denom = float(p_base)
-                n_tmp = idx + 1
-                while n_tmp > 0:
-                    f_rad += (n_tmp % p_base) / denom
-                    n_tmp //= p_base
-                    denom *= p_base
-                alpha = -0.10 + 1.70 * f_rad if d > 1 else float(grid_t[idx])
-                vals_j.append(max(0.02, lo[j] + alpha * span[j]) if lo[j] >= 0.0 else (lo[j] + alpha * span[j]))
-            pool_rows[:, j] = np.asarray(vals_j, dtype=float)
+                q_int_var = pick_list[0]
 
         pred1 = c1.candidate_theory.predict_rows_detailed(
             obs.domain,
@@ -3075,13 +4066,86 @@ class DialecticalRevisionEngine:
         )
         usable = np.flatnonzero(np.asarray(pred1.valid_mask) & np.asarray(pred2.valid_mask))
         if len(usable) == 0:
-            return None
+            return 0.0, usable, np.zeros(0, dtype=float), q_is_int, q_int_var
         with np.errstate(over="ignore", invalid="ignore"):
             disagreement = np.abs(np.asarray(pred1.values)[usable] - np.asarray(pred2.values)[usable])
-        if float(np.max(disagreement)) < 2.2 * obs.tolerance:
+        finite_mask = np.isfinite(disagreement)
+        if not np.any(finite_mask):
+            return 0.0, np.zeros(0, dtype=int), np.zeros(0, dtype=float), q_is_int, q_int_var
+        usable = usable[finite_mask]
+        disagreement = disagreement[finite_mask]
+        return float(np.max(disagreement)), usable, disagreement, q_is_int, q_int_var
+
+    def _maybe_disambiguate_tied_candidates(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        valid_proposals: list[CandidateProposal],
+    ) -> tuple[WorldObservation, ExplanationObligation, float, np.ndarray, CandidateProposal, CandidateProposal] | None:
+        """Query maximal disagreement between leading underdetermined explanations within episode budget."""
+        if (
+            "AcquireObservation" not in self.allowed_actions
+            or self.active_query_oracle is None
+            or self.active_queries_used >= self.max_active_queries
+        ):
+            return None
+        candidate_pairs = self._underdetermined_competitors(valid_proposals)
+        if not candidate_pairs:
             return None
 
-        top_indices = usable[np.argsort(disagreement)[::-1][:6]]
+        pool_rows = self._build_probe_pool(theory, obs)
+        if pool_rows is None:
+            return None
+
+        best_choice: tuple[
+            float, np.ndarray, np.ndarray, bool, str | None, CandidateProposal, CandidateProposal
+        ] | None = None
+        for c1, c2 in candidate_pairs:
+            max_dis, usable, dis_vec, q_is_int, q_int_var = self._pair_probe_disagreement(obs, pool_rows, c1, c2)
+            if len(usable) == 0:
+                continue
+            if best_choice is None or max_dis > best_choice[0]:
+                best_choice = (max_dis, usable, dis_vec, q_is_int, q_int_var, c1, c2)
+
+        if best_choice is None:
+            return None
+
+        max_dis, usable, disagreement, q_is_int, q_int_var, c1, c2 = best_choice
+        thresh_mult = (
+            self.disagreement_tol_multiplier
+            if self.active_disambiguation_mode == "predictive_underdetermination"
+            else 2.2
+        )
+        if max_dis < thresh_mult * obs.tolerance:
+            return None
+
+        if self.active_disambiguation_mode == "predictive_underdetermination":
+            k_pts = max(1, min(int(self.active_query_points_per_call), len(usable)))
+            # Diversified greedy selection: peak disagreement point + well-separated high-disagreement probes
+            chosen_pos: list[int] = [int(np.argmax(disagreement))]
+            col_scale = np.maximum(np.ptp(pool_rows[usable], axis=0), 1e-6)
+            while len(chosen_pos) < k_pts:
+                best_pos = -1
+                best_val = -1.0
+                for pos_idx in range(len(usable)):
+                    if pos_idx in chosen_pos:
+                        continue
+                    pt = pool_rows[usable[pos_idx]] / col_scale
+                    min_dist = min(
+                        float(np.linalg.norm(pt - (pool_rows[usable[prev]] / col_scale)))
+                        for prev in chosen_pos
+                    )
+                    score_pos = float(disagreement[pos_idx]) * (0.35 + min(min_dist, 1.0))
+                    if score_pos > best_val:
+                        best_val = score_pos
+                        best_pos = pos_idx
+                if best_pos < 0:
+                    break
+                chosen_pos.append(best_pos)
+            top_indices = usable[np.asarray(chosen_pos, dtype=int)]
+        else:
+            top_indices = usable[np.argsort(disagreement)[::-1][:6]]
+
         query_x = [tuple(float(v) for v in pool_rows[idx]) for idx in top_indices]
         theory.verification_receipts.record(
             "active_query", evidence_id=obs.evidence_id, compared_rows=len(query_x),
@@ -3097,6 +4161,7 @@ class DialecticalRevisionEngine:
         if len(y_oracle) != len(query_x):
             return None
 
+        self.active_queries_used += 1
         q_obs = WorldObservation(
             evidence_id=f"{obs.evidence_id}_active_query",
             step_index=obs.step_index,
@@ -3115,7 +4180,7 @@ class DialecticalRevisionEngine:
             observation=q_obs,
             tolerance=q_obs.tolerance,
         )
-        return q_obs, q_obl
+        return q_obs, q_obl, max_dis, pool_rows, c1, c2
 
     # ------------------------------------------------------------------
     # Atomic `hegel_step` Evolution Loop
@@ -3140,7 +4205,12 @@ class DialecticalRevisionEngine:
             # Already within tolerance; only `Reuse` and optional `Collapse` compete
             if self.arm in {"WormholeDAG", "FullHegel"} and len(obs.x_rows) <= len(obs.feature_names) + 2:
                 proposals.extend(
-                    self._propose_unify(theory, obs, initial_rmse, symbolic_only=self.arm == "FullHegel")
+                    self._propose_unify(
+                        theory,
+                        obs,
+                        initial_rmse,
+                        symbolic_only=(self.arm == "FullHegel" and self.epistemic_scoring_mode == "legacy_mdl"),
+                    )
                 )
             return proposals
 
@@ -3196,10 +4266,14 @@ class DialecticalRevisionEngine:
         existing_query = theory.obligations.get(f"{obs.evidence_id}_active_query")
         query_obs = existing_query.observation if existing_query is not None else None
         active_queries_issued = 0
+        pre_disagreement_val = 0.0
+        post_disagreement_val = 0.0
+        probe_pool_used: np.ndarray | None = None
         if query_obs is None:
             query_bundle = self._maybe_disambiguate_tied_candidates(theory, obs, valid)
             if query_bundle is not None:
-                query_obs, _ = query_bundle
+                query_obs, _, pre_disagreement_val, probe_pool_used, q_c1, q_c2 = query_bundle
+                pre_query_tie = (q_c1, q_c2)
                 theory.append_observation(query_obs)
                 active_queries_issued = 1
                 for proposed in valid:
@@ -3229,6 +4303,12 @@ class DialecticalRevisionEngine:
                     )
             evaluated = checked
         valid = [proposal for proposal in evaluated if proposal.gate_passed]
+        if active_queries_issued and probe_pool_used is not None and len(valid) >= 2:
+            post_pairs = self._underdetermined_competitors(valid)
+            for p1, p2 in post_pairs:
+                m_dis, _, _, _, _ = self._pair_probe_disagreement(obs, probe_pool_used, p1, p2)
+                if m_dis > post_disagreement_val:
+                    post_disagreement_val = m_dis
         query_changed_winner = False
 
         candidate_scores: dict[str, float] = {}
@@ -3265,6 +4345,11 @@ class DialecticalRevisionEngine:
                 certificate=None,
                 active_queries_issued=active_queries_issued,
                 elapsed_ms=elapsed_ms,
+                active_query_triggered=bool(active_queries_issued > 0),
+                winner_changed=False,
+                queries_used=active_queries_issued,
+                pre_disagreement=round(pre_disagreement_val, 6),
+                post_disagreement=round(post_disagreement_val, 6),
             )
 
         winner = min(valid, key=self._winner_key)
@@ -3304,6 +4389,30 @@ class DialecticalRevisionEngine:
         win_th.revision_history = list(theory.revision_history)
         win_th.theory_version = theory.theory_version
 
+        # Refresh any stale GeneralizedWormhole whose donor/target endpoints are active and
+        # whose target obligations were just reverified cleanly by the winning blanket.
+        for wid, wh_edge in list(win_th.wormholes.items()):
+            if wh_edge.epistemic_status == "stale_requires_reverify":
+                s_nd = win_th.nodes.get(wh_edge.source_node_id)
+                t_nd = win_th.nodes.get(wh_edge.target_node_id)
+                if s_nd is not None and t_nd is not None and s_nd.epistemic_status == "active" and t_nd.epistemic_status == "active":
+                    tgt_obls = [
+                        obl for obl in win_th.obligations.values()
+                        if t_nd.node_id in obl.explanation_path
+                    ]
+                    if all(_observation_passed(obl) for obl in tgt_obls):
+                        win_th.register_wormhole(
+                            replace(
+                                wh_edge,
+                                source_node_version=s_nd.version,
+                                target_node_version=t_nd.version,
+                                epistemic_status="validated",
+                                version=wh_edge.version + 1,
+                            ),
+                            sync_forest=True,
+                            sync_peer_lists=False,
+                        )
+
         cert_dict: dict[str, Any] | None = None
         if winner.certificate is not None:
             winner.certificate = replace(
@@ -3342,7 +4451,10 @@ class DialecticalRevisionEngine:
                     "primary_node_id": winner.primary_node_id,
                     "objective_score": round(winner.objective_score, 6),
                     "active_queries_issued": active_queries_issued,
+                    "episode_queries_used": self.active_queries_used,
                     "query_changed_winner": query_changed_winner,
+                    "pre_disagreement": round(pre_disagreement_val, 6),
+                    "post_disagreement": round(post_disagreement_val, 6),
                 }
             )
 
@@ -3377,4 +4489,9 @@ class DialecticalRevisionEngine:
             elapsed_ms=elapsed_ms,
             query_changed_winner=query_changed_winner,
             retroactively_resolved_ids=retroactively_resolved,
+            active_query_triggered=bool(active_queries_issued > 0),
+            winner_changed=query_changed_winner,
+            queries_used=active_queries_issued,
+            pre_disagreement=round(pre_disagreement_val, 6),
+            post_disagreement=round(post_disagreement_val, 6),
         )

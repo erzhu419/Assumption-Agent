@@ -30,8 +30,33 @@ from typing import TYPE_CHECKING, Any, Callable
 
 import numpy as np
 
+from .wormhole_forest import (
+    ObservationMap,
+    PERMISSION_ORDER,
+    ScaleMap,
+    authorize_abstraction_use,
+    compose_wormhole_chain,
+)
+
 if TYPE_CHECKING:
     from .m11_theory_state import GlobalTheoryState
+
+evaluate_permission_gate = authorize_abstraction_use
+
+GENERALIZED_WORMHOLE_MORPHISM_KINDS: tuple[str, ...] = (
+    "role_permutation",
+    "affine_scale",
+    "conjugate_transform",
+    "approximate_commutativity",
+    "composed_chain",
+)
+
+GENERALIZED_WORMHOLE_STATUSES: tuple[str, ...] = (
+    "candidate",
+    "validated",
+    "stale_requires_reverify",
+    "revoked",
+)
 
 
 M11_REQUIRED_PROMOTION_RELATIONS: tuple[str, ...] = (
@@ -668,6 +693,22 @@ class TheoryNode:
             bits += _data_description_bits(mechanism.get("parameter_constraints") or {})
         if self.executable_code:
             bits += _expression_description_bits(self.executable_code, mode="exec")
+        wh_in = self.metadata.get("wormhole_input_mapping")
+        if isinstance(wh_in, dict):
+            for sc in (wh_in.get("scales") or {}).values():
+                if isinstance(sc, (int, float)) and abs(float(sc) - 1.0) > 1e-9:
+                    bits += _numeric_description_bits(float(sc))
+            for sh in (wh_in.get("shifts") or {}).values():
+                if isinstance(sh, (int, float)) and abs(float(sh)) > 1e-9:
+                    bits += _numeric_description_bits(float(sh))
+        wh_out = self.metadata.get("wormhole_output_mapping")
+        if isinstance(wh_out, dict):
+            sc_y = wh_out.get("scale", 1.0)
+            sh_y = wh_out.get("shift", 0.0)
+            if isinstance(sc_y, (int, float)) and abs(float(sc_y) - 1.0) > 1e-9:
+                bits += _numeric_description_bits(float(sc_y))
+            if isinstance(sh_y, (int, float)) and abs(float(sh_y)) > 1e-9:
+                bits += _numeric_description_bits(float(sh_y))
         return bits
 
     def to_dict(self) -> dict[str, Any]:
@@ -818,6 +859,231 @@ class VerificationReceiptStore:
 
 
 @dataclass
+class GeneralizedWormhole:
+    """First-class versioned cross-domain morphism composing `.wormhole_forest` 4-contracts (`U1.1`)."""
+
+    wormhole_id: str
+    version: int = 1
+    source_node_id: str = ""
+    source_node_version: int = 1
+    target_node_id: str = ""
+    target_node_version: int = 1
+    morphism_kind: str = "role_permutation"
+    input_mapping: dict[str, Any] = field(default_factory=dict)
+    output_mapping: dict[str, Any] = field(default_factory=dict)
+    structure_mapping: dict[str, Any] = field(default_factory=dict)
+    applicability_guard: list[dict[str, Any]] = field(default_factory=list)
+    observation_map: dict[str, Any] = field(default_factory=dict)
+    scale_map: dict[str, Any] = field(default_factory=dict)
+    preservation_contract: dict[str, Any] = field(default_factory=dict)
+    permission_tier: str = "local_solver_guidance"
+    epistemic_status: str = "validated"
+    source_evidence_ids: list[str] = field(default_factory=list)
+    verification_receipt_ids: list[str] = field(default_factory=list)
+    composed_from_ids: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.wormhole_id, str) or not self.wormhole_id.strip():
+            raise ValueError("wormhole_id must be a non-empty string")
+        if not isinstance(self.source_node_id, str) or not self.source_node_id.strip():
+            raise ValueError("source_node_id must be a non-empty string")
+        if not isinstance(self.target_node_id, str) or not self.target_node_id.strip():
+            raise ValueError("target_node_id must be a non-empty string")
+        if self.source_node_id == self.target_node_id:
+            raise ValueError(f"GeneralizedWormhole {self.wormhole_id!r} cannot link node {self.source_node_id!r} to itself")
+        if int(self.version) < 1 or int(self.source_node_version) < 1 or int(self.target_node_version) < 1:
+            raise ValueError("GeneralizedWormhole versions must be positive integers")
+        if self.morphism_kind not in GENERALIZED_WORMHOLE_MORPHISM_KINDS:
+            raise ValueError(f"Unsupported morphism_kind: {self.morphism_kind!r}")
+        if self.permission_tier not in PERMISSION_ORDER:
+            raise ValueError(f"Unsupported permission_tier: {self.permission_tier!r}")
+        if self.epistemic_status not in GENERALIZED_WORMHOLE_STATUSES:
+            raise ValueError(f"Unsupported wormhole epistemic_status: {self.epistemic_status!r}")
+
+        self.version = int(self.version)
+        self.source_node_version = int(self.source_node_version)
+        self.target_node_version = int(self.target_node_version)
+
+        raw_in = deepcopy(self.input_mapping) if isinstance(self.input_mapping, dict) else {}
+        role_map = {str(k): str(v) for k, v in (raw_in.get("role_map") or {}).items()}
+        scales: dict[str, float] = {}
+        for k, v in (raw_in.get("scales") or {}).items():
+            if not _is_finite_number(v) or abs(float(v)) < 1e-12:
+                raise ValueError(f"Invalid wormhole input scale for {k!r}: {v!r}")
+            scales[str(k)] = float(v)
+        shifts: dict[str, float] = {}
+        for k, v in (raw_in.get("shifts") or {}).items():
+            if not _is_finite_number(v):
+                raise ValueError(f"Invalid wormhole input shift for {k!r}: {v!r}")
+            shifts[str(k)] = float(v)
+        self.input_mapping = {"role_map": role_map, "scales": scales, "shifts": shifts}
+
+        raw_out = deepcopy(self.output_mapping) if isinstance(self.output_mapping, dict) else {}
+        out_scale = raw_out.get("scale", 1.0)
+        out_shift = raw_out.get("shift", 0.0)
+        if not _is_finite_number(out_scale) or abs(float(out_scale)) < 1e-12:
+            raise ValueError(f"Invalid wormhole output scale: {out_scale!r}")
+        if not _is_finite_number(out_shift):
+            raise ValueError(f"Invalid wormhole output shift: {out_shift!r}")
+        self.output_mapping = {"scale": float(out_scale), "shift": float(out_shift)}
+
+        self.structure_mapping = deepcopy(self.structure_mapping) if isinstance(self.structure_mapping, dict) else {}
+        self.applicability_guard = [deepcopy(g) for g in (self.applicability_guard or ())]
+        if isinstance(self.observation_map, ObservationMap):
+            self.observation_map = self.observation_map.to_dict()
+        else:
+            self.observation_map = (
+                deepcopy(self.observation_map)
+                if isinstance(self.observation_map, dict) and self.observation_map
+                else ObservationMap(raw_channel=self.target_node_id, parameter_semantics=dict(role_map)).to_dict()
+            )
+        if isinstance(self.scale_map, ScaleMap):
+            self.scale_map = self.scale_map.to_dict()
+        else:
+            self.scale_map = (
+                deepcopy(self.scale_map)
+                if isinstance(self.scale_map, dict) and self.scale_map
+                else ScaleMap(coarse_graining_op="affine_morphism", closure_scope="exact").to_dict()
+            )
+
+        raw_pres = deepcopy(self.preservation_contract) if isinstance(self.preservation_contract, dict) else {}
+        hop_err = float(raw_pres.get("hop_error_budget", 0.05))
+        lip_fac = float(raw_pres.get("lipschitz_factor", raw_pres.get("target_lipschitz_bound", 1.0)))
+        donor_rows = int(raw_pres.get("donor_support_rows", 0))
+        comm_err = float(raw_pres.get("commutativity_error_bound", hop_err))
+        if not (math.isfinite(hop_err) and hop_err >= 0.0 and math.isfinite(lip_fac) and lip_fac > 0.0 and math.isfinite(comm_err) and comm_err >= 0.0):
+            raise ValueError("preservation_contract numeric bounds must be finite and valid")
+        self.preservation_contract = {
+            **raw_pres,
+            "hop_error_budget": hop_err,
+            "lipschitz_factor": max(1e-6, lip_fac),
+            "donor_support_rows": max(0, donor_rows),
+            "commutativity_error_bound": comm_err,
+        }
+        self.source_evidence_ids = [str(x) for x in (self.source_evidence_ids or ())]
+        self.verification_receipt_ids = [str(x) for x in (self.verification_receipt_ids or ())]
+        self.composed_from_ids = [str(x) for x in (self.composed_from_ids or ())]
+
+    def mdl_bits(self) -> float:
+        """Incremental description length of the wormhole morphism ONLY (excluding corroborated donor AST)."""
+        if self.epistemic_status == "revoked":
+            return 0.25
+        bits = 1.5 + float(len(self.input_mapping.get("role_map") or {}))
+        for sc in (self.input_mapping.get("scales") or {}).values():
+            if abs(float(sc) - 1.0) > 1e-9:
+                bits += _numeric_description_bits(float(sc))
+        for sh in (self.input_mapping.get("shifts") or {}).values():
+            if abs(float(sh)) > 1e-9:
+                bits += _numeric_description_bits(float(sh))
+        sc_y = float(self.output_mapping.get("scale", 1.0))
+        sh_y = float(self.output_mapping.get("shift", 0.0))
+        if abs(sc_y - 1.0) > 1e-9:
+            bits += _numeric_description_bits(sc_y)
+        if abs(sh_y) > 1e-9:
+            bits += _numeric_description_bits(sh_y)
+        for rule in self.applicability_guard:
+            bits += 1.0 + _expression_description_bits(str(rule.get("field", "")))
+            bits += _data_description_bits(rule.get("value"))
+        if self.composed_from_ids:
+            bits += 0.5 * len(self.composed_from_ids)
+        return bits
+
+    def evaluate_permission(
+        self,
+        requested_tier: str = "local_solver_guidance",
+        *,
+        target_tolerance: float = 0.05,
+        target_features: dict[str, Any] | None = None,
+        heldout_confirmed: bool = True,
+    ) -> dict[str, Any]:
+        """Evaluate `.wormhole_forest` 4-tier permission gate on this `GeneralizedWormhole`."""
+        if self.epistemic_status == "revoked":
+            return {
+                "granted": False,
+                "granted_tier": None,
+                "requested_tier": requested_tier,
+                "reason": "wormhole_revoked",
+            }
+        claim_contract = {
+            "claim_id": f"wh_claim:{self.wormhole_id}",
+            "family_plugin": "m11_generalized_wormhole",
+            "preconditions": deepcopy(self.applicability_guard),
+            "conclusion_or_action": {"morphism_kind": self.morphism_kind, "target_node_id": self.target_node_id},
+            "protocol_spec": {"node_version": self.target_node_version},
+            "tolerance": float(target_tolerance),
+            "evidence_status": "SUPPORTED_IN_SCOPE" if self.epistemic_status == "validated" else "candidate",
+            "permission_tier": self.permission_tier,
+        }
+        wh_edge_dict = {
+            "wormhole_id": self.wormhole_id,
+            "hop_error_budget": float(self.preservation_contract["hop_error_budget"]),
+            "lipschitz_factor": float(self.preservation_contract["lipschitz_factor"]),
+            "permission_tier": self.permission_tier,
+            "align_conditions": {"inclusion_predicates": deepcopy(self.applicability_guard), "exclusion_predicates": []},
+        }
+        return evaluate_permission_gate(
+            requested_tier=requested_tier,
+            task_view={"goal_kind": "global_dialectical_theory_prediction", "target_metric": "rmse", "tolerance": float(target_tolerance)},
+            target_features=target_features or {},
+            claim_contract=claim_contract,
+            scale_map=self.scale_map,
+            wormhole_edge=wh_edge_dict,
+            heldout_confirmed=heldout_confirmed and (self.epistemic_status == "validated"),
+            implication_verified=(self.epistemic_status == "validated"),
+        )
+
+    def semantic_digest(self) -> str:
+        return canonical_json_hash(self.to_dict(), length=64)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "wormhole_id": self.wormhole_id,
+            "version": int(self.version),
+            "source_node_id": self.source_node_id,
+            "source_node_version": int(self.source_node_version),
+            "target_node_id": self.target_node_id,
+            "target_node_version": int(self.target_node_version),
+            "morphism_kind": self.morphism_kind,
+            "input_mapping": deepcopy(self.input_mapping),
+            "output_mapping": deepcopy(self.output_mapping),
+            "structure_mapping": deepcopy(self.structure_mapping),
+            "applicability_guard": deepcopy(self.applicability_guard),
+            "observation_map": deepcopy(self.observation_map),
+            "scale_map": deepcopy(self.scale_map),
+            "preservation_contract": deepcopy(self.preservation_contract),
+            "permission_tier": self.permission_tier,
+            "epistemic_status": self.epistemic_status,
+            "source_evidence_ids": list(self.source_evidence_ids),
+            "verification_receipt_ids": list(self.verification_receipt_ids),
+            "composed_from_ids": list(self.composed_from_ids),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "GeneralizedWormhole":
+        return cls(
+            wormhole_id=str(data["wormhole_id"]),
+            version=int(data.get("version", 1)),
+            source_node_id=str(data["source_node_id"]),
+            source_node_version=int(data.get("source_node_version", 1)),
+            target_node_id=str(data["target_node_id"]),
+            target_node_version=int(data.get("target_node_version", 1)),
+            morphism_kind=str(data.get("morphism_kind", "role_permutation")),
+            input_mapping=deepcopy(data.get("input_mapping") or {}),
+            output_mapping=deepcopy(data.get("output_mapping") or {}),
+            structure_mapping=deepcopy(data.get("structure_mapping") or {}),
+            applicability_guard=deepcopy(data.get("applicability_guard") or []),
+            observation_map=deepcopy(data.get("observation_map") or {}),
+            scale_map=deepcopy(data.get("scale_map") or {}),
+            preservation_contract=deepcopy(data.get("preservation_contract") or {}),
+            permission_tier=str(data.get("permission_tier", "local_solver_guidance")),
+            epistemic_status=str(data.get("epistemic_status", "validated")),
+            source_evidence_ids=list(data.get("source_evidence_ids") or []),
+            verification_receipt_ids=list(data.get("verification_receipt_ids") or []),
+            composed_from_ids=list(data.get("composed_from_ids") or []),
+        )
+
+
+@dataclass
 class M11StepReport:
     """Structured telemetry emitted after one `hegel_step(theory, obs)` execution."""
 
@@ -840,3 +1106,8 @@ class M11StepReport:
     elapsed_ms: float = 0.0
     query_changed_winner: bool = False
     retroactively_resolved_ids: list[str] = field(default_factory=list)
+    active_query_triggered: bool = False
+    winner_changed: bool = False
+    queries_used: int = 0
+    pre_disagreement: float = 0.0
+    post_disagreement: float = 0.0
