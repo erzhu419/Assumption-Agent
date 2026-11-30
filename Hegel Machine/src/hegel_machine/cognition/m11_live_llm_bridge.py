@@ -105,6 +105,8 @@ _DISABLED_CODEX_FEATURES: tuple[str, ...] = (
     "view_image",
     "sleep_tool",
     "tool_suggest",
+    "plugins",
+    "remote_plugin",
 )
 
 _EXPECTED_SANDBOX_FILES: frozenset[str] = frozenset(
@@ -1803,6 +1805,10 @@ class IsolatedGPTTheoryProposer:
             "features.memories=false",
             "-c",
             "features.multi_agent=false",
+            "-c",
+            "features.plugins=false",
+            "-c",
+            "features.remote_plugin=false",
             "-c",
             f"model_reasoning_effort={json.dumps(self.reasoning_effort)}",
             "--enable",

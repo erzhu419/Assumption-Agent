@@ -32,7 +32,13 @@ DEFAULT_FORBIDDEN_HOST_PATHS: tuple[str, ...] = (
 )
 
 _PROFILE_MOUNT = "/run/hegel-codex-profile"
-_PINNED_CONFIG = 'cli_auth_credentials_store = "file"\n'
+_PINNED_CONFIG = (
+    'cli_auth_credentials_store = "file"\n'
+    "\n"
+    "[features]\n"
+    "plugins = false\n"
+    "remote_plugin = false\n"
+)
 
 
 def _executable_path(value: str) -> str:

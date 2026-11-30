@@ -145,7 +145,9 @@ def test_routed_launcher_preflights_the_selected_minimal_profile(tmp_path, monke
         "profile = Path(os.environ['CODEX_HOME'])\n"
         "assert sorted(p.name for p in profile.iterdir()) == ['auth.json', 'config.toml']\n"
         f"assert (profile / 'auth.json').read_text() == {expected_auth!r}\n"
-        "assert (profile / 'config.toml').read_text() == 'cli_auth_credentials_store = \"file\"\\n'\n"
+        "cfg = (profile / 'config.toml').read_text()\n"
+        "assert 'cli_auth_credentials_store = \"file\"' in cfg\n"
+        "assert 'plugins = false' in cfg and 'remote_plugin = false' in cfg\n"
         f"assert not Path({str(account)!r}).exists()\n"
         "print('selected profile verified')\n",
         encoding="utf-8",
