@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "85783d64642c43c09ef3c81856956866",
+  "run_id": "352409a921b088cd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "5c09db0e2acc5eb66d9e7a602adbc3945e0db4debbb386d00739258cf78f5485",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_352409a921b088cd_c0005_esk5sa6j",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "85783d64642c43c09ef3c81856956866",
+      "attempt_uuid": "95bcc83ddfc24a33bfd9ddd6de3db008",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_04",
+      "base_theory_sha256": "5c09db0e2acc5eb66d9e7a602adbc3945e0db4debbb386d00739258cf78f5485",
+      "request_sha256": "7e848787a432a66630dfd010f3b046b2aeb87f07b8a5406731482360c4864faf",
+      "known_usage": {
+        "input_tokens": 14662,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2499,
+        "scope1_v2_cost_units": 17400.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17400.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2161d01a08d913091787dfd4c544b7a87edf562fca904d8b2c008337b9b8aca1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_20__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7ae87874b07ab68613cf1ffcb0f86663087c267741e8a793ac9c948cba1dfc2",
+  "mode": "live",
+  "prompt_tokens": 14662,
+  "uncached_prompt_tokens": 6598,
+  "cached_tokens": 8064,
+  "completion_tokens": 2499,
+  "total_tokens": 17161,
+  "proxy_v1_u_025c_1o": 11113,
+  "proxy_v2_u_010c_4o": 17400,
+  "scope1_v2_cost_units": 17400.4,
+  "wall_ms": 60173.55,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new observations show a smooth peak and decline, while the earlier narrow range is consistent with a near-zero linear limit. These alternatives test parsimonious whole-domain mechanisms without treating the disjoint batches as evidence of a sharp boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5c09db0e2acc5eb66d9e7a602adbc3945e0db4debbb386d00739258cf78f5485",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p * exp(-k1 * w_p) / (1 + k2 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth saturating and decaying response generalizes the low-driver linear approximation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero, reaches a maximum, and then declines.",
+          "regime": "Increasing w_p with other features varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5c09db0e2acc5eb66d9e7a602adbc3945e0db4debbb386d00739258cf78f5485",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p) ** k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          1.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A power-law denominator produces a smooth peaked response with a linear low-driver limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly near zero and declines beyond its peak.",
+          "regime": "w_p extends beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5c09db0e2acc5eb66d9e7a602adbc3945e0db4debbb386d00739258cf78f5485",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p * exp(-k1 * w_p ** k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A stretched-exponential decay modulates the low-driver linear response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at zero driver, peaks, and subsequently decays.",
+          "regime": "Nonnegative w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5c09db0e2acc5eb66d9e7a602adbc3945e0db4debbb386d00739258cf78f5485",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p + k2 * w_p ** 2 + k3 * w_p ** 3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ],
+        "k3": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response provides a flexible smooth alternative across both observed driver ranges.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is linear near zero and eventually decreases as the denominator grows.",
+          "regime": "Nonnegative w_p beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7e848787a432a66630dfd010f3b046b2aeb87f07b8a5406731482360c4864faf",
+  "started_at_utc": "2026-11-30T17:11:57.663038+00:00",
+  "ended_at_utc": "2026-11-30T17:12:55.966862+00:00"
+}

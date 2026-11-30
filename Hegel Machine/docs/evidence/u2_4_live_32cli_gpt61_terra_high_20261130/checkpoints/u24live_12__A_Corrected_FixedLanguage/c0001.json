@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3880af87bbf84025810a79addff89e48",
+  "run_id": "10b79e4f0c4ca975",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_10b79e4f0c4ca975_c0001_eg7k8ay_",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3880af87bbf84025810a79addff89e48",
+      "attempt_uuid": "e1cd5fb9d21c4395affa820c6e37abd8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "094bfd346e2ec1a9da5c75e017c88cad3d4e49c31ab0adb8be19ecd7d2d02e23",
+      "known_usage": {
+        "input_tokens": 9848,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1575,
+        "scope1_v2_cost_units": 9466.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9466.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "837d2df54798d4aeed43a2fe0e81861d526ea9604581469d872a681fe02797ad",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "523bfc6b9d004507192c05ae9019768b61e1d1859df066c747ffd4a9135e9477",
+  "mode": "live",
+  "prompt_tokens": 9848,
+  "uncached_prompt_tokens": 2424,
+  "cached_tokens": 7424,
+  "completion_tokens": 1575,
+  "total_tokens": 11423,
+  "proxy_v1_u_025c_1o": 5855,
+  "proxy_v2_u_010c_4o": 9466,
+  "scope1_v2_cost_units": 9466.4,
+  "wall_ms": 34264.78,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth single peak as c_0 increases, with no apparent dependence on the scattered c_1 values. Saturation combined with attenuation, or a difference of exponentials, provides compact alternatives without imposing a sharp regime boundary. The baseline variant tests whether the zero-response limit is warranted.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0*exp(-k1*c_0)/(1+k2*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises and then decays as a saturating function of c_0 multiplied by exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as c_0 approaches zero, reaches one maximum, and subsequently declines.",
+          "regime": "Nonnegative c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(exp(-k1*c_0)-exp(-k2*c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is the difference of two exponential processes with distinct rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes at c_0 equal to zero and returns toward zero at sufficiently large c_0 when both fitted rates are positive.",
+          "regime": "Nonnegative c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*c_0*exp(-k1*c_0)/(1+k2*c_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating and attenuated response may have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline at both zero and sufficiently large c_0 when the attenuation rate is positive.",
+          "regime": "Nonnegative c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "094bfd346e2ec1a9da5c75e017c88cad3d4e49c31ab0adb8be19ecd7d2d02e23",
+  "started_at_utc": "2026-11-30T17:08:16.700253+00:00",
+  "ended_at_utc": "2026-11-30T17:08:50.010543+00:00"
+}

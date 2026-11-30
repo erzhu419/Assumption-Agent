@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "54119347ebfb4c549f253872d08fb5be",
+  "run_id": "1cb1c7e88441b59d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "c95c4f628e646434b6be479f4dd4a8fd5ebc28aaea303f853f4d9dec5299aaba",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1cb1c7e88441b59d_c0005_b9csizgi",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "54119347ebfb4c549f253872d08fb5be",
+      "attempt_uuid": "e96d3767e7b74095b7b31f65ec92be56",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_04",
+      "base_theory_sha256": "c95c4f628e646434b6be479f4dd4a8fd5ebc28aaea303f853f4d9dec5299aaba",
+      "request_sha256": "cfefacf7060886754b93c6f595a85885f5477c6d1ab7fead6bb0cae9d254dcd4",
+      "known_usage": {
+        "input_tokens": 13765,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2129,
+        "scope1_v2_cost_units": 15138.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15138.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d1b549b593ce4baac5bce61a230b8abcadb8f0c1ca27500ba764d5f6c26e66fe",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_12__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "171831178da5b9dd6a19ddd2920ac3081ce16be260ac2b1507213a45d0e95f23",
+  "mode": "live",
+  "prompt_tokens": 13765,
+  "uncached_prompt_tokens": 5829,
+  "cached_tokens": 7936,
+  "completion_tokens": 2129,
+  "total_tokens": 15894,
+  "proxy_v1_u_025c_1o": 9942,
+  "proxy_v2_u_010c_4o": 15138,
+  "scope1_v2_cost_units": 15138.6,
+  "wall_ms": 44633.89,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated c_01 concept supplies the rise-and-decay dependence already shared by two domains. The current observations suggest additional modulation by v_b, so the first three candidates test complementary attenuation forms rather than transferring an unmodified one-input donor. The dom_2 preview independently suggests affine modulation of the same concept by h_1; that candidate addresses the open explanation debt. All proposed relationships require host fitting and verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c95c4f628e646434b6be479f4dd4a8fd5ebc28aaea303f853f4d9dec5299aaba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(k2 * v_a) / (1 + k1 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 response follows the shared rise-and-decay mechanism, attenuated by v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive v_a, the response decreases as v_b increases.",
+          "regime": "Nonnegative v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c95c4f628e646434b6be479f4dd4a8fd5ebc28aaea303f853f4d9dec5299aaba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(k2 * v_a) * exp(-k1 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 response follows the shared mechanism with exponential attenuation by v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive v_a, the response decreases exponentially with v_b.",
+          "regime": "Nonnegative v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c95c4f628e646434b6be479f4dd4a8fd5ebc28aaea303f853f4d9dec5299aaba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * v_b) * c_01(k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 response is the shared mechanism multiplied by an affine modulation in v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_a, the response varies linearly with v_b over the observed range.",
+          "regime": "Observed v_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c95c4f628e646434b6be479f4dd4a8fd5ebc28aaea303f853f4d9dec5299aaba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * c_01(h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response is the shared mechanism multiplied by an affine modulation in h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_0, the response varies linearly with h_1.",
+          "regime": "Observed h_0 and h_1 ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cfefacf7060886754b93c6f595a85885f5477c6d1ab7fead6bb0cae9d254dcd4",
+  "started_at_utc": "2026-11-30T17:10:31.261645+00:00",
+  "ended_at_utc": "2026-11-30T17:11:14.949142+00:00"
+}

@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b45823ae51cd4996a3b6ef0f12eb8c73",
+  "run_id": "125d6ac12a3b2f33",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_125d6ac12a3b2f33_c0002_xmn6gpf3",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b45823ae51cd4996a3b6ef0f12eb8c73",
+      "attempt_uuid": "4526a7fa02e943d8b96a979724bfb2d8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_01",
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "request_sha256": "4e3368b94214e08f0d5cbb32d2bb6150d4f91d14e1f424e682b580a631c27f87",
+      "known_usage": {
+        "input_tokens": 10365,
+        "cached_input_tokens": 7424,
+        "output_tokens": 854,
+        "scope1_v2_cost_units": 7099.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7099.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "954b48131d3475ab41ab9a0e4ffec489d1ab716328017405e3c343bed5c04de8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_30__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ef22518e45ed0cabf494a1bb604b2d1479d97f49a7a76c4cbbeb43cc1ebf0b6d",
+  "mode": "live",
+  "prompt_tokens": 10365,
+  "uncached_prompt_tokens": 2941,
+  "cached_tokens": 7424,
+  "completion_tokens": 854,
+  "total_tokens": 11219,
+  "proxy_v1_u_025c_1o": 5651,
+  "proxy_v2_u_010c_4o": 7099,
+  "scope1_v2_cost_units": 7099.4,
+  "wall_ms": 31252.08,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical response is approximately linear and increasing, whereas the new batch is approximately linear and decreasing. A hinge provides a single continuous law for both branches; a guarded linear specialization is a fallback if continuity fails historical verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A + B*f_0 + C*abs(f_0-k1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          1.53
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous two-slope law explains both regimes, with a change in slope near their intersection.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly before the fitted breakpoint and falls approximately linearly after it.",
+          "regime": "Across the observed f_0 range"
+        },
+        {
+          "expected_behavior": "Measurements near the fitted breakpoint approach a continuous peak rather than a jump.",
+          "regime": "Near the fitted breakpoint"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A + B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 1.5
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The newly observed high-f_0 regime follows a distinct decreasing linear law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases linearly with f_0 independently of f_1.",
+          "regime": "f_0 at or above 1.5"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4e3368b94214e08f0d5cbb32d2bb6150d4f91d14e1f424e682b580a631c27f87",
+  "started_at_utc": "2026-11-30T17:13:57.081312+00:00",
+  "ended_at_utc": "2026-11-30T17:14:26.961969+00:00"
+}

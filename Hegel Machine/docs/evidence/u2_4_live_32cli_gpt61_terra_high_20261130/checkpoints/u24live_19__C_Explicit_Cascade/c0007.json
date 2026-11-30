@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "345a81760cbf47989a578de6fa535554",
+  "run_id": "c674012e2d55b8a9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "bc89a59392e5e0e1258fc2f289cf5097c8d0081b09b0619de61e0aee633863ed",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c674012e2d55b8a9_c0007_5izso1iz",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "345a81760cbf47989a578de6fa535554",
+      "attempt_uuid": "1d5581475ae14d59881d6614ea6e0a54",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_06",
+      "base_theory_sha256": "bc89a59392e5e0e1258fc2f289cf5097c8d0081b09b0619de61e0aee633863ed",
+      "request_sha256": "57277ad474a29f051d76230907bb52d4b2454eb439026339e72f836056fa1c11",
+      "known_usage": {
+        "input_tokens": 14697,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2035,
+        "scope1_v2_cost_units": 15579.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15579.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1f1348715c75501eb5c371d6264d24cce098f05407e048562beabf936dfb9359",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_19__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81af993bc846f0377d2cdefd5af71dbb2fe28348eb348dd175f30006d56bdc0b",
+  "mode": "live",
+  "prompt_tokens": 14697,
+  "uncached_prompt_tokens": 6633,
+  "cached_tokens": 8064,
+  "completion_tokens": 2035,
+  "total_tokens": 16732,
+  "proxy_v1_u_025c_1o": 10684,
+  "proxy_v2_u_010c_4o": 15579,
+  "scope1_v2_cost_units": 15579.4,
+  "wall_ms": 43104.64,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new batch extends s_0 far beyond the earlier range and reveals a decline inconsistent with the existing monotone saturation law. These smooth alternatives preserve a zero response at zero while allowing a peak. Their extrapolations differ, so measurements beyond the present range can discriminate among them. The unresolved dom_2 observations also suggest a dependence on n_q, but they do not by themselves establish that the same large-driver decline applies there.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bc89a59392e5e0e1258fc2f289cf5097c8d0081b09b0619de61e0aee633863ed",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The initially saturating response gradually declines at larger driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly near zero, reaches a maximum, then declines.",
+          "regime": "Positive s_0 extending beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bc89a59392e5e0e1258fc2f289cf5097c8d0081b09b0619de61e0aee633863ed",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) / (1 + k2 * s_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response is attenuated by a quadratic driver-dependent denominator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, peaks, and eventually decreases toward zero.",
+          "regime": "Positive s_0 extending beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bc89a59392e5e0e1258fc2f289cf5097c8d0081b09b0619de61e0aee633863ed",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) - B * s_0 * (1 - exp(-k2 * s_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response has a smooth driver-dependent loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The loss is small near zero and becomes approximately linear at large s_0.",
+          "regime": "Positive s_0 across and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "57277ad474a29f051d76230907bb52d4b2454eb439026339e72f836056fa1c11",
+  "started_at_utc": "2026-11-30T17:12:47.536815+00:00",
+  "ended_at_utc": "2026-11-30T17:13:28.737700+00:00"
+}

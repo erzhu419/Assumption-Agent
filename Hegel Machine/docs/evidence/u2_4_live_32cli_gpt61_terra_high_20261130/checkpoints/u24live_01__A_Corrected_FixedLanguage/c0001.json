@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ee7c155160374932abfd7674bddb8fd9",
+  "run_id": "dbcdca708127884c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dbcdca708127884c_c0001_2ui8vxhi",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ee7c155160374932abfd7674bddb8fd9",
+      "attempt_uuid": "8d76410807e24a70af4224ccf36c025f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+      "known_usage": {
+        "input_tokens": 9941,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1130,
+        "scope1_v2_cost_units": 7779.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7779.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3539ce8902bbe7c2652e653abe1fa4ce54c268776551d3b9353b15aea24ad768",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_01__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a0419403e93635ffc171d1cf9cd5344fc9e815bde497c348603b49124bec30c8",
+  "mode": "live",
+  "prompt_tokens": 9941,
+  "uncached_prompt_tokens": 2517,
+  "cached_tokens": 7424,
+  "completion_tokens": 1130,
+  "total_tokens": 11071,
+  "proxy_v1_u_025c_1o": 5503,
+  "proxy_v2_u_010c_4o": 7779,
+  "scope1_v2_cost_units": 7779.4,
+  "wall_ms": 32774.75,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth rise from a small positive value, a broad maximum near n_p=1.7, and a subsequent decline. Variation in n_q does not visibly track the response. The proposed zero-offset laws offer alternative smooth mechanisms; the host must fit and verify them against all observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and then decays smoothly as n_p increases; n_q has no systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero, peaks once, and decreases at sufficiently large positive n_p.",
+          "regime": "Positive n_p, including values beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing n_q at fixed n_p does not systematically change the response.",
+          "regime": "Observed range of n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p*exp(-k2*n_p)/(1+k1*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response in n_p is attenuated exponentially at larger n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, reaches one maximum, and eventually decays toward zero.",
+          "regime": "Positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k1*n_p+k2*n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rising and falling response is described by a rational function of n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one positive-n_p maximum and decays approximately inversely with n_p at large n_p.",
+          "regime": "Positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+  "started_at_utc": "2026-11-30T17:07:03.773500+00:00",
+  "ended_at_utc": "2026-11-30T17:07:35.703619+00:00"
+}

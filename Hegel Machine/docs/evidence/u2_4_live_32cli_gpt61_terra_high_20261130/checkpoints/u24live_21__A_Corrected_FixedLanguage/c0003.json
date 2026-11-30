@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "09cd8a435d4540f69248d816e1925c01",
+  "run_id": "0c59babf80e9cedb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0c59babf80e9cedb_c0003_17ksri95",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "09cd8a435d4540f69248d816e1925c01",
+      "attempt_uuid": "f3b311c6689244738032be191d0c1325",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_02",
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "request_sha256": "0706002aee81c43c3823c58d31aaade6723c5ee47ffbdc29bb69ecbc4de33aba",
+      "known_usage": {
+        "input_tokens": 11391,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1417,
+        "scope1_v2_cost_units": 10377.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10377.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cf286eb8c9fe021ed77f7d7e980cd80f7f97340511155164f0095388d59da3be",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_21__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6df58584a8162be9f18f7aafee0d6a6b1a565b0c73d5427003cd86904908daad",
+  "mode": "live",
+  "prompt_tokens": 11391,
+  "uncached_prompt_tokens": 3967,
+  "cached_tokens": 7424,
+  "completion_tokens": 1417,
+  "total_tokens": 12808,
+  "proxy_v1_u_025c_1o": 7240,
+  "proxy_v2_u_010c_4o": 10377,
+  "scope1_v2_cost_units": 10377.4,
+  "wall_ms": 32416.86,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response varies substantially with b_v at similar b_u, unlike the existing donor mechanisms, so direct unification is not qualitatively supported. The response divided by b_u and 1 + b_v decreases with b_u, suggesting saturation. The proposed new-domain laws leave the historical domain mechanisms unchanged; the host can test the competing forms against all observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k*b_u))*(1+b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_u",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with b_u and scales with 1 + b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as b_u approaches zero and increases linearly with b_v at fixed b_u.",
+          "regime": "Small positive b_u"
+        },
+        {
+          "expected_behavior": "At fixed b_v, the response approaches a finite plateau as b_u increases.",
+          "regime": "Large positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*b_u*(1+b_v)/(1+k*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_u",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a rational saturation in b_u, scaled by 1 + b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as b_u approaches zero and plateaus at large b_u.",
+          "regime": "Positive b_u at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0+A*(1-exp(-k*b_u))*(1+b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_u",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline plus a saturating b_u response scaled by 1 + b_v explains the measurements.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline as b_u approaches zero.",
+          "regime": "Small positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0706002aee81c43c3823c58d31aaade6723c5ee47ffbdc29bb69ecbc4de33aba",
+  "started_at_utc": "2026-11-30T17:11:26.993170+00:00",
+  "ended_at_utc": "2026-11-30T17:11:58.515517+00:00"
+}

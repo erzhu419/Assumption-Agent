@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "aa3be53f7ef24dc2baa2f71bcc411d60",
+  "run_id": "a9dec4174fbe4298",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "2ba32d3cb8a8088f793547c17e674cb213701a3f8473b05490b0fa43d14d395e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a9dec4174fbe4298_c0006_47nvhltf",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "aa3be53f7ef24dc2baa2f71bcc411d60",
+      "attempt_uuid": "b49da7965a484b51b831bdfae8b53982",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_05",
+      "base_theory_sha256": "2ba32d3cb8a8088f793547c17e674cb213701a3f8473b05490b0fa43d14d395e",
+      "request_sha256": "a209b1d8b169a02cfc4f98fe50ed752ed6bb8dea937a7da5f93708407ca4a9e6",
+      "known_usage": {
+        "input_tokens": 13751,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1405,
+        "scope1_v2_cost_units": 12113.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12113.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80df3005e6acf513db9a037457d848f6a9a89e815166200980200ce7d70beeda",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_18__D_Full_Dialectical_Retrospective/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e2209efd83b4ee2d1f96ae8b5edc6e3d4425b61a1937c080c3b0e2e4574cd9ee",
+  "mode": "live",
+  "prompt_tokens": 13751,
+  "uncached_prompt_tokens": 5687,
+  "cached_tokens": 8064,
+  "completion_tokens": 1405,
+  "total_tokens": 15156,
+  "proxy_v1_u_025c_1o": 9108,
+  "proxy_v2_u_010c_4o": 12113,
+  "scope1_v2_cost_units": 12113.4,
+  "wall_ms": 40731.55,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current responses are not monotonic in b_v alone, making direct reuse of the one-input donor questionable. A saturating response multiplied by an attenuation term can explain that variation and parallels the unresolved dom_2 pattern. The dom_2 generalization separately tests whether the earlier zero-m_1 batch is a limiting case of the same mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2ba32d3cb8a8088f793547c17e674cb213701a3f8473b05490b0fa43d14d395e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(b_v) * exp(-k1 * b_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to b_v is attenuated by b_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_w, the response increases and saturates as b_v increases.",
+          "regime": "Increasing b_v"
+        },
+        {
+          "expected_behavior": "At fixed positive b_v, the response decreases as b_w increases.",
+          "regime": "Increasing b_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2ba32d3cb8a8088f793547c17e674cb213701a3f8473b05490b0fa43d14d395e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(b_v) * exp(-k1 * b_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_3 response follows a saturating input with exponential attenuation and an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as b_v approaches zero.",
+          "regime": "Small b_v"
+        },
+        {
+          "expected_behavior": "The response approaches c0 as b_w increases at fixed b_v.",
+          "regime": "Large b_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2ba32d3cb8a8088f793547c17e674cb213701a3f8473b05490b0fa43d14d395e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_30"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) * exp(-k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 observations reflect attenuation of the established saturating response by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The original saturating response is recovered when m_1 is zero.",
+          "regime": "m_1 = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive m_0, the response decreases exponentially as m_1 increases.",
+          "regime": "Increasing m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a209b1d8b169a02cfc4f98fe50ed752ed6bb8dea937a7da5f93708407ca4a9e6",
+  "started_at_utc": "2026-11-30T17:12:59.237904+00:00",
+  "ended_at_utc": "2026-11-30T17:13:39.030613+00:00"
+}

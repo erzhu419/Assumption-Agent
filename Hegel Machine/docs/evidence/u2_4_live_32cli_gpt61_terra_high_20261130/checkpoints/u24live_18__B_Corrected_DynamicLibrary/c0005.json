@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "4bf32124130a4a138a6f3fb668676f17",
+  "run_id": "e2b9c99982f35900",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "b1756ee014e2b77724a069cd42abffc1b451b2c4b211650235c095a2ce186c35",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e2b9c99982f35900_c0005_bppfr1nk",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4bf32124130a4a138a6f3fb668676f17",
+      "attempt_uuid": "ad1b0ac65c414b8ca629d1b2f6df25ec",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_04",
+      "base_theory_sha256": "b1756ee014e2b77724a069cd42abffc1b451b2c4b211650235c095a2ce186c35",
+      "request_sha256": "6f816012c0e453351ebb4ab6b0c6c7eed66ce38d85f00df1c77feb3afe02b755",
+      "known_usage": {
+        "input_tokens": 13392,
+        "cached_input_tokens": 8064,
+        "output_tokens": 845,
+        "scope1_v2_cost_units": 9514.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9514.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f9ea18b4bafd170de39558c723cfcd50a190d5c9d3b5f308e8d3d5d15ea24667",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_18__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1506864a3fb89d25868d9c2f7b51059524612bc402c657cb48de5dbd4753c0e7",
+  "mode": "live",
+  "prompt_tokens": 13392,
+  "uncached_prompt_tokens": 5328,
+  "cached_tokens": 8064,
+  "completion_tokens": 845,
+  "total_tokens": 14237,
+  "proxy_v1_u_025c_1o": 8189,
+  "proxy_v2_u_010c_4o": 9514,
+  "scope1_v2_cost_units": 9514.4,
+  "wall_ms": 21512.96,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_2 batch has m_1 = 0 and supports the shared saturating concept. The new observations show lower responses at positive m_1, with attenuation consistent with a reciprocal factor. The first candidate preserves the zero-input limit; the second tests whether an offset is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b1756ee014e2b77724a069cd42abffc1b451b2c4b211650235c095a2ce186c35",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared saturating response is attenuated by a rational dependence on m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reduces to a scaled c_01 curve.",
+          "regime": "m_1 = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive m_0, the response decreases as m_1 increases.",
+          "regime": "m_1 > 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b1756ee014e2b77724a069cd42abffc1b451b2c4b211650235c095a2ce186c35",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated saturating response has an additional constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as m_0 approaches zero.",
+          "regime": "m_0 near 0"
+        },
+        {
+          "expected_behavior": "At fixed positive m_0, the response approaches the fitted baseline as m_1 increases.",
+          "regime": "large m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6f816012c0e453351ebb4ab6b0c6c7eed66ce38d85f00df1c77feb3afe02b755",
+  "started_at_utc": "2026-11-30T17:11:32.257585+00:00",
+  "ended_at_utc": "2026-11-30T17:11:52.876043+00:00"
+}

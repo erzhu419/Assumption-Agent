@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ba9c6d0679784ee08fff303ca2791b97",
+  "run_id": "b4a5bf9a15fbd1af",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b4a5bf9a15fbd1af_c0001_abnrcl5x",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ba9c6d0679784ee08fff303ca2791b97",
+      "attempt_uuid": "e3933f8cfaa0481f98d88deca2fd7604",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ea8fc4ee5d9888205271a54b7f4b87c6cdfa1cc74fa460f796013f48aab90421",
+      "known_usage": {
+        "input_tokens": 10541,
+        "cached_input_tokens": 7936,
+        "output_tokens": 880,
+        "scope1_v2_cost_units": 6918.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6918.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "62bedc401b0b3357763218b2d1c55269cefb2e9923cea6c1d6ddea75a86456e8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_07__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2038bd73f6ae7b3c941b8fa4ee69f3e3eab6b58bf89b35d3cc84d85b2ba168d7",
+  "mode": "live",
+  "prompt_tokens": 10541,
+  "uncached_prompt_tokens": 2605,
+  "cached_tokens": 7936,
+  "completion_tokens": 880,
+  "total_tokens": 11421,
+  "proxy_v1_u_025c_1o": 5469,
+  "proxy_v2_u_010c_4o": 6918,
+  "scope1_v2_cost_units": 6918.6,
+  "wall_ms": 27098.27,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response rises approximately quadratically near zero and flattens at larger r_u, while changes in r_w do not visibly track the response. A squared-input saturating exponential captures both limits; an offset is offered as a less parsimonious alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "r_u",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates exponentially with the square of r_u; r_w is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches a constant asymptote.",
+          "regime": "Large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * r_u**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "r_u",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturating law may have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A.",
+          "regime": "Large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ea8fc4ee5d9888205271a54b7f4b87c6cdfa1cc74fa460f796013f48aab90421",
+  "started_at_utc": "2026-11-30T17:07:03.803794+00:00",
+  "ended_at_utc": "2026-11-30T17:07:30.057418+00:00"
+}

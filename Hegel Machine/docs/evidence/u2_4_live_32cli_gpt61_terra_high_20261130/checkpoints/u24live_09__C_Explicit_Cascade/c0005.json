@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "9a325645f2d44a038760669a8fd5a4c2",
+  "run_id": "749ee7f6d5ca999f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "dde24ddf919994e6b5f5ada0f0f161b052fa264188c0088b7f91249867188c77",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_749ee7f6d5ca999f_c0005_eh98i97g",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9a325645f2d44a038760669a8fd5a4c2",
+      "attempt_uuid": "470621f862a0495fb360743a94d7e0ec",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_04",
+      "base_theory_sha256": "dde24ddf919994e6b5f5ada0f0f161b052fa264188c0088b7f91249867188c77",
+      "request_sha256": "1d1c5ed2a04260ef2a9e643aee885d8914c78427920bc02e62960af2d9bf2446",
+      "known_usage": {
+        "input_tokens": 13780,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2470,
+        "scope1_v2_cost_units": 16517.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16517.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "271b0c59d8f47de8bbe0d5501a518002199f8e3d8b29a45dc520dc51ab112762",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_09__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e2007118db0220cce8dfb81cc535f017cff773e36e464083578fdb017b6bd33",
+  "mode": "live",
+  "prompt_tokens": 13780,
+  "uncached_prompt_tokens": 5844,
+  "cached_tokens": 7936,
+  "completion_tokens": 2470,
+  "total_tokens": 16250,
+  "proxy_v1_u_025c_1o": 10298,
+  "proxy_v2_u_010c_4o": 16517,
+  "scope1_v2_cost_units": 16517.6,
+  "wall_ms": 54791.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has few observations and two varying drivers, so transfer from the existing two-driver branch is tested first. Alternative candidates test whether the validated nonlinear concept is modulated by the second driver. The unresolved dom_2 previews suggest a related concept response with an affine multiplicative gain; full historical verification is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dde24ddf919994e6b5f5ada0f0f161b052fa264188c0088b7f91249867188c77",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_3_11"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the two-driver donor to the new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor structure, after permitted transfer adaptations, explains all five observations within tolerance.",
+          "regime": "Observed n_p and n_q ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "dde24ddf919994e6b5f5ada0f0f161b052fa264188c0088b7f91249867188c77",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(n_p) * exp(-k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established response curve is multiplicatively attenuated by the second driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_p, response decreases exponentially as n_q increases when k1 is positive.",
+          "regime": "Nonnegative n_p and n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "dde24ddf919994e6b5f5ada0f0f161b052fa264188c0088b7f91249867188c77",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(k1 * n_p) * exp(-k2 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An input-scaled established response curve is multiplicatively attenuated by the second driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, the response follows a rescaled c_01 curve; at fixed n_p it decreases exponentially with n_q.",
+          "regime": "Nonnegative n_p and n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "dde24ddf919994e6b5f5ada0f0f161b052fa264188c0088b7f91249867188c77",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s_0) + B * s_1 * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response is the established curve with an affine gain controlled by s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_0, the response is affine in s_1, with slope proportional to c_01(s_0).",
+          "regime": "Observed dom_2 feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1d1c5ed2a04260ef2a9e643aee885d8914c78427920bc02e62960af2d9bf2446",
+  "started_at_utc": "2026-11-30T17:10:22.898497+00:00",
+  "ended_at_utc": "2026-11-30T17:11:16.743530+00:00"
+}

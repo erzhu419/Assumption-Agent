@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "66b2f30393254663bbc12e69b4be5d10",
+  "run_id": "68e06b43fda19a0f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "563998f30aa57d84906af8cafc4cd81f24580bf701725540ca86b1056edd0f42",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_68e06b43fda19a0f_c0005_bpo6zat5",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "66b2f30393254663bbc12e69b4be5d10",
+      "attempt_uuid": "9b67a609321c462493181c6b7bd2fd17",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_04",
+      "base_theory_sha256": "563998f30aa57d84906af8cafc4cd81f24580bf701725540ca86b1056edd0f42",
+      "request_sha256": "ef0cf9931cd1f212987dcc37d49e2faf74a65c9ac812fbcc81c064b0ab768593",
+      "known_usage": {
+        "input_tokens": 13372,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1156,
+        "scope1_v2_cost_units": 10853.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10853.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "beae1da7af6c647cbb4c679b0fd1486c6b669cb9d57d92397504b92ffc2ed8b5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_19__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1927006d11c6d6566d72a5740e153a727c7a01cf44844fd6a0dc1a3c99545aeb",
+  "mode": "live",
+  "prompt_tokens": 13372,
+  "uncached_prompt_tokens": 5436,
+  "cached_tokens": 7936,
+  "completion_tokens": 1156,
+  "total_tokens": 14528,
+  "proxy_v1_u_025c_1o": 8576,
+  "proxy_v2_u_010c_4o": 10853,
+  "scope1_v2_cost_units": 10853.6,
+  "wall_ms": 31522.59,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_2 batch held n_q at zero, while the current batch varies it and shows lower responses at comparable n_p. Divisive inhibition preserves the previously validated saturation law at n_q = 0 and provides a smooth explanation across both batches without changing the concept used by the other domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "563998f30aa57d84906af8cafc4cd81f24580bf701725540ca86b1056edd0f42",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturation response is attenuated by a saturable inhibitory effect of n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a scaled c_01 saturation curve when n_q is zero.",
+          "regime": "n_q = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive n_p, the response decreases approximately inversely with increasing n_q.",
+          "regime": "Increasing n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "563998f30aa57d84906af8cafc4cd81f24580bf701725540ca86b1056edd0f42",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) / (1 + k2 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific saturation curve is attenuated by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero at fixed n_q.",
+          "regime": "Small n_p"
+        },
+        {
+          "expected_behavior": "Increasing n_q suppresses the response at fixed positive n_p.",
+          "regime": "Increasing n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "563998f30aa57d84906af8cafc4cd81f24580bf701725540ca86b1056edd0f42",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated saturation response may include an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as n_p approaches zero.",
+          "regime": "Small n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ef0cf9931cd1f212987dcc37d49e2faf74a65c9ac812fbcc81c064b0ab768593",
+  "started_at_utc": "2026-11-30T17:12:19.626094+00:00",
+  "ended_at_utc": "2026-11-30T17:12:50.243874+00:00"
+}

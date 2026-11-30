@@ -1,0 +1,164 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "02bd92970d4346cfb8485132b8a2c2b2",
+  "run_id": "b61282fe1cf9a69f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "744165dc413ce4095c1132e9c4cc502a882acdcab66bd651b9aafa62bf270d11",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b61282fe1cf9a69f_c0004_5b69iq8t",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "02bd92970d4346cfb8485132b8a2c2b2",
+      "attempt_uuid": "b92a7a04d15540e0bc9402a4b19a7653",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_03",
+      "base_theory_sha256": "744165dc413ce4095c1132e9c4cc502a882acdcab66bd651b9aafa62bf270d11",
+      "request_sha256": "fa74f92839bd292256a68ff6a403042177b3143c5c9a25b188634bebd5033c97",
+      "known_usage": {
+        "input_tokens": 13040,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1789,
+        "scope1_v2_cost_units": 12938.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12938.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dc5630435dcffa981d1579e18b7bc169f5fe2469100e5e5477be118161100048",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9db5f92293fd11171d3ea42285e5e41324d05f5dc3850b14b841c997df5dfe8b",
+  "mode": "live",
+  "prompt_tokens": 13040,
+  "uncached_prompt_tokens": 4976,
+  "cached_tokens": 8064,
+  "completion_tokens": 1789,
+  "total_tokens": 14829,
+  "proxy_v1_u_025c_1o": 8781,
+  "proxy_v2_u_010c_4o": 12938,
+  "scope1_v2_cost_units": 12938.4,
+  "wall_ms": 38753.41,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_3 observations are consistent with the validated c_01 curve in v_b multiplied by a factor increasing with v_c. The dom_2 previews suggest a similar coupling between n_p and n_q, so the first candidate proposes a reusable two-input concept; the second allows the intercept and modulation strength to differ. Both require host verification against all observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "744165dc413ce4095c1132e9c4cc502a882acdcab66bd651b9aafa62bf270d11",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_coupled(v_b, v_c)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared response curve is multiplicatively modulated by a second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, the response is proportional to 1 + v_c; at fixed v_c, it follows c_01(v_b).",
+          "regime": "Nonnegative v_b and observed v_c range"
+        },
+        {
+          "expected_behavior": "The same coupled form, with a domain-specific amplitude, predicts the unresolved dom_2 observations using n_p and n_q.",
+          "regime": "dom_2 observed feature ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_coupled",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "744165dc413ce4095c1132e9c4cc502a882acdcab66bd651b9aafa62bf270d11",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(v_b) + B * c_01(v_b) * v_c",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established response curve is modulated affinely by v_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, the response varies linearly with v_c; its slope is proportional to c_01(v_b).",
+          "regime": "Observed v_b and v_c ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fa74f92839bd292256a68ff6a403042177b3143c5c9a25b188634bebd5033c97",
+  "started_at_utc": "2026-11-30T17:09:36.096322+00:00",
+  "ended_at_utc": "2026-11-30T17:10:13.961342+00:00"
+}

@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f0f0467dac2c4965bad9c68356be1ad0",
+  "run_id": "e7d2a3a90f440c0a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e7d2a3a90f440c0a_c0002_m86dprmk",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f0f0467dac2c4965bad9c68356be1ad0",
+      "attempt_uuid": "36323e998c4f4be9b18f858185d576fb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_01",
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "request_sha256": "e905e149c67bb598a9977c0fedd1bc00dd9d562487257a5430f3d23f2ef82232",
+      "known_usage": {
+        "input_tokens": 9534,
+        "cached_input_tokens": 7424,
+        "output_tokens": 859,
+        "scope1_v2_cost_units": 6288.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6288.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4da3b0d707d345b0bea0a0f8a574846fc27b20962fd5d1b934ea3c062e773f3c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_18__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b8d162a26cb24cdfb7476f622be4a5c143e2b75138b2015dc959467bbcd9dd06",
+  "mode": "live",
+  "prompt_tokens": 9534,
+  "uncached_prompt_tokens": 2110,
+  "cached_tokens": 7424,
+  "completion_tokens": 859,
+  "total_tokens": 10393,
+  "proxy_v1_u_025c_1o": 4825,
+  "proxy_v2_u_010c_4o": 6288,
+  "scope1_v2_cost_units": 6288.4,
+  "wall_ms": 21725.43,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended range reveals smooth concave saturation, while the earlier near-linear behavior is consistent with the small-driver limit of a saturating law. The exponential is the leading hypothesis; the rational law and offset exponential are alternatives to test against the full history.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating exponential across both observed batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with k_a and rises toward a finite plateau at larger k_a.",
+          "regime": "Nonnegative k_a, including values beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a/(1+k1*k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating rational law across both observed batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with k_a and saturates at large k_a, with a rational rather than exponential approach to the plateau.",
+          "regime": "Nonnegative k_a, including values beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*k_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating exponential with a potentially nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as k_a approaches zero and approaches a finite plateau at large k_a.",
+          "regime": "Near-zero and large nonnegative k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e905e149c67bb598a9977c0fedd1bc00dd9d562487257a5430f3d23f2ef82232",
+  "started_at_utc": "2026-11-30T17:10:53.775481+00:00",
+  "ended_at_utc": "2026-11-30T17:11:15.500926+00:00"
+}

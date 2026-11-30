@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "8cb29d00cdf44893953d5d745eceaa9b",
+  "run_id": "04c57d8e715da02a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "b1b87118a87f040fe96091dd7b9ef62cac05f05a17893b72cd2379795957f308",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_04c57d8e715da02a_c0005_frewhqtq",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8cb29d00cdf44893953d5d745eceaa9b",
+      "attempt_uuid": "aaa86cf0a68d4bf48cfda9df16545cf5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_04",
+      "base_theory_sha256": "b1b87118a87f040fe96091dd7b9ef62cac05f05a17893b72cd2379795957f308",
+      "request_sha256": "fbd3064a75bde74739cdc05238d1d451fa378839774dd350c1e6fbf00ff64102",
+      "known_usage": {
+        "input_tokens": 13740,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1729,
+        "scope1_v2_cost_units": 13513.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13513.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "10ce4192bfc3f470aadde31870a13086bc6f60d3cc9cb73931623079c2e60dcd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ccb1493296c6806cb2a03b75308ae2e235fcd5c8e4c9817af47f1f4745e32561",
+  "mode": "live",
+  "prompt_tokens": 13740,
+  "uncached_prompt_tokens": 5804,
+  "cached_tokens": 7936,
+  "completion_tokens": 1729,
+  "total_tokens": 15469,
+  "proxy_v1_u_025c_1o": 9517,
+  "proxy_v2_u_010c_4o": 13513,
+  "scope1_v2_cost_units": 13513.6,
+  "wall_ms": 40951.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated saturation concept provides a common driver response. The current observations suggest inverse attenuation by p_1, while the dom_2 previews suggest an affine modulation by g_b. Both proposed domain laws retain the concept's zero-driver limit; their coefficients require host fitting and verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b1b87118a87f040fe96091dd7b9ef62cac05f05a17893b72cd2379795957f308",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / (1 + p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a scaled saturation in p_0 attenuated by p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as p_0 approaches zero and decreases as p_1 increases at fixed positive p_0.",
+          "regime": "p_0 >= 0 and p_1 >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b1b87118a87f040fe96091dd7b9ef62cac05f05a17893b72cd2379795957f308",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(g_a) + B * g_b * c_01(g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response is a saturation in g_a modulated affinely by g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the response approaches zero as g_a approaches zero and saturates for large g_a.",
+          "regime": "g_a >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b1b87118a87f040fe96091dd7b9ef62cac05f05a17893b72cd2379795957f308",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / (1 + k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuation in dom_4 has a fitted sensitivity to p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive p_0, the response decreases smoothly with increasing p_1.",
+          "regime": "p_0 >= 0 and p_1 >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fbd3064a75bde74739cdc05238d1d451fa378839774dd350c1e6fbf00ff64102",
+  "started_at_utc": "2026-11-30T17:10:12.058861+00:00",
+  "ended_at_utc": "2026-11-30T17:10:51.021816+00:00"
+}

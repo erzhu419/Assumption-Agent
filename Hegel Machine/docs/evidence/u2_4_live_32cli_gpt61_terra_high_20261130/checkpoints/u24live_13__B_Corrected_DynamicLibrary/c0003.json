@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a10b4fb753b648819ffe99940ad8b3df",
+  "run_id": "fffbbd96fab0d7e0",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "0513138da205631874f9fadb7bbcf262294e6d53229d9b50f55673f5b42d74bf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fffbbd96fab0d7e0_c0003_e2tys_nv",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a10b4fb753b648819ffe99940ad8b3df",
+      "attempt_uuid": "646acba70e7a44e8b763c4d3e840d238",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_02",
+      "base_theory_sha256": "0513138da205631874f9fadb7bbcf262294e6d53229d9b50f55673f5b42d74bf",
+      "request_sha256": "53e13446a86397d9cbf272018eb86cffbaa1f400c06f029ffe229acb8d178842",
+      "known_usage": {
+        "input_tokens": 13216,
+        "cached_input_tokens": 8064,
+        "output_tokens": 945,
+        "scope1_v2_cost_units": 9738.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9738.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "86e3381633811c945467392c6428bf5683c198a2f03e0b89191b53f91ff73a75",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_13__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "822247cbfc8162b60190afa2d446a88801b8fc1b22c463a3ca431fe63dca28d0",
+  "mode": "live",
+  "prompt_tokens": 13216,
+  "uncached_prompt_tokens": 5152,
+  "cached_tokens": 8064,
+  "completion_tokens": 945,
+  "total_tokens": 14161,
+  "proxy_v1_u_025c_1o": 8113,
+  "proxy_v2_u_010c_4o": 9738,
+  "scope1_v2_cost_units": 9738.4,
+  "wall_ms": 31435.79,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing concept captures the observed saturation in g_a, while the substantial variation at similar g_a values follows g_b. A fixed affine transfer from either donor cannot represent this modulation, so the new domain requires a two-input specialization. The zero-baseline form is listed first; the offset alternative tests whether a baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0513138da205631874f9fadb7bbcf262294e6d53229d9b50f55673f5b42d74bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * g_b) * c_01(g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "g_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared saturating response to g_a is modulated affinely by g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, with approximately quadratic dependence on g_a.",
+          "regime": "g_a near zero"
+        },
+        {
+          "expected_behavior": "The response saturates in g_a and remains affine in g_b.",
+          "regime": "Large g_a at fixed g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0513138da205631874f9fadb7bbcf262294e6d53229d9b50f55673f5b42d74bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * g_b) * c_01(g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "g_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine modulation of the shared saturating response may include a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline.",
+          "regime": "g_a near zero"
+        },
+        {
+          "expected_behavior": "The response saturates in g_a and remains affine in g_b.",
+          "regime": "Large g_a at fixed g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "53e13446a86397d9cbf272018eb86cffbaa1f400c06f029ffe229acb8d178842",
+  "started_at_utc": "2026-11-30T17:08:53.470914+00:00",
+  "ended_at_utc": "2026-11-30T17:09:23.929599+00:00"
+}

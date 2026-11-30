@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d8a4fe5679aa40488883f7be6a339e87",
+  "run_id": "c674012e2d55b8a9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c674012e2d55b8a9_c0001_mk721ysu",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d8a4fe5679aa40488883f7be6a339e87",
+      "attempt_uuid": "970ee83398984ac8b5f6fd9a5a97b108",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d208c5c7cd4eb6eb9a03ea6c8d5c16af1edf54a64670ecdd41eadb166b00ec36",
+      "known_usage": {
+        "input_tokens": 9423,
+        "cached_input_tokens": 7936,
+        "output_tokens": 910,
+        "scope1_v2_cost_units": 5920.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5920.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5346be567c598fa80922e789ac4751fdb71101666f11683d3c4fed4409d578fa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_19__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8776ef703955b90b159408dbadef8c4fe42200205bcd3b8efcd9c6370f5c3902",
+  "mode": "live",
+  "prompt_tokens": 9423,
+  "uncached_prompt_tokens": 1487,
+  "cached_tokens": 7936,
+  "completion_tokens": 910,
+  "total_tokens": 10333,
+  "proxy_v1_u_025c_1o": 4381,
+  "proxy_v2_u_010c_4o": 5920,
+  "scope1_v2_cost_units": 5920.6,
+  "wall_ms": 21927.57,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is one new domain and no donor theory. A proportional law is the simplest candidate; an intercept and a saturating law provide alternatives for the observed downward curvature. The broad guards describe applicability hypotheses, not evidence that extrapolation has been validated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * s_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately proportional to the driver over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as s_0 approaches zero and grows linearly.",
+          "regime": "Within and near the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * s_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response captures the observed range if a nonzero intercept is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes at a constant rate with s_0 and approaches c0 at zero.",
+          "regime": "Within and near the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The declining incremental response reflects smooth saturation from a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at zero driver and its slope decreases as s_0 increases.",
+          "regime": "Positive s_0 extending beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d208c5c7cd4eb6eb9a03ea6c8d5c16af1edf54a64670ecdd41eadb166b00ec36",
+  "started_at_utc": "2026-11-30T17:10:44.783451+00:00",
+  "ended_at_utc": "2026-11-30T17:11:05.764622+00:00"
+}

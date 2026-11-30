@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "33ed332a017c4344a573ce594a52ca2a",
+  "run_id": "b61282fe1cf9a69f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "744165dc413ce4095c1132e9c4cc502a882acdcab66bd651b9aafa62bf270d11",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b61282fe1cf9a69f_c0003_rir4ue_c",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "33ed332a017c4344a573ce594a52ca2a",
+      "attempt_uuid": "c8c8e4a0a4f146ff8bb949dfd15eacdb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_02",
+      "base_theory_sha256": "744165dc413ce4095c1132e9c4cc502a882acdcab66bd651b9aafa62bf270d11",
+      "request_sha256": "b9bbd97ee558304487eb5249b1ddea2ff9834dfc032117d95f3582def771b56f",
+      "known_usage": {
+        "input_tokens": 13224,
+        "cached_input_tokens": 7936,
+        "output_tokens": 806,
+        "scope1_v2_cost_units": 9305.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9305.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eb8ef9836125c8dc5f2c1b0c0bb520d0223249bf197a87bc5767e7422e853bb7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "327180d24c3c82e4854d62ef0b65018db9d52331ec8652def1d2e0826b8f7771",
+  "mode": "live",
+  "prompt_tokens": 13224,
+  "uncached_prompt_tokens": 5288,
+  "cached_tokens": 7936,
+  "completion_tokens": 806,
+  "total_tokens": 14030,
+  "proxy_v1_u_025c_1o": 8078,
+  "proxy_v2_u_010c_4o": 9305,
+  "scope1_v2_cost_units": 9305.6,
+  "wall_ms": 24001.83,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response follows the established rise-and-decay shape in n_p, but its magnitude also varies strongly with n_q. An affine modulation reuses the validated concept without changing either historical domain. The offset-free form is more parsimonious; the second candidate tests for a baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "744165dc413ce4095c1132e9c4cc502a882acdcab66bd651b9aafa62bf270d11",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + B * n_q * c_01(n_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing rise-and-decay concept is modulated affinely by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero, and is affine in n_q at fixed n_p.",
+          "regime": "Nonnegative n_p within the proposed guard"
+        },
+        {
+          "expected_behavior": "At fixed n_q, the response rises and then decays with n_p according to c_01.",
+          "regime": "Across the observed n_p range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "744165dc413ce4095c1132e9c4cc502a882acdcab66bd651b9aafa62bf270d11",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + B * n_q * c_01(n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The modulated rise-and-decay response may also have a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, the response approaches a constant baseline as n_p approaches zero.",
+          "regime": "Small nonnegative n_p"
+        },
+        {
+          "expected_behavior": "At fixed n_p, the response is affine in n_q.",
+          "regime": "Observed n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b9bbd97ee558304487eb5249b1ddea2ff9834dfc032117d95f3582def771b56f",
+  "started_at_utc": "2026-11-30T17:09:11.751709+00:00",
+  "ended_at_utc": "2026-11-30T17:09:35.753551+00:00"
+}

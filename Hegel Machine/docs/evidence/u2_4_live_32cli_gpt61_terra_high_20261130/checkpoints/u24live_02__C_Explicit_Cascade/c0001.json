@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "bbc333259aa14c28942f4fb6d0d49a86",
+  "run_id": "272c8d18105b85cb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_272c8d18105b85cb_c0001_f4w2c3mc",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bbc333259aa14c28942f4fb6d0d49a86",
+      "attempt_uuid": "b08d27ea80a840878213dd95e1a253d0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+      "known_usage": {
+        "input_tokens": 10548,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1097,
+        "scope1_v2_cost_units": 7793.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7793.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b9704ee528697f03ef315100dea60b0b93395bb835538818aef7c0dad72ef1a7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_02__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "675201a527b6b661357338a2b372c884b1bc528b30ca5f9ff9355b6a93acb03e",
+  "mode": "live",
+  "prompt_tokens": 10548,
+  "uncached_prompt_tokens": 2612,
+  "cached_tokens": 7936,
+  "completion_tokens": 1097,
+  "total_tokens": 11645,
+  "proxy_v1_u_025c_1o": 5693,
+  "proxy_v2_u_010c_4o": 7793,
+  "scope1_v2_cost_units": 7793.6,
+  "wall_ms": 31045.26,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises nearly linearly at small f_0 and progressively flattens, while variation in f_1 shows no obvious corresponding effect. A square-root saturation law captures this shape with few parameters; the offset version tests whether a baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0/sqrt(1+B*f_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          1e-06,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": -100.0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a smooth saturating law in f_0, with no dependence on f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and approaches a finite positive plateau at large positive f_0.",
+          "regime": "Vary f_0 beyond the observed range while holding f_1 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0/sqrt(1+B*f_0**2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          1e-06,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": -100.0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating law with a baseline explains the response if the zero-input level is nonzero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero input and a finite plateau at large positive f_0.",
+          "regime": "Measure near f_0 = 0 and above the observed f_0 range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+  "started_at_utc": "2026-11-30T17:07:03.783364+00:00",
+  "ended_at_utc": "2026-11-30T17:07:33.983976+00:00"
+}

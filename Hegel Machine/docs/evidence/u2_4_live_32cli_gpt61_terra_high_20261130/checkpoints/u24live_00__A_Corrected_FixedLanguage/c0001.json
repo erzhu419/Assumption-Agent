@@ -1,0 +1,259 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8e29f277aa694472b72ef57ce2516e81",
+  "run_id": "3db7360ed192bfa9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3db7360ed192bfa9_c0001_t7p0dgf9",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8e29f277aa694472b72ef57ce2516e81",
+      "attempt_uuid": "c7ede15bd64042a7ad1dc4b14c5ac043",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a380174280a4fac52d6747603f5a770df0d286a962f054e1c9133bb086a91abf",
+      "known_usage": {
+        "input_tokens": 9956,
+        "cached_input_tokens": 0,
+        "output_tokens": 2165,
+        "scope1_v2_cost_units": 18616.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18616.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "29e50197eec562e04d03b3d8dd9b0c1a6079faeb3d9fd7238fbbd93056a14b88",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_00__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "efff587c716dccae6690e1148d10a5b1a0261dc9c556d48e6b021bbcb745b516",
+  "mode": "live",
+  "prompt_tokens": 9956,
+  "uncached_prompt_tokens": 9956,
+  "cached_tokens": 0,
+  "completion_tokens": 2165,
+  "total_tokens": 12121,
+  "proxy_v1_u_025c_1o": 12121,
+  "proxy_v2_u_010c_4o": 18616,
+  "scope1_v2_cost_units": 18616.0,
+  "wall_ms": 51739.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response varies smoothly with m_0, rising from near zero to a broad maximum and then declining, while the fluctuations in m_1 do not show an evident corresponding effect. The candidates represent competing smooth peak-producing mechanisms; their parameters must be fitted and all observations verified by the host.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0/(1+k1*m_0+k2*m_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          1e-06,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating rational function of m_0 with a broad maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, reaches one maximum, and then decreases.",
+          "regime": "Positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*m_0/(1+k1*m_0+k2*m_0**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          1e-06,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response with an offset may better account for the observed peak and tails.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as m_0 approaches zero.",
+          "regime": "Near-zero m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))*exp(-k2*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1e-06,
+          20.0
+        ],
+        "k2": [
+          1e-06,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines exponential saturation with exponential decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero to one maximum and decays toward zero.",
+          "regime": "Positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0/(1+k1*m_0)**k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1e-06,
+          100.0
+        ],
+        "k2": [
+          1.000001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized saturating power law produces the observed broad maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly near zero and decreases at sufficiently large m_0.",
+          "regime": "Positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a380174280a4fac52d6747603f5a770df0d286a962f054e1c9133bb086a91abf",
+  "started_at_utc": "2026-11-30T17:07:03.771280+00:00",
+  "ended_at_utc": "2026-11-30T17:07:53.704929+00:00"
+}

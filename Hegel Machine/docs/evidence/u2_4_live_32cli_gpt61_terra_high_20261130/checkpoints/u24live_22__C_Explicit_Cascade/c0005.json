@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "64c5a632f4034b469cc6d51a0859e0ce",
+  "run_id": "fd238d01f2fd09f9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "5c07d61e8d485dac0d99d13bb0c3c33c9606e3af995463fd431a9e47eafc8226",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fd238d01f2fd09f9_c0005_lu3r_npq",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "64c5a632f4034b469cc6d51a0859e0ce",
+      "attempt_uuid": "3a6ffd8acb044e8993a1b04488ecea9a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "5c07d61e8d485dac0d99d13bb0c3c33c9606e3af995463fd431a9e47eafc8226",
+      "request_sha256": "55c8d42630299bac2d6f072cfd5d6d9ba931d7cb2dddfb2baa3e8eb7c918cffa",
+      "known_usage": {
+        "input_tokens": 14600,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3410,
+        "scope1_v2_cost_units": 20982.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20982.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1083978c4182abe342341e39b3e01816bcdf7433cd7799215f454a16f2a7c5fb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_22__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 14600,
+  "uncached_prompt_tokens": 6536,
+  "cached_tokens": 8064,
+  "completion_tokens": 3410,
+  "total_tokens": 18010,
+  "proxy_v1_u_025c_1o": 11962,
+  "proxy_v2_u_010c_4o": 20982,
+  "scope1_v2_cost_units": 20982.4,
+  "wall_ms": 69150.31,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended h_0 range reveals a smooth peak and decline, whereas the earlier observations cover only the near-linear low-driver regime. The proposed laws test whether one smooth response explains both batches; h_1 is omitted because the observed response shows no evident dependence on it. The other domains remain unchanged because their shared high-range behavior is not established.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5c07d61e8d485dac0d99d13bb0c3c33c9606e3af995463fd431a9e47eafc8226",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 * exp(-k1 * h_0) / (1 + k2 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating, exponentially attenuated response generalizes the low-driver linear regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to h_0 near zero, peaks, and subsequently declines.",
+          "regime": "Nonnegative h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5c07d61e8d485dac0d99d13bb0c3c33c9606e3af995463fd431a9e47eafc8226",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 * exp(-k1 * h_0) / (1 + k2 * h_0 + k3 * h_0 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic saturation term permits additional curvature while preserving the near-zero linear limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as h_0 approaches zero and declines at sufficiently large h_0.",
+          "regime": "Nonnegative h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5c07d61e8d485dac0d99d13bb0c3c33c9606e3af995463fd431a9e47eafc8226",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * h_0 * exp(-k1 * h_0) / (1 + k2 * h_0 + k3 * h_0 * h_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline plus attenuated saturating response allows for a nonzero zero-driver limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As h_0 approaches zero, the response approaches the fitted baseline.",
+          "regime": "Near-zero h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "55c8d42630299bac2d6f072cfd5d6d9ba931d7cb2dddfb2baa3e8eb7c918cffa",
+  "started_at_utc": "2026-11-30T17:12:36.121368+00:00",
+  "ended_at_utc": "2026-11-30T17:13:43.367923+00:00"
+}

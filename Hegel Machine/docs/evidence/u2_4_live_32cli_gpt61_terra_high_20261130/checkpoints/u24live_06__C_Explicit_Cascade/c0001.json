@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8c8b8e5ba9b946e085b4f1bd58249037",
+  "run_id": "fdd219adaf8aa85c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fdd219adaf8aa85c_c0001_4anmaji7",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8c8b8e5ba9b946e085b4f1bd58249037",
+      "attempt_uuid": "5cf7f9178ff248a591a057ca2a98fb17",
+      "attempt_index": 1,
+      "evidence_id": "u24live_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+      "known_usage": {
+        "input_tokens": 10536,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1293,
+        "scope1_v2_cost_units": 8565.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8565.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d97d1126feaea1e2b052194e74e304dd98640425650bbd4cf3b27d410b794eaa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_06__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "edb8994207e475cbbf4e5929746d7ac157f4a325309dd3ea03c1a666dbec8d7c",
+  "mode": "live",
+  "prompt_tokens": 10536,
+  "uncached_prompt_tokens": 2600,
+  "cached_tokens": 7936,
+  "completion_tokens": 1293,
+  "total_tokens": 11829,
+  "proxy_v1_u_025c_1o": 5877,
+  "proxy_v2_u_010c_4o": 8565,
+  "scope1_v2_cost_units": 8565.6,
+  "wall_ms": 34952.13,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations rise nearly linearly at small q_m and flatten at larger q_m, while q_n varies without an apparent systematic effect. A square-root saturation law is the most parsimonious candidate; an offset and a free curvature exponent provide alternatives if the simpler form fails verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * q_m / sqrt(1 + k1 * q_m**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": -100.0
+        },
+        {
+          "field": "q_m",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a smooth saturating law driven by q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly with q_m.",
+          "regime": "q_m near zero"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau.",
+          "regime": "large positive q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * q_m / sqrt(1 + k1 * q_m**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": -100.0
+        },
+        {
+          "field": "q_m",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating q_m response may have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline as q_m approaches zero.",
+          "regime": "q_m near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * q_m / (1 + k1 * q_m**2)**k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": -100.0
+        },
+        {
+          "field": "q_m",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized saturating power law allows the curvature to differ from the square-root form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted exponent determines whether the response plateaus or continues to change at large q_m.",
+          "regime": "q_m beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+  "started_at_utc": "2026-11-30T17:07:03.807200+00:00",
+  "ended_at_utc": "2026-11-30T17:07:36.953718+00:00"
+}

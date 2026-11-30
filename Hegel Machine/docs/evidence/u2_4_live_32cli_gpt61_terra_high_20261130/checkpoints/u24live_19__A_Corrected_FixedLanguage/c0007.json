@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "7861a3a94fcb42e8a57a2ca404b8dfdc",
+  "run_id": "6c3d1a0ef486a4b3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "24981370cb44c99a6ba05ee3d8526da47789b04280c1ead7268fb95e91c3a662",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6c3d1a0ef486a4b3_c0007_dx174xsq",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7861a3a94fcb42e8a57a2ca404b8dfdc",
+      "attempt_uuid": "9f84880597a948f5be57ad079fa4ed9c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_06",
+      "base_theory_sha256": "24981370cb44c99a6ba05ee3d8526da47789b04280c1ead7268fb95e91c3a662",
+      "request_sha256": "a2443a9f6b88be4448e64b46c6cafdc38777531854c9a0f25c165d540c8ee243",
+      "known_usage": {
+        "input_tokens": 13896,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1574,
+        "scope1_v2_cost_units": 13510.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13510.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "119f4b80e96c49eb2e90eb29a1c344472877e3e71dafb901809bbeadc60b0b98",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81af993bc846f0377d2cdefd5af71dbb2fe28348eb348dd175f30006d56bdc0b",
+  "mode": "live",
+  "prompt_tokens": 13896,
+  "uncached_prompt_tokens": 6472,
+  "cached_tokens": 7424,
+  "completion_tokens": 1574,
+  "total_tokens": 15470,
+  "proxy_v1_u_025c_1o": 9902,
+  "proxy_v2_u_010c_4o": 13510,
+  "scope1_v2_cost_units": 13510.4,
+  "wall_ms": 42493.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new observations extend the driver well beyond the earlier range and show a smooth decline after the earlier rise. Saturation with a gradual opposing effect can explain both regimes without a sharp boundary. Linear and exponential attenuation make distinct extrapolation predictions; baseline variants allow for a nonzero intercept if the historical observations require one. The validated cross-domain link does not establish that the narrow-range donor also exhibits the large-driver decline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "24981370cb44c99a6ba05ee3d8526da47789b04280c1ead7268fb95e91c3a662",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*s_0))-B*s_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The initially saturating response has a gradual linear decline at larger driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly near zero, reaches a maximum, and then declines approximately linearly.",
+          "regime": "Increasing s_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "24981370cb44c99a6ba05ee3d8526da47789b04280c1ead7268fb95e91c3a662",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*s_0))*exp(-k2*s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The initially saturating response is attenuated exponentially as the driver increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After reaching a maximum, the response declines toward zero rather than indefinitely below zero.",
+          "regime": "Increasing s_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "24981370cb44c99a6ba05ee3d8526da47789b04280c1ead7268fb95e91c3a662",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*s_0))-B*s_0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline and linear decline modify the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The extrapolated response at s_0 equal to zero is the fitted baseline, and the large-driver trend is approximately linear.",
+          "regime": "Near zero and beyond the observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "24981370cb44c99a6ba05ee3d8526da47789b04280c1ead7268fb95e91c3a662",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*s_0))*exp(-k2*s_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline and exponential attenuation modify the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At large s_0 the response approaches the fitted baseline after passing through a maximum.",
+          "regime": "Increasing s_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a2443a9f6b88be4448e64b46c6cafdc38777531854c9a0f25c165d540c8ee243",
+  "started_at_utc": "2026-11-30T17:12:53.042611+00:00",
+  "ended_at_utc": "2026-11-30T17:13:34.597184+00:00"
+}

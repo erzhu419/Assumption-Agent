@@ -1,0 +1,114 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9e2ccd6f39914668a0495cd107f3e44b",
+  "run_id": "9bbba4863464f295",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8700ae4969de0c737bfab5ae42a034a57e6a61768a5c6e6cd18192cbcde03728",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9bbba4863464f295_c0003_264l64xo",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9e2ccd6f39914668a0495cd107f3e44b",
+      "attempt_uuid": "73d48ff8e4e44e3b98cbc094947c16aa",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_02",
+      "base_theory_sha256": "8700ae4969de0c737bfab5ae42a034a57e6a61768a5c6e6cd18192cbcde03728",
+      "request_sha256": "07e0032ba05b8a08502ffe18954cf55d1a4ae8eec655a70604cb67d3b9ff1637",
+      "known_usage": {
+        "input_tokens": 12516,
+        "cached_input_tokens": 7424,
+        "output_tokens": 656,
+        "scope1_v2_cost_units": 8458.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8458.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "857a91ebeff585c6a9da1e73256696ddfeb6307f2ca18b123bb459d0b1920a49",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_13__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "822247cbfc8162b60190afa2d446a88801b8fc1b22c463a3ca431fe63dca28d0",
+  "mode": "live",
+  "prompt_tokens": 12516,
+  "uncached_prompt_tokens": 5092,
+  "cached_tokens": 7424,
+  "completion_tokens": 656,
+  "total_tokens": 13172,
+  "proxy_v1_u_025c_1o": 7604,
+  "proxy_v2_u_010c_4o": 8458,
+  "scope1_v2_cost_units": 8458.4,
+  "wall_ms": 20853.15,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain shows a saturating dependence on g_a, but its large-g_a response also varies substantially with g_b. A g_b-dependent amplitude extends the donor mechanism without assuming that either donor's single-input law directly explains the new domain. The existing domain-specific nodes remain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8700ae4969de0c737bfab5ae42a034a57e6a61768a5c6e6cd18192cbcde03728",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A+B*g_b)*(1-exp(-k1*g_a**2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "g_a",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with the square of g_a, with a saturation level that varies linearly with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically as g_a approaches zero, at fixed g_b.",
+          "regime": "Small g_a"
+        },
+        {
+          "expected_behavior": "The response approaches a level affine in g_b as g_a increases.",
+          "regime": "Large g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "07e0032ba05b8a08502ffe18954cf55d1a4ae8eec655a70604cb67d3b9ff1637",
+  "started_at_utc": "2026-11-30T17:09:11.898625+00:00",
+  "ended_at_utc": "2026-11-30T17:09:32.751786+00:00"
+}

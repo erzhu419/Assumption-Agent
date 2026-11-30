@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "c4ff3306d37146f0ab68b4ad47881f1e",
+  "run_id": "2bfd8fa3a5da23cd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "4e56601cd4c0e5f63ba62358de0f6c255bb297a79feaab635e600539ea1fd54e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2bfd8fa3a5da23cd_c0005_52uysu7k",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c4ff3306d37146f0ab68b4ad47881f1e",
+      "attempt_uuid": "211da036bd5d416ca8eb17e268f407e7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_04",
+      "base_theory_sha256": "4e56601cd4c0e5f63ba62358de0f6c255bb297a79feaab635e600539ea1fd54e",
+      "request_sha256": "a55f621b2dab9e7349bf6db7a14fe49b1143c99bbbf071e97fb921e69e29b53b",
+      "known_usage": {
+        "input_tokens": 13843,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2112,
+        "scope1_v2_cost_units": 15609.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15609.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b7c274c38323845ceb13c99cd79b52a4a63fc2e6bc046c005833c12d440235d1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_20__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7ae87874b07ab68613cf1ffcb0f86663087c267741e8a793ac9c948cba1dfc2",
+  "mode": "live",
+  "prompt_tokens": 13843,
+  "uncached_prompt_tokens": 6419,
+  "cached_tokens": 7424,
+  "completion_tokens": 2112,
+  "total_tokens": 15955,
+  "proxy_v1_u_025c_1o": 10387,
+  "proxy_v2_u_010c_4o": 15609,
+  "scope1_v2_cost_units": 15609.4,
+  "wall_ms": 44887.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch extends w_p well beyond the historical low-driver range and shows a smooth peak and decline. The earlier linear fit can be a low-driver approximation to an attenuated response. These candidate laws test complementary smooth forms without introducing a sharp regime boundary or dependence on w_q.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4e56601cd4c0e5f63ba62358de0f6c255bb297a79feaab635e600539ea1fd54e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p*exp(-k1*w_p)/(1+k2*w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises approximately linearly at low w_p and then decays through exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as w_p approaches zero, reaches a single maximum, and then decreases.",
+          "regime": "Nonnegative w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4e56601cd4c0e5f63ba62358de0f6c255bb297a79feaab635e600539ea1fd54e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1+k1*w_p)**k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          1.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating power-law denominator produces the observed rise and decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and decreases at large w_p if k2 exceeds one.",
+          "regime": "Nonnegative w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4e56601cd4c0e5f63ba62358de0f6c255bb297a79feaab635e600539ea1fd54e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p*exp(-k1*w_p**k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation with a fitted power governs the response across both observed ranges.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero near zero w_p and decays after a single maximum.",
+          "regime": "Positive w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4e56601cd4c0e5f63ba62358de0f6c255bb297a79feaab635e600539ea1fd54e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*w_p*exp(-k1*w_p)/(1+k2*w_p)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has an offset and a driver-dependent term attenuated by exponential and rational factors.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as w_p approaches zero and at sufficiently large w_p.",
+          "regime": "Nonnegative w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a55f621b2dab9e7349bf6db7a14fe49b1143c99bbbf071e97fb921e69e29b53b",
+  "started_at_utc": "2026-11-30T17:12:11.221291+00:00",
+  "ended_at_utc": "2026-11-30T17:12:54.239415+00:00"
+}

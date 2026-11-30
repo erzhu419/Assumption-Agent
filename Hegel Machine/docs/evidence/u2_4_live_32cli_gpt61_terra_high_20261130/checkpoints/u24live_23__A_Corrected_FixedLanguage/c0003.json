@@ -1,0 +1,172 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "effedb07aeb24e99ab01430a9b2f30a1",
+  "run_id": "a5a780bb4c11ec12",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a5a780bb4c11ec12_c0003_4t7uityw",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "effedb07aeb24e99ab01430a9b2f30a1",
+      "attempt_uuid": "2b5b0079aecd43bd86ec52a1e28b511c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_02",
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "request_sha256": "15bfafbcb63e378a5e7b98266f1ea6b985f042ebc51f6eea0506e98c921d9642",
+      "known_usage": {
+        "input_tokens": 11414,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1286,
+        "scope1_v2_cost_units": 9876.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9876.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "00d04f76ffae8ca52cf83a1fc7767333028bfd24cf2311211e0b457b68121556",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_23__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9eba5b62d042e7bde58c4bbe0daa10fdcd228327ddfce8ae422d654f02212f1",
+  "mode": "live",
+  "prompt_tokens": 11414,
+  "uncached_prompt_tokens": 3990,
+  "cached_tokens": 7424,
+  "completion_tokens": 1286,
+  "total_tokens": 12700,
+  "proxy_v1_u_025c_1o": 7132,
+  "proxy_v2_u_010c_4o": 9876,
+  "scope1_v2_cost_units": 9876.4,
+  "wall_ms": 35303.68,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing domains have accurate, approximately linear driver relationships, making transfer a simple first test. In the new domain, however, variation in response per unit p_0 tracks p_1, motivating an interaction; attenuation at larger p_0 motivates a saturating alternative. The host can check each candidate against all applicable tolerances.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Unify",
+      "target_node_ids": [
+        "mid_dom_1_5"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing linear mechanism transfers to the new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear in the mapped driver, without a systematic dependence on the other feature.",
+          "regime": "Observed dom_2 feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*p_0 + B*p_0*p_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to p_0, with a slope modulated linearly by p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, the response changes linearly with p_1 and approaches zero as p_0 approaches zero.",
+          "regime": "Observed dom_2 feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B*p_1)*(1 - exp(-k1*p_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating p_0 response is modulated linearly by p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response approaches zero near p_0 = 0 and bends toward saturation as p_0 increases.",
+          "regime": "Observed and extended positive p_0 ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "15bfafbcb63e378a5e7b98266f1ea6b985f042ebc51f6eea0506e98c921d9642",
+  "started_at_utc": "2026-11-30T17:12:01.363810+00:00",
+  "ended_at_utc": "2026-11-30T17:12:35.762673+00:00"
+}

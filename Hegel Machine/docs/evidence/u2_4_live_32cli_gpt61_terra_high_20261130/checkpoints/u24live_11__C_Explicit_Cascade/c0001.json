@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5d72543f5be84af5a8825e413b16bbf7",
+  "run_id": "f80195a6a096671d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f80195a6a096671d_c0001_sz3mvs6_",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5d72543f5be84af5a8825e413b16bbf7",
+      "attempt_uuid": "a41dc9ae85aa43158653164f3151a02b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9510b8626c2d155970e3ad789c309a95cf5734010efbfda14886aadf72e688ae",
+      "known_usage": {
+        "input_tokens": 10425,
+        "cached_input_tokens": 7936,
+        "output_tokens": 871,
+        "scope1_v2_cost_units": 6766.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6766.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "44dcd6ffe047999fea727d53f1b526e0072a719092e25f4cf5c3530209f0d18a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_11__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "58b22406d2a25903adc047c5f0167f328a56f7b6854d8b695ac8216a70849c08",
+  "mode": "live",
+  "prompt_tokens": 10425,
+  "uncached_prompt_tokens": 2489,
+  "cached_tokens": 7936,
+  "completion_tokens": 871,
+  "total_tokens": 11296,
+  "proxy_v1_u_025c_1o": 5344,
+  "proxy_v2_u_010c_4o": 6766,
+  "scope1_v2_cost_units": 6766.6,
+  "wall_ms": 21209.15,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response is initially nearly linear and progressively saturates; r_w shows no obvious systematic association with the response. The offset-free form is proposed first as the simpler hypothesis.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*r_u/sqrt(k1+r_u**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating square-root law in r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau and is independent of r_w.",
+          "regime": "r_u becomes large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*r_u/sqrt(k1+r_u**2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating square-root law with an offset accommodates a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau and is independent of r_w.",
+          "regime": "r_u becomes large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9510b8626c2d155970e3ad789c309a95cf5734010efbfda14886aadf72e688ae",
+  "started_at_utc": "2026-11-30T17:08:14.416804+00:00",
+  "ended_at_utc": "2026-11-30T17:08:35.625970+00:00"
+}

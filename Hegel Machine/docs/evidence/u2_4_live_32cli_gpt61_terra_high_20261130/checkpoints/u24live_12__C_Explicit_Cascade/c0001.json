@@ -1,0 +1,271 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7e82b2fe6b844d5fa49154fd8e61fd9e",
+  "run_id": "9012b7789a401365",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9012b7789a401365_c0001_cyxwdtja",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7e82b2fe6b844d5fa49154fd8e61fd9e",
+      "attempt_uuid": "03ec1aa31cd74672add28e5112c991db",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+      "known_usage": {
+        "input_tokens": 10430,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2351,
+        "scope1_v2_cost_units": 12691.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12691.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "178217af57c617c672be7a6f503fa68c643d473fbfa1ff4b260f14ddc152df99",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "523bfc6b9d004507192c05ae9019768b61e1d1859df066c747ffd4a9135e9477",
+  "mode": "live",
+  "prompt_tokens": 10430,
+  "uncached_prompt_tokens": 2494,
+  "cached_tokens": 7936,
+  "completion_tokens": 2351,
+  "total_tokens": 12781,
+  "proxy_v1_u_025c_1o": 6829,
+  "proxy_v2_u_010c_4o": 12691,
+  "scope1_v2_cost_units": 12691.6,
+  "wall_ms": 48661.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response rises rapidly, peaks near c_0 = 1.5, and then declines; variation in c_1 does not visibly track the response. The candidates test smooth unimodal laws, with and without a baseline, against the full batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and then declines as a saturating growth process is attenuated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and initially increases with the driver.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response declines toward zero beyond its peak.",
+          "regime": "c_0 increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating growth and attenuation law with an additive baseline explains the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response eventually declines toward the fitted baseline.",
+          "regime": "c_0 increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 / (1 + k1 * c_0 + k2 * c_0 ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a rational unimodal function of the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to c_0.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response declines approximately inversely with c_0.",
+          "regime": "c_0 is much larger than the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) - B * c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines saturating growth with a linear decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as the driver approaches zero.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response eventually declines approximately linearly.",
+          "regime": "c_0 increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+  "started_at_utc": "2026-11-30T17:08:17.407249+00:00",
+  "ended_at_utc": "2026-11-30T17:09:05.114020+00:00"
+}

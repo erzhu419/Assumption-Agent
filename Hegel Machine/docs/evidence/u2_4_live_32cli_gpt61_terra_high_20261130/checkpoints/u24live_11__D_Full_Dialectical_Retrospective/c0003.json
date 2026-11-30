@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ec1bc6081c954600959646987710165a",
+  "run_id": "eb13de1080cdf6d3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "72f57a30db7a238ad18de973f12c809a16d6bc2ca5bee110ea52075724e40156",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eb13de1080cdf6d3_c0003_8uvgnf0i",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ec1bc6081c954600959646987710165a",
+      "attempt_uuid": "9b1e634650f64b9995150929af9f9a66",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_02",
+      "base_theory_sha256": "72f57a30db7a238ad18de973f12c809a16d6bc2ca5bee110ea52075724e40156",
+      "request_sha256": "447fc1bfd4c95beb277d2b783cf0379bbbf7811bda7c44806f18d7caab97419b",
+      "known_usage": {
+        "input_tokens": 13143,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1264,
+        "scope1_v2_cost_units": 11056.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11056.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "50a5257ccae35cde7f18b11fdaaaaaef149918dcf448d5f4e9679ebebe3cfaf5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_11__D_Full_Dialectical_Retrospective/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bd55b3d750c5ab975c75c7e120d2feb5c42006db1bc95d524549f48e1091f4fa",
+  "mode": "live",
+  "prompt_tokens": 13143,
+  "uncached_prompt_tokens": 5207,
+  "cached_tokens": 7936,
+  "completion_tokens": 1264,
+  "total_tokens": 14407,
+  "proxy_v1_u_025c_1o": 8455,
+  "proxy_v2_u_010c_4o": 11056,
+  "scope1_v2_cost_units": 11056.6,
+  "wall_ms": 33761.54,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing concept captures the observed saturating dependence on d_m, while the substantial variation with d_n requires a second input rather than direct univariate donor reuse. The first candidate preserves the validated concept scale; the second tests whether a domain-specific input scale is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "72f57a30db7a238ad18de973f12c809a16d6bc2ca5bee110ea52075724e40156",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(d_m) + B * d_n * c_01(d_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared saturating response to d_m is modulated affinely by d_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as d_m approaches zero at fixed d_n.",
+          "regime": "Small d_m"
+        },
+        {
+          "expected_behavior": "At fixed d_m, the response varies linearly with d_n.",
+          "regime": "Varying d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "72f57a30db7a238ad18de973f12c809a16d6bc2ca5bee110ea52075724e40156",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * d_m) + B * d_n * c_01(k1 * d_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared saturating response has a domain-specific input scale and is modulated affinely by d_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as d_m approaches zero and saturates at large positive d_m.",
+          "regime": "Fixed d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "447fc1bfd4c95beb277d2b783cf0379bbbf7811bda7c44806f18d7caab97419b",
+  "started_at_utc": "2026-11-30T17:09:10.041734+00:00",
+  "ended_at_utc": "2026-11-30T17:09:42.826162+00:00"
+}

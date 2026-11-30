@@ -1,0 +1,180 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "6c28afc65e9144b6a0a2e90c291c284d",
+  "run_id": "ed641b6b4de73957",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "2e876a5e2d06830671d8c2bcc1c9b3732b009af55210912c5392c2076033d189",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ed641b6b4de73957_c0004_rtubgrva",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6c28afc65e9144b6a0a2e90c291c284d",
+      "attempt_uuid": "051edeb2b6cd4d7c8ded7ffe8e63755c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_03",
+      "base_theory_sha256": "2e876a5e2d06830671d8c2bcc1c9b3732b009af55210912c5392c2076033d189",
+      "request_sha256": "013b4b8df452a85db45a7fbabd6cfec4442738c1a343ac0366302c14214b31ec",
+      "known_usage": {
+        "input_tokens": 12960,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2149,
+        "scope1_v2_cost_units": 14413.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14413.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e1457b652b5f8cef6fbf2ee45f3982caf98a9f3b0e43e1bfa20011b28f7c0f6f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_08__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "89f24143cf36307c104bf28b87f0738ec9c43a78f253b132e1ac9b26d1cf454b",
+  "mode": "live",
+  "prompt_tokens": 12960,
+  "uncached_prompt_tokens": 5024,
+  "cached_tokens": 7936,
+  "completion_tokens": 2149,
+  "total_tokens": 15109,
+  "proxy_v1_u_025c_1o": 9157,
+  "proxy_v2_u_010c_4o": 14413,
+  "scope1_v2_cost_units": 14413.6,
+  "wall_ms": 44788.14,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response is consistent with c_01 applied to d_n and multiplied by a linear factor in d_l. The unresolved dom_2 previews show the analogous dependence on k_a and k_b. The coupled-operator candidate makes that shared structure explicit while retaining the validated c_01 concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2e876a5e2d06830671d8c2bcc1c9b3732b009af55210912c5392c2076033d189",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(d_n) * (1 + d_l)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_3 is a scaled saturating response to d_n, amplified linearly by d_l.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed d_n, the response is affine in d_l; at fixed d_l, it follows the saturating shape of c_01.",
+          "regime": "Nonnegative d_n over the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2e876a5e2d06830671d8c2bcc1c9b3732b009af55210912c5392c2076033d189",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) * (1 + k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response follows the same multiplicatively modulated saturating law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_a, the response is affine in k_b; at fixed k_b, it follows c_01(k_a).",
+          "regime": "Nonnegative k_a over the historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2e876a5e2d06830671d8c2bcc1c9b3732b009af55210912c5392c2076033d189",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_coupled(d_n, d_l)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable coupled operator represents the shared saturating response and linear modulation in dom_2 and dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After a domain-specific output scaling, the same coupled operator predicts both domains.",
+          "regime": "Observed positive driver and modulator ranges in dom_2 and dom_3"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_coupled",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "013b4b8df452a85db45a7fbabd6cfec4442738c1a343ac0366302c14214b31ec",
+  "started_at_utc": "2026-11-30T17:09:34.021120+00:00",
+  "ended_at_utc": "2026-11-30T17:10:16.878575+00:00"
+}

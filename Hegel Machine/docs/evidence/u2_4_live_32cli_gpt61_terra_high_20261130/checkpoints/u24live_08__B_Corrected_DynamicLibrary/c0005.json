@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "58382fd4e502473b88fc67674dc85abf",
+  "run_id": "7a07c438961fe13e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "b561aee693d76a120b75dd42641cff4061f32a8bb7c4004b3493cb3591ce9e20",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7a07c438961fe13e_c0005_pv_tppey",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "58382fd4e502473b88fc67674dc85abf",
+      "attempt_uuid": "965ea09fb75b486ea880ee04380c3775",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "b561aee693d76a120b75dd42641cff4061f32a8bb7c4004b3493cb3591ce9e20",
+      "request_sha256": "580a5585cfffbd2e084a6d186da916e3df6d3c9b29c0ed4510270cf6b9706ad6",
+      "known_usage": {
+        "input_tokens": 13753,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2797,
+        "scope1_v2_cost_units": 17683.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17683.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8156f0f8129b42afa1cbbccbe3e6cb62c938ab16268338ff4406d067af8779e8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_08__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 13753,
+  "uncached_prompt_tokens": 5689,
+  "cached_tokens": 8064,
+  "completion_tokens": 2797,
+  "total_tokens": 16550,
+  "proxy_v1_u_025c_1o": 10502,
+  "proxy_v2_u_010c_4o": 17683,
+  "scope1_v2_cost_units": 17683.4,
+  "wall_ms": 58198.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response is not monotone in m_0 across the five observations, so a direct univariate transfer is questionable. The first candidates test whether m_1 modulates a saturating m_0 response; the final candidate separately tests a concept-based explanation of the unresolved dom_2 batch. All require host fitting and historical verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b561aee693d76a120b75dd42641cff4061f32a8bb7c4004b3493cb3591ce9e20",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * m_0 / (sqrt(1 + k1 * m_0 ** 2) * (1 + k2 * m_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of m_0, attenuated by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response approaches zero with m_0 and saturates as m_0 increases.",
+          "regime": "Vary m_0 at fixed positive m_1."
+        },
+        {
+          "expected_behavior": "The response decreases as m_1 increases if the fitted attenuation parameter is positive.",
+          "regime": "Vary m_1 at fixed positive m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b561aee693d76a120b75dd42641cff4061f32a8bb7c4004b3493cb3591ce9e20",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated saturation concept is modulated by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response has the shape of the validated saturation concept.",
+          "regime": "Vary m_0 at fixed m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b561aee693d76a120b75dd42641cff4061f32a8bb7c4004b3493cb3591ce9e20",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * m_0 / (sqrt(1 + k1 * m_0 ** 2) * (1 + k2 * m_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating response permits an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response approaches the fitted baseline as m_0 approaches zero.",
+          "regime": "m_0 near zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b561aee693d76a120b75dd42641cff4061f32a8bb7c4004b3493cb3591ce9e20",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) + B * k_b * c_01(k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response is the validated saturation concept multiplied by an affine function of k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_a, the response varies linearly with k_b.",
+          "regime": "Vary k_b at fixed k_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "580a5585cfffbd2e084a6d186da916e3df6d3c9b29c0ed4510270cf6b9706ad6",
+  "started_at_utc": "2026-11-30T17:09:47.362430+00:00",
+  "ended_at_utc": "2026-11-30T17:10:44.518981+00:00"
+}

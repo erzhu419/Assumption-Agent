@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "0cf46afccfa1456f93f9ad343ae91735",
+  "run_id": "abe41f18dcdeeaee",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "9b2a81110b6dff7e341080245c61f6c7240b9dc463dd9dd1d02b85a93253a7f5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_abe41f18dcdeeaee_c0003_87iale5v",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0cf46afccfa1456f93f9ad343ae91735",
+      "attempt_uuid": "27cc730110d94cc28d3cbac57ec3a891",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_02",
+      "base_theory_sha256": "9b2a81110b6dff7e341080245c61f6c7240b9dc463dd9dd1d02b85a93253a7f5",
+      "request_sha256": "58b3b564f70e8c29c1be1f6026d41b226e7d587f9a3d0bab1217610096b12173",
+      "known_usage": {
+        "input_tokens": 13183,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2669,
+        "scope1_v2_cost_units": 16716.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16716.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f2b68d112e55d0ba839b57439781a3a8323e3f789293ea55a2688701d41fd11b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_15__D_Full_Dialectical_Retrospective/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "327180d24c3c82e4854d62ef0b65018db9d52331ec8652def1d2e0826b8f7771",
+  "mode": "live",
+  "prompt_tokens": 13183,
+  "uncached_prompt_tokens": 5247,
+  "cached_tokens": 7936,
+  "completion_tokens": 2669,
+  "total_tokens": 15852,
+  "proxy_v1_u_025c_1o": 9900,
+  "proxy_v2_u_010c_4o": 16716,
+  "scope1_v2_cost_units": 16716.6,
+  "wall_ms": 56234.15,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing concept captures the shared rise-and-decay dependence seen in the earlier domains, but the new observations also vary strongly with n_q, so a donor node alone is not qualitatively sufficient. The portfolio tests multiplicative modulation first, then allows input rescaling, independently fitted rates, and a background offset. All candidates leave the validated historical nodes unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9b2a81110b6dff7e341080245c61f6c7240b9dc463dd9dd1d02b85a93253a7f5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + B * c_01(n_p) * n_q",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain combines the established rise-and-decay response with a linear modulation by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_p, the response varies linearly with n_q; its sensitivity follows the rise-and-decay profile in n_p.",
+          "regime": "Across the observed ranges of n_p and n_q"
+        },
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero at fixed n_q.",
+          "regime": "n_p near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9b2a81110b6dff7e341080245c61f6c7240b9dc463dd9dd1d02b85a93253a7f5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * n_p) + B * c_01(k1 * n_p) * n_q",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain uses the established response with a domain-specific input scale and linear modulation by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_p, the response is linear in n_q, with sensitivity proportional to the scaled concept response.",
+          "regime": "Across the observed ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9b2a81110b6dff7e341080245c61f6c7240b9dc463dd9dd1d02b85a93253a7f5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * n_q) * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain has a rise-and-decay response with independently adjustable rates and linear modulation by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, the response rises from zero and eventually decays; at fixed n_p, it varies linearly with n_q.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9b2a81110b6dff7e341080245c61f6c7240b9dc463dd9dd1d02b85a93253a7f5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A + B * n_q) * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background may accompany the modulated rise-and-decay response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a constant background as n_p approaches zero, independent of n_q.",
+          "regime": "n_p near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "58b3b564f70e8c29c1be1f6026d41b226e7d587f9a3d0bab1217610096b12173",
+  "started_at_utc": "2026-11-30T17:09:26.664697+00:00",
+  "ended_at_utc": "2026-11-30T17:10:20.968145+00:00"
+}

@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "04c273d217e1477daa545eba8e7e04ff",
+  "run_id": "ddc820b03f4682f6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "b1756ee014e2b77724a069cd42abffc1b451b2c4b211650235c095a2ce186c35",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ddc820b03f4682f6_c0005_a5ms0vk4",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "04c273d217e1477daa545eba8e7e04ff",
+      "attempt_uuid": "2ecacc03bdc44120859ffc355dd36c55",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_04",
+      "base_theory_sha256": "b1756ee014e2b77724a069cd42abffc1b451b2c4b211650235c095a2ce186c35",
+      "request_sha256": "6f816012c0e453351ebb4ab6b0c6c7eed66ce38d85f00df1c77feb3afe02b755",
+      "known_usage": {
+        "input_tokens": 13394,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1100,
+        "scope1_v2_cost_units": 10536.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10536.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "65d89deb22f8bb947c34dd571a641e8238a3cfe74e249d3ac4f629e8ed55c888",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1506864a3fb89d25868d9c2f7b51059524612bc402c657cb48de5dbd4753c0e7",
+  "mode": "live",
+  "prompt_tokens": 13394,
+  "uncached_prompt_tokens": 5330,
+  "cached_tokens": 8064,
+  "completion_tokens": 1100,
+  "total_tokens": 14494,
+  "proxy_v1_u_025c_1o": 8446,
+  "proxy_v2_u_010c_4o": 10536,
+  "scope1_v2_cost_units": 10536.4,
+  "wall_ms": 27516.81,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_2 batch has m_1 fixed at zero and is consistent with the shared saturation concept. The new observations vary m_1 and show systematic attenuation, with an approximately linear relationship between m_1 and the ratio of the historical baseline to the observed response. A reciprocal modulation preserves the historical limiting case while explaining the newly exposed dependence.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b1756ee014e2b77724a069cd42abffc1b451b2c4b211650235c095a2ce186c35",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared saturating response is attenuated by a second driver through a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reduces to a scaled c_01 saturation curve.",
+          "regime": "m_1 = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive m_0, the reciprocal response increases linearly with m_1.",
+          "regime": "Increasing m_1 at fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b1756ee014e2b77724a069cd42abffc1b451b2c4b211650235c095a2ce186c35",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) / (1 + k2 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific saturating response is attenuated by a second driver through a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows an exponential saturation curve.",
+          "regime": "m_1 = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive m_0, the reciprocal response increases linearly with m_1.",
+          "regime": "Increasing m_1 at fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6f816012c0e453351ebb4ab6b0c6c7eed66ce38d85f00df1c77feb3afe02b755",
+  "started_at_utc": "2026-11-30T17:11:31.353885+00:00",
+  "ended_at_utc": "2026-11-30T17:11:57.976183+00:00"
+}

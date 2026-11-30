@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "2f7b15758cda4716b9ffe8b7ddd1630c",
+  "run_id": "3c2b9a1e8676edb2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "21bae120ea7ef99f66386f9a6bba2d21885f31b19486eabe654a0fde30a3f64b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3c2b9a1e8676edb2_c0005_bbjs6x1g",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2f7b15758cda4716b9ffe8b7ddd1630c",
+      "attempt_uuid": "d24d6da4987949ecb5d6055612b02b7b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_04",
+      "base_theory_sha256": "21bae120ea7ef99f66386f9a6bba2d21885f31b19486eabe654a0fde30a3f64b",
+      "request_sha256": "2c3822cc5f253ad233dafeb11c4907d94d87c364b127c3796d145a5ce927ca97",
+      "known_usage": {
+        "input_tokens": 13774,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2255,
+        "scope1_v2_cost_units": 15651.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15651.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5c72cf5b3505f732b62186c53c1c73fa92c9774405458f1c5eafe46ea123e3b9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_09__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e2007118db0220cce8dfb81cc535f017cff773e36e464083578fdb017b6bd33",
+  "mode": "live",
+  "prompt_tokens": 13774,
+  "uncached_prompt_tokens": 5838,
+  "cached_tokens": 7936,
+  "completion_tokens": 2255,
+  "total_tokens": 16029,
+  "proxy_v1_u_025c_1o": 10077,
+  "proxy_v2_u_010c_4o": 15651,
+  "scope1_v2_cost_units": 15651.6,
+  "wall_ms": 47130.52,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response retains the rise-and-decay shape of c_01 but varies systematically with the second feature. A reciprocal attenuation is a parsimonious candidate; the baseline variant tests whether a nonzero response remains as the primary driver approaches zero. The donor-only unification is offered first as the simpler transfer hypothesis, subject to verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "21bae120ea7ef99f66386f9a6bba2d21885f31b19486eabe654a0fde30a3f64b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The current domain may share the response shape of the dom_0 donor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor law predicts the observed responses within tolerance after the host's permitted adaptation.",
+          "regime": "Across the observed n_p and n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "21bae120ea7ef99f66386f9a6bba2d21885f31b19486eabe654a0fde30a3f64b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared rise-and-decay response is attenuated by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_p, the response decreases with increasing n_q.",
+          "regime": "n_p and n_q nonnegative"
+        },
+        {
+          "expected_behavior": "At fixed n_q, the response follows the rise and eventual decay of c_01.",
+          "regime": "Across and beyond the observed n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "21bae120ea7ef99f66386f9a6bba2d21885f31b19486eabe654a0fde30a3f64b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated shared response may also have a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as n_p approaches zero.",
+          "regime": "n_p near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2c3822cc5f253ad233dafeb11c4907d94d87c364b127c3796d145a5ce927ca97",
+  "started_at_utc": "2026-11-30T17:10:33.751290+00:00",
+  "ended_at_utc": "2026-11-30T17:11:18.972950+00:00"
+}

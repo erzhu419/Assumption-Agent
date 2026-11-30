@@ -1,0 +1,134 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6b3a91c847b743b0bd9aa89c2b86ef44",
+  "run_id": "65f9a6cc6d6dc222",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "8913210984d36bb45bfb2ca74e6cd0d779c5cafa49120df6ff29a521a7953c32",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_65f9a6cc6d6dc222_c0002_i1ntofmo",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6b3a91c847b743b0bd9aa89c2b86ef44",
+      "attempt_uuid": "4a60b280c5054221b67d22b83c2c5277",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_01",
+      "base_theory_sha256": "8913210984d36bb45bfb2ca74e6cd0d779c5cafa49120df6ff29a521a7953c32",
+      "request_sha256": "272e14359c86922ea9f0a319823f33198cedb70f877ec5552be5b7cf11e1c91a",
+      "known_usage": {
+        "input_tokens": 11652,
+        "cached_input_tokens": 8064,
+        "output_tokens": 684,
+        "scope1_v2_cost_units": 7130.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7130.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e792c023c6f4242b67d4be768f11a53436f7f4ee6ef1634ddc5052c2e8d10c0b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_12__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "73c2a82901e740f03aba7fc323308a2b3a168213470e5fd9665abb359733f0ff",
+  "mode": "live",
+  "prompt_tokens": 11652,
+  "uncached_prompt_tokens": 3588,
+  "cached_tokens": 8064,
+  "completion_tokens": 684,
+  "total_tokens": 12336,
+  "proxy_v1_u_025c_1o": 6288,
+  "proxy_v2_u_010c_4o": 7130,
+  "scope1_v2_cost_units": 7130.4,
+  "wall_ms": 28435.16,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed unimodal response resembles the existing domain's mechanism. Unification is the simplest candidate, although its reported cross-domain match exceeds the current tolerance. A domain-specific fit of the same functional form is a fallback if affine adaptation alone fails verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8913210984d36bb45bfb2ca74e6cd0d779c5cafa49120df6ff29a521a7953c32",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the existing rise-and-decay mechanism under an affine scale adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from near zero, reaches a single peak, and then declines.",
+          "regime": "Nonnegative s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8913210984d36bb45bfb2ca74e6cd0d779c5cafa49120df6ff29a521a7953c32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1)) * exp(-k2 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          20.0
+        ],
+        "k2": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain follows a saturating rise multiplied by exponential decay, with domain-specific rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as s_1 approaches zero, peaks once, and then decays.",
+          "regime": "Nonnegative s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "272e14359c86922ea9f0a319823f33198cedb70f877ec5552be5b7cf11e1c91a",
+  "started_at_utc": "2026-11-30T17:08:55.811765+00:00",
+  "ended_at_utc": "2026-11-30T17:09:23.269803+00:00"
+}

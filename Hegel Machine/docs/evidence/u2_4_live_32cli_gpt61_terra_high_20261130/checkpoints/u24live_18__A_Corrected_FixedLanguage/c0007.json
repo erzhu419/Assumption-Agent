@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "7a2f45d1b21143e98322fd7fab8c00e5",
+  "run_id": "e7d2a3a90f440c0a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "8598e136923d39bde4c99627b0c7188f6dfff04b5a5f97946fc9e8322cf3c071",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e7d2a3a90f440c0a_c0007_56k17s0w",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7a2f45d1b21143e98322fd7fab8c00e5",
+      "attempt_uuid": "5809bf98713e4872b9aba4366c04e6c0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_06",
+      "base_theory_sha256": "8598e136923d39bde4c99627b0c7188f6dfff04b5a5f97946fc9e8322cf3c071",
+      "request_sha256": "ceda6d813e18451623834ce431da9c30e31b4db8d2806febbc37c61d306b4bc0",
+      "known_usage": {
+        "input_tokens": 14244,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1696,
+        "scope1_v2_cost_units": 14346.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14346.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4ee5b701d3108968becb65e69334d98b00ad0172929edaaf0c421e1725cbca6a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_18__A_Corrected_FixedLanguage/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d11ae7feec57098e41c42c5aef395b8a6d793cfa4b3a98ba65340e54b5f29a0f",
+  "mode": "live",
+  "prompt_tokens": 14244,
+  "uncached_prompt_tokens": 6820,
+  "cached_tokens": 7424,
+  "completion_tokens": 1696,
+  "total_tokens": 15940,
+  "proxy_v1_u_025c_1o": 10372,
+  "proxy_v2_u_010c_4o": 14346,
+  "scope1_v2_cost_units": 14346.4,
+  "wall_ms": 39160.36,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new batch extends k_a well beyond the earlier range and reveals a smooth decline where the existing saturation law predicts a plateau. These alternative whole-domain laws retain an approximately saturating rise near zero while allowing a turnover; historical and current tolerances must determine whether any is adequate. The narrow-range cross-domain match alone does not establish that the donor law explains the new decline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8598e136923d39bde4c99627b0c7188f6dfff04b5a5f97946fc9e8322cf3c071",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*k_a))*exp(-k2*k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The initial saturation is accompanied by a gradual exponential decline at larger k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, reaches a maximum, and then declines.",
+          "regime": "Increasing k_a beyond the historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8598e136923d39bde4c99627b0c7188f6dfff04b5a5f97946fc9e8322cf3c071",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*k_a))-B*k_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines saturating activation with a linear decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the maximum, the response declines approximately linearly as activation saturates.",
+          "regime": "Large k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8598e136923d39bde4c99627b0c7188f6dfff04b5a5f97946fc9e8322cf3c071",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*k_a))/(1+k2*k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating activation is attenuated by a factor that increases with k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually decreases toward zero rather than approaching a constant plateau.",
+          "regime": "Large k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8598e136923d39bde4c99627b0c7188f6dfff04b5a5f97946fc9e8322cf3c071",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*k_a))*exp(-k2*k_a**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating activation is followed by attenuation that strengthens quadratically with k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The decline accelerates relative to a constant exponential decay rate.",
+          "regime": "k_a beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ceda6d813e18451623834ce431da9c30e31b4db8d2806febbc37c61d306b4bc0",
+  "started_at_utc": "2026-11-30T17:12:23.972774+00:00",
+  "ended_at_utc": "2026-11-30T17:13:02.168237+00:00"
+}

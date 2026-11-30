@@ -1,0 +1,176 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "11400f2e84e74380b1c7ae8c8bd2f3e9",
+  "run_id": "3e3abccee307bc77",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3e3abccee307bc77_c0001_5lpugqng",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "11400f2e84e74380b1c7ae8c8bd2f3e9",
+      "attempt_uuid": "2a8fe24dc59f4031acfe1b63e16f5785",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+      "known_usage": {
+        "input_tokens": 9416,
+        "cached_input_tokens": 7936,
+        "output_tokens": 896,
+        "scope1_v2_cost_units": 5857.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5857.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ef310ee042fdcff13fc9fb25acfe60fa0bb579708a69c15e1ea827f151114cc1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_17__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 9416,
+  "uncached_prompt_tokens": 1480,
+  "cached_tokens": 7936,
+  "completion_tokens": 896,
+  "total_tokens": 10312,
+  "proxy_v1_u_025c_1o": 4360,
+  "proxy_v2_u_010c_4o": 5857,
+  "scope1_v2_cost_units": 5857.6,
+  "wall_ms": 22211.13,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The initial domain has no donor or historical constraints. The observations increase with a progressively decreasing slope. A proportional law is the simplest candidate; quadratic and affine alternatives test curvature and a nonzero baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately proportional to the driver over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as u_x approaches zero and increases linearly.",
+          "regime": "Near and within the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x + B * u_x ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction captures the decreasing response slope while preserving a zero response at zero driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at zero driver and has a decreasing slope if the fitted quadratic coefficient is negative.",
+          "regime": "Near and within the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine approximation accounts for a possible nonzero baseline over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted intercept as u_x approaches zero.",
+          "regime": "Near zero driver"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+  "started_at_utc": "2026-11-30T17:10:28.614198+00:00",
+  "ended_at_utc": "2026-11-30T17:10:49.878930+00:00"
+}

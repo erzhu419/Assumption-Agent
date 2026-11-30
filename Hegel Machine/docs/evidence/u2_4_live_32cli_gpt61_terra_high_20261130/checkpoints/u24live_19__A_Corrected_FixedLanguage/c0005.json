@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "2a253da18d63458aaa33cbec1928ab8d",
+  "run_id": "6c3d1a0ef486a4b3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "4905533adf95c397b763f680d8e15d589cb106fb69d9f8a1972932d2878a514c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6c3d1a0ef486a4b3_c0005_2ep8fjn3",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2a253da18d63458aaa33cbec1928ab8d",
+      "attempt_uuid": "a0798f63433c4eac831b0e063b9dc031",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_04",
+      "base_theory_sha256": "4905533adf95c397b763f680d8e15d589cb106fb69d9f8a1972932d2878a514c",
+      "request_sha256": "116360b8caec00505e0beedcda58e198177b29fc6d8934db39612e78d9cd56ad",
+      "known_usage": {
+        "input_tokens": 12770,
+        "cached_input_tokens": 0,
+        "output_tokens": 738,
+        "scope1_v2_cost_units": 15722.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15722.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "71ba9133c113b0242e86e5634e1af44391baabe05ee3d569706214f96fc68b39",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1927006d11c6d6566d72a5740e153a727c7a01cf44844fd6a0dc1a3c99545aeb",
+  "mode": "live",
+  "prompt_tokens": 12770,
+  "uncached_prompt_tokens": 12770,
+  "cached_tokens": 0,
+  "completion_tokens": 738,
+  "total_tokens": 13508,
+  "proxy_v1_u_025c_1o": 13508,
+  "proxy_v2_u_010c_4o": 15722,
+  "scope1_v2_cost_units": 15722.0,
+  "wall_ms": 20739.73,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_2 batch held n_q at zero, making attenuation by n_q unidentifiable and leaving the saturating donor form intact. The new observations show a smooth reduction with n_q over a similar n_p range. Exponential attenuation provides a single testable law for both batches without changing the validated explanations in the other domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4905533adf95c397b763f680d8e15d589cb106fb69d9f8a1972932d2878a514c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating response to n_p is exponentially attenuated by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At n_q = 0, the response follows the previously observed saturating curve in n_p.",
+          "regime": "n_q = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive n_p, the logarithm of the response decreases linearly with n_q.",
+          "regime": "varying n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4905533adf95c397b763f680d8e15d589cb106fb69d9f8a1972932d2878a514c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "c0+A*(1-exp(-k1*n_p))*exp(-k2*n_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated saturating response may additionally have a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At n_q = 0, the response reduces to an offset saturating curve in n_p.",
+          "regime": "n_q = 0"
+        },
+        {
+          "expected_behavior": "At fixed n_p, the response approaches the baseline as n_q increases.",
+          "regime": "large n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "116360b8caec00505e0beedcda58e198177b29fc6d8934db39612e78d9cd56ad",
+  "started_at_utc": "2026-11-30T17:12:15.422860+00:00",
+  "ended_at_utc": "2026-11-30T17:12:35.257777+00:00"
+}

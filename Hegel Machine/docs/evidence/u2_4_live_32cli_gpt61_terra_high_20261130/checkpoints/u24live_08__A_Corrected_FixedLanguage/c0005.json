@@ -1,0 +1,192 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f31265b1de804294be19bd4638598157",
+  "run_id": "76296f819b592926",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "de222f9cc8ddc0e5c0380da2324e847cdf766a066a3c410d26c78c5e5d1bb4ee",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_76296f819b592926_c0005_zu5jaetf",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f31265b1de804294be19bd4638598157",
+      "attempt_uuid": "3b5891f799fb4fe992b489ddb426de57",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "de222f9cc8ddc0e5c0380da2324e847cdf766a066a3c410d26c78c5e5d1bb4ee",
+      "request_sha256": "7f65ea39d8ac2fe692a3c3733116fee55535346d06ab79df54fa817ffea6d96e",
+      "known_usage": {
+        "input_tokens": 13798,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1912,
+        "scope1_v2_cost_units": 14764.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14764.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bd6d82cc21187b8580c0200240308b0309d6287cb4014be77c74c4c9f6317888",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_08__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 13798,
+  "uncached_prompt_tokens": 6374,
+  "cached_tokens": 7424,
+  "completion_tokens": 1912,
+  "total_tokens": 15710,
+  "proxy_v1_u_025c_1o": 10142,
+  "proxy_v2_u_010c_4o": 14764,
+  "scope1_v2_cost_units": 14764.4,
+  "wall_ms": 41145.32,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has few observations and shares a saturating driver with the established branches. The first candidate tests whether the existing two-feature donor transfers directly. The alternatives test nonlinear attenuation by m_1 without changing the validated historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "de222f9cc8ddc0e5c0380da2324e847cdf766a066a3c410d26c78c5e5d1bb4ee",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_8"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows the donor saturation law with an amplitude modulated by the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response saturates with the driver, with approximately linear dependence on the other feature.",
+          "regime": "Independent variation of m_0 and m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "de222f9cc8ddc0e5c0380da2324e847cdf766a066a3c410d26c78c5e5d1bb4ee",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*m_0/(sqrt(1+k1*m_0**2)*(1+k2*m_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with m_0 and is attenuated reciprocally by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with m_0 and decreases as m_1 increases, for positive fitted parameters.",
+          "regime": "Nonnegative m_0 and m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "de222f9cc8ddc0e5c0380da2324e847cdf766a066a3c410d26c78c5e5d1bb4ee",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*m_0/(sqrt(1+k1*m_0**2)*sqrt(1+k2*m_1**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with m_0 and has square-root attenuation in m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At large positive m_1, the response falls approximately inversely with m_1.",
+          "regime": "Large m_1 with fixed positive m_0 and k2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7f65ea39d8ac2fe692a3c3733116fee55535346d06ab79df54fa817ffea6d96e",
+  "started_at_utc": "2026-11-30T17:09:32.177096+00:00",
+  "ended_at_utc": "2026-11-30T17:10:12.434027+00:00"
+}

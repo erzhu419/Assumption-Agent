@@ -1,0 +1,129 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "091d006e83b4447c9df8708cbbaf7d0c",
+  "run_id": "b3228facbc5adb0b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "5d6f2b57a5ff3c3e9e0f27f4f1c6cddb3d820283dba8a9654e43fd6897ed9a05",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b3228facbc5adb0b_c0007_nma2_bgg",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "091d006e83b4447c9df8708cbbaf7d0c",
+      "attempt_uuid": "15cf55ad7cd949648300a45c4d870484",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_06",
+      "base_theory_sha256": "5d6f2b57a5ff3c3e9e0f27f4f1c6cddb3d820283dba8a9654e43fd6897ed9a05",
+      "request_sha256": "8ae154f7013d3b8a295804b8a04f0243a96c3465f5b12706eef5488a1cedf4da",
+      "known_usage": {
+        "input_tokens": 15122,
+        "cached_input_tokens": 7936,
+        "output_tokens": 978,
+        "scope1_v2_cost_units": 11891.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11891.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "552fb93f5e761590ef138e1eaa4bda4c3eede58295f6c4da9b5ce8e6b3357671",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_16__D_Full_Dialectical_Retrospective/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a327a55456379cf35c99ed2feb13ed0c274a2ca7fa537317ec8c06b0d6017b5",
+  "mode": "live",
+  "prompt_tokens": 15122,
+  "uncached_prompt_tokens": 7186,
+  "cached_tokens": 7936,
+  "completion_tokens": 978,
+  "total_tokens": 16100,
+  "proxy_v1_u_025c_1o": 10148,
+  "proxy_v2_u_010c_4o": 11891,
+  "scope1_v2_cost_units": 11891.6,
+  "wall_ms": 23635.35,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early observations resemble a saturating exponential, while the extended range peaks and then falls at an approximately constant rate. A linear correction to the validated saturation concept is the simpler candidate; independently fitting the exponential rate provides a more flexible alternative. Both preserve a zero response at zero input and must be checked against every historical tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5d6f2b57a5ff3c3e9e0f27f4f1c6cddb3d820283dba8a9654e43fd6897ed9a05",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(c_0) + B * c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturating response has a small linear decline at larger c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero at small c_0, reaches a maximum, and subsequently declines approximately linearly.",
+          "regime": "Across the observed range and moderately beyond it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5d6f2b57a5ff3c3e9e0f27f4f1c6cddb3d820283dba8a9654e43fd6897ed9a05",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) + B * c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential with an independently fitted rate and a linear decline explains both regimes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as c_0 approaches zero and declines approximately linearly after the exponential component saturates.",
+          "regime": "Small c_0 and values above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8ae154f7013d3b8a295804b8a04f0243a96c3465f5b12706eef5488a1cedf4da",
+  "started_at_utc": "2026-11-30T17:12:12.743216+00:00",
+  "ended_at_utc": "2026-11-30T17:12:35.473753+00:00"
+}

@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "a7e7e1d577234621aa3100e45c2715f8",
+  "run_id": "15d43fe7c0f39295",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "a0ac7ccb62e8ef5f96ba7d7b3d6d6cbad34eb388711951dea6e2e2d113bdf993",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_15d43fe7c0f39295_c0007_nbn_j0f_",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a7e7e1d577234621aa3100e45c2715f8",
+      "attempt_uuid": "7d072c8e00e947bc89f185f6b2aa11fe",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_06",
+      "base_theory_sha256": "a0ac7ccb62e8ef5f96ba7d7b3d6d6cbad34eb388711951dea6e2e2d113bdf993",
+      "request_sha256": "296519984294ae6fe4086081de67803d5cfbb68f586f633271fd968e8bdf6a1f",
+      "known_usage": {
+        "input_tokens": 14270,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1437,
+        "scope1_v2_cost_units": 13336.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13336.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "960e5a934f1ae01b10e54f457fa3aeec8ea5ce4928f65dd67babe48de3d37c62",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_16__A_Corrected_FixedLanguage/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a327a55456379cf35c99ed2feb13ed0c274a2ca7fa537317ec8c06b0d6017b5",
+  "mode": "live",
+  "prompt_tokens": 14270,
+  "uncached_prompt_tokens": 6846,
+  "cached_tokens": 7424,
+  "completion_tokens": 1437,
+  "total_tokens": 15707,
+  "proxy_v1_u_025c_1o": 10139,
+  "proxy_v2_u_010c_4o": 13336,
+  "scope1_v2_cost_units": 13336.4,
+  "wall_ms": 34057.53,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new concentrations extend well beyond the historical range and reveal a smooth decline that the existing monotone saturation law cannot represent. These alternatives preserve a zero response at zero concentration and allow the earlier saturating behavior to emerge as a limiting case. The host should fit and verify each against all historical observations; the prior cross-domain match alone does not explain the downturn.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a0ac7ccb62e8ef5f96ba7d7b3d6d6cbad34eb388711951dea6e2e2d113bdf993",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))*exp(-k2*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with gradual exponential attenuation explains both the early rise and the extended-range decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly near zero, reaches a maximum, and then declines.",
+          "regime": "Nonnegative c_0, including values beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a0ac7ccb62e8ef5f96ba7d7b3d6d6cbad34eb388711951dea6e2e2d113bdf993",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))/(1+k2*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with reciprocal attenuation explains the rise and subsequent decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero near zero, peaks, and ultimately declines as concentration increases.",
+          "regime": "Nonnegative c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a0ac7ccb62e8ef5f96ba7d7b3d6d6cbad34eb388711951dea6e2e2d113bdf993",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))-B*c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response combined with a linear loss explains the extended-range decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After peaking, the response declines approximately linearly at sufficiently large c_0.",
+          "regime": "High c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a0ac7ccb62e8ef5f96ba7d7b3d6d6cbad34eb388711951dea6e2e2d113bdf993",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))-B*(1-exp(-k2*c_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed response is the difference between a fast saturating rise and a slower saturating loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response can peak and decline toward a finite asymptote at high concentration.",
+          "regime": "High c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "296519984294ae6fe4086081de67803d5cfbb68f586f633271fd968e8bdf6a1f",
+  "started_at_utc": "2026-11-30T17:12:06.851929+00:00",
+  "ended_at_utc": "2026-11-30T17:12:40.004647+00:00"
+}

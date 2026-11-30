@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "3be5c600a5124b9d9ad9c625825c8308",
+  "run_id": "f567553a1e5642a3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "808472c36394bbc1677cb604881775a91d2d34cbb0c0e7e4b4b0510c84bc7488",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f567553a1e5642a3_c0005_5bv35c3k",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3be5c600a5124b9d9ad9c625825c8308",
+      "attempt_uuid": "10e049c6f5d3400d93a6bff0069393fc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_04",
+      "base_theory_sha256": "808472c36394bbc1677cb604881775a91d2d34cbb0c0e7e4b4b0510c84bc7488",
+      "request_sha256": "99117755d5a642ac787662a9a062b65db6262615638dc8f93a339b928fc16faa",
+      "known_usage": {
+        "input_tokens": 14685,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3462,
+        "scope1_v2_cost_units": 21275.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21275.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3092839117284ff9b0bdd73bfd6c20ffbebe7efdf934c25452f0202472d86c56",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_23__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff8c7516b9926e82dd5d82b4646d5188cf80a9472fc01d947393355b3128489b",
+  "mode": "live",
+  "prompt_tokens": 14685,
+  "uncached_prompt_tokens": 6621,
+  "cached_tokens": 8064,
+  "completion_tokens": 3462,
+  "total_tokens": 18147,
+  "proxy_v1_u_025c_1o": 12099,
+  "proxy_v2_u_010c_4o": 21275,
+  "scope1_v2_cost_units": 21275.4,
+  "wall_ms": 70285.55,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new observations extend g_a far beyond the initial narrow range and reveal a smooth peak followed by decline. The proposed generalizations preserve the near-zero linear limit while testing complementary attenuation forms against both historical and current observations; g_b is omitted because the response shows no apparent dependence on it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "808472c36394bbc1677cb604881775a91d2d34cbb0c0e7e4b4b0510c84bc7488",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a * exp(-k1 * g_a) / (1 + k2 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises approximately linearly near zero and is attenuated at larger driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as g_a approaches zero and eventually declines.",
+          "regime": "Nonnegative g_a outside the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "808472c36394bbc1677cb604881775a91d2d34cbb0c0e7e4b4b0510c84bc7488",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + k1 * g_a) ** k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          1.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A power-law attenuation of the initial linear response explains the full dom_0 driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly near zero and declines at large g_a if k2 exceeds one.",
+          "regime": "Nonnegative g_a outside the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "808472c36394bbc1677cb604881775a91d2d34cbb0c0e7e4b4b0510c84bc7488",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a * exp(-k1 * g_a ** k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          10.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an initially linear term with a flexible smooth attenuation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single maximum and tends to zero at large positive g_a.",
+          "regime": "Positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "808472c36394bbc1677cb604881775a91d2d34cbb0c0e7e4b4b0510c84bc7488",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + k1 * g_a + k2 * g_a ** 2 + k3 * g_a ** 3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth rational attenuation with an optional baseline explains both dom_0 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends toward the fitted baseline at large positive g_a.",
+          "regime": "g_a above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "99117755d5a642ac787662a9a062b65db6262615638dc8f93a339b928fc16faa",
+  "started_at_utc": "2026-11-30T17:12:52.369242+00:00",
+  "ended_at_utc": "2026-11-30T17:14:00.751041+00:00"
+}

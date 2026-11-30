@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "20745d2f4d3849648900388c530ef9d5",
+  "run_id": "7a07c438961fe13e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7a07c438961fe13e_c0001_rtiz95on",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "20745d2f4d3849648900388c530ef9d5",
+      "attempt_uuid": "77696113622f4547beb430ac27a6539a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e15c9ec0eb887296f13ab03138b0a814f0984d2030590bb0c4943622fe01e7d8",
+      "known_usage": {
+        "input_tokens": 10453,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1115,
+        "scope1_v2_cost_units": 7655.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7655.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d2560d3bfc5efed0bb9de3ac31600fd4d17d704aaff16aa42a76ab09c4ebef5d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_08__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b283abba92a4bbd04896fbea0c899fac6da4ebc895f8fa89f790eb2c157f0d",
+  "mode": "live",
+  "prompt_tokens": 10453,
+  "uncached_prompt_tokens": 2389,
+  "cached_tokens": 8064,
+  "completion_tokens": 1115,
+  "total_tokens": 11568,
+  "proxy_v1_u_025c_1o": 5520,
+  "proxy_v2_u_010c_4o": 7655,
+  "scope1_v2_cost_units": 7655.4,
+  "wall_ms": 35838.72,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations rise nearly linearly at small v_a and progressively saturate. An algebraic saturation law captures both regimes without invoking v_b; the offset version tests whether a nonzero baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / sqrt(1 + k1 * v_a ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "v_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a smooth saturating law driven by v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear in v_a near zero and approaches a finite limit at large positive v_a.",
+          "regime": "Small and large positive v_a"
+        },
+        {
+          "expected_behavior": "Changing v_b at fixed v_a does not systematically change the response.",
+          "regime": "Independent variation of v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / sqrt(1 + k1 * v_a ** 2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "v_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating law with a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as v_a approaches zero and a finite limit at large positive v_a.",
+          "regime": "Small and large positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e15c9ec0eb887296f13ab03138b0a814f0984d2030590bb0c4943622fe01e7d8",
+  "started_at_utc": "2026-11-30T17:07:56.187153+00:00",
+  "ended_at_utc": "2026-11-30T17:08:30.971388+00:00"
+}

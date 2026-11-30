@@ -1,0 +1,176 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c38857559cf24bc5b37f820584787ff9",
+  "run_id": "c82a343e94c62788",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c82a343e94c62788_c0001_jikcgmrz",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c38857559cf24bc5b37f820584787ff9",
+      "attempt_uuid": "2cafd1dd0c744882bac1e5827ca7786a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "81a13441b6fa624eef32f4efc187e6d7862b3dae57a50fefa51adff6518fd7e8",
+      "known_usage": {
+        "input_tokens": 9883,
+        "cached_input_tokens": 8064,
+        "output_tokens": 997,
+        "scope1_v2_cost_units": 6613.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6613.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "496d6929aedb8f21ab7df1002af2927ecb5303192ba2c890d1777a290a33d469",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_21__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "07f829e5e6e283da6e72c2be298d1269e98673f9360e545023a9408540e5f1cc",
+  "mode": "live",
+  "prompt_tokens": 9883,
+  "uncached_prompt_tokens": 1819,
+  "cached_tokens": 8064,
+  "completion_tokens": 997,
+  "total_tokens": 10880,
+  "proxy_v1_u_025c_1o": 4832,
+  "proxy_v2_u_010c_4o": 6613,
+  "scope1_v2_cost_units": 6613.4,
+  "wall_ms": 24105.85,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises primarily with d_m, while variation in d_n does not show an obvious associated effect. The observed decline in response per unit d_m suggests possible curvature, but the narrow range and stated tolerance warrant testing simpler linear forms first.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately proportional to d_m over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as d_m approaches zero, independently of d_n.",
+          "regime": "Near d_m = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response to d_m allows a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as d_m approaches zero.",
+          "regime": "Near d_m = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m + B * d_m ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic response permits the observed slope to decrease with d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted slope changes linearly with d_m; if B is negative, the response bends downward.",
+          "regime": "Across and beyond the observed d_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "81a13441b6fa624eef32f4efc187e6d7862b3dae57a50fefa51adff6518fd7e8",
+  "started_at_utc": "2026-11-30T17:10:53.760887+00:00",
+  "ended_at_utc": "2026-11-30T17:11:17.866748+00:00"
+}
