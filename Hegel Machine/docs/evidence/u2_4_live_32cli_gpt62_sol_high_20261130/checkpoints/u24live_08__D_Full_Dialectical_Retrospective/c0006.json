@@ -1,0 +1,186 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "e82a26e2db314168b6c38018ef52f33f",
+  "run_id": "d8b28a66566ecd12",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "9ebd1bd8501f872ab1bccb5b6bdfb0a7138e8c26485936360a265fe385100af0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d8b28a66566ecd12_c0006_nzpqfil1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e82a26e2db314168b6c38018ef52f33f",
+      "attempt_uuid": "2e674f78d9f94f2daaa0c4a2bf68fdea",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "9ebd1bd8501f872ab1bccb5b6bdfb0a7138e8c26485936360a265fe385100af0",
+      "request_sha256": "a2f279805ce5f55818361fe4529e44edc502505247f24cf5f145d49ed60d460d",
+      "known_usage": {
+        "input_tokens": 14317,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4872,
+        "scope1_v2_cost_units": 26317.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26317.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "20ea3256898b5aa1bc9a5367eb551e1cde628ed1d170eff4087d39c756271ebd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_08__D_Full_Dialectical_Retrospective/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14317,
+  "uncached_prompt_tokens": 5997,
+  "cached_tokens": 8320,
+  "completion_tokens": 4872,
+  "total_tokens": 19189,
+  "proxy_v1_u_025c_1o": 12949,
+  "proxy_v2_u_010c_4o": 26317,
+  "scope1_v2_cost_units": 26317.0,
+  "wall_ms": 105912.43,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, dividing the five responses by c_01(m_0) gives a normalized gain whose reciprocal is nearly affine and increasing in m_1. This supports smooth suppression without changing the validated saturation concept or requiring a baseline. In the dom_2 preview, dividing by (1 + k_b) times c_01(k_a) gives a nearly constant ratio, so dom_3 is a plausible donor for dom_2 but not for dom_4.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9ebd1bd8501f872ab1bccb5b6bdfb0a7138e8c26485936360a265fe385100af0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 shares the validated saturating driver response, but m_1 suppresses it through reciprocal gain rather than amplifying it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive m_0, the reciprocal response is affine and increasing in m_1.",
+          "regime": "Vary m_1 at fixed positive m_0."
+        },
+        {
+          "expected_behavior": "The response is proportional to m_0 near zero and approaches a finite plateau that decreases with m_1.",
+          "regime": "Sweep m_0 at fixed nonnegative m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9ebd1bd8501f872ab1bccb5b6bdfb0a7138e8c26485936360a265fe385100af0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline is a fallback if the reciprocal-gain law leaves systematic residuals; the current rows do not require it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All response curves approach the same baseline c0 as m_0 approaches zero, regardless of m_1.",
+          "regime": "Measure near m_0 = 0 at several m_1 values."
+        },
+        {
+          "expected_behavior": "After subtracting c0, the reciprocal response is affine in m_1.",
+          "regime": "Vary m_1 at fixed positive m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9ebd1bd8501f872ab1bccb5b6bdfb0a7138e8c26485936360a265fe385100af0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_3_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_3 gain mechanism transfers to unresolved dom_2, with k_a as the saturating driver and k_b as the amplifying control.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for any fitted output shift, dividing the response by (1 + k_b) times c_01(k_a) gives a single positive scale across the full historical batch.",
+          "regime": "Reverify all 44 historical dom_2 rows."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a2f279805ce5f55818361fe4529e44edc502505247f24cf5f145d49ed60d460d",
+  "started_at_utc": "2026-11-30T15:54:51.001403+00:00",
+  "ended_at_utc": "2026-11-30T15:56:35.004252+00:00"
+}

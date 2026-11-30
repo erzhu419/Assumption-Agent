@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9bd2642a18d947248a05e48b6115a655",
+  "run_id": "4fd23a826468da27",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "d1e4712f7dc02a004e6dc3c92e401a8969b95166a77565efa84a158cf56a2107",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4fd23a826468da27_c0002_9s1mctjz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9bd2642a18d947248a05e48b6115a655",
+      "attempt_uuid": "dc34068bf54749df887d5cf27151f64c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_01",
+      "base_theory_sha256": "d1e4712f7dc02a004e6dc3c92e401a8969b95166a77565efa84a158cf56a2107",
+      "request_sha256": "de853478ca3171356cfc96150cd8cc985dcb1e03875f2180180bcd6c0fdb2a17",
+      "known_usage": {
+        "input_tokens": 11202,
+        "cached_input_tokens": 7552,
+        "output_tokens": 2772,
+        "scope1_v2_cost_units": 15493.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15493.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2a8b47bae0b8d26f0a1524d07bb162bde4062842c4571f31623bfd57937681a8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "73c2a82901e740f03aba7fc323308a2b3a168213470e5fd9665abb359733f0ff",
+  "mode": "live",
+  "prompt_tokens": 11202,
+  "uncached_prompt_tokens": 3650,
+  "cached_tokens": 7552,
+  "completion_tokens": 2772,
+  "total_tokens": 13974,
+  "proxy_v1_u_025c_1o": 8310,
+  "proxy_v2_u_010c_4o": 15493,
+  "scope1_v2_cost_units": 15493.2,
+  "wall_ms": 65978.12,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise and decline along one driver. Test transfer first for parsimony, but the reported donor RMSE of 0.043934 exceeds the dom_1 tolerance of 0.042. The independent alternatives leave dom_0 unchanged and test whether a quadratic denominator suffices or a cubic term is warranted. The observed dom_1 response is smooth in s_1, with no clear boundary or systematic dependence on s_0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d1e4712f7dc02a004e6dc3c92e401a8969b95166a77565efa84a158cf56a2107",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 response law transfers to dom_1 after mapping its driver to s_1. The reported match is slightly outside tolerance, so transfer is not yet established.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The shared law reproduces the rise, peak, and decline with dom_1 RMSE at or below 0.042 while keeping dom_0 within its historical tolerance of 0.04.",
+          "regime": "Both observed domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d1e4712f7dc02a004e6dc3c92e401a8969b95166a77565efa84a158cf56a2107",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*s_1/(1+k1*s_1+k2*s_1**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator is a compact independent explanation for the rise and fall in dom_1. The low-driver observations support testing a zero intercept before adding an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly and has one peak near the observed s_1 range of 1.4 to 1.5.",
+          "regime": "Low to intermediate s_1"
+        },
+        {
+          "expected_behavior": "The response continues to decline and eventually decays in proportion to 1/s_1.",
+          "regime": "s_1 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d1e4712f7dc02a004e6dc3c92e401a8969b95166a77565efa84a158cf56a2107",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*s_1/(1+k1*s_1+k2*s_1**2+k3*s_1**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.0,
+          1.5
+        ],
+        "k3": [
+          0.001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic denominator tests whether the curvature of s_1/y across the batch requires a higher-order term. It preserves the linear onset and single peak but predicts a steeper far-tail decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The cubic term reduces systematic residuals across the rising and falling portions relative to the quadratic denominator.",
+          "regime": "Observed dom_1 driver range"
+        },
+        {
+          "expected_behavior": "Once the cubic term dominates, the response decays in proportion to 1/s_1**2 rather than 1/s_1.",
+          "regime": "s_1 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "de853478ca3171356cfc96150cd8cc985dcb1e03875f2180180bcd6c0fdb2a17",
+  "started_at_utc": "2026-11-30T15:36:12.889602+00:00",
+  "ended_at_utc": "2026-11-30T15:37:17.460713+00:00"
+}

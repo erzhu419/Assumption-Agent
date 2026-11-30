@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "964d0dc5c495470f82f20331334847d2",
+  "run_id": "d46c334a1db0217c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d46c334a1db0217c_c0001_02rmgfyx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "964d0dc5c495470f82f20331334847d2",
+      "attempt_uuid": "b0ca59ea1517454e8daee0bedbc41af0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+      "known_usage": {
+        "input_tokens": 9706,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1954,
+        "scope1_v2_cost_units": 10034.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10034.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cb0bd9063316989ff6601ba681910701ca0ef69ac89d750943ae940677e45e6e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_16__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "36214ddfdf389dec6c9c1c19a66f8176617f98d23325c139b830d2a830ae8918",
+  "mode": "live",
+  "prompt_tokens": 9706,
+  "uncached_prompt_tokens": 1386,
+  "cached_tokens": 8320,
+  "completion_tokens": 1954,
+  "total_tokens": 11660,
+  "proxy_v1_u_025c_1o": 5420,
+  "proxy_v2_u_010c_4o": 10034,
+  "scope1_v2_cost_units": 10034.0,
+  "wall_ms": 47795.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, and there is no donor node. A proportional fit can meet the stated tolerance, but the response increments over equal driver steps decline from about 0.160 to 0.113, motivating a smooth concave alternative. The observed range reaches neither zero nor a plateau, so the baseline and eventual saturation remain hypotheses to test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law is a minimal baseline that can meet the current tolerance without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as c_0 approaches zero, and equal increases in c_0 produce equal response increments.",
+          "regime": "Near zero and across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law can improve the local fit without introducing curvature; its intercept is not directly measured.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as c_0 approaches zero, and the slope remains constant beyond the current range.",
+          "regime": "Near zero and above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline exponential approach to saturation explains the steadily shrinking response increments.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and is approximately proportional to c_0.",
+          "regime": "Near zero"
+        },
+        {
+          "expected_behavior": "Response increments for equal driver steps continue to shrink, and the response approaches A.",
+          "regime": "Above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline tests whether the observed concavity can be fit better without forcing the response to vanish at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0.",
+          "regime": "Near zero"
+        },
+        {
+          "expected_behavior": "The response flattens toward A + c0 rather than continuing to rise linearly.",
+          "regime": "Above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+  "started_at_utc": "2026-11-30T15:36:01.061234+00:00",
+  "ended_at_utc": "2026-11-30T15:36:48.145116+00:00"
+}

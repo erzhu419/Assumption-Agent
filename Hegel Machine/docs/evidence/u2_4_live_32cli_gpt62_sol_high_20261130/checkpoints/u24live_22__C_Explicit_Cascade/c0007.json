@@ -1,0 +1,273 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "378abb827a264f11bf06881693546331",
+  "run_id": "d53a44edcda2549b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "f3e4e6e9dcae4040ef6d499369b479ac6a084c1bb0b2f120e04d09c6ebf5bf1a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d53a44edcda2549b_c0007_9u4089rv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "378abb827a264f11bf06881693546331",
+      "attempt_uuid": "018aeee7225b4921a19c83361f07044f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "f3e4e6e9dcae4040ef6d499369b479ac6a084c1bb0b2f120e04d09c6ebf5bf1a",
+      "request_sha256": "35584c127772ca0dd970010d73207db0ad40d15a2abcb666d88b91b7e9563351",
+      "known_usage": {
+        "input_tokens": 14854,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10391,
+        "scope1_v2_cost_units": 48930.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 48930.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "db7768e062a94b3e0f91ecb34d27f784265983ca2ac91d1e69b44f297e39023a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_22__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 14854,
+  "uncached_prompt_tokens": 6534,
+  "cached_tokens": 8320,
+  "completion_tokens": 10391,
+  "total_tokens": 25245,
+  "proxy_v1_u_025c_1o": 19005,
+  "proxy_v2_u_010c_4o": 48930,
+  "scope1_v2_cost_units": 48930.0,
+  "wall_ms": 240465.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 points are consistent with a rising curve that passes through the origin; the new batch extends that curve through a broad peak near h_0 = 1.2 and into a smooth decline. There is no visible break or consistent dependence on h_1. A smooth turnover law can therefore explain both batches without a guard or offset. The other domains remain unchanged: dom_1 offers a prospective transfer test, while the validated c_01 links are not evidence for the new turnover law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f3e4e6e9dcae4040ef6d499369b479ac6a084c1bb0b2f120e04d09c6ebf5bf1a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + k * h_0)**5",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter turnover law explains the early near-linear rise and the sustained decline without a regime boundary or an h_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as h_0 approaches zero, with no additive offset.",
+          "regime": "Small positive h_0"
+        },
+        {
+          "expected_behavior": "The response peaks near h_0 = 1.2 and then declines; far past the peak it falls as h_0 to the power -4.",
+          "regime": "Around and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f3e4e6e9dcae4040ef6d499369b479ac6a084c1bb0b2f120e04d09c6ebf5bf1a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + k * h_0)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.03,
+          1.0
+        ],
+        "p": [
+          2.0,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the decay exponent rather than assuming that the fixed fifth power captures both the peak and the tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to h_0 at small h_0 and has exactly one positive maximum at 1 / (k * (p - 1)).",
+          "regime": "From the historical low range through the peak"
+        },
+        {
+          "expected_behavior": "The log-log slope approaches 1 - p rather than steepening indefinitely.",
+          "regime": "h_0 well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f3e4e6e9dcae4040ef6d499369b479ac6a084c1bb0b2f120e04d09c6ebf5bf1a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 * exp(-d * h_0) / (1 + b * h_0 + c * h_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "b",
+        "c",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "b": [
+          0.05,
+          2.5
+        ],
+        "c": [
+          0.01,
+          1.5
+        ],
+        "d": [
+          0.01,
+          0.85
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator and exponential damping offer a competing smooth law that can fit the peak curvature and tail decay separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response still passes through the origin and changes smoothly from rising to falling.",
+          "regime": "From near zero through the peak"
+        },
+        {
+          "expected_behavior": "Far beyond the peak, the logarithmic slope with respect to h_0 approaches a negative constant, unlike the power-law alternatives.",
+          "regime": "Large positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f3e4e6e9dcae4040ef6d499369b479ac6a084c1bb0b2f120e04d09c6ebf5bf1a",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_driver_turnover(k * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define a reusable turnover curve and instantiate it in dom_0. The narrow n_q range in dom_1 is compatible with a scaled rising limb, but does not establish transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response has a unique peak at input 1/4 and declines thereafter.",
+          "regime": "Nonnegative normalized driver"
+        },
+        {
+          "expected_behavior": "If transfer holds, expanding the n_q range reveals a smooth peak followed by a decline, and input and output scaling aligns that curve with dom_0.",
+          "regime": "Future dom_1 observations beyond the current n_q range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_driver_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "35584c127772ca0dd970010d73207db0ad40d15a2abcb666d88b91b7e9563351",
+  "started_at_utc": "2026-11-30T16:47:28.900510+00:00",
+  "ended_at_utc": "2026-11-30T16:51:23.696333+00:00"
+}

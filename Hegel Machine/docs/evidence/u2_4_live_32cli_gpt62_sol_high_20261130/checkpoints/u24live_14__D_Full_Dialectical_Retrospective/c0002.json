@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "613523ece06f4c62b448814c487e7bb0",
+  "run_id": "a2a0b360b2a728cc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "a9c0871155a618f046a5f8ba946dae14d6599817482259b5cd8a84c84ed302cb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a2a0b360b2a728cc_c0002_4v65fzqr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "613523ece06f4c62b448814c487e7bb0",
+      "attempt_uuid": "1e64071f428c4ef8ba617d7f28ef9c6d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_01",
+      "base_theory_sha256": "a9c0871155a618f046a5f8ba946dae14d6599817482259b5cd8a84c84ed302cb",
+      "request_sha256": "e233dc41c3c2afb7d2eb6ddbf5cffef48a644aa69fe29acf14811d7ba07fed38",
+      "known_usage": {
+        "input_tokens": 11822,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1686,
+        "scope1_v2_cost_units": 11078.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11078.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9d482269852c9804f46d39b73c1eb2c12baff5812b725e1ca4f960f06cd450ca",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_14__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95dd43a49804cc9527a7ec4ac5e2ca0bada4176dfd967dce502953a51e2ebc6d",
+  "mode": "live",
+  "prompt_tokens": 11822,
+  "uncached_prompt_tokens": 3502,
+  "cached_tokens": 8320,
+  "completion_tokens": 1686,
+  "total_tokens": 13508,
+  "proxy_v1_u_025c_1o": 7268,
+  "proxy_v2_u_010c_4o": 11078,
+  "scope1_v2_cost_units": 11078.0,
+  "wall_ms": 40041.47,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported donor match on d_n has RMSE 0.018963, below the dom_1 tolerance of 0.042, making unification the first candidate to verify. The smallest d_n values are consistent with a near-zero intercept, while the largest values flatten smoothly. The second candidate tests the same shape as a reusable operator with separate input and output scales for each domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a9c0871155a618f046a5f8ba946dae14d6599817482259b5cd8a84c84ed302cb",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established dom_0 saturation law can explain dom_1 after mapping k_a to d_n and calibrating the scales for dom_1. No d_m term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After scale alignment, the response is approximately linear near zero and flattens smoothly at large positive input.",
+          "regime": "Held-out d_n values near zero and above the observed range"
+        },
+        {
+          "expected_behavior": "The residuals show no systematic dependence on d_m.",
+          "regime": "Vary d_m at fixed d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a9c0871155a618f046a5f8ba946dae14d6599817482259b5cd8a84c84ed302cb",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_root_saturation(k1 * d_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains can use one normalized saturation operator with domain-specific input and output scales. The dom_0 law is the same operator applied to k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two response curves coincide after rescaling the driver and response in each domain, without an additive offset.",
+          "regime": "Compare dom_0 and dom_1 at matched rescaled driver values"
+        },
+        {
+          "expected_behavior": "The response approaches its fitted plateau from below, with the remaining gap decreasing as the inverse square of d_n.",
+          "regime": "Positive d_n well above the fitted transition scale"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_root_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / sqrt(1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e233dc41c3c2afb7d2eb6ddbf5cffef48a644aa69fe29acf14811d7ba07fed38",
+  "started_at_utc": "2026-11-30T15:31:05.274709+00:00",
+  "ended_at_utc": "2026-11-30T15:31:44.750476+00:00"
+}

@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "bf2d46a3883b4fb9b6e6fa8beb19f7e9",
+  "run_id": "5eac32cb9ce633bf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "2d797098bc0c0425d882a0ab285faebe0e12b4ee2e59fcdd15eb8907689729a9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5eac32cb9ce633bf_c0007_xsd1obn4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bf2d46a3883b4fb9b6e6fa8beb19f7e9",
+      "attempt_uuid": "6a37ede3e7bd46f68b91a94ddb78fff6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_04",
+      "base_theory_sha256": "2d797098bc0c0425d882a0ab285faebe0e12b4ee2e59fcdd15eb8907689729a9",
+      "request_sha256": "bbaceed4675397a25db6b5af876af6b6211d07100bc6ae4c7fe23ae243b2295b",
+      "known_usage": {
+        "input_tokens": 13960,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4926,
+        "scope1_v2_cost_units": 26176.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26176.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dbff0e5a1cbb82364512acfe3def58b376ee850927cb66ff93c89f41c44dd612",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_14__B_Corrected_DynamicLibrary/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2efc6cc0a0aea29c05a23d6b26a0792edc97734f2c640f9469a568be59346e0e",
+  "mode": "live",
+  "prompt_tokens": 13960,
+  "uncached_prompt_tokens": 5640,
+  "cached_tokens": 8320,
+  "completion_tokens": 4926,
+  "total_tokens": 18886,
+  "proxy_v1_u_025c_1o": 12646,
+  "proxy_v2_u_010c_4o": 26176,
+  "scope1_v2_cost_units": 26176.0,
+  "wall_ms": 125463.97,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In all five dom_4 rows, c_01(q_m)/y is nearly affine in q_n, including the smallest and largest observed q_m. The dom_2 preview instead shows y/c_01(m_0) increasing nearly linearly with m_1, and the five dom_3 rows show a similar pattern for b_v and b_w. This supports testing a shared saturation shape with opposite gain directions, not an unchanged donor law or an additive baseline. The proposals leave the validated dom_0 and dom_1 instantiations intact. The full dom_2 batch can test the open explanation debt, while the existing dom_3 sample is too small to establish transfer.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2d797098bc0c0425d882a0ab285faebe0e12b4ee2e59fcdd15eb8907689729a9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / (1 + k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 retains the saturation shape of c_01. The second feature attenuates the response through a denominator that is affine in q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_m, c_01(q_m) divided by the response increases linearly with q_n.",
+          "regime": "Vary q_n while holding q_m positive and fixed."
+        },
+        {
+          "expected_behavior": "The response rises approximately linearly from zero and approaches a plateau. Larger q_n lowers the plateau without changing the saturation shape.",
+          "regime": "Sweep q_m from near zero through the saturation range at fixed q_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2d797098bc0c0425d882a0ab285faebe0e12b4ee2e59fcdd15eb8907689729a9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(m_0) * (A + B * m_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch can test the same saturation shape with direct affine amplification rather than reciprocal attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response divided by c_01(m_0) follows one increasing affine function of m_1 across both previewed and unpreviewed rows.",
+          "regime": "Evaluate the full historical batch at positive m_0."
+        },
+        {
+          "expected_behavior": "At fixed m_1, the response approaches zero with m_0 and levels off at large m_0.",
+          "regime": "Sweep m_0 at fixed m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2d797098bc0c0425d882a0ab285faebe0e12b4ee2e59fcdd15eb8907689729a9",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_signed_gain(q_m, -k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable signed gain on c_01 represents direct amplification and reciprocal attenuation with the same operator. The sign selects the coupling direction and stays fixed within each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Negative scaling of q_n makes the inverse normalized response affine in q_n, with no additive output offset.",
+          "regime": "Held-out dom_4 rows with independent variation of q_m and q_n."
+        },
+        {
+          "expected_behavior": "The same operator with positive coupling scales and separate output amplitudes makes y/c_01(m_0) affine in m_1 and y/c_01(b_v) affine in b_w. After accounting for b_v and b_w, it predicts no systematic dependence on b_u.",
+          "regime": "Full dom_2 batch and additional dom_3 rows that vary b_u independently of b_v and b_w."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_signed_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (2 + abs(__a1) + __a1) / (2 + abs(__a1) - __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bbaceed4675397a25db6b5af876af6b6211d07100bc6ae4c7fe23ae243b2295b",
+  "started_at_utc": "2026-11-30T16:39:24.490106+00:00",
+  "ended_at_utc": "2026-11-30T16:41:27.064208+00:00"
+}

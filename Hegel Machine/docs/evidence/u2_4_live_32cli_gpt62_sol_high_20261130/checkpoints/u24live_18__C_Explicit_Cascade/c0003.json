@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "24f857f788ad455fb8f9748363d9e51a",
+  "run_id": "982dbbec2b4a91a9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "8f264b2c9027da5a01cc5f754b2755737d117cce5d3bcada98de6ef00d24f3e5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_982dbbec2b4a91a9_c0003_4o72w92u",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "24f857f788ad455fb8f9748363d9e51a",
+      "attempt_uuid": "b781d7ef06b646128836fd922503d5ba",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_02",
+      "base_theory_sha256": "8f264b2c9027da5a01cc5f754b2755737d117cce5d3bcada98de6ef00d24f3e5",
+      "request_sha256": "9311288ef126ad85ff4ea3865cb85fcaff5ebf5afba3a7d25ac4d47de80a9d52",
+      "known_usage": {
+        "input_tokens": 11256,
+        "cached_input_tokens": 0,
+        "output_tokens": 1216,
+        "scope1_v2_cost_units": 16120.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16120.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "99c03585ee25f3775454bbf0381d394135683bf53e872890f5ba63921046b1a9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e571eefc2b7b65966abfb821fccb2f8aac45017d14644d669a305c674395d76e",
+  "mode": "live",
+  "prompt_tokens": 11256,
+  "uncached_prompt_tokens": 11256,
+  "cached_tokens": 0,
+  "completion_tokens": 1216,
+  "total_tokens": 12472,
+  "proxy_v1_u_025c_1o": 12472,
+  "proxy_v2_u_010c_4o": 16120,
+  "scope1_v2_cost_units": 16120.0,
+  "wall_ms": 32673.22,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a rising response with diminishing increments, and the reported affine-scale match supports reusing the donor before introducing new structure. The existing law already explains both dom_0 batches; any shared fit must preserve that agreement. A separate saturation operator is a reusable alternative. The offset-free form predicts a zero response at zero input, which neither domain has measured directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8f264b2c9027da5a01cc5f754b2755737d117cce5d3bcada98de6ef00d24f3e5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 saturation law in dom_1 with d_n in the driver role and domain-specific scaling. The reported affine-scale match has RMSE 0.006847, below the dom_1 tolerance of 0.097.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in d_n produce progressively smaller positive response increments.",
+          "regime": "Within and just above the sampled d_n range"
+        },
+        {
+          "expected_behavior": "After accounting for d_n, residuals show no systematic dependence on d_m.",
+          "regime": "Held-out observations spanning d_m at comparable d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8f264b2c9027da5a01cc5f754b2755737d117cce5d3bcada98de6ef00d24f3e5",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_saturation(k1 * d_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor out a unit exponential saturation curve that can be reused with independently fitted input and output scales. The dom_1 call uses d_n and does not require an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly; a reproducible nonzero intercept would reject the offset-free form.",
+          "regime": "Positive d_n below the observed minimum of 0.08"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau from below.",
+          "regime": "Positive d_n well above the observed maximum of 0.9"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9311288ef126ad85ff4ea3865cb85fcaff5ebf5afba3a7d25ac4d47de80a9d52",
+  "started_at_utc": "2026-11-30T15:37:34.198750+00:00",
+  "ended_at_utc": "2026-11-30T15:38:06.871982+00:00"
+}

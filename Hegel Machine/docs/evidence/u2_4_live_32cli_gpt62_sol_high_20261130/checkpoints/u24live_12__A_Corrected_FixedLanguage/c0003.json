@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "94886a35658a4dca961b67287bdb9aeb",
+  "run_id": "4fd23a826468da27",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1fbbbad88a4709adbb39c1e33358813cc7a70a605907aa11e8143d9a10fb0643",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4fd23a826468da27_c0003_qroq9b5i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "94886a35658a4dca961b67287bdb9aeb",
+      "attempt_uuid": "efcbb2942bf6419fa5bc4d26092912e0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_02",
+      "base_theory_sha256": "1fbbbad88a4709adbb39c1e33358813cc7a70a605907aa11e8143d9a10fb0643",
+      "request_sha256": "4320a941e0052b8e587120d9b194d47d23938e76c4216bbda41e4c26cdb49225",
+      "known_usage": {
+        "input_tokens": 12767,
+        "cached_input_tokens": 7552,
+        "output_tokens": 3888,
+        "scope1_v2_cost_units": 21522.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21522.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3051b3de7dc2f4500ab2cccb27602450e83f0a25b4872db0e9a85ee36bc5b685",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ef530330355122d2756ec643e38d0ebd6afaaf0c4714c30635b09c14df4c11d",
+  "mode": "live",
+  "prompt_tokens": 12767,
+  "uncached_prompt_tokens": 5215,
+  "cached_tokens": 7552,
+  "completion_tokens": 3888,
+  "total_tokens": 16655,
+  "proxy_v1_u_025c_1o": 10991,
+  "proxy_v2_u_010c_4o": 21522,
+  "scope1_v2_cost_units": 21522.2,
+  "wall_ms": 97556.65,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Nearby h_0 values show substantial response differences that track h_1. Accounting for an affine amplitude in h_1 reveals a rise and decline in h_0 resembling the earlier one-driver curves. Neither donor can represent this modulation unchanged, so the candidates add a smooth dom_2 law without altering the validated historical branches. The low-h_0 behavior supports testing a zero baseline first, but no observation is at h_0 = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1fbbbad88a4709adbb39c1e33358813cc7a70a605907aa11e8143d9a10fb0643",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "h_0*(A+B*h_1)/(1+k1*h_0)**p",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          2.0
+        ],
+        "p": [
+          1.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shifted-power response seen in earlier domains is a useful candidate envelope for dom_2, but its amplitude must vary with h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine and increasing in h_1. The slope is greatest near the same h_0 peak as the response itself.",
+          "regime": "Vary h_1 at fixed positive h_0 within the observed ranges."
+        },
+        {
+          "expected_behavior": "At fixed h_1, the response starts near zero, peaks near h_0 = 1.5, and declines across the upper observed range.",
+          "regime": "Sweep h_0 while holding h_1 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1fbbbad88a4709adbb39c1e33358813cc7a70a605907aa11e8143d9a10fb0643",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "h_0*(A+B*h_1)/(1+k1*h_0+k2*h_0**2+k3*h_0**3)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ],
+        "k3": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic denominator allows the rising curvature and the decline after the peak to vary independently of the shifted-power shape, while preserving the same amplitude modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing the response by the fitted affine amplitude in h_1 collapses the measurements onto one curve with a common peak.",
+          "regime": "Measure several fixed h_1 levels over the observed h_0 range."
+        },
+        {
+          "expected_behavior": "If the fitted cubic term is positive and becomes dominant, the response at fixed h_1 decays as h_0 to the power of minus two.",
+          "regime": "Extend h_0 beyond the observed upper range while holding h_1 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1fbbbad88a4709adbb39c1e33358813cc7a70a605907aa11e8143d9a10fb0643",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0+h_0*(A+B*h_1)/(1+k1*h_0+k2*h_0**2+k3*h_0**3)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ],
+        "k3": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests the zero-response assumption without changing how h_1 modulates the envelope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All h_1 slices converge to the same fitted intercept c0 as h_0 approaches zero. A reproducibly nonzero intercept would distinguish this model from both offset-free candidates.",
+          "regime": "Measure near h_0 = 0 at several h_1 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4320a941e0052b8e587120d9b194d47d23938e76c4216bbda41e4c26cdb49225",
+  "started_at_utc": "2026-11-30T15:37:18.000105+00:00",
+  "ended_at_utc": "2026-11-30T15:38:53.240884+00:00"
+}

@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "66f0510fd3284b2eb2c74251be3abf14",
+  "run_id": "657f1faa307c387e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_657f1faa307c387e_c0001_3e_90is0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "66f0510fd3284b2eb2c74251be3abf14",
+      "attempt_uuid": "c6bdcee21cab4cc08d70c233cdca7c1b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+      "known_usage": {
+        "input_tokens": 10821,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2053,
+        "scope1_v2_cost_units": 11545.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11545.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "963e0cc2f97c54dd6dc8f94fc0b5ea9bf4db1bc86154ee34311b247dd6d841fe",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_06__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "edb8994207e475cbbf4e5929746d7ac157f4a325309dd3ea03c1a666dbec8d7c",
+  "mode": "live",
+  "prompt_tokens": 10821,
+  "uncached_prompt_tokens": 2501,
+  "cached_tokens": 8320,
+  "completion_tokens": 2053,
+  "total_tokens": 12874,
+  "proxy_v1_u_025c_1o": 6634,
+  "proxy_v2_u_010c_4o": 11545,
+  "scope1_v2_cost_units": 11545.0,
+  "wall_ms": 50371.49,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all 44 rows, y rises nearly linearly at small q_m and smoothly flattens at large q_m. The ratio y * sqrt(1 + q_m**2) / q_m is nearly constant across the observed range despite variation in q_n. This favors a one-parameter saturation law; a fitted transition scale and offset are nested alternatives for testing whether the extra parameters are warranted. There are no earlier batches or active donor nodes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * q_m / sqrt(1 + q_m**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A one-parameter saturation law explains the rise and flattening without an offset or dependence on q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with slope A.",
+          "regime": "q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, with the gap shrinking in proportion to 1/q_m**2.",
+          "regime": "q_m well above the observed range"
+        },
+        {
+          "expected_behavior": "Changing q_n produces no systematic change in the response.",
+          "regime": "q_m held fixed while q_n varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * q_m / sqrt(1 + k1 * q_m**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law can fit an independent transition scale while preserving the zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with slope A.",
+          "regime": "q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response reaches 1/sqrt(2) of its plateau at q_m = 1/sqrt(k1) and approaches A/sqrt(k1) at large q_m.",
+          "regime": "q_m spans the transition and plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * q_m / sqrt(1 + k1 * q_m**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline is a testable alternative because the batch contains no observation at q_m = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "q_m at or near zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A/sqrt(k1), and its slope tends to zero.",
+          "regime": "q_m well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+  "started_at_utc": "2026-11-30T15:23:43.790532+00:00",
+  "ended_at_utc": "2026-11-30T15:24:33.407309+00:00"
+}

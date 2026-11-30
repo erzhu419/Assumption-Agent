@@ -1,0 +1,102 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "36ae698be575424b8c898bb17fa802ff",
+  "run_id": "382e98ae713c9ef8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_382e98ae713c9ef8_c0001_rvjnuthn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "36ae698be575424b8c898bb17fa802ff",
+      "attempt_uuid": "b086c8168d3f492bb92e5050e29a1462",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "1165c976712dbdb1ea7937d7a0de8fc215da6a3c7350118e439fd011f48fe910",
+      "known_usage": {
+        "input_tokens": 10257,
+        "cached_input_tokens": 8320,
+        "output_tokens": 975,
+        "scope1_v2_cost_units": 6669.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6669.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "acc89e08f53cb8fda8d9913a9c9a2f32129c52c35b818f0d7f0173e13394b4c2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_30__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9261a570e968dcedbe6208db0364334a721aeb2839efa11978a35d449dd4f826",
+  "mode": "live",
+  "prompt_tokens": 10257,
+  "uncached_prompt_tokens": 1937,
+  "cached_tokens": 8320,
+  "completion_tokens": 975,
+  "total_tokens": 11232,
+  "proxy_v1_u_025c_1o": 4992,
+  "proxy_v2_u_010c_4o": 6669,
+  "scope1_v2_cost_units": 6669.0,
+  "wall_ms": 28601.64,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response is nearly linear in f_0 across all 24 rows. A line through the origin that matches the upper end would overpredict the lowest observations, so retain a fitted intercept. The observed deviations do not require curvature or an f_1 term at the stated tolerance of 0.035.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * f_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law in f_0 explains the first batch in dom_0 without requiring f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_0 produce equal increments in the mean response across the observed range.",
+          "regime": "Sweeps of f_0 from approximately 0.11 to 1.35 at fixed f_1"
+        },
+        {
+          "expected_behavior": "Changing f_1 does not systematically shift the mean response.",
+          "regime": "Replicated measurements at fixed f_0 with f_1 varied across its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1165c976712dbdb1ea7937d7a0de8fc215da6a3c7350118e439fd011f48fe910",
+  "started_at_utc": "2026-11-30T15:59:26.198709+00:00",
+  "ended_at_utc": "2026-11-30T15:59:54.093990+00:00"
+}

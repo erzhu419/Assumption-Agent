@@ -1,0 +1,160 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3db39629b26545d8acfe675ca6d7a377",
+  "run_id": "d35d977b77708566",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d35d977b77708566_c0001_t8838n9s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3db39629b26545d8acfe675ca6d7a377",
+      "attempt_uuid": "4482208c3dae47c78d093cd791497ad2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+      "known_usage": {
+        "input_tokens": 10707,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3966,
+        "scope1_v2_cost_units": 19083.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19083.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "001bed2f57c58afc1d5ef60f4dc101d8f178d146c3fc1b4b6d7331bbbaf98873",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_24__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 10707,
+  "uncached_prompt_tokens": 2387,
+  "cached_tokens": 8320,
+  "completion_tokens": 3966,
+  "total_tokens": 14673,
+  "proxy_v1_u_025c_1o": 8433,
+  "proxy_v2_u_010c_4o": 19083,
+  "scope1_v2_cost_units": 19083.0,
+  "wall_ms": 89087.35,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0. The response starts with a nearly linear rise, peaks near w_p = 1.35, and declines smoothly through the largest sampled value. The low-driver points are consistent with a zero intercept, the upper end shows no leveling that calls for an offset, and the scatter gives no clear reason to include w_q. The exponential model is the leading candidate; measurements farther past the peak would distinguish its tail from power-law attenuation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * w_p)) * exp(-k2 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the full observed range of w_p without a baseline or a w_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "Once the rising factor has saturated, log(y) approaches a straight line with slope -k2.",
+          "regime": "w_p well above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.03,
+          3.0
+        ],
+        "p": [
+          1.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise opposed by power-law attenuation is an alternative explanation for the same smooth peak, with a slower decline outside the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The decline approaches a power law with log-log slope 1-p; the semilog slope tends to zero instead of remaining negative and constant.",
+          "regime": "k1*w_p is much greater than 1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+  "started_at_utc": "2026-11-30T15:59:20.129265+00:00",
+  "ended_at_utc": "2026-11-30T16:00:46.789418+00:00"
+}

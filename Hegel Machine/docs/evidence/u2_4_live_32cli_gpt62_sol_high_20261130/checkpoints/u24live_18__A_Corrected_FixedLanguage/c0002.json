@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4889f029c3bd431fa70bea1c9e7c574d",
+  "run_id": "61d375e45e6f2849",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_61d375e45e6f2849_c0002_5rwzl0gv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4889f029c3bd431fa70bea1c9e7c574d",
+      "attempt_uuid": "921427a72f2e4a2daa8cda7ed23fa551",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_01",
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "request_sha256": "e905e149c67bb598a9977c0fedd1bc00dd9d562487257a5430f3d23f2ef82232",
+      "known_usage": {
+        "input_tokens": 9706,
+        "cached_input_tokens": 0,
+        "output_tokens": 1169,
+        "scope1_v2_cost_units": 14382.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14382.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "abda8c075d27adadae553f1c84fe610aa99aaacdb01b5c1f913e64ec07f03adf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_18__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b8d162a26cb24cdfb7476f622be4a5c143e2b75138b2015dc959467bbcd9dd06",
+  "mode": "live",
+  "prompt_tokens": 9706,
+  "uncached_prompt_tokens": 9706,
+  "cached_tokens": 0,
+  "completion_tokens": 1169,
+  "total_tokens": 10875,
+  "proxy_v1_u_025c_1o": 10875,
+  "proxy_v2_u_010c_4o": 14382,
+  "scope1_v2_cost_units": 14382.0,
+  "wall_ms": 30866.28,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Response gains per unit k_a decline smoothly from the historical batch into the current batch. In the current batch, gains over equal steps shrink by roughly a constant ratio, favoring exponential saturation over a sharp regime boundary. The low-end data are consistent with a zero baseline but do not measure it directly, so the zero-baseline law is ranked first and the offset variant second.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One zero-baseline exponential saturation law accounts for both batches in dom_0. The earlier linear fit approximates the low-k_a portion of the curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1.",
+          "regime": "As k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to increase, but equal increments in k_a produce progressively smaller gains as the response approaches A.",
+          "regime": "At and beyond the observed upper end, k_a = 0.92"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*k_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether saturation explains both batches without imposing an exact zero response at k_a = 0, which has not been observed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0; measurements nearer zero can distinguish a reproducible offset from the zero-baseline law.",
+          "regime": "At or below the smallest sampled k_a, 0.05"
+        },
+        {
+          "expected_behavior": "For a fixed positive step in k_a, successive response gains shrink by a constant factor despite the additive baseline.",
+          "regime": "Equally spaced k_a measurements through and above the upper observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e905e149c67bb598a9977c0fedd1bc00dd9d562487257a5430f3d23f2ef82232",
+  "started_at_utc": "2026-11-30T15:35:22.301704+00:00",
+  "ended_at_utc": "2026-11-30T15:35:52.529365+00:00"
+}

@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 8,
+  "call_uuid": "cb1a030508cd422c8808b7a5ef8481fc",
+  "run_id": "982dbbec2b4a91a9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "d02672fc815080666f3621c001603d2d6c26f2e115d2bc2155a1b6b0bed7e5f8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_982dbbec2b4a91a9_c0008_ie_f7o1l",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cb1a030508cd422c8808b7a5ef8481fc",
+      "attempt_uuid": "52b2c1b45d9b44439909100f665f36ac",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_06",
+      "base_theory_sha256": "d02672fc815080666f3621c001603d2d6c26f2e115d2bc2155a1b6b0bed7e5f8",
+      "request_sha256": "45be5e9258cf873368af77e303a9eef8f5d3134df7067d4539d15e99ff82d5d5",
+      "known_usage": {
+        "input_tokens": 15344,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5512,
+        "scope1_v2_cost_units": 29904.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29904.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fa790bdfb17b530b38870c3dc7ba1f5844bff17d8da96e4e50ba38adc33072f0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0008_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d11ae7feec57098e41c42c5aef395b8a6d793cfa4b3a98ba65340e54b5f29a0f",
+  "mode": "live",
+  "prompt_tokens": 15344,
+  "uncached_prompt_tokens": 7024,
+  "cached_tokens": 8320,
+  "completion_tokens": 5512,
+  "total_tokens": 20856,
+  "proxy_v1_u_025c_1o": 14616,
+  "proxy_v2_u_010c_4o": 29904,
+  "scope1_v2_cost_units": 29904.0,
+  "wall_ms": 161743.13,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Earlier dom_0 batches rise from near zero over k_a = 0.05\u20130.92, while the new batch declines smoothly over 3.2\u20135.8. A positive monotone saturation curve cannot explain both. Multiplying saturation by exponential attenuation gives a single zero-offset law with a smooth peak in the unsampled gap. The local revisions preserve the validated transfers as they stand; revising c_01 itself is a separate hypothesis because dom_1 has only been observed on the rising branch. The data do not require changing c_02.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d02672fc815080666f3621c001603d2d6c26f2e115d2bc2155a1b6b0bed7e5f8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k_a) * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.001,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep the transferred saturation rate fixed and test whether a local exponential attenuation and an output scale explain the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises with the low-drive curvature inherited from c_01.",
+          "regime": "k_a near zero"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum in the unmeasured gap and declines across the new batch.",
+          "regime": "k_a from 0.92 through 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d02672fc815080666f3621c001603d2d6c26f2e115d2bc2155a1b6b0bed7e5f8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * k_a) * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          2.0
+        ],
+        "k2": [
+          0.001,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the borrowed saturation curve to rescale along the input axis so that the early rise and the late decline can jointly identify the two rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single input scale, output scale, and attenuation rate reproduce both early batches and the late batch without an offset or a regime boundary.",
+          "regime": "All observed dom_0 batches"
+        },
+        {
+          "expected_behavior": "The response peaks once, near k_a = 2.7, then declines.",
+          "regime": "Unmeasured gap between k_a = 0.92 and k_a = 3.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d02672fc815080666f3621c001603d2d6c26f2e115d2bc2155a1b6b0bed7e5f8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.001,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the same attenuated saturation law directly as a local revision, leaving the shared concept and other domain nodes unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero and remains positive.",
+          "regime": "Small positive k_a"
+        },
+        {
+          "expected_behavior": "Once the rising factor has saturated, equal increments in k_a produce approximately equal fractional decreases rather than a finite plateau.",
+          "regime": "k_a beyond the observed high-drive range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d02672fc815080666f3621c001603d2d6c26f2e115d2bc2155a1b6b0bed7e5f8",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(k_a)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Revise c_01 to include attenuation only if the upgraded concept preserves the validated transfer to dom_1 while explaining the extended dom_0 range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The revised concept explains all three dom_0 batches and keeps the historical dom_1 observations within tolerance under the validated role binding and output scaling.",
+          "regime": "Historical dom_0 and dom_1 ranges plus the current dom_0 batch"
+        },
+        {
+          "expected_behavior": "If the shared revision transfers beyond the observed range, dom_1 also turns over when d_n reaches the corresponding high-drive regime.",
+          "regime": "Future dom_1 measurements above its historical d_n range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            0.2,
+            3.0
+          ],
+          "p2": [
+            0.001,
+            0.25
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "45be5e9258cf873368af77e303a9eef8f5d3134df7067d4539d15e99ff82d5d5",
+  "started_at_utc": "2026-11-30T16:39:25.613970+00:00",
+  "ended_at_utc": "2026-11-30T16:42:03.167971+00:00"
+}

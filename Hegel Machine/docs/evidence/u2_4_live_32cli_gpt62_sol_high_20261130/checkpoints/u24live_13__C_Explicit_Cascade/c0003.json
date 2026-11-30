@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "81efad2ea5ab4eccbcf7666c19d67d30",
+  "run_id": "f632ba759f48dc5e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "f2eec4f3e7a8460a96056721bb0dc9ed2469909eddacc57d045d42b5728c019c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f632ba759f48dc5e_c0003_ri4a6h2d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "81efad2ea5ab4eccbcf7666c19d67d30",
+      "attempt_uuid": "346abb248d7b479ebae6a67c291e959c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_02",
+      "base_theory_sha256": "f2eec4f3e7a8460a96056721bb0dc9ed2469909eddacc57d045d42b5728c019c",
+      "request_sha256": "a9f07495f374a9ed8443b085037864d584be407d37b23fe24211f16da1c91c09",
+      "known_usage": {
+        "input_tokens": 13446,
+        "cached_input_tokens": 0,
+        "output_tokens": 2809,
+        "scope1_v2_cost_units": 24682.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24682.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b1c6f790715ad1d387871fee43554725845e1c4da1f3d087490eb7bf0cb1f84d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "822247cbfc8162b60190afa2d446a88801b8fc1b22c463a3ca431fe63dca28d0",
+  "mode": "live",
+  "prompt_tokens": 13446,
+  "uncached_prompt_tokens": 13446,
+  "cached_tokens": 0,
+  "completion_tokens": 2809,
+  "total_tokens": 16255,
+  "proxy_v1_u_025c_1o": 16255,
+  "proxy_v2_u_010c_4o": 24682,
+  "scope1_v2_cost_units": 24682.0,
+  "wall_ms": 81650.81,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, dividing the response by c_01(g_a) gives an approximately affine function of g_b across both rising and near-saturated rows. A one-input donor cannot explain the response differences at nearly equal g_a, so the candidates transfer the validated curve without merging domains. The smallest g_a rows are consistent with a zero baseline, and the largest g_a rows support a g_b-dependent plateau. The validated constant-gain explanations in dom_0 and dom_1 remain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f2eec4f3e7a8460a96056721bb0dc9ed2469909eddacc57d045d42b5728c019c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(g_a) * (A + B * g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturation curve explains the response to g_a when its amplitude is allowed to vary affinely with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the response vanishes quadratically as g_a approaches zero and approaches a g_b-dependent plateau at high g_a.",
+          "regime": "Sweep g_a at fixed g_b."
+        },
+        {
+          "expected_behavior": "The response increases linearly with g_b, with a steeper slope at larger g_a until the slope saturates.",
+          "regime": "Sweep g_b at several fixed positive values of g_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f2eec4f3e7a8460a96056721bb0dc9ed2469909eddacc57d045d42b5728c019c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(g_a) * (A + B * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the same gain-modulated curve needs a constant background response; the current rows do not establish one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All g_b levels converge to the same fitted background c0, rather than necessarily to zero.",
+          "regime": "Measure near-zero g_a at several g_b levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f2eec4f3e7a8460a96056721bb0dc9ed2469909eddacc57d045d42b5728c019c",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(g_a) * (A + B * g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Package affine gain modulation of the validated saturation curve as a reusable two-input concept without revising the existing concept or its historical instances.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Holding the second input fixed recovers a constant multiple of c_01. Changing the second input changes the amplitude but not the first input required to reach half the plateau.",
+          "regime": "Compare first-input sweeps at distinct fixed levels of the second input."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_affine_gain_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (A + B * __a1)",
+        "parameter_names": [
+          "A",
+          "B"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a9f07495f374a9ed8443b085037864d584be407d37b23fe24211f16da1c91c09",
+  "started_at_utc": "2026-11-30T15:33:10.363007+00:00",
+  "ended_at_utc": "2026-11-30T15:34:30.768483+00:00"
+}

@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ff536a6bac0942e78d53c1e66b6d20c7",
+  "run_id": "aa8e3af27352eccd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "732e321cad5d3a3645a96303b4c2af1b4cd80410b8ee64c343b00bfb30d9f685",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aa8e3af27352eccd_c0005_lzatukj1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ff536a6bac0942e78d53c1e66b6d20c7",
+      "attempt_uuid": "5e5fabcc2a004fbfb149c1a2c039be4f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_04",
+      "base_theory_sha256": "732e321cad5d3a3645a96303b4c2af1b4cd80410b8ee64c343b00bfb30d9f685",
+      "request_sha256": "c4af457923ef1b83184fc15a6cb2267330170c3777538879cef51c6db673bc9b",
+      "known_usage": {
+        "input_tokens": 13929,
+        "cached_input_tokens": 0,
+        "output_tokens": 2175,
+        "scope1_v2_cost_units": 22629.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22629.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "09645038e165c3fbf6a9cf0d8a52053b15a7dc5b5f0696ea63b39cd0d71d61b5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_13__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ccb1493296c6806cb2a03b75308ae2e235fcd5c8e4c9817af47f1f4745e32561",
+  "mode": "live",
+  "prompt_tokens": 13929,
+  "uncached_prompt_tokens": 13929,
+  "cached_tokens": 0,
+  "completion_tokens": 2175,
+  "total_tokens": 16104,
+  "proxy_v1_u_025c_1o": 16104,
+  "proxy_v2_u_010c_4o": 22629,
+  "scope1_v2_cost_units": 22629.0,
+  "wall_ms": 53323.66,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_4 observations are consistent with the historical quadratic-onset saturation kernel in p_0, but dividing out that kernel leaves a plateau height that is approximately reciprocal, not constant or affine, in p_1. This supports a new branch rather than direct reuse of a donor. The smallest-p_0 observation is consistent with a zero baseline, so neither candidate adds an offset. Both leave the validated historical branches unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "732e321cad5d3a3645a96303b4c2af1b4cd80410b8ee64c343b00bfb30d9f685",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0 ** 2)) / (1 + p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_0 drives a quadratic onset and smooth saturation, while p_1 reduces the saturation level by a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically as p_0 approaches zero.",
+          "regime": "Small p_0 at fixed nonnegative p_1"
+        },
+        {
+          "expected_behavior": "The plateau is proportional to 1 / (1 + p_1), so raising p_1 from 0 to 1 halves it.",
+          "regime": "Large p_0 with p_1 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "732e321cad5d3a3645a96303b4c2af1b4cd80410b8ee64c343b00bfb30d9f685",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0 ** 2)) / (1 + k2 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ],
+        "k2": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same zero-offset saturation law applies, but the attenuation scale of p_1 can be fitted rather than fixed at one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing p_1 rescales the response without changing the p_0 value at which it reaches half of its own plateau.",
+          "regime": "Sweeps of p_0 at several fixed nonnegative p_1 values"
+        },
+        {
+          "expected_behavior": "The reciprocal plateau height is affine in p_1; the plateau halves from its p_1 = 0 value at p_1 = 1 / k2.",
+          "regime": "Large p_0 with p_1 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c4af457923ef1b83184fc15a6cb2267330170c3777538879cef51c6db673bc9b",
+  "started_at_utc": "2026-11-30T15:27:48.604184+00:00",
+  "ended_at_utc": "2026-11-30T15:28:41.272547+00:00"
+}

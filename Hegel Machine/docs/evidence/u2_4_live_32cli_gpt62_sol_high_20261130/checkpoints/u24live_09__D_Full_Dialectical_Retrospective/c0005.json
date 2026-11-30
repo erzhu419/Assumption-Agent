@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "8eb38c0141084d93ba42167f4c066c16",
+  "run_id": "4aef8a3e1ac08100",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "f8e3906670c2d97b870df13890b8b09a9fa587129e836e084801079305f7dd4c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4aef8a3e1ac08100_c0005_cli2mgtz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8eb38c0141084d93ba42167f4c066c16",
+      "attempt_uuid": "9933ebbcc71a402ea5345ded5f7a0efc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_04",
+      "base_theory_sha256": "f8e3906670c2d97b870df13890b8b09a9fa587129e836e084801079305f7dd4c",
+      "request_sha256": "ea1055d2fca32da8d82ea8ba9f511549af8c33bc0ffdc25c2586f2b46d7b3dd1",
+      "known_usage": {
+        "input_tokens": 14882,
+        "cached_input_tokens": 0,
+        "output_tokens": 2150,
+        "scope1_v2_cost_units": 23482.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23482.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fc3eb67e53a5e4742af0b794b946c36124bcba98b1971dcdb937ee6286f55e74",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_09__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e2007118db0220cce8dfb81cc535f017cff773e36e464083578fdb017b6bd33",
+  "mode": "live",
+  "prompt_tokens": 14882,
+  "uncached_prompt_tokens": 14882,
+  "cached_tokens": 0,
+  "completion_tokens": 2150,
+  "total_tokens": 17032,
+  "proxy_v1_u_025c_1o": 17032,
+  "proxy_v2_u_010c_4o": 23482,
+  "scope1_v2_cost_units": 23482.0,
+  "wall_ms": 54498.82,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 rows, c_01(n_p) divided by the observed response is approximately an increasing affine function of n_q. This supports transferring the pulse shape but not the increasing affine gain used in dom_2 and dom_3. The zero-baseline law is the simpler candidate; the offset variant tests for a background where the pulse is small. Neither candidate changes a historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f8e3906670c2d97b870df13890b8b09a9fa587129e836e084801079305f7dd4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 reuses the validated pulse shape with a reciprocal gain that decreases as n_q increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, peaks near n_p = 1.7, and then decays. Changing n_q changes the peak height but not its location.",
+          "regime": "Sweep n_p at fixed nonnegative n_q."
+        },
+        {
+          "expected_behavior": "The reciprocal response increases affinely with n_q.",
+          "regime": "Sweep n_q at fixed positive n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f8e3906670c2d97b870df13890b8b09a9fa587129e836e084801079305f7dd4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same reciprocal modulation may act on the pulse above a constant background; the current rows do not reach n_p = 0 to measure that background directly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline c0 for every tested n_q.",
+          "regime": "Approach n_p = 0 or extend well into the decaying tail at fixed n_q."
+        },
+        {
+          "expected_behavior": "After subtracting c0, the reciprocal response increases affinely with n_q.",
+          "regime": "Sweep n_q at fixed positive n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ea1055d2fca32da8d82ea8ba9f511549af8c33bc0ffdc25c2586f2b46d7b3dd1",
+  "started_at_utc": "2026-11-30T15:27:46.828568+00:00",
+  "ended_at_utc": "2026-11-30T15:28:40.672087+00:00"
+}

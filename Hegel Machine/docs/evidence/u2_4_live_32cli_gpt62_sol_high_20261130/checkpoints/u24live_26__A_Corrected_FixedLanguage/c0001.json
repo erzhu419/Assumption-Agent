@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "297cdf2f596f4ffe8d29c51d950e46cb",
+  "run_id": "d103322ca9ca7161",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_26_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d103322ca9ca7161_c0001_ekj70fv8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "297cdf2f596f4ffe8d29c51d950e46cb",
+      "attempt_uuid": "5c084b73e1134f6da5f6fe02550b4060",
+      "attempt_index": 1,
+      "evidence_id": "u24live_26_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "20cbf201bd4306114fbedf951da067d97f041ca05c0b0edf1a7c43ae4c69dc53",
+      "known_usage": {
+        "input_tokens": 10040,
+        "cached_input_tokens": 7552,
+        "output_tokens": 4319,
+        "scope1_v2_cost_units": 20519.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20519.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9eb3f2060087dfa14cdba31ecbae06e58ef9f61702ff62531cb59e46ef188817",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_26__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1b7b4d70b6faaefd1e4100400d5e8118594b294a9dac66891e91e81c4a8d9d0c",
+  "mode": "live",
+  "prompt_tokens": 10040,
+  "uncached_prompt_tokens": 2488,
+  "cached_tokens": 7552,
+  "completion_tokens": 4319,
+  "total_tokens": 14359,
+  "proxy_v1_u_025c_1o": 8695,
+  "proxy_v2_u_010c_4o": 20519,
+  "scope1_v2_cost_units": 20519.2,
+  "wall_ms": 103979.04,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no active donor. The response rises nearly linearly at the smallest h_0 values and flattens smoothly at the largest; the observations show no sharp boundary or clear need for h_1. The simplest proposal uses a zero-baseline algebraic saturation. Because the batch contains no measurement at exactly zero, an offset is a useful alternative. A free exponent separately tests the assumed rate of approach to the plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0/sqrt(k1**2 + h_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter saturation law captures the nearly linear rise at small h_0 and the gradual flattening at large h_0 without using h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A/k1.",
+          "regime": "h_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, with the gap shrinking in proportion to 1/h_0**2.",
+          "regime": "h_0 well above k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*h_0/sqrt(k1**2 + h_0**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset tests whether the apparent near-zero baseline differs measurably from zero while preserving the same saturation shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being forced through zero.",
+          "regime": "h_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 with an inverse-square gap.",
+          "regime": "h_0 well above k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0/(k1**p1 + h_0**p1)**(1/p1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "p1": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted transition exponent tests whether the curvature is better explained by a different saturation rate than by a shifted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response still tends to zero with initial slope A/k1.",
+          "regime": "h_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to A decays in proportion to 1/h_0**p1; p1 equal to 2 recovers the simpler law.",
+          "regime": "h_0 well above k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "20cbf201bd4306114fbedf951da067d97f041ca05c0b0edf1a7c43ae4c69dc53",
+  "started_at_utc": "2026-11-30T15:47:21.021158+00:00",
+  "ended_at_utc": "2026-11-30T15:49:02.898898+00:00"
+}

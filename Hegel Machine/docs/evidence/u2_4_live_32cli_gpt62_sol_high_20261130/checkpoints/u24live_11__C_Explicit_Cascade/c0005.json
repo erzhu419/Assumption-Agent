@@ -1,0 +1,186 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f3a50cd8ca324fc9b9bbe5070dc6b375",
+  "run_id": "37ea4146115b7d82",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "b5e5e8c0f9cd74c763fa02a54d93892b62b140637133ff57f6e81defdcc78ea5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_37ea4146115b7d82_c0005_tw81azi_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f3a50cd8ca324fc9b9bbe5070dc6b375",
+      "attempt_uuid": "896800a3214c4a20abf23de6d6699215",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "b5e5e8c0f9cd74c763fa02a54d93892b62b140637133ff57f6e81defdcc78ea5",
+      "request_sha256": "644967e8674985f5bb7bc5ad5de19613a23af96f98fa30f11d99a067846d4769",
+      "known_usage": {
+        "input_tokens": 14360,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3775,
+        "scope1_v2_cost_units": 21972.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21972.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "48724427dedb458f0c58e8d22ce7c687d89426145a32b3aa60ac3bdc5c066b83",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_11__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 14360,
+  "uncached_prompt_tokens": 6040,
+  "cached_tokens": 8320,
+  "completion_tokens": 3775,
+  "total_tokens": 18135,
+  "proxy_v1_u_025c_1o": 11895,
+  "proxy_v2_u_010c_4o": 21972,
+  "scope1_v2_cost_units": 21972.0,
+  "wall_ms": 108895.24,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After dividing out the validated saturating driver response, the dom_2 preview is consistent with the increasing affine gain already represented by c_coupled. In dom_4, the normalized response instead decreases with b_v, and its reciprocal is nearly affine in b_v. The saturating response transfers, but the reinforcing coupling does not. The zero-offset law accounts for both the smallest and largest observed driver values; the offset variant tests a baseline that the five rows do not independently establish. Neither proposal changes the validated explanations in dom_0, dom_1, or dom_3.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b5e5e8c0f9cd74c763fa02a54d93892b62b140637133ff57f6e81defdcc78ea5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_coupled(d_m, d_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch can reuse the validated coupled response with only an output rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive d_m, the response increases affinely with d_n; its slope and intercept are linked by the donor concept.",
+          "regime": "Vary d_n at fixed d_m."
+        },
+        {
+          "expected_behavior": "The response approaches zero approximately linearly in d_m.",
+          "regime": "Approach d_m = 0 from above at fixed d_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b5e5e8c0f9cd74c763fa02a54d93892b62b140637133ff57f6e81defdcc78ea5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(b_u) / (1 + k1 * b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 retains the validated saturating driver response, but b_v suppresses it through a reciprocal affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls with b_v, and its reciprocal rises affinely with b_v.",
+          "regime": "Vary nonnegative b_v at fixed positive b_u."
+        },
+        {
+          "expected_behavior": "The response is approximately linear through zero at low b_u and approaches a finite plateau at high b_u. Increasing b_v lowers that plateau.",
+          "regime": "Sweep b_u at fixed nonnegative b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b5e5e8c0f9cd74c763fa02a54d93892b62b140637133ff57f6e81defdcc78ea5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(b_u) / (1 + k1 * b_v) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset tests whether dom_4 has a background response independent of both inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline for every fixed b_v.",
+          "regime": "Approach b_u = 0 from above at several nonnegative b_v values."
+        },
+        {
+          "expected_behavior": "The reciprocal of the response above the baseline rises affinely with b_v.",
+          "regime": "Vary nonnegative b_v at fixed positive b_u."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "644967e8674985f5bb7bc5ad5de19613a23af96f98fa30f11d99a067846d4769",
+  "started_at_utc": "2026-11-30T15:28:09.173168+00:00",
+  "ended_at_utc": "2026-11-30T15:29:55.927553+00:00"
+}

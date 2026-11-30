@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 8,
+  "call_uuid": "65a97ce3961647f984963f164ebbee30",
+  "run_id": "25358d5f81aa467b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "4c91befc3e5e5fd03192db68e787ac8d15ebe8b9455e71d9bacea1ced7aeaa2a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_25358d5f81aa467b_c0008_w1jo_3f3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "65a97ce3961647f984963f164ebbee30",
+      "attempt_uuid": "586ad2989557439b8681ff5bbea628e2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_06",
+      "base_theory_sha256": "4c91befc3e5e5fd03192db68e787ac8d15ebe8b9455e71d9bacea1ced7aeaa2a",
+      "request_sha256": "6cd39b41377dbf7d249878408d763a6a719839f73cd3e4070a96fa7729159cdd",
+      "known_usage": {
+        "input_tokens": 14563,
+        "cached_input_tokens": 7552,
+        "output_tokens": 4524,
+        "scope1_v2_cost_units": 25862.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25862.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5c7cf4fea0af5c34d8af3b34dacba3bfed81e74fce83de3e59be57b2d0ee4327",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_16__A_Corrected_FixedLanguage/c0008_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a327a55456379cf35c99ed2feb13ed0c274a2ca7fa537317ec8c06b0d6017b5",
+  "mode": "live",
+  "prompt_tokens": 14563,
+  "uncached_prompt_tokens": 7011,
+  "cached_tokens": 7552,
+  "completion_tokens": 4524,
+  "total_tokens": 19087,
+  "proxy_v1_u_025c_1o": 13423,
+  "proxy_v2_u_010c_4o": 25862,
+  "scope1_v2_cost_units": 25862.2,
+  "wall_ms": 109130.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the earlier batches rise through c_0 = 0.92, but every successive response falls from c_0 = 3.2 to 5.8. Neither the incumbent nor its dom_1 counterpart can reproduce that turnover by refitting amplitude alone. The gap between batches does not establish a sharp boundary, so each candidate is a single smooth law for all dom_0 observations. The early rise is consistent with a zero baseline, and the late decline is nearly linear over the measured range. The candidates differ in how they produce that decline and what they predict beyond it. No other domain changes: the validated dom_0\u2013dom_1 link supports the earlier rising regime, not a shared high-input decline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4c91befc3e5e5fd03192db68e787ac8d15ebe8b9455e71d9bacea1ced7aeaa2a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "(A-B*c_0)*(1-exp(-k1*c_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical exponential rise is multiplied by an amplitude that decreases linearly with c_0, producing a smooth peak and the observed decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly; no baseline offset is needed.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The curve turns over smoothly, and its slope approaches a negative constant as the exponential rise saturates.",
+          "regime": "Between the historical rise and the high-c_0 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4c91befc3e5e5fd03192db68e787ac8d15ebe8b9455e71d9bacea1ced7aeaa2a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))-B*c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear loss can instead act directly on the output. This gives a similar decline at high c_0 but changes the initial slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A*k1-B, rather than A*k1 as in the linear-amplitude model.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The slope decreases smoothly through zero and tends to -B from above.",
+          "regime": "Across the peak and into the declining tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4c91befc3e5e5fd03192db68e787ac8d15ebe8b9455e71d9bacea1ced7aeaa2a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))*exp(-k2*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation preserves the zero-baseline rise and allows a smooth decline without predicting negative responses at larger positive c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero and then turns over smoothly.",
+          "regime": "From low c_0 through the unsampled interval between batches"
+        },
+        {
+          "expected_behavior": "Once the rising factor saturates, log response is approximately linear in c_0 with slope -k2.",
+          "regime": "c_0 beyond the observed declining range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4c91befc3e5e5fd03192db68e787ac8d15ebe8b9455e71d9bacea1ced7aeaa2a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))/(1+k2*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation tests whether c_0 drives both the rise and the suppression in dom_0, without assuming shared coefficients with other domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Suppression vanishes at the origin, leaving an initial slope of A*k1.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "After the rising factor saturates, the reciprocal response becomes approximately linear in c_0. The response declines more slowly than an exponential.",
+          "regime": "c_0 beyond the observed declining range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6cd39b41377dbf7d249878408d763a6a719839f73cd3e4070a96fa7729159cdd",
+  "started_at_utc": "2026-11-30T16:42:50.682887+00:00",
+  "ended_at_utc": "2026-11-30T16:44:37.222497+00:00"
+}

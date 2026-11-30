@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "4a5a92aae97e40ffb4daaef56d559613",
+  "run_id": "b41a26423e72e6cb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "795a9dd8d98ca399daca11eaf7b699459f6703921c526b4159439c6efcce31a1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b41a26423e72e6cb_c0005_3heys6vi",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4a5a92aae97e40ffb4daaef56d559613",
+      "attempt_uuid": "ccdc3118c94a4832a841fc0b147bf09a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "795a9dd8d98ca399daca11eaf7b699459f6703921c526b4159439c6efcce31a1",
+      "request_sha256": "135efd2b42b10762067cea7d79bb7d823cd0eb4945a766b687656ad2e5a2c6a7",
+      "known_usage": {
+        "input_tokens": 14843,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7783,
+        "scope1_v2_cost_units": 38487.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 38487.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e3c867788d601a53371fa749c5654e4bf8afcca6e9ff0119511419fbfd962aa0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_21__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 14843,
+  "uncached_prompt_tokens": 6523,
+  "cached_tokens": 8320,
+  "completion_tokens": 7783,
+  "total_tokens": 22626,
+  "proxy_v1_u_025c_1o": 16386,
+  "proxy_v2_u_010c_4o": 38487,
+  "scope1_v2_cost_units": 38487.0,
+  "wall_ms": 178572.95,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batch samples only small positive d_m, where the response is nearly proportional to the driver. The new batch extends that range and shows a broad maximum followed by a smooth decline, with no evidence that a sharp boundary or a d_n term is needed. The near-zero data support omitting an offset. The fixed-power law is the parsimonious candidate; the free-power and exponential alternatives test different tails. The validated c_01 instantiations are left unchanged, and transfer of the new shape to dom_1 remains a prediction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "795a9dd8d98ca399daca11eaf7b699459f6703921c526b4159439c6efcce31a1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + B * d_m)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth law replaces the local linear fit. It is nearly linear at small d_m, peaks once, and then declines. It does not require d_n or an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and y/d_m tends to A.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The maximum occurs at d_m = 1/(3*B), after which the response declines and eventually scales as d_m**(-3).",
+          "regime": "Peak and extended high-driver sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "795a9dd8d98ca399daca11eaf7b699459f6703921c526b4159439c6efcce31a1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + B * d_m)**P",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "P"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.05,
+          1.0
+        ],
+        "P": [
+          2.0,
+          7.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the data to determine the attenuation exponent rather than requiring a fourth power, while preserving the nearly linear onset and a single maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises throughout the gap between the batches and peaks only when d_m reaches 1/(B*(P-1)).",
+          "regime": "Intermediate values between the historical and current d_m ranges"
+        },
+        {
+          "expected_behavior": "The log-log slope approaches 1-P, which need not equal -3.",
+          "regime": "d_m well beyond the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "795a9dd8d98ca399daca11eaf7b699459f6703921c526b4159439c6efcce31a1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-K * d_m) / (1 + B * d_m)**2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "K"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.05,
+          2.0
+        ],
+        "K": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A squared rational attenuation term and an exponential damping term provide a smooth alternative with a different tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The leading response is A*d_m, with no additive offset.",
+          "regime": "Small positive d_m"
+        },
+        {
+          "expected_behavior": "The semilog slope of the response approaches -K rather than zero.",
+          "regime": "d_m well beyond the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "795a9dd8d98ca399daca11eaf7b699459f6703921c526b4159439c6efcce31a1",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_driver_rolloff(K * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent the rise-and-decline shape once, with fitted input and output scales in dom_0. The narrow dom_1 history is consistent with the rising limb but does not establish transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response peaks at an input of 1/3.",
+          "regime": "Nonnegative scaled driver in dom_0"
+        },
+        {
+          "expected_behavior": "If the shape transfers, independently fitted input and output scales will align the turnover and decline with the dom_0 curve. A monotone response beyond the predicted peak would reject transfer.",
+          "regime": "A future dom_1 sweep beyond its narrow historical range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_driver_rolloff",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**4",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "135efd2b42b10762067cea7d79bb7d823cd0eb4945a766b687656ad2e5a2c6a7",
+  "started_at_utc": "2026-11-30T16:00:57.551710+00:00",
+  "ended_at_utc": "2026-11-30T16:03:51.747585+00:00"
+}

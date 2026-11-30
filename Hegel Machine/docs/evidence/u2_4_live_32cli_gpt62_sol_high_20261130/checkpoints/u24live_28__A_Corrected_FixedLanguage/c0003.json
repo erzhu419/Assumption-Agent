@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9f87ddc574464687834373cc3fd6f3ce",
+  "run_id": "7df457d622cc5ce2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "bebd9b16894e3561a3e030bd73ca1c2966747e8084dec5630b975848f250e70b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7df457d622cc5ce2_c0003_hb7htc3j",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9f87ddc574464687834373cc3fd6f3ce",
+      "attempt_uuid": "3e240209331642d9bb53238995a73ae9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_02",
+      "base_theory_sha256": "bebd9b16894e3561a3e030bd73ca1c2966747e8084dec5630b975848f250e70b",
+      "request_sha256": "bd5bdd2d85162d3af27ab0f5c3dfb4c49de50450e6c7c87cc4b00daa79b48500",
+      "known_usage": {
+        "input_tokens": 11723,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1716,
+        "scope1_v2_cost_units": 11790.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11790.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "71099f26ba0175445a3a7edf7dc988a97fd96e9cff4fd7f2ac7e01e54d6991ff",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_28__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "28257455dfc6a6efb758c2226e225ff9f4baaefb89007491719d28fd3b8597de",
+  "mode": "live",
+  "prompt_tokens": 11723,
+  "uncached_prompt_tokens": 4171,
+  "cached_tokens": 7552,
+  "completion_tokens": 1716,
+  "total_tokens": 13439,
+  "proxy_v1_u_025c_1o": 7775,
+  "proxy_v2_u_010c_4o": 11790,
+  "scope1_v2_cost_units": 11790.2,
+  "wall_ms": 46977.82,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the response rises roughly quadratically at low b_v and levels off near 3.36. Across the rising portion, the negative logarithm of the fractional gap to that plateau is approximately proportional to b_v squared. The smallest observations are consistent with a zero baseline at the stated tolerance, but no observation is at zero, so a free baseline is a secondary test. Neither dom_0 donor captures the rise and plateau: one is affine increasing and the guarded branch is affine decreasing. A new dom_1 law leaves both validated dom_0 batches unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bebd9b16894e3561a3e030bd73ca1c2966747e8084dec5630b975848f250e70b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*b_v**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the response is consistent with a zero-baseline saturation law in which the gap to the plateau decays exponentially with squared b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically: doubling a sufficiently small b_v approximately quadruples the response.",
+          "regime": "b_v approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response stays near the fitted plateau, approximately 3.36, and approaches it from below rather than turning downward.",
+          "regime": "b_v near or above the upper end of the observed range"
+        },
+        {
+          "expected_behavior": "Changing b_u at fixed b_v does not systematically change the response.",
+          "regime": "Matched b_v values with different b_u values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bebd9b16894e3561a3e030bd73ca1c2966747e8084dec5630b975848f250e70b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*(1-exp(-k*b_v**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline tests whether the same saturation law needs a nonzero response at b_v = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, and the increase above c0 is quadratic in b_v. Measurements closer to zero can distinguish a nonzero baseline from the simpler law.",
+          "regime": "b_v approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A, with the remaining gap shrinking exponentially with squared b_v.",
+          "regime": "b_v near or above the upper end of the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bd5bdd2d85162d3af27ab0f5c3dfb4c49de50450e6c7c87cc4b00daa79b48500",
+  "started_at_utc": "2026-11-30T15:58:49.699488+00:00",
+  "ended_at_utc": "2026-11-30T15:59:35.309979+00:00"
+}

@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "12f73fc984b64b1bb2961745d1e6be39",
+  "run_id": "fc9bcd0b22e3d3be",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc9bcd0b22e3d3be_c0001_7pttata2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "12f73fc984b64b1bb2961745d1e6be39",
+      "attempt_uuid": "682ac091b09944d7aa68f6e6b55b005d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "08d3cb45d436da985345ca01f4284331e7c096dda6ccaa5098b4ba4f20a9e6a2",
+      "known_usage": {
+        "input_tokens": 9707,
+        "cached_input_tokens": 0,
+        "output_tokens": 1303,
+        "scope1_v2_cost_units": 14919.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14919.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9944b7ffd88ccb824443112fa3f214c817ea533435566a6eac63680336d51021",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_18__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "235fe9258c6a83f61bcf11e0fec28188dcefb7cb2eb03593933b038c62bb82f0",
+  "mode": "live",
+  "prompt_tokens": 9707,
+  "uncached_prompt_tokens": 9707,
+  "cached_tokens": 0,
+  "completion_tokens": 1303,
+  "total_tokens": 11010,
+  "proxy_v1_u_025c_1o": 11010,
+  "proxy_v2_u_010c_4o": 14919,
+  "scope1_v2_cost_units": 14919.0,
+  "wall_ms": 33261.43,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no donor node. The response rises throughout the sampled interval, but its increments shrink at equal driver spacing. The reported linear-fit error is already below tolerance, so test the simpler laws first. There is no measurement at zero to establish a baseline and no measurement at high driver values to establish a plateau; the curvature candidates make distinct predictions for an extended sweep.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response may explain this batch within tolerance without an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and y/k_a stays constant.",
+          "regime": "Smaller positive k_a, approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response tests whether allowing a baseline improves the fit enough to justify another parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, and equal driver increments produce equal response increments.",
+          "regime": "Near zero and across the observed interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "k_a*(A+B*k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction can explain the shrinking response increments without adding a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equally spaced driver levels, successive second differences are constant and negative if the fitted B is negative.",
+          "regime": "Replicated sweeps across and modestly beyond the observed interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau explains the shrinking increments while preserving a zero response at zero driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For a positive fitted A, the response keeps rising toward A without turning downward, and successive increments at equal spacing shrink by a constant ratio.",
+          "regime": "An equally spaced sweep extending beyond k_a = 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "08d3cb45d436da985345ca01f4284331e7c096dda6ccaa5098b4ba4f20a9e6a2",
+  "started_at_utc": "2026-11-30T15:36:25.912502+00:00",
+  "ended_at_utc": "2026-11-30T15:36:58.478557+00:00"
+}

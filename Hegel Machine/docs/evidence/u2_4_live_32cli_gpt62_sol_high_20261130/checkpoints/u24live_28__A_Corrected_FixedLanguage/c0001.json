@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "844676322e174e9282c7fa2deba8d433",
+  "run_id": "7df457d622cc5ce2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7df457d622cc5ce2_c0001_bkv4zq04",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "844676322e174e9282c7fa2deba8d433",
+      "attempt_uuid": "690103c636994e149ece6e83e4672109",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "240a97972b84706c6be1c1bbc40c9af9e6979c99d3cd3b30d012a86f27a8e0f8",
+      "known_usage": {
+        "input_tokens": 9586,
+        "cached_input_tokens": 7552,
+        "output_tokens": 994,
+        "scope1_v2_cost_units": 6765.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6765.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8354f465e2a94dbab8dbbab61b04c9b6e4d61d62cbebbd93886b6a91ed9b45c3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_28__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "96f56230d99c40c64dcb01250fceb2ec98483b0628c7bf852015140238caa667",
+  "mode": "live",
+  "prompt_tokens": 9586,
+  "uncached_prompt_tokens": 2034,
+  "cached_tokens": 7552,
+  "completion_tokens": 994,
+  "total_tokens": 10580,
+  "proxy_v1_u_025c_1o": 4916,
+  "proxy_v2_u_010c_4o": 6765,
+  "scope1_v2_cost_units": 6765.2,
+  "wall_ms": 32057.99,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, and no donor node is available. The response is nearly linear in m_0 across all 24 rows despite changes in the sign and magnitude of m_1. A line through the origin is the simplest tolerance-level candidate, but the lowest observations suggest a small negative intercept. Comparing the two fits tests whether that offset earns its added complexity; neither fit establishes behavior at zero, which was not sampled.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": -10
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to m_0 is the simplest candidate. It may meet the stated tolerance, although it tends to overpredict at the low end. No m_1 term is needed to explain the dominant trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero.",
+          "regime": "New measurements near m_0 = 0"
+        },
+        {
+          "expected_behavior": "Changing m_1 at fixed m_0 leaves the predicted response unchanged.",
+          "regime": "Matched measurements at fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": -10
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free intercept can remove the systematic low-end overprediction while retaining the nearly constant slope across the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends toward the fitted intercept, expected to be slightly negative, rather than toward zero.",
+          "regime": "New measurements near m_0 = 0"
+        },
+        {
+          "expected_behavior": "Equal increments in m_0 produce equal increments in the predicted response, with no flattening near the upper end.",
+          "regime": "Held-out measurements across the observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "240a97972b84706c6be1c1bbc40c9af9e6979c99d3cd3b30d012a86f27a8e0f8",
+  "started_at_utc": "2026-11-30T15:57:30.612868+00:00",
+  "ended_at_utc": "2026-11-30T15:58:02.060095+00:00"
+}

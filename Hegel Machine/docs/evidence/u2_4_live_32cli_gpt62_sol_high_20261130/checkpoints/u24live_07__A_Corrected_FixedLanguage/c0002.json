@@ -1,0 +1,113 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1c8f7e822b8a4b4abfd56297ef720c21",
+  "run_id": "999e9a473ccf7d15",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "84e6fc1c32b781f0cb3dd658f66a5c92ffe86b377a86da9bba08daa7ad9db555",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_999e9a473ccf7d15_c0002_xj9evnpd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1c8f7e822b8a4b4abfd56297ef720c21",
+      "attempt_uuid": "3144bf07a36f4c308d4587cb8dd17715",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "84e6fc1c32b781f0cb3dd658f66a5c92ffe86b377a86da9bba08daa7ad9db555",
+      "request_sha256": "2e572a6413b0b53ee7984950a457bc4041c04c74ec172a6ab751c291e9526504",
+      "known_usage": {
+        "input_tokens": 11184,
+        "cached_input_tokens": 0,
+        "output_tokens": 1464,
+        "scope1_v2_cost_units": 17040.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17040.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ac77ee9da2809c937e2d7df924dd169e0d392e56b9c1a2de3cdcce07b116a6ef",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_07__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11184,
+  "uncached_prompt_tokens": 11184,
+  "cached_tokens": 0,
+  "completion_tokens": 1464,
+  "total_tokens": 12648,
+  "proxy_v1_u_025c_1o": 12648,
+  "proxy_v2_u_010c_4o": 17040,
+  "scope1_v2_cost_units": 17040.0,
+  "wall_ms": 41898.26,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The low-k_b measurements and the high-k_b plateau jointly support a baseline offset. After subtracting that baseline and scaling by the response span, dom_1 is consistent with the same quadratic-exponential shape as dom_0. The donor expression forces a zero baseline even if its amplitude is refitted, so direct reuse would miss the low-k_b measurements. A separate offset branch tests the shared shape without changing the validated dom_0 law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "84e6fc1c32b781f0cb3dd658f66a5c92ffe86b377a86da9bba08daa7ad9db555",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A*(1-exp(-k1*k_b**2))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response starts at a negative baseline and decreases toward a finite plateau as k_b increases. No k_a term is needed over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a nonzero negative baseline with a negative quadratic correction and zero initial slope.",
+          "regime": "k_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The mean response approaches c0 + A from above, with the gap shrinking exponentially in k_b squared.",
+          "regime": "k_b increases beyond the observed upper range"
+        },
+        {
+          "expected_behavior": "Varying k_a does not systematically shift the response.",
+          "regime": "Matched k_b values across the observed k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2e572a6413b0b53ee7984950a457bc4041c04c74ec172a6ab751c291e9526504",
+  "started_at_utc": "2026-11-30T15:21:59.081779+00:00",
+  "ended_at_utc": "2026-11-30T15:22:39.831976+00:00"
+}

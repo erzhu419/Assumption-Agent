@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "a912029e0c914ec1829401847735bde3",
+  "run_id": "5cce5028d0afa40f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "c6623dbe64f159cd1a58bc916fb77d49e50ba19ddac965ab6b15d1f4fdcd2e01",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5cce5028d0afa40f_c0005_5in3e2h5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a912029e0c914ec1829401847735bde3",
+      "attempt_uuid": "844494f7f2ec41e98da6d75cfc4ea9c6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_04",
+      "base_theory_sha256": "c6623dbe64f159cd1a58bc916fb77d49e50ba19ddac965ab6b15d1f4fdcd2e01",
+      "request_sha256": "769d65d681218a45886275a5a681d3d740109c3461caac0ed25d28ea0c62d9d6",
+      "known_usage": {
+        "input_tokens": 13676,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1986,
+        "scope1_v2_cost_units": 14132.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14132.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a517a340304b7be654b40a074bb64452c22fe7112825654f12bbc81e2dd65ca1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_16__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f68f26943f6dcfeb2f6f87ad92042ca615aa2b0ffa9382552d0aa72f12b88a7c",
+  "mode": "live",
+  "prompt_tokens": 13676,
+  "uncached_prompt_tokens": 5356,
+  "cached_tokens": 8320,
+  "completion_tokens": 1986,
+  "total_tokens": 15662,
+  "proxy_v1_u_025c_1o": 9422,
+  "proxy_v2_u_010c_4o": 14132,
+  "scope1_v2_cost_units": 14132.0,
+  "wall_ms": 49011.95,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new batch extends h_1 from zero to about 2.06 without extending the historical h_0 range. Near h_0 = 0.355, the response drops from 1.144 to 0.718 as h_1 rises from 0.490 to 1.548. Across the new rows, the ratio of the historical saturation baseline to the observed response is approximately affine in h_1, with an intercept of one. This supports a smooth correction to the dom_2 gain rather than a regime boundary or a revision to the shared concept. The historical low-h_0 response is consistent with a zero intercept, while the diminishing increments at high h_0 support retaining saturation. The first candidate preserves the shared saturation rate; the second tests whether a domain-specific rate is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c6623dbe64f159cd1a58bc916fb77d49e50ba19ddac965ab6b15d1f4fdcd2e01",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_31"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(h_0) / (1 + k1 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response retains the shared saturation curve in h_0, with a gain that decreases as the reciprocal of an affine function of h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The law reduces to a scaled c_01(h_0), recovering the historical baseline.",
+          "regime": "h_1 = 0"
+        },
+        {
+          "expected_behavior": "Inverse response is affine in h_1. The ratio to the h_1 = 0 baseline follows the same curve at every tested h_0.",
+          "regime": "Positive fixed h_0, varying h_1 over the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c6623dbe64f159cd1a58bc916fb77d49e50ba19ddac965ab6b15d1f4fdcd2e01",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_31"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k2 * h_0)) / (1 + k1 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same reciprocal attenuation applies, but dom_2 may have its own saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All curves have the same saturation rate in h_0; only their amplitudes change with h_1.",
+          "regime": "Matched sweeps of h_0 at different fixed nonnegative h_1 values"
+        },
+        {
+          "expected_behavior": "The response approaches zero linearly in h_0 and flattens toward a plateau at larger h_0.",
+          "regime": "Fixed nonnegative h_1, sweeping h_0 from near zero through the saturation regime"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "769d65d681218a45886275a5a681d3d740109c3461caac0ed25d28ea0c62d9d6",
+  "started_at_utc": "2026-11-30T15:32:20.556647+00:00",
+  "ended_at_utc": "2026-11-30T15:33:09.008852+00:00"
+}

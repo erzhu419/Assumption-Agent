@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "3d597af11a1a47618a805d575516dda0",
+  "run_id": "bb9145671f783d39",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "b03d12705fc63fa3f006cd3367dfec4a690ff3022f17064cef6aad3ae47950f8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bb9145671f783d39_c0005_fu7t2qpz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3d597af11a1a47618a805d575516dda0",
+      "attempt_uuid": "49eb0a8f235c48ebb3d8700e6c17f94b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "b03d12705fc63fa3f006cd3367dfec4a690ff3022f17064cef6aad3ae47950f8",
+      "request_sha256": "58193d6199607f9f5540d7ecae5349ae16907dad9f7cd257e70ce00ebe59ff09",
+      "known_usage": {
+        "input_tokens": 13905,
+        "cached_input_tokens": 7552,
+        "output_tokens": 2874,
+        "scope1_v2_cost_units": 18604.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18604.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eed035a1321b8b82b877bd7a63336e9337ec3d4f9382fb90a4ad80d36d639c74",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_10__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 13905,
+  "uncached_prompt_tokens": 6353,
+  "cached_tokens": 7552,
+  "completion_tokens": 2874,
+  "total_tokens": 16779,
+  "proxy_v1_u_025c_1o": 11115,
+  "proxy_v2_u_010c_4o": 18604,
+  "scope1_v2_cost_units": 18604.2,
+  "wall_ms": 77192.31,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical branches support a shared quadratic-onset saturation kernel. After dividing the dom_4 responses by that kernel, the inferred amplitude falls with f_1, and its reciprocal is nearly linear in f_1. Test the simpler donor transfer first, then reciprocal modulation to account for that curvature. The small-f_0 observation does not require an additive offset, and neither candidate revises the validated historical branches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b03d12705fc63fa3f006cd3367dfec4a690ff3022f17064cef6aad3ae47950f8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_9"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated saturation mechanism from dom_2 transfers to dom_4 with a locally refitted affine amplitude that decreases with f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically as f_0 approaches zero at fixed f_1.",
+          "regime": "Small f_0 at fixed f_1"
+        },
+        {
+          "expected_behavior": "The saturation level decreases linearly with f_1.",
+          "regime": "Large f_0 across the observed f_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b03d12705fc63fa3f006cd3367dfec4a690ff3022f17064cef6aad3ae47950f8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0**2)) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturation kernel is unchanged in form, but the reciprocal of the saturation level is affine in f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically, with no additive baseline.",
+          "regime": "Small f_0 at fixed f_1"
+        },
+        {
+          "expected_behavior": "The response approaches A/(1 + k2 * f_1), so increasing f_1 reduces the plateau by progressively smaller amounts.",
+          "regime": "Large f_0 across nonnegative f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "58193d6199607f9f5540d7ecae5349ae16907dad9f7cd257e70ce00ebe59ff09",
+  "started_at_utc": "2026-11-30T15:29:00.415771+00:00",
+  "ended_at_utc": "2026-11-30T15:30:16.802700+00:00"
+}

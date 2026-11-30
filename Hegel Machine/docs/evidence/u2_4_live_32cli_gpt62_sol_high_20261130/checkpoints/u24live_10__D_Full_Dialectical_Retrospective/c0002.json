@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "dc8ddd5b2f044a5fb86c568fdce659b2",
+  "run_id": "a989e02c8f0c577d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "71ce5f95f32bd1eecd7951d65f9365c87035eb890faec07b56eb444beb509849",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a989e02c8f0c577d_c0002_8tmcglb1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dc8ddd5b2f044a5fb86c568fdce659b2",
+      "attempt_uuid": "f498476a77e643f19af03f70739f288a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_01",
+      "base_theory_sha256": "71ce5f95f32bd1eecd7951d65f9365c87035eb890faec07b56eb444beb509849",
+      "request_sha256": "4c075ccd30ed3ddc1cea4be4dc66f45628cb0ff5f0ba3d1f2a802e3e90ec9ef2",
+      "known_usage": {
+        "input_tokens": 11749,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1468,
+        "scope1_v2_cost_units": 10133.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10133.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b753487e6f31c29002d03bf4b467e3add5aa7d3c962c29d3a6faeb78a7796b58",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_10__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "08438b5ae2cbcf54f65fd055400a846aa5f41230066e651e14b221d2de2c7f58",
+  "mode": "live",
+  "prompt_tokens": 11749,
+  "uncached_prompt_tokens": 3429,
+  "cached_tokens": 8320,
+  "completion_tokens": 1468,
+  "total_tokens": 13217,
+  "proxy_v1_u_025c_1o": 6977,
+  "proxy_v2_u_010c_4o": 10133,
+  "scope1_v2_cost_units": 10133.0,
+  "wall_ms": 48132.84,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response along u_y shows the same near-quadratic onset and plateau-normalized curvature as the validated dom_0 response along q_m. The clearest difference is plateau height, so test donor reuse with a separate amplitude first. The reusable-operator alternative preserves the same shape while allowing the input scale to vary by domain. The observations do not suggest an offset, a u_x term, or a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "71ce5f95f32bd1eecd7951d65f9365c87035eb890faec07b56eb444beb509849",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the squared-exponential law from dom_0 with q_m mapped to u_y and a domain-specific output amplitude. The plateau heights differ, but the normalized responses have nearly the same curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After normalization by each domain's plateau, matched q_m and u_y values yield nearly the same response. The unified law must meet both batch tolerances.",
+          "regime": "Overlapping driver range in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "71ce5f95f32bd1eecd7951d65f9365c87035eb890faec07b56eb444beb509849",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_quad_saturation(k1 * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use one normalized saturation operator with domain-specific amplitude and input scale. The same operator recovers the existing dom_0 law when applied to a scaled q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically, so halving a sufficiently small u_y reduces the response by about a factor of four.",
+          "regime": "u_y approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a constant plateau and does not vary systematically with u_x at fixed u_y.",
+          "regime": "Large positive u_y"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quad_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4c075ccd30ed3ddc1cea4be4dc66f45628cb0ff5f0ba3d1f2a802e3e90ec9ef2",
+  "started_at_utc": "2026-11-30T15:25:20.193976+00:00",
+  "ended_at_utc": "2026-11-30T15:26:07.462212+00:00"
+}

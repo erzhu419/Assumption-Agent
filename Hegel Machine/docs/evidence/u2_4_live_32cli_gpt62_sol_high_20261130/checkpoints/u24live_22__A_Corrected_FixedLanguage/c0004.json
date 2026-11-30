@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "7de0fa46e1fa40d19a3183a873c1ae7c",
+  "run_id": "e1584f86cd1a909a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e1584f86cd1a909a_c0004_j5mji26b",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7de0fa46e1fa40d19a3183a873c1ae7c",
+      "attempt_uuid": "5327f56d506941c5beba71da74e9fbd2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_02",
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "request_sha256": "9d46ec096137a5cf30d299601eb5a96608a3a93fa6b05d0207116ff16852b6e3",
+      "known_usage": {
+        "input_tokens": 11593,
+        "cached_input_tokens": 7552,
+        "output_tokens": 6013,
+        "scope1_v2_cost_units": 28848.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28848.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "35b0025e05d3c666687391eaf2b75b142c0308e94cda7029e27cb1054c1341ba",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_22__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "faa2ce46d03aed0ec4c7880f93978a2d6c3d927be1b285e1c2e1dc70b5ef9e9b",
+  "mode": "live",
+  "prompt_tokens": 11593,
+  "uncached_prompt_tokens": 4041,
+  "cached_tokens": 7552,
+  "completion_tokens": 6013,
+  "total_tokens": 17606,
+  "proxy_v1_u_025c_1o": 11942,
+  "proxy_v2_u_010c_4o": 28848,
+  "scope1_v2_cost_units": 28848.2,
+  "wall_ms": 137152.72,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, the response divided by v_a rises approximately linearly with v_b and declines with v_a at comparable v_b values. Neither donor's single-driver linear law accounts for this modulation. A smooth saturation law with v_b-dependent gain explains both trends while leaving the validated dom_0 and dom_1 fits unchanged. The observed range does not establish the zero-driver baseline or the large-driver tail, so the alternatives make distinct predictions for those regimes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B*v_b)*(1 - exp(-k1*v_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response grows with v_a but bends below its small-v_a trend. The feature v_b changes the amplitude of this saturating response rather than adding a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at every fixed v_b, and its initial slope is affine in v_b.",
+          "regime": "v_a approaches zero at fixed v_b"
+        },
+        {
+          "expected_behavior": "Beyond the observed v_a range, the remaining gap to the plateau shrinks exponentially at the same rate for all fixed v_b values.",
+          "regime": "larger v_a at several fixed v_b values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B*v_b)*v_a/(1 + k1*v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational saturation law can explain the same gain modulation over the measured range but predicts a slower approach to the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, and the ratio of response to v_a tends to an affine function of v_b.",
+          "regime": "v_a approaches zero at fixed v_b"
+        },
+        {
+          "expected_behavior": "The gap to the plateau decreases approximately as 1/v_a, rather than exponentially.",
+          "regime": "v_a well above the observed range at fixed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A + B*v_b)*(1 - exp(-k1*v_a))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a common baseline in the exponential law because no observations directly measure the response at v_a = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the same fitted baseline c0 at every fixed v_b; measurements near zero can distinguish that baseline from zero.",
+          "regime": "v_a approaches zero at several fixed v_b values"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the response is affine in v_b, with its slope increasing toward a plateau as v_a grows.",
+          "regime": "v_b varied at several fixed positive v_a values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9d46ec096137a5cf30d299601eb5a96608a3a93fa6b05d0207116ff16852b6e3",
+  "started_at_utc": "2026-11-30T16:39:23.059940+00:00",
+  "ended_at_utc": "2026-11-30T16:41:36.023536+00:00"
+}

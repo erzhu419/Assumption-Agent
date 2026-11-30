@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1f7bf444cc6f4df683e407d4a6856bf9",
+  "run_id": "b60c433b528c8758",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "97163a861c5da9b17db35d8811b10b30d60bc4b6ed6755ace7db6fab4938e56b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b60c433b528c8758_c0002_bdoq2eze",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1f7bf444cc6f4df683e407d4a6856bf9",
+      "attempt_uuid": "2d2c45b4cdba4391bac9782c09a28259",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_01",
+      "base_theory_sha256": "97163a861c5da9b17db35d8811b10b30d60bc4b6ed6755ace7db6fab4938e56b",
+      "request_sha256": "4394173fe1dc2e748b899804741d8811d8e2d7f92e900942cf716988abe73bff",
+      "known_usage": {
+        "input_tokens": 11886,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2941,
+        "scope1_v2_cost_units": 16162.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16162.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d287946e82ce857ab7c159d78d6fd5893b5bad9e7230b2103b541dfa77186a3e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_24__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e43fda32ce41c457ef5610b19471f486a86b75101ebba7fec92e0c3046ab0ebd",
+  "mode": "live",
+  "prompt_tokens": 11886,
+  "uncached_prompt_tokens": 3566,
+  "cached_tokens": 8320,
+  "completion_tokens": 2941,
+  "total_tokens": 14827,
+  "proxy_v1_u_025c_1o": 8587,
+  "proxy_v2_u_010c_4o": 16162,
+  "scope1_v2_cost_units": 16162.0,
+  "wall_ms": 76921.73,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise, a single peak, and a gradual decline. The reported cross-domain match makes direct reuse the first candidate. The alternative preserves the same mathematical form while allowing a different ratio of buildup to decay rates: the validated dom_0 expression is already algebraically equivalent to A * c_buildup_decay(k1 * w_p, k2 * w_p), so the fresh dom_1 operator need not alter that fit. The early rise and falling tail do not require an additive baseline, although neither endpoint has been measured.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "97163a861c5da9b17db35d8811b10b30d60bc4b6ed6755ace7db6fab4938e56b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated dom_0 rise-and-decay law is a viable donor for dom_1 under an affine-scale mapping from w_p to g_b. The reported transfer RMSE of 0.027469 is below the dom_1 tolerance of 0.048, but the host must still verify both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mapped donor reproduces the smooth rise, the single peak near g_b = 1.3\u20131.4, and the decline through the largest observed g_b values while preserving the validated dom_0 fit.",
+          "regime": "Both observed domains"
+        },
+        {
+          "expected_behavior": "At fixed g_b, varying g_a does not systematically change the response.",
+          "regime": "Matched g_b measurements in dom_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "97163a861c5da9b17db35d8811b10b30d60bc4b6ed6755ace7db6fab4938e56b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_buildup_decay(k1 * g_b, k2 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the donor's affine mapping leaves structured residuals, retain the same rise-and-decay form but let dom_1 fit its buildup and decay rates independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as g_b approaches zero from above; a reproducible nonzero intercept would falsify this form.",
+          "regime": "Near-zero g_b"
+        },
+        {
+          "expected_behavior": "The response has one maximum and then decays toward zero, with an approximately constant logarithmic slope once buildup saturates.",
+          "regime": "Positive g_b beyond the peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_buildup_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4394173fe1dc2e748b899804741d8811d8e2d7f92e900942cf716988abe73bff",
+  "started_at_utc": "2026-11-30T15:51:01.357838+00:00",
+  "ended_at_utc": "2026-11-30T15:52:16.717613+00:00"
+}

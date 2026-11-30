@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "aa4543a4225c44c4886d630017ca1885",
+  "run_id": "7a769a3eee82d4af",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "e1def0fedea40a23d5e2bf0d2d53df5956c7bc78aa4d69e655541282ac7253c6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7a769a3eee82d4af_c0002_tuh1u6an",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "aa4543a4225c44c4886d630017ca1885",
+      "attempt_uuid": "a182f5c8ba974027aa0a5b50bafe7c20",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "e1def0fedea40a23d5e2bf0d2d53df5956c7bc78aa4d69e655541282ac7253c6",
+      "request_sha256": "ee1925b37319f6e8e5669bdc22da241e88b95c94abefeb7c58f16f16383ed752",
+      "known_usage": {
+        "input_tokens": 11852,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1759,
+        "scope1_v2_cost_units": 11400.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11400.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c269351dc5806e472d55955eb37cd4bb1cfe33b8b172858af48815cce58e59cd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_03__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11852,
+  "uncached_prompt_tokens": 3532,
+  "cached_tokens": 8320,
+  "completion_tokens": 1759,
+  "total_tokens": 13611,
+  "proxy_v1_u_025c_1o": 7371,
+  "proxy_v2_u_010c_4o": 11400,
+  "scope1_v2_cost_units": 11400.0,
+  "wall_ms": 54998.4,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response in dom_1 rises with q_n and flattens, matching the shape already verified against b_u in dom_0. The negative responses at small q_n rule out a direct zero-baseline transfer: with a positive amplitude and rate, the donor law cannot predict negative values. Test affine transfer first, then an explicit offset law and a reusable form. None of the candidates needs q_m.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e1def0fedea40a23d5e2bf0d2d53df5956c7bc78aa4d69e655541282ac7253c6",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor can explain dom_1 by remapping the driver to q_n and allowing a domain-specific output scale and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After driver remapping and output calibration, the two domains follow the same squared-exponential rise within their respective tolerances.",
+          "regime": "Overlapping positive driver ranges in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e1def0fedea40a23d5e2bf0d2d53df5956c7bc78aa4d69e655541282ac7253c6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k * q_n**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response is a squared-exponential saturation in q_n with a negative baseline; q_m is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline with zero slope and rises quadratically above it.",
+          "regime": "q_n approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau from below, with no systematic dependence on q_m at fixed q_n.",
+          "regime": "Large positive q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e1def0fedea40a23d5e2bf0d2d53df5956c7bc78aa4d69e655541282ac7253c6",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_squared_exp_rise(k1 * q_n)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.03,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent the saturation shape as a reusable operator, with dom_1 as its first explicit call site. The verified dom_0 law has the same form with zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the driver and normalizing the output by its baseline and plateau, both domains follow a single curve that rises quadratically near zero and tends to one.",
+          "regime": "Positive drivers from the initial rise through saturation in both domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_squared_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ee1925b37319f6e8e5669bdc22da241e88b95c94abefeb7c58f16f16383ed752",
+  "started_at_utc": "2026-11-30T15:19:59.318085+00:00",
+  "ended_at_utc": "2026-11-30T15:20:52.755827+00:00"
+}

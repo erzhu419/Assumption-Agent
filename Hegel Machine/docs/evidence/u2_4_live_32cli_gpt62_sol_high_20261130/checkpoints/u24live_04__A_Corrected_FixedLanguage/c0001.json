@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "90f751fd134c4f258883442f6711cb01",
+  "run_id": "5e277422923874a5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5e277422923874a5_c0001_zct1g0h5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "90f751fd134c4f258883442f6711cb01",
+      "attempt_uuid": "5ef859f305d743d89a775f1b89a3f79f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "56605d94903ec829321607fdcb4945bd4fa300104a406289153df2fc07fbc45a",
+      "known_usage": {
+        "input_tokens": 10151,
+        "cached_input_tokens": 0,
+        "output_tokens": 2675,
+        "scope1_v2_cost_units": 20851.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20851.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ff69090a8c30ec63a7bc02b3ca18e6137e4b90e7a20d64f5a5d5d2dd5d54ffc8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_04__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "87ee8958eee51956c5f83cae99e2b5cd082aac479120e5a5baf119d98fd72055",
+  "mode": "live",
+  "prompt_tokens": 10151,
+  "uncached_prompt_tokens": 10151,
+  "cached_tokens": 0,
+  "completion_tokens": 2675,
+  "total_tokens": 12826,
+  "proxy_v1_u_025c_1o": 12826,
+  "proxy_v2_u_010c_4o": 20851,
+  "scope1_v2_cost_units": 20851.0,
+  "wall_ms": 69756.09,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch traces one smooth hump in v_a, peaking near 1.3 and declining through 3.75 despite substantial variation in v_b. The ratio y/v_a falls throughout the observed range, motivating a linear rise multiplied by a decreasing attenuation factor. With no earlier batches or donor nodes, the candidates test one law across the full batch, adding a free exponent and then a baseline only if the fit warrants them. The smallest observed v_a is positive, so the zero-response limit remains a prediction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*v_a/(1+k1*v_a)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.02,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise moderated by fourth-power attenuation can explain both sides of the observed peak without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as v_a approaches zero.",
+          "regime": "v_a near zero"
+        },
+        {
+          "expected_behavior": "The response peaks once at v_a = 1/(3*k1), then declines smoothly.",
+          "regime": "Across and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*v_a/(1+k1*v_a)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.02,
+          1.5
+        ],
+        "p": [
+          1.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fitting the attenuation exponent lets the rising limb and the declining tail constrain the curve jointly without fixing the tail power in advance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single smooth maximum at v_a = 1/(k1*(p-1)).",
+          "regime": "Across the turnover"
+        },
+        {
+          "expected_behavior": "The response continues to decline toward zero, with asymptotic power 1-p.",
+          "regime": "v_a well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*v_a/(1+k1*v_a)**p",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.02,
+          1.5
+        ],
+        "p": [
+          1.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline tests whether the observed hump is superimposed on a nonzero response; the batch does not measure the baseline directly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 rather than being forced to zero.",
+          "regime": "v_a near zero"
+        },
+        {
+          "expected_behavior": "The response declines toward the same baseline c0 from above.",
+          "regime": "v_a well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "56605d94903ec829321607fdcb4945bd4fa300104a406289153df2fc07fbc45a",
+  "started_at_utc": "2026-11-30T15:24:44.673370+00:00",
+  "ended_at_utc": "2026-11-30T15:25:52.985804+00:00"
+}

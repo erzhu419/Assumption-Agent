@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "65dec432586f4a79ad43af19fa8981dc",
+  "run_id": "ababda9288836b01",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "5d2e9480e08368c8f7de6f30f55e0df2d10a52763dc4cc0f739e50269d2fda3c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ababda9288836b01_c0003_56gmn0yq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "65dec432586f4a79ad43af19fa8981dc",
+      "attempt_uuid": "290da702c80e410b9703009e90724a36",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_02",
+      "base_theory_sha256": "5d2e9480e08368c8f7de6f30f55e0df2d10a52763dc4cc0f739e50269d2fda3c",
+      "request_sha256": "b74668eee01f260b5f028f9fd7bbc72e10965f737e64894fddbe45cede6e3894",
+      "known_usage": {
+        "input_tokens": 13444,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2923,
+        "scope1_v2_cost_units": 17648.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17648.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aadbe4f115d6d31e520a1301f088edf590192388769a1ab01f6d19807e931bd6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_08__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe3c138db9ad31e9a3cfab23cdafd82fc8a321938e6dd4388116fd9911daf0e6",
+  "mode": "live",
+  "prompt_tokens": 13444,
+  "uncached_prompt_tokens": 5124,
+  "cached_tokens": 8320,
+  "completion_tokens": 2923,
+  "total_tokens": 16367,
+  "proxy_v1_u_025c_1o": 10127,
+  "proxy_v2_u_010c_4o": 17648,
+  "scope1_v2_cost_units": 17648.0,
+  "wall_ms": 67721.69,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Rows with nearly identical k_a but different k_b have substantially different responses, ruling out direct reuse of either one-input donor. Across the observed k_a range, dividing the response by c_01(k_a) gives an approximately affine function of k_b. This supports reusing the saturation shape with a variable gain while leaving both validated historical nodes unchanged. The current rows do not reach k_a = 0, so the offset variant tests whether the zero-input limit is actually zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5d2e9480e08368c8f7de6f30f55e0df2d10a52763dc4cc0f739e50269d2fda3c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) + B * k_b * c_01(k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated saturation curve transfers to dom_2 with an output gain that is affine in k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_a, the response is linear in k_b. Its slope is proportional to c_01(k_a).",
+          "regime": "Matched k_a with varying k_b"
+        },
+        {
+          "expected_behavior": "At fixed k_b, the response approaches zero as k_a approaches zero and approaches a finite plateau at large k_a.",
+          "regime": "Low and high k_a at fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5d2e9480e08368c8f7de6f30f55e0df2d10a52763dc4cc0f739e50269d2fda3c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) + B * k_b * c_01(k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background is the smallest extension if the gain-modulated curve does not account for the low-k_a response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As k_a approaches zero, responses at different k_b converge to the same fitted background c0. A limit that varies with k_b would reject this form.",
+          "regime": "Near-zero k_a across several k_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5d2e9480e08368c8f7de6f30f55e0df2d10a52763dc4cc0f739e50269d2fda3c",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_sat(k_a, k1 * k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Gain-modulated saturation is a reusable composition of c_01. An inactive modulator recovers the constant-gain form already verified in dom_0 and dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After division by the fitted gain, curves at different k_b levels follow the same c_01 shape and share its input scale.",
+          "regime": "Transfer across k_b levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b74668eee01f260b5f028f9fd7bbc72e10965f737e64894fddbe45cede6e3894",
+  "started_at_utc": "2026-11-30T15:27:50.511287+00:00",
+  "ended_at_utc": "2026-11-30T15:28:56.897511+00:00"
+}

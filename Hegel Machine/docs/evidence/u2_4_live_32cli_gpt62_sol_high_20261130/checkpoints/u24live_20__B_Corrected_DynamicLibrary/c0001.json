@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c6d7ad89c3ca4c5999d253867989b886",
+  "run_id": "27f75a7ce21495c6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_27f75a7ce21495c6_c0001_x45rzw3h",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c6d7ad89c3ca4c5999d253867989b886",
+      "attempt_uuid": "b59a3fe78dee4aa8a1c9fc7069c2e877",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+      "known_usage": {
+        "input_tokens": 10141,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2337,
+        "scope1_v2_cost_units": 12001.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12001.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1e435ea6e9f1765798fd1a89b2a3f4446f98068d397c517b709803797b7c4e2a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_20__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "93333fd3791365d17ce9c520f741ff72fa0ead6e256c5aff51bf6422080045d4",
+  "mode": "live",
+  "prompt_tokens": 10141,
+  "uncached_prompt_tokens": 1821,
+  "cached_tokens": 8320,
+  "completion_tokens": 2337,
+  "total_tokens": 12478,
+  "proxy_v1_u_025c_1o": 6238,
+  "proxy_v2_u_010c_4o": 12001,
+  "scope1_v2_cost_units": 12001.0,
+  "wall_ms": 55550.9,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no historical batches or donor nodes. The response follows w_p closely despite variation in w_q. The ratio y/w_p falls from about 3.4 near the low end to 3.1 at the maximum, but the resulting departure from proportionality is small relative to the tolerance. There are no observations at zero, so the proportional law comes first, followed by alternatives that distinguish a nonzero baseline, local curvature, and eventual saturation. The current data do not establish a plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range, the response is approximately proportional to w_p, with no clear need for w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and the ratio y/w_p stays constant.",
+          "regime": "Hold w_q fixed and decrease positive w_p toward zero."
+        },
+        {
+          "expected_behavior": "The response does not change systematically with w_q.",
+          "regime": "Vary w_q at fixed w_p within the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant offset may explain the decline in y/w_p without requiring a change in slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted intercept rather than being forced through zero.",
+          "regime": "Measure at w_p values closer to zero than the current minimum."
+        },
+        {
+          "expected_behavior": "Equal increments in w_p produce equal changes in the response.",
+          "regime": "Compare matched increments at the low and high ends of the measured range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p + B * w_p ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative quadratic correction can account for the falling y/w_p ratio while preserving a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y/w_p declines linearly with w_p if the fitted curvature is nonzero.",
+          "regime": "At fixed w_q, sample positive w_p across the measured interval."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * w_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.001,
+          25.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The nearly linear response may be the low-input regime of a smooth saturation law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps increasing but gains diminish, and it approaches a finite plateau rather than turning downward.",
+          "regime": "Extend w_p above the observed maximum while holding w_q fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+  "started_at_utc": "2026-11-30T15:52:52.518406+00:00",
+  "ended_at_utc": "2026-11-30T15:53:46.755227+00:00"
+}

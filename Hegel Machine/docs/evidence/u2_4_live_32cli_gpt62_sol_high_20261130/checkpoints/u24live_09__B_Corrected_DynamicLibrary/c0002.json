@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "743ca9f1763b41adbbee36195d69169d",
+  "run_id": "c8f241622a475c49",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "baad73d2b4b1a287f63197df1dd0954e5372413a8ea54063d3c6e70e87a5601f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c8f241622a475c49_c0002_mkubb3gq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "743ca9f1763b41adbbee36195d69169d",
+      "attempt_uuid": "e579672facaa412fbf2b1cf23c57bfbb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_01",
+      "base_theory_sha256": "baad73d2b4b1a287f63197df1dd0954e5372413a8ea54063d3c6e70e87a5601f",
+      "request_sha256": "1b4596aa92190d13a8a7ac50e47a24498a2b9ba48ac318faf32423f20917c2ce",
+      "known_usage": {
+        "input_tokens": 11805,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2169,
+        "scope1_v2_cost_units": 12993.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12993.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3560392c32185ab31ae3705f1289265123a08bcccedbc7137b35bd8c5a0e20d7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_09__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "eb84b3951ea8ef3e0500a8684df166104745bb1e815efa1c27ab6cd5efb6ae0c",
+  "mode": "live",
+  "prompt_tokens": 11805,
+  "uncached_prompt_tokens": 3485,
+  "cached_tokens": 8320,
+  "completion_tokens": 2169,
+  "total_tokens": 13974,
+  "proxy_v1_u_025c_1o": 7734,
+  "proxy_v2_u_010c_4o": 12993,
+  "scope1_v2_cost_units": 12993.0,
+  "wall_ms": 52290.74,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with c_1, peaks near 1.7, and then declines. Its shape closely resembles the validated dom_0 curve against p_0, but its amplitude is higher. Test amplitude-rescaled transfer first. If sharing the rates fails, the reusable operator retains the exact functional form already validated in dom_0 while allowing dom_1 to fit separate rates. Neither batch suggests a sharp regime boundary or requires a baseline offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "baad73d2b4b1a287f63197df1dd0954e5372413a8ea54063d3c6e70e87a5601f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decay law transfers to dom_1 with c_1 as the driver and a domain-specific response scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the response amplitude, the donor predicts the early rise, a peak near c_1 = 1.7, and the declining tail within the dom_1 tolerance.",
+          "regime": "Across the observed c_1 range"
+        },
+        {
+          "expected_behavior": "Changing c_0 does not systematically change the response.",
+          "regime": "At fixed c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "baad73d2b4b1a287f63197df1dd0954e5372413a8ea54063d3c6e70e87a5601f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k * c_1, d * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          5.0
+        ],
+        "d": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse a saturating rise multiplied by exponential decay, allowing dom_1 to fit its own amplitude and rate scales if direct transfer is too restrictive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero approximately linearly, without a constant offset.",
+          "regime": "c_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum, then continues downward with an approximately exponential tail rather than leveling off at a positive baseline.",
+          "regime": "Near the peak and beyond the observed upper end of c_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1b4596aa92190d13a8a7ac50e47a24498a2b9ba48ac318faf32423f20917c2ce",
+  "started_at_utc": "2026-11-30T15:25:05.877403+00:00",
+  "ended_at_utc": "2026-11-30T15:25:57.540110+00:00"
+}

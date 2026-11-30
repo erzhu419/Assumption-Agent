@@ -1,0 +1,252 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 8,
+  "call_uuid": "06c0774e59e645f1bdeaf0b10099a991",
+  "run_id": "2ad0b07f4ea2bebb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "a31c628b1ee3b32a9284f5dcf94537844ec61c600a8cd12d54613f1ec253b1ed",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2ad0b07f4ea2bebb_c0008_y_wspp2m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "06c0774e59e645f1bdeaf0b10099a991",
+      "attempt_uuid": "cba14232a3b64d9c863b5bef52f96d22",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_06",
+      "base_theory_sha256": "a31c628b1ee3b32a9284f5dcf94537844ec61c600a8cd12d54613f1ec253b1ed",
+      "request_sha256": "69fbb2fb45e2b3aeb4351da05b62e769f236ba2627144e90e7d271758a45d43d",
+      "known_usage": {
+        "input_tokens": 15362,
+        "cached_input_tokens": 0,
+        "output_tokens": 5818,
+        "scope1_v2_cost_units": 38634.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 38634.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "57a720a8947cd2ade947c1bdd0374b98a95c5c24b0ede9ff7dd62aa1684e4562",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_16__C_Explicit_Cascade/c0008_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a327a55456379cf35c99ed2feb13ed0c274a2ca7fa537317ec8c06b0d6017b5",
+  "mode": "live",
+  "prompt_tokens": 15362,
+  "uncached_prompt_tokens": 15362,
+  "cached_tokens": 0,
+  "completion_tokens": 5818,
+  "total_tokens": 21180,
+  "proxy_v1_u_025c_1o": 21180,
+  "proxy_v2_u_010c_4o": 38634,
+  "scope1_v2_cost_units": 38634.0,
+  "wall_ms": 136044.36,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batches rise through c_0 = 0.92, while every observation from 3.2 to 5.8 declines. The unsampled gap does not establish a sharp boundary. The near-zero observations support a zero intercept, so the candidates pair a saturating rise with smooth attenuation and differ in how they extrapolate the tail. The local candidates preserve validated transfers; the shared revision separately tests whether dom_1, observed only through s_1 = 0.9, shares the turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a31c628b1ee3b32a9284f5dcf94537844ec61c600a8cd12d54613f1ec253b1ed",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(c_0) / (1 + k1 * c_0**2)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep the validated low-drive response and add one smooth attenuation term for dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with the same initial slope as c_01; attenuation first changes the cubic term.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "For positive fitted attenuation, the response has one smooth maximum and eventually decays as the inverse square of c_0.",
+          "regime": "Measurements through the unsampled gap and beyond c_0 = 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a31c628b1ee3b32a9284f5dcf94537844ec61c600a8cd12d54613f1ec253b1ed",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_02(k1 * c_0, k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated two-input inhibition law, with c_0 supplying both the activating input and a proportional inhibitory input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises approximately linearly.",
+          "regime": "Small positive c_0"
+        },
+        {
+          "expected_behavior": "After activation saturates, the reciprocal response becomes approximately linear in c_0.",
+          "regime": "Large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a31c628b1ee3b32a9284f5dcf94537844ec61c600a8cd12d54613f1ec253b1ed",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by weak exponential attenuation explains both ranges without an offset or regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive attenuation, the response rises to one smooth maximum rather than switching abruptly between regimes.",
+          "regime": "Dense sampling between c_0 = 0.92 and c_0 = 3.2"
+        },
+        {
+          "expected_behavior": "The log response approaches a straight line with slope -k2, distinguishing this tail from rational attenuation.",
+          "regime": "c_0 well beyond the activation scale"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a31c628b1ee3b32a9284f5dcf94537844ec61c600a8cd12d54613f1ec253b1ed",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(c_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the turnover belongs to the shared c_01 concept: exponential attenuation extends the concept while retaining pure saturation as the zero-attenuation limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With the existing output scaling, the revised concept must still explain the observed s_1 range within tolerance.",
+          "regime": "Held-out verification on the historical dom_1 batch"
+        },
+        {
+          "expected_behavior": "The dom_1 response should turn down at the same driver value as dom_0 under the existing transfer, which rescales only the output.",
+          "regime": "Extend s_1 through and beyond the dom_0 turnover range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            20.0
+          ],
+          "p1": [
+            0.1,
+            5.0
+          ],
+          "p2": [
+            0.0,
+            0.3
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "69fbb2fb45e2b3aeb4351da05b62e769f236ba2627144e90e7d271758a45d43d",
+  "started_at_utc": "2026-11-30T16:40:28.664291+00:00",
+  "ended_at_utc": "2026-11-30T16:42:40.622803+00:00"
+}

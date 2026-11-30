@@ -1,0 +1,139 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a9859736ed3746bfa23526b37f268994",
+  "run_id": "41332c8e95f5da89",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "a9428ab4f623ae46daee9aeff07722c7dddc8ec7a483ee739ee17014ead860f0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_41332c8e95f5da89_c0002_qkcvtuqa",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a9859736ed3746bfa23526b37f268994",
+      "attempt_uuid": "caedb785640643a4af2fa86bc4b0a0d9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_06_obs_01",
+      "base_theory_sha256": "a9428ab4f623ae46daee9aeff07722c7dddc8ec7a483ee739ee17014ead860f0",
+      "request_sha256": "fa258114ada5042a56fd12eaeefea79ca0448b767808eb5e03652788eef26804",
+      "known_usage": {
+        "input_tokens": 11896,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2565,
+        "scope1_v2_cost_units": 14668.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14668.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "280d5c636e349f8a3bbb9bfc7dbf8d0d8fa8558d4eb894fec63ee69df9c93a6e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_06__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5eb9c8b902251bbdd43822f6667a438d771a6c8c3206f06fbe47213a980df2cf",
+  "mode": "live",
+  "prompt_tokens": 11896,
+  "uncached_prompt_tokens": 3576,
+  "cached_tokens": 8320,
+  "completion_tokens": 2565,
+  "total_tokens": 14461,
+  "proxy_v1_u_025c_1o": 8221,
+  "proxy_v2_u_010c_4o": 14668,
+  "scope1_v2_cost_units": 14668.0,
+  "wall_ms": 64488.67,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Try direct donor reuse first: the reported cross-domain RMSE of 0.033043 is below the dom_1 tolerance of 0.045, and the new response has the same flattening shape with the opposite sign. The second candidate makes the shared curve explicit and tests an output baseline, which can account for the low-u_y values without introducing a new input scale. Measurements near zero would test that baseline directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a9428ab4f623ae46daee9aeff07722c7dddc8ec7a483ee739ee17014ead860f0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated algebraic saturation from dom_0, mapping q_m to u_y and allowing the domain adaptation to reverse the response sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with u_y and flattens toward a finite plateau; varying u_x at fixed u_y does not shift the mean response.",
+          "regime": "Held-out dom_1 observations spanning and extending the observed u_y range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a9428ab4f623ae46daee9aeff07722c7dddc8ec7a483ee739ee17014ead860f0",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_algebraic_saturation(u_y) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains are consistent with the same unit-scale saturation curve. Test whether a signed amplitude and an additive baseline suffice in dom_1 without changing the validated dom_0 fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0, with initial slope A.",
+          "regime": "dom_1 measurements near u_y = 0"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A, with the gap to the plateau decaying in proportion to 1/u_y**2.",
+          "regime": "dom_1 measurements at u_y well above the observed maximum"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_algebraic_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / sqrt(1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fa258114ada5042a56fd12eaeefea79ca0448b767808eb5e03652788eef26804",
+  "started_at_utc": "2026-11-30T15:22:58.062148+00:00",
+  "ended_at_utc": "2026-11-30T15:24:01.290957+00:00"
+}

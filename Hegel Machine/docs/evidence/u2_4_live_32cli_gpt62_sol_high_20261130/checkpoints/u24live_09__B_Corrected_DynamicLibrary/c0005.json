@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "879374bc74e5446ea8d23c2cff3f3685",
+  "run_id": "c8f241622a475c49",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "7f07814e5d7e1093ba3919254e1be671f490d3dbafb43fab9a2d4de9bb3fb6e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c8f241622a475c49_c0005_cgff4odx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "879374bc74e5446ea8d23c2cff3f3685",
+      "attempt_uuid": "7954ad3f997e47f69db00dadae34b28a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_03",
+      "base_theory_sha256": "7f07814e5d7e1093ba3919254e1be671f490d3dbafb43fab9a2d4de9bb3fb6e3",
+      "request_sha256": "b04d52e0c8455961413463b29f2ddd14ca7ece0519fb0b53a2297dbb0a3ca1bf",
+      "known_usage": {
+        "input_tokens": 13285,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4142,
+        "scope1_v2_cost_units": 22365.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22365.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "22fd84e70d2ebe3c37f4044058fdcda7474fa00b975761959c9d81a186c99f82",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_09__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d065583320dffdc09fc8c8454d386258e2cc62fcd592931b3e19a741cf04083f",
+  "mode": "live",
+  "prompt_tokens": 13285,
+  "uncached_prompt_tokens": 4965,
+  "cached_tokens": 8320,
+  "completion_tokens": 4142,
+  "total_tokens": 17427,
+  "proxy_v1_u_025c_1o": 11187,
+  "proxy_v2_u_010c_4o": 22365,
+  "scope1_v2_cost_units": 22365.0,
+  "wall_ms": 101681.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_3 response by c_01(h_1) makes the five values nearly affine in h_2. The dom_2 preview shows the same pattern after division by c_01(s_0), with a similar gain slope relative to its intercept. An unmodified donor would miss this second-input dependence. The proposed gain preserves the pulse's rise and decay and predicts a zero response at zero pulse input without an additive output offset. Leave the validated dom_0 and dom_1 mechanisms intact, and test the stronger shared-gain hypothesis against all 44 dom_2 rows before accepting transfer.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7f07814e5d7e1093ba3919254e1be671f490d3dbafb43fab9a2d4de9bb3fb6e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_01(h_1) * (A + B * h_2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, h_1 drives the validated pulse and h_2 changes its amplitude through an affine gain. The five rows do not require h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive h_1, y is affine in h_2; changing h_0 alone leaves y unchanged.",
+          "regime": "Independent variation of h_2 and h_0"
+        },
+        {
+          "expected_behavior": "At fixed h_2, the response approaches zero as h_1 approaches zero and peaks at the same h_1 as the unmodulated pulse.",
+          "regime": "Sweep h_1 at different fixed h_2 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7f07814e5d7e1093ba3919254e1be671f490d3dbafb43fab9a2d4de9bb3fb6e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(s_0) * (A + B * s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same pulse with an independently fitted affine gain is a candidate explanation for the unresolved dom_2 batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Across all 44 rows, y divided by c_01(s_0) follows one affine relation in s_1, with no systematic dependence on s_0.",
+          "regime": "Full historical dom_2 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7f07814e5d7e1093ba3919254e1be671f490d3dbafb43fab9a2d4de9bb3fb6e3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_gain_pulse(h_1, h_2)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable affine-gain pulse may explain both dom_3 and dom_2, with role remapping and an overall output scale for dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After mapping the pulse and gain inputs to s_0 and s_1, a single fitted output scale suffices to meet the dom_2 historical tolerance. If not, the domains may share the form but require different relative gain slopes.",
+          "regime": "Transfer from dom_3 to the full dom_2 batch"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * g0 * (1 + k1 * __a1)",
+        "parameter_names": [
+          "g0",
+          "k1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "g0": [
+            0.0,
+            10.0
+          ],
+          "k1": [
+            0.0,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b04d52e0c8455961413463b29f2ddd14ca7ece0519fb0b53a2297dbb0a3ca1bf",
+  "started_at_utc": "2026-11-30T15:53:12.246278+00:00",
+  "ended_at_utc": "2026-11-30T15:54:51.930566+00:00"
+}

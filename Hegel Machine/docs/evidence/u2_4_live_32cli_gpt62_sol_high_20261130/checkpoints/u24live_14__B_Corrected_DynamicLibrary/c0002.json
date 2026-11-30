@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c2c2dcfd1f5c4c0aad00a569468e3b80",
+  "run_id": "5eac32cb9ce633bf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2dd3e8b73794140cdbbb7e344d6b0f2487d0a3954954e55834afcf8f38396396",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5eac32cb9ce633bf_c0002_qvpy2u8s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c2c2dcfd1f5c4c0aad00a569468e3b80",
+      "attempt_uuid": "2d6a7f0705074173b4b04b32e0cc13e5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_01",
+      "base_theory_sha256": "2dd3e8b73794140cdbbb7e344d6b0f2487d0a3954954e55834afcf8f38396396",
+      "request_sha256": "6c17316dbb8317ca25a0ab9a3aaea762a078ce070380ff5b2021ddbbb46d56ac",
+      "known_usage": {
+        "input_tokens": 11847,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1539,
+        "scope1_v2_cost_units": 10515.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10515.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "18fe61c3873bec668e555643592d77a8137b4ccc4995e6200dc9bef4cb37eefd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_14__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95dd43a49804cc9527a7ec4ac5e2ca0bada4176dfd967dce502953a51e2ebc6d",
+  "mode": "live",
+  "prompt_tokens": 11847,
+  "uncached_prompt_tokens": 3527,
+  "cached_tokens": 8320,
+  "completion_tokens": 1539,
+  "total_tokens": 13386,
+  "proxy_v1_u_025c_1o": 7146,
+  "proxy_v2_u_010c_4o": 10515,
+  "scope1_v2_cost_units": 10515.0,
+  "wall_ms": 45022.86,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The calibrated donor match has a reported RMSE of 0.019, below the dom_1 tolerance of 0.042. Both domains show a steep initial rise followed by gradual leveling, so test transfer before introducing an independent law. The cross-domain match is not yet validated; the normalized operator makes the same shared-shape hypothesis explicit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2dd3e8b73794140cdbbb7e344d6b0f2487d0a3954954e55834afcf8f38396396",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Unify dom_1 with the validated dom_0 saturation law by mapping k_a to d_n and allowing domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor law remains within its historical tolerance in dom_0 and predicts dom_1 within its tolerance after calibration, without using d_m.",
+          "regime": "Both observed domains"
+        },
+        {
+          "expected_behavior": "The response approaches zero approximately linearly near zero and rises toward a finite plateau at large positive driver values.",
+          "regime": "Positive driver values outside the observed ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2dd3e8b73794140cdbbb7e344d6b0f2487d0a3954954e55834afcf8f38396396",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_root_saturation(k1 * d_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the shared curve into a normalized operator with domain-specific input and output scales. Apply it to d_n in dom_1; the existing dom_0 expression is the same operator applied to a scaled k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Rescaling each domain's driver and response collapses both curves onto the same normalized shape without a baseline offset.",
+          "regime": "Held-out measurements in both domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_root_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / sqrt(1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6c17316dbb8317ca25a0ab9a3aaea762a078ce070380ff5b2021ddbbb46d56ac",
+  "started_at_utc": "2026-11-30T15:32:14.709888+00:00",
+  "ended_at_utc": "2026-11-30T15:32:59.732758+00:00"
+}

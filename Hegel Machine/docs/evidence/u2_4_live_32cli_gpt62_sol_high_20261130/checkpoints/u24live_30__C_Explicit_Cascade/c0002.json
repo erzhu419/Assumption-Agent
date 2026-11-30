@@ -1,0 +1,186 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "41fa56a3bce540d1bdf8ee5044f259f5",
+  "run_id": "397520378a5936c7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_397520378a5936c7_c0002_qdx1sdct",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "41fa56a3bce540d1bdf8ee5044f259f5",
+      "attempt_uuid": "9566ac23c76346f8814289e4f294e348",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_01",
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+      "known_usage": {
+        "input_tokens": 11203,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2102,
+        "scope1_v2_cost_units": 12123.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12123.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ae4482d936d7894bafdaced898045a5c425efb3cafd58761dcbe4cae476eb062",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_30__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ef22518e45ed0cabf494a1bb604b2d1479d97f49a7a76c4cbbeb43cc1ebf0b6d",
+  "mode": "live",
+  "prompt_tokens": 11203,
+  "uncached_prompt_tokens": 2883,
+  "cached_tokens": 8320,
+  "completion_tokens": 2102,
+  "total_tokens": 13305,
+  "proxy_v1_u_025c_1o": 7065,
+  "proxy_v2_u_010c_4o": 12123,
+  "scope1_v2_cost_units": 12123.0,
+  "wall_ms": 51807.14,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical response rises with slope about 2.32, while the extended range falls with slope about -0.32. Extrapolating the two trends puts their intersection near f_0 = 1.45, so a single turnover can explain both batches without a guarded exception. The slopes average close to one, motivating a unit-trend model before freeing that trend. The historical line does not extrapolate through the origin, so all candidates retain an offset. The data do not resolve whether the peak is sharp or rounded.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + f_0 - B * abs(f_0 - k1)",
+      "linear_parameters": [
+        "c0",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.1,
+          1.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous turnover with a unit linear trend explains both batches if the rising and falling slopes sum to two.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near f_0 = 1.45 without a jump.",
+          "regime": "Across the gap between the sampled regimes"
+        },
+        {
+          "expected_behavior": "The two branch slopes sum to two, and neither branch depends on f_1.",
+          "regime": "Well below and well above the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * f_0 - B * abs(f_0 - k1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.1,
+          1.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two independently fitted linear branches meet at a continuous peak, preserving the historical rise and explaining the decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope changes from about +2.32 to about -0.32 near f_0 = 1.45, with no jump in the response.",
+          "regime": "Closely spaced measurements through the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * f_0 - B * sqrt((f_0 - k1)**2 + k2**2)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.1,
+          1.8
+        ],
+        "k2": [
+          0.0001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth, narrow turnover can account for both nearly linear branches without requiring a sharp corner.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope passes continuously through zero near the peak rather than changing abruptly.",
+          "regime": "Dense sampling near the turnover"
+        },
+        {
+          "expected_behavior": "The slopes approach the historical rising and current falling slopes as distance from the turnover increases.",
+          "regime": "On both sides, far from the fitted transition width"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+  "started_at_utc": "2026-11-30T15:52:42.546875+00:00",
+  "ended_at_utc": "2026-11-30T15:53:33.708183+00:00"
+}

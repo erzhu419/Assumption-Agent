@@ -1,0 +1,99 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f9ed9edadb44466ab1fee17f8cbdc33c",
+  "run_id": "e7defa85a1f2b43a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "e38716921da0534d34d49e5ea5329aaf2da4a121befd0ba525d1121d774e2eaa",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e7defa85a1f2b43a_c0002_zznpness",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f9ed9edadb44466ab1fee17f8cbdc33c",
+      "attempt_uuid": "0dbf4c432e90447cad2fb2c4d1d1e0c5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_06_obs_01",
+      "base_theory_sha256": "e38716921da0534d34d49e5ea5329aaf2da4a121befd0ba525d1121d774e2eaa",
+      "request_sha256": "f3c14519489b02df8bb367dbf6e894b98b51eec05f0cbb3811909ac9fde7da5e",
+      "known_usage": {
+        "input_tokens": 11212,
+        "cached_input_tokens": 0,
+        "output_tokens": 803,
+        "scope1_v2_cost_units": 14424.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14424.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7668f2a0720becef655228e79f3006999845bf80573c0097332189884d9045d7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_06__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5eb9c8b902251bbdd43822f6667a438d771a6c8c3206f06fbe47213a980df2cf",
+  "mode": "live",
+  "prompt_tokens": 11212,
+  "uncached_prompt_tokens": 11212,
+  "cached_tokens": 0,
+  "completion_tokens": 803,
+  "total_tokens": 12015,
+  "proxy_v1_u_025c_1o": 12015,
+  "proxy_v2_u_010c_4o": 14424,
+  "scope1_v2_cost_units": 14424.0,
+  "wall_ms": 27090.98,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The affine transfer diagnostic matches u_y to the donor driver with an RMSE of 0.033043, below the new batch's 0.045 tolerance. The opposite response direction is consistent with a negative output gain rather than a different saturation law. The donor already fits dom_0 within tolerance, so test the transfer before introducing a separate law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e38716921da0534d34d49e5ea5329aaf2da4a121befd0ba525d1121d774e2eaa",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse dom_0's unit-crossover saturation curve in dom_1, mapping q_m to u_y and allowing a domain-specific affine output calibration with negative gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve achieves an RMSE of at most 0.045 in dom_1, and the original dom_0 batch remains within its 0.042 tolerance.",
+          "regime": "Observed batches"
+        },
+        {
+          "expected_behavior": "At fixed u_y, residuals show no systematic dependence on u_x.",
+          "regime": "Matched u_y with varying u_x"
+        },
+        {
+          "expected_behavior": "The response falls approximately linearly from its calibrated baseline near zero, then flattens toward a finite lower plateau as u_y grows.",
+          "regime": "Positive u_y beyond the sampled endpoints"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f3c14519489b02df8bb367dbf6e894b98b51eec05f0cbb3811909ac9fde7da5e",
+  "started_at_utc": "2026-11-30T15:23:53.833124+00:00",
+  "ended_at_utc": "2026-11-30T15:24:20.169404+00:00"
+}

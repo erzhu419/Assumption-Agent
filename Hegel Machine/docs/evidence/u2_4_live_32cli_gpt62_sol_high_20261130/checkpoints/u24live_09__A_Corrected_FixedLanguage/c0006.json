@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "82eb5faf9bb34602849440e060d1c908",
+  "run_id": "d0e84c673acbf43c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "b7347b15397f0e80922fa0bc8b1a5a2fb38637e1c18824a91a0a86ed9224dd8b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d0e84c673acbf43c_c0006_b4l7c87j",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "82eb5faf9bb34602849440e060d1c908",
+      "attempt_uuid": "daae9ded696d422ca8c2a3031064a0a7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_04",
+      "base_theory_sha256": "b7347b15397f0e80922fa0bc8b1a5a2fb38637e1c18824a91a0a86ed9224dd8b",
+      "request_sha256": "cc45a7ee43bfc5360c4d47aafdb2ba47fc738d37831f2c6d06790ce192043b26",
+      "known_usage": {
+        "input_tokens": 14273,
+        "cached_input_tokens": 7552,
+        "output_tokens": 2071,
+        "scope1_v2_cost_units": 15760.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15760.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7f5ca7be1a4479895d1fb66345b16a93f17abf9c01dee7bbaba86a0d97df0f03",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_09__A_Corrected_FixedLanguage/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e2007118db0220cce8dfb81cc535f017cff773e36e464083578fdb017b6bd33",
+  "mode": "live",
+  "prompt_tokens": 14273,
+  "uncached_prompt_tokens": 6721,
+  "cached_tokens": 7552,
+  "completion_tokens": 2071,
+  "total_tokens": 16344,
+  "proxy_v1_u_025c_1o": 10680,
+  "proxy_v2_u_010c_4o": 15760,
+  "scope1_v2_cost_units": 15760.2,
+  "wall_ms": 47611.53,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five dom_4 responses by the activation\u2013decay kernel suggested by the historical domains gives effective amplitudes whose reciprocals are nearly linear in n_q. The donors either omit the second feature or give it a nonnegative affine effect, so none directly captures this suppression. The inherited kernel is consistent with the lowest n_p row and with the largest n_p row lying on the declining side of the peak. Neither row establishes a background, so the zero-baseline form comes first. Both proposals leave all historical domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b7347b15397f0e80922fa0bc8b1a5a2fb38637e1c18824a91a0a86ed9224dd8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)/(1+k3*n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.15,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          0.75
+        ],
+        "k3": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, n_p controls activation and decay, while n_q suppresses the amplitude through a reciprocal factor without shifting the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, rises to a single peak, and then decays toward zero. Changing n_q changes the peak height but not its location.",
+          "regime": "Sweep n_p at several fixed nonnegative n_q values."
+        },
+        {
+          "expected_behavior": "The response decreases as n_q increases, and its reciprocal is affine in n_q.",
+          "regime": "Sweep n_q at fixed positive n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b7347b15397f0e80922fa0bc8b1a5a2fb38637e1c18824a91a0a86ed9224dd8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*(1-exp(-k1*n_p))*exp(-k2*n_p)/(1+k3*n_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.15,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          0.75
+        ],
+        "k3": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background is a more general alternative, but the five observations do not require it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same n_q-independent baseline at both ends of the sweep.",
+          "regime": "Measure near n_p = 0 and well beyond the peak at several fixed n_q values."
+        },
+        {
+          "expected_behavior": "After subtracting the baseline, the reciprocal response is affine in n_q.",
+          "regime": "Sweep n_q at fixed positive n_p after estimating the baseline independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cc45a7ee43bfc5360c4d47aafdb2ba47fc738d37831f2c6d06790ce192043b26",
+  "started_at_utc": "2026-11-30T15:58:59.826449+00:00",
+  "ended_at_utc": "2026-11-30T15:59:46.731630+00:00"
+}

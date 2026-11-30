@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "ae1e97239f404e2c9f2dda10406eb25e",
+  "run_id": "a29086ab7d77ab5e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "6ca5c8f3c2ad5018e0a5882e101dba6295132a0082c0db0be934e814dcde7a2c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a29086ab7d77ab5e_c0007_h92cunbw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ae1e97239f404e2c9f2dda10406eb25e",
+      "attempt_uuid": "941c1e29fc644dafa92ed2e42b3f5058",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_04",
+      "base_theory_sha256": "6ca5c8f3c2ad5018e0a5882e101dba6295132a0082c0db0be934e814dcde7a2c",
+      "request_sha256": "59b2c1c007c19af8ee7ccdf407e0fbb262bcf08f60f7576fcecc64e7b1e66802",
+      "known_usage": {
+        "input_tokens": 14847,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7507,
+        "scope1_v2_cost_units": 37387.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37387.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f4c1f6d9629bb85a63106b385b81189e1c9dc020c21a911a789d94aeb892842e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_20__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7ae87874b07ab68613cf1ffcb0f86663087c267741e8a793ac9c948cba1dfc2",
+  "mode": "live",
+  "prompt_tokens": 14847,
+  "uncached_prompt_tokens": 6527,
+  "cached_tokens": 8320,
+  "completion_tokens": 7507,
+  "total_tokens": 22354,
+  "proxy_v1_u_025c_1o": 16114,
+  "proxy_v2_u_010c_4o": 37387,
+  "scope1_v2_cost_units": 37387.0,
+  "wall_ms": 198319.05,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 observations show a nearly linear rise near zero. The extended observations reveal a broad maximum and a smooth decline, with no visible break or consistent dependence on w_q. A single zero-intercept turnover law can account for both batches without a regime guard. The other domains have not been observed over a comparable driver range, so the proposed revisions leave their explanations unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6ca5c8f3c2ad5018e0a5882e101dba6295132a0082c0db0be934e814dcde7a2c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p)**5",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Replace the local linear fit with a smooth turnover law. The fifth root of w_p/y is approximately affine in w_p across the extended range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A and is unchanged by varying w_q at fixed w_p.",
+          "regime": "w_p approaching zero"
+        },
+        {
+          "expected_behavior": "The response has one maximum at 1/(4*k1), near the observed peak around w_p = 1.6, and then declines toward zero.",
+          "regime": "Around and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6ca5c8f3c2ad5018e0a5882e101dba6295132a0082c0db0be934e814dcde7a2c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p)**k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          2.0
+        ],
+        "k2": [
+          1.5,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the data to determine the attenuation exponent while retaining a zero intercept and a single smooth peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same parameters describe both the near-linear rise and the turnover, with the maximum at 1/(k1*(k2 - 1)).",
+          "regime": "From the historical low-driver range through the peak"
+        },
+        {
+          "expected_behavior": "The response decays as a power of w_p with exponent 1 - k2, rather than approaching a nonzero floor.",
+          "regime": "Beyond the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6ca5c8f3c2ad5018e0a5882e101dba6295132a0082c0db0be934e814dcde7a2c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p * exp(-k1 * w_p) / (1 + k2 * w_p)**3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          2.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test an alternative in which exponential damping supplements algebraic attenuation without changing the leading linear behavior.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially rises with slope A, reaches one smooth maximum, and does not depend on w_q at fixed w_p.",
+          "regime": "Low driver through the observed peak"
+        },
+        {
+          "expected_behavior": "Far above the peak, the logarithmic slope with respect to w_p approaches -k1, rather than zero as in the pure power-law alternatives.",
+          "regime": "Far beyond the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "59b2c1c007c19af8ee7ccdf407e0fbb262bcf08f60f7576fcecc64e7b1e66802",
+  "started_at_utc": "2026-11-30T16:47:29.036386+00:00",
+  "ended_at_utc": "2026-11-30T16:50:42.482816+00:00"
+}

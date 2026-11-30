@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "751b810a5e9e46aa853b64ec5517a2c2",
+  "run_id": "4d7c23892f2c749c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4d7c23892f2c749c_c0001_vgyy0hyf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "751b810a5e9e46aa853b64ec5517a2c2",
+      "attempt_uuid": "eb5cc999f55f4a03a31318aaacd45adf",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "694ac103e85f41859a0477b06e3dda498c515e7dc202d7fd9900411eae84756e",
+      "known_usage": {
+        "input_tokens": 9038,
+        "cached_input_tokens": 0,
+        "output_tokens": 2382,
+        "scope1_v2_cost_units": 18566.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18566.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "08055f1302cdf63a1cc04c3aed48cf01ea3724e3255fefbc86e97953b2b335fb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8776ef703955b90b159408dbadef8c4fe42200205bcd3b8efcd9c6370f5c3902",
+  "mode": "live",
+  "prompt_tokens": 9038,
+  "uncached_prompt_tokens": 9038,
+  "cached_tokens": 0,
+  "completion_tokens": 2382,
+  "total_tokens": 11420,
+  "proxy_v1_u_025c_1o": 11420,
+  "proxy_v2_u_010c_4o": 18566,
+  "scope1_v2_cost_units": 18566.0,
+  "wall_ms": 61985.08,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no historical batches or active donor. Over equally spaced inputs, the response increments fall from about 0.145 to 0.104. A through-origin line appears to fit within tolerance, but the consistent decline motivates curvature candidates. There is no measurement at zero, so the affine candidate tests a free intercept. Measurements beyond 0.32 can distinguish constant slope, constant curvature, and saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*s_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law is the simplest candidate and appears to satisfy the current tolerance, despite systematic curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero in direct proportion to s_0.",
+          "regime": "s_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in s_0 produce equal response increments.",
+          "regime": "s_0 above 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*s_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free intercept tests whether a local affine law describes the measured interval better without assuming a zero response at zero input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted intercept c0 rather than being constrained to zero.",
+          "regime": "s_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response slope remains constant across the measured range and its immediate extension.",
+          "regime": "Equally spaced measurements extending beyond s_0 = 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*s_0 - B*s_0**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-origin quadratic captures the declining response increments with constant negative curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite slope A.",
+          "regime": "s_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "At fixed spacing, successive response increments decrease by a constant amount when B is positive.",
+          "regime": "Equally spaced measurements within and just above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1 - exp(-k1*s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau explains the declining increments without predicting a turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed spacing, successive positive increments shrink by a constant ratio less than one.",
+          "regime": "Equally spaced measurements within and beyond the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches the fitted plateau A from below without turning downward.",
+          "regime": "s_0 well above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "694ac103e85f41859a0477b06e3dda498c515e7dc202d7fd9900411eae84756e",
+  "started_at_utc": "2026-11-30T15:28:24.518698+00:00",
+  "ended_at_utc": "2026-11-30T15:29:25.018224+00:00"
+}

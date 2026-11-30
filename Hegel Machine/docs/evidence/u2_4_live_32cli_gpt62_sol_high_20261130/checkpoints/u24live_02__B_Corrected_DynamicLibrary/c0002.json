@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a1f77867bb53433baa48b81be2f62616",
+  "run_id": "e88a35fad7e934d6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4e8f22781fc421ad4506c2efdb8e357dd9a1c81782fef99d248ae9afeb07d578",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e88a35fad7e934d6_c0002_4_2qhvmm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a1f77867bb53433baa48b81be2f62616",
+      "attempt_uuid": "e965e315ed314d44b3d82ca37fcd1330",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_01",
+      "base_theory_sha256": "4e8f22781fc421ad4506c2efdb8e357dd9a1c81782fef99d248ae9afeb07d578",
+      "request_sha256": "7862b0d1ff4b499e1da50af5acc417c9583cb6146c40bdc1e1cfffd687310434",
+      "known_usage": {
+        "input_tokens": 11966,
+        "cached_input_tokens": 0,
+        "output_tokens": 2822,
+        "scope1_v2_cost_units": 23254.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23254.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "90c09010edcf34c9174b8bfc6935390fac7750b6554671cea1c7b1a09fe5c55c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_02__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "556160871bd55409304f77ac0d163f7ea4036175ce908c5b3c3e33e8be0307e5",
+  "mode": "live",
+  "prompt_tokens": 11966,
+  "uncached_prompt_tokens": 11966,
+  "cached_tokens": 0,
+  "completion_tokens": 2822,
+  "total_tokens": 14788,
+  "proxy_v1_u_025c_1o": 14788,
+  "proxy_v2_u_010c_4o": 23254,
+  "scope1_v2_cost_units": 23254.0,
+  "wall_ms": 79005.34,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a steep initial rise followed by gradual flattening, and the reported donor match is below the new batch tolerance. Test direct transfer first. The second candidate tests whether affine calibration improves the fit enough to justify its extra parameters while preserving the same saturation shape. Neither candidate uses p_0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4e8f22781fc421ad4506c2efdb8e357dd9a1c81782fef99d248ae9afeb07d578",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 square-root saturation mechanism in dom_1, mapping its driver from f_0 to p_1. The reported cross-domain match has RMSE 0.031652 against a tolerance of 0.045; the host should verify both batches before accepting the transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law remains increasing and flattens toward a plateau while meeting the dom_1 tolerance.",
+          "regime": "Across the observed p_1 range"
+        },
+        {
+          "expected_behavior": "The transfer preserves the fit to dom_0 within its original tolerance of 0.042.",
+          "regime": "The historical dom_0 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4e8f22781fc421ad4506c2efdb8e357dd9a1c81782fef99d248ae9afeb07d578",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_root_saturation(k1 * p_1 + b1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "b1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "b1": [
+          -2.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use a common normalized saturation curve with domain-specific calibration. The dom_0 law is exactly the zero-shift, zero-offset case; dom_1 can fit input and output offsets rather than forcing its response through an unobserved origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A * c_root_saturation(b1) + c0 as p_1 approaches zero; the fitted model need not pass through zero.",
+          "regime": "Below the smallest observed p_1"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 with decreasing slope, and changing p_0 at fixed p_1 has no effect.",
+          "regime": "Large positive p_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_root_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / sqrt(1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7862b0d1ff4b499e1da50af5acc417c9583cb6146c40bdc1e1cfffd687310434",
+  "started_at_utc": "2026-11-30T15:20:09.639195+00:00",
+  "ended_at_utc": "2026-11-30T15:21:26.270508+00:00"
+}

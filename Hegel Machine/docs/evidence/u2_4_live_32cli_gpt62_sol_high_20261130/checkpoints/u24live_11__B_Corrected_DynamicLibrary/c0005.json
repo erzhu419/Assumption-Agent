@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "8c3f417190434341a8a2f47134e93674",
+  "run_id": "fa09edc8c6c9f797",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "6288c1ff71e76d117daa042f522f6d4d7bf0469e4d38470a4493d28ddf780e49",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fa09edc8c6c9f797_c0005_78u4zocj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8c3f417190434341a8a2f47134e93674",
+      "attempt_uuid": "eab963db84304510ae139cdaa036bf10",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "6288c1ff71e76d117daa042f522f6d4d7bf0469e4d38470a4493d28ddf780e49",
+      "request_sha256": "315231c79dc01ca620485b213e9ef5bb21e9f3b5dcbeac43a8667733206f63d6",
+      "known_usage": {
+        "input_tokens": 14792,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4131,
+        "scope1_v2_cost_units": 23828.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23828.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "50674503100d3d12bce8d1bf6b2ae99a013d58c9e2e9141c9b6600eeb6758b06",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_11__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 14792,
+  "uncached_prompt_tokens": 6472,
+  "cached_tokens": 8320,
+  "completion_tokens": 4131,
+  "total_tokens": 18923,
+  "proxy_v1_u_025c_1o": 12683,
+  "proxy_v2_u_010c_4o": 23828,
+  "scope1_v2_cost_units": 23828.0,
+  "wall_ms": 103333.82,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 rows, c_01(b_u) divided by the observed response is nearly affine in b_v. This supports reciprocal gain on the validated saturation kernel rather than direct transfer of a unary donor or the existing positive affine-gain law. The smallest candidate keeps the validated saturation width and leaves all historical nodes unchanged. The alternatives test a nonzero baseline and a domain-specific saturation width.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6288c1ff71e76d117daa042f522f6d4d7bf0469e4d38470a4493d28ddf780e49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(b_u) / (1 + k1 * b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 reuses the validated saturation curve c_01 for b_u, with a reciprocal gain that decreases as b_v increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero linearly in b_u, with a smaller initial slope at larger b_v.",
+          "regime": "b_u approaches zero at fixed b_v"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau whose reciprocal is affine in b_v.",
+          "regime": "b_u is large at several fixed b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6288c1ff71e76d117daa042f522f6d4d7bf0469e4d38470a4493d28ddf780e49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(b_u) / (1 + k1 * b_v) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same reciprocal gain model allows a baseline independent of both inputs; the current batch has no zero-driver measurement to rule it out.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to the same baseline c0 across different values of b_v.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "The reciprocal of the response above baseline is affine in b_v.",
+          "regime": "b_v is swept at fixed positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6288c1ff71e76d117daa042f522f6d4d7bf0469e4d38470a4493d28ddf780e49",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_rational_gain(k2 * b_u, 1, k1 * b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ],
+        "k2": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor saturation and gain into a reusable operator. Constant and affine gains are recovered with the denominator input set to zero; dom_4 uses a constant numerator and a varying denominator. An input rescaling lets dom_4 test whether its saturation width differs from the validated kernel.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing each curve by its own plateau collapses the curves onto one saturation shape, with the same half-plateau driver value at every b_v.",
+          "regime": "b_u is swept at several fixed b_v values"
+        },
+        {
+          "expected_behavior": "Changing the numerator gain scales the entire driver-response curve without changing its normalized shape.",
+          "regime": "Transfer to a domain with constant or affine gain and no denominator modulation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1",
+          "__a2"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0) / (1 + __a2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a2",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "315231c79dc01ca620485b213e9ef5bb21e9f3b5dcbeac43a8667733206f63d6",
+  "started_at_utc": "2026-11-30T15:27:58.060503+00:00",
+  "ended_at_utc": "2026-11-30T15:29:39.253446+00:00"
+}

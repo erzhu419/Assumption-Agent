@@ -1,0 +1,270 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "38280fa34ff246cbae53e55875f83db9",
+  "run_id": "fda816500c82094a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fda816500c82094a_c0003_q04k08yj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "38280fa34ff246cbae53e55875f83db9",
+      "attempt_uuid": "ca2d36e457cb4017a3d7986931f1a3d9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dbee869d32255965a1790b580969e76a9e8282e1714b65391f90f03e94a4c83e",
+      "known_usage": {
+        "input_tokens": 10816,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5668,
+        "scope1_v2_cost_units": 26000.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26000.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0c5899540063ade683683b4097680927156500abf59a48eae5070d598d9ebbad",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_01__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a0419403e93635ffc171d1cf9cd5344fc9e815bde497c348603b49124bec30c8",
+  "mode": "live",
+  "prompt_tokens": 10816,
+  "uncached_prompt_tokens": 2496,
+  "cached_tokens": 8320,
+  "completion_tokens": 5668,
+  "total_tokens": 16484,
+  "proxy_v1_u_025c_1o": 10244,
+  "proxy_v2_u_010c_4o": 26000,
+  "scope1_v2_cost_units": 26000.0,
+  "wall_ms": 126952.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch traces one smooth rise and decline as n_p increases, with a broad peak near 1.7 and no clear dependence on n_q. The low-end rise is consistent with a zero intercept, but neither n_p = 0 nor the far tail was measured. The candidates explain the full observed range with a single law and make distinct predictions about the tail and baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter response with quartic attenuation can account for the near-linear rise, broad peak, and gradual decline using n_p alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and rises linearly with n_p.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has a single maximum at n_p = 1 / (3 * k1) and eventually decays as the inverse cube of n_p.",
+          "regime": "n_p extends beyond the observed peak"
+        },
+        {
+          "expected_behavior": "There is no reproducible shift in the mean response.",
+          "regime": "n_q varies while n_p is held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p)**m",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "m"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          1.0
+        ],
+        "m": [
+          2.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fitting the attenuation exponent tests whether the observed peak and decline favor a different power-law tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is one maximum at n_p = 1 / (k1 * (m - 1)).",
+          "regime": "A dense sweep through the turnover"
+        },
+        {
+          "expected_behavior": "The log-log slope approaches 1 - m rather than steepening without bound.",
+          "regime": "n_p far above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.03,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation gives a smooth turnover and a different extrapolation from the power-law candidates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A * k1, and the response peaks once near the observed turnover around n_p = 1.7.",
+          "regime": "From near zero through the observed peak"
+        },
+        {
+          "expected_behavior": "The response continues falling without a second peak, and its log declines approximately linearly with n_p.",
+          "regime": "n_p large enough that the rising factor is saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.03,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline tests the zero-offset assumption without changing the shape of the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The declining response approaches the same c0 measured at the low end.",
+          "regime": "n_p far above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dbee869d32255965a1790b580969e76a9e8282e1714b65391f90f03e94a4c83e",
+  "started_at_utc": "2026-11-30T16:39:22.885269+00:00",
+  "ended_at_utc": "2026-11-30T16:41:26.947830+00:00"
+}

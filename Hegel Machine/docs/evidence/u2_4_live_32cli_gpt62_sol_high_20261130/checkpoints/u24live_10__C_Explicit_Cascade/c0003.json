@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "52613377969a4b33ba58f85946ee17e5",
+  "run_id": "1633be257345cf51",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "feb22ab4cce1eb9bde746b7a50ee078f5b56ea97571a3e96c4cb5f98973b947b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1633be257345cf51_c0003_e7g5pmh0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "52613377969a4b33ba58f85946ee17e5",
+      "attempt_uuid": "47944d74b9ea4d608e5a97f6519f9cc5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_02",
+      "base_theory_sha256": "feb22ab4cce1eb9bde746b7a50ee078f5b56ea97571a3e96c4cb5f98973b947b",
+      "request_sha256": "bef2848d2c5361ceca2faade38d156c40482ab36b72202ae6c7a2086e2fdc51b",
+      "known_usage": {
+        "input_tokens": 13445,
+        "cached_input_tokens": 0,
+        "output_tokens": 3365,
+        "scope1_v2_cost_units": 26905.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26905.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4c373f4d94209b76116ad3b25ceba892a67394bd9d2a307c03b42c2d37c2e430",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_10__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfd660e49718f805ccf56768f61beaac695d9ad82e383c85c1225e3b3f6f678a",
+  "mode": "live",
+  "prompt_tokens": 13445,
+  "uncached_prompt_tokens": 13445,
+  "cached_tokens": 0,
+  "completion_tokens": 3365,
+  "total_tokens": 16810,
+  "proxy_v1_u_025c_1o": 16810,
+  "proxy_v2_u_010c_4o": 26905,
+  "scope1_v2_cost_units": 26905.0,
+  "wall_ms": 81996.13,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The small-w_p responses are consistent with a zero baseline and quadratic onset. At large w_p, where c_01 is nearly saturated, the responses still vary approximately linearly with w_q. This favors an affine gain on the existing saturation curve over an unchanged donor or an additive offset. The earlier validated domains can retain their constant gains without revision.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "feb22ab4cce1eb9bde746b7a50ee078f5b56ea97571a3e96c4cb5f98973b947b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * c_01(w_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 unchanged in dom_2, with w_q modulating its amplitude rather than shifting the baseline or changing the saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically, and differences between w_q levels also vanish quadratically.",
+          "regime": "w_p approaches zero at fixed w_q"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that increases linearly with w_q.",
+          "regime": "w_p is large at fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "feb22ab4cce1eb9bde746b7a50ee078f5b56ea97571a3e96c4cb5f98973b947b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_gain_saturation(w_p, A + B * w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the response into a reusable operator that multiplies the validated c_01 curve by a supplied gain. The earlier domains remain constant-gain cases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response curves are proportional across w_q levels; dividing by their fitted gains recovers the same c_01 curve.",
+          "regime": "Compare sweeps of w_p at different fixed w_q levels with nonzero gains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "feb22ab4cce1eb9bde746b7a50ee078f5b56ea97571a3e96c4cb5f98973b947b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * (1 - exp(-k1 * w_p ** 2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 needs its own saturation rate while retaining the same quadratic onset and affine amplitude modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All w_q levels reach half of their own plateau at the same w_p, but that driver value may differ from the one implied by c_01.",
+          "regime": "Compare sweeps through the rising part of the response at different fixed w_q levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bef2848d2c5361ceca2faade38d156c40482ab36b72202ae6c7a2086e2fdc51b",
+  "started_at_utc": "2026-11-30T15:27:11.961033+00:00",
+  "ended_at_utc": "2026-11-30T15:28:32.656496+00:00"
+}

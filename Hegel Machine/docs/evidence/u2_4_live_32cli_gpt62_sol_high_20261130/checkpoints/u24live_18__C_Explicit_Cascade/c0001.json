@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d5b24cf9693742f7895c8bc403ad7538",
+  "run_id": "982dbbec2b4a91a9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_982dbbec2b4a91a9_c0001_7d32_tz5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d5b24cf9693742f7895c8bc403ad7538",
+      "attempt_uuid": "074f5138c853494b83d98d58dd88aa18",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "08d3cb45d436da985345ca01f4284331e7c096dda6ccaa5098b4ba4f20a9e6a2",
+      "known_usage": {
+        "input_tokens": 9707,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1677,
+        "scope1_v2_cost_units": 8927.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8927.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ed25d3a5fc57c17eac2f671afed1dc07b9d262fb35b7bb0af2172f0e1d4d227b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "235fe9258c6a83f61bcf11e0fec28188dcefb7cb2eb03593933b038c62bb82f0",
+  "mode": "live",
+  "prompt_tokens": 9707,
+  "uncached_prompt_tokens": 1387,
+  "cached_tokens": 8320,
+  "completion_tokens": 1677,
+  "total_tokens": 11384,
+  "proxy_v1_u_025c_1o": 5144,
+  "proxy_v2_u_010c_4o": 8927,
+  "scope1_v2_cost_units": 8927.0,
+  "wall_ms": 40721.02,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, and no donor node is available. The proportional baseline meets the stated tolerance over the observed range. Response increments decline across equally spaced measurements, motivating curvature candidates, but the data do not establish either a nonzero intercept or a plateau. Measurements nearer zero and beyond 0.32 would distinguish these alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * k_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response is sufficient at the current tolerance and provides the simplest baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, and the slope is constant.",
+          "regime": "As k_a approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * k_a + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An intercept improves the local straight-line fit without assuming the response vanishes at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted intercept rather than being forced to zero.",
+          "regime": "As k_a approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * k_a - B * k_a**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-intercept quadratic captures the declining increments with one curvature coefficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increment falls by the same amount from one interval to the next if the fitted curvature is nonzero.",
+          "regime": "Successive equally spaced k_a intervals within or just above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation is a smooth alternative that explains declining increments without predicting a downturn.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps rising toward a finite plateau, with successive equal-step increments shrinking by a constant ratio.",
+          "regime": "Equally spaced k_a measurements extending above 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "08d3cb45d436da985345ca01f4284331e7c096dda6ccaa5098b4ba4f20a9e6a2",
+  "started_at_utc": "2026-11-30T15:36:00.092491+00:00",
+  "ended_at_utc": "2026-11-30T15:36:40.101903+00:00"
+}

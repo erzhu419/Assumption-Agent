@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "4687c99a4bce4d488672190d44a97dd0",
+  "run_id": "77d18798ed71f4d9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "b19039b4fca87c6d0a1a27080a9b0d06c214605513eada1ef293b9fe5773523d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_77d18798ed71f4d9_c0006_tp_h3usx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4687c99a4bce4d488672190d44a97dd0",
+      "attempt_uuid": "19d272d8fdac407a85c05d515cbc6324",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_04",
+      "base_theory_sha256": "b19039b4fca87c6d0a1a27080a9b0d06c214605513eada1ef293b9fe5773523d",
+      "request_sha256": "8199d0052c2d2a9f905e1499f86701ab5c1187f04b119571cae2707d756f0a62",
+      "known_usage": {
+        "input_tokens": 13652,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1616,
+        "scope1_v2_cost_units": 12628.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12628.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "90e2371c23b8f78da550eaa5eb0dfd8c53f2467d057c37fefabfa37cf5fbd67b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_18__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1506864a3fb89d25868d9c2f7b51059524612bc402c657cb48de5dbd4753c0e7",
+  "mode": "live",
+  "prompt_tokens": 13652,
+  "uncached_prompt_tokens": 5332,
+  "cached_tokens": 8320,
+  "completion_tokens": 1616,
+  "total_tokens": 15268,
+  "proxy_v1_u_025c_1o": 9028,
+  "proxy_v2_u_010c_4o": 12628,
+  "scope1_v2_cost_units": 12628.0,
+  "wall_ms": 42648.55,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new dom_2 batch extends m_1 from zero to positive values while staying within the historical m_0 range. The ratio of the historical curve prediction to the observed response is approximately one plus a constant times m_1, suggesting smooth multiplicative attenuation rather than a sharp boundary or a failure of the shared saturation curve. The attenuation is exactly neutral at m_1 = 0, so it preserves the historical slice without changing c_01 or its other validated uses.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b19039b4fca87c6d0a1a27080a9b0d06c214605513eada1ef293b9fe5773523d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturation curve still describes dom_2 when m_1 is zero. Positive m_1 reduces its amplitude through a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At m_1 = 0, the response reduces to the previously validated scaled saturation curve over the full historical m_0 range.",
+          "regime": "Historical zero-m_1 slice"
+        },
+        {
+          "expected_behavior": "At fixed positive m_0, the reciprocal response grows linearly with m_1.",
+          "regime": "Vary m_1 at fixed m_0"
+        },
+        {
+          "expected_behavior": "At fixed nonnegative m_1, the response tends to zero as m_0 tends to zero. Near the upper observed m_0 range it retains the original curvature, with the same fractional attenuation as at smaller m_0.",
+          "regime": "Lower and upper ends of the m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b19039b4fca87c6d0a1a27080a9b0d06c214605513eada1ef293b9fe5773523d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-K * m_0)) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "K"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ],
+        "K": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain reciprocal attenuation, but allow dom_2 to have its own exponential saturation rate if fixing the shared rate leaves systematic residuals.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After correcting each response by the same fitted factor 1 + B * m_1, both batches follow one rising exponential saturation curve with no additive offset.",
+          "regime": "Compare the zero-m_1 and positive-m_1 batches"
+        },
+        {
+          "expected_behavior": "Changing m_1 rescales the response but does not shift the m_0 value at which it reaches half its asymptote.",
+          "regime": "Sweep m_0 at multiple fixed nonnegative m_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8199d0052c2d2a9f905e1499f86701ab5c1187f04b119571cae2707d756f0a62",
+  "started_at_utc": "2026-11-30T16:41:28.233540+00:00",
+  "ended_at_utc": "2026-11-30T16:42:08.695771+00:00"
+}

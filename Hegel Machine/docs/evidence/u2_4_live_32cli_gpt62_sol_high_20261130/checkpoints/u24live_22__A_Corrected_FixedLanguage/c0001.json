@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f3ff5e6287ca4cee8f416e09207d26d0",
+  "run_id": "e1584f86cd1a909a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e1584f86cd1a909a_c0001_qraeld3v",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f3ff5e6287ca4cee8f416e09207d26d0",
+      "attempt_uuid": "7bda15538db54601b5aec2985b57c234",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f8cbf73bc17edb12b390f47186a8a28d3f252f532a7e062bc178df9eb4766cc1",
+      "known_usage": {
+        "input_tokens": 9471,
+        "cached_input_tokens": 7552,
+        "output_tokens": 2617,
+        "scope1_v2_cost_units": 13142.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13142.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "44d749cc094f2c4e816befe73b52429fe1508311b315c223aef91849af4239e5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_22__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "64cd40782fb86a4e7da48c5db40ef5c1dff8fbf5e944a2d2b114d25118a0afb3",
+  "mode": "live",
+  "prompt_tokens": 9471,
+  "uncached_prompt_tokens": 1919,
+  "cached_tokens": 7552,
+  "completion_tokens": 2617,
+  "total_tokens": 12088,
+  "proxy_v1_u_025c_1o": 6424,
+  "proxy_v2_u_010c_4o": 13142,
+  "scope1_v2_cost_units": 13142.2,
+  "wall_ms": 71765.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is one batch and no donor node. The response rises with h_0 despite sign changes in h_1, and the batch does not establish a separate h_1 effect. The response-to-h_0 ratio falls from about 5 at the low end to 4.39 at the high end. A proportional law is plausible at the stated tolerance, while a logarithmic law accounts for the observed flattening through a decreasing slope. Because no row is at h_0 = 0, the baseline remains uncertain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to h_0 is the simplest explanation within the current tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, and doubling h_0 doubles the predicted response.",
+          "regime": "Near zero on the nonnegative side"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response tests whether a baseline can account for the falling response-to-driver ratio without curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 as h_0 approaches zero, and equal increments in h_0 produce equal response increments.",
+          "regime": "From near zero through the upper observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*log1p(k1*h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline logarithmic response explains both the near-linear rise at small h_0 and the declining slope toward the upper end of the batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and is approximately proportional to h_0.",
+          "regime": "Near zero on the nonnegative side"
+        },
+        {
+          "expected_behavior": "The response keeps rising, but equal increments in h_0 yield progressively smaller response increments.",
+          "regime": "At and above the upper observed h_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*log1p(k1*h_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response with a free baseline tests whether the curvature persists without forcing the response through the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, which measurements closer to zero can test independently of the high-end curvature.",
+          "regime": "At or near h_0 = 0"
+        },
+        {
+          "expected_behavior": "The incremental slope declines as h_0 increases, regardless of the fitted baseline.",
+          "regime": "Toward the upper observed h_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f8cbf73bc17edb12b390f47186a8a28d3f252f532a7e062bc178df9eb4766cc1",
+  "started_at_utc": "2026-11-30T15:39:16.723338+00:00",
+  "ended_at_utc": "2026-11-30T15:40:27.106081+00:00"
+}

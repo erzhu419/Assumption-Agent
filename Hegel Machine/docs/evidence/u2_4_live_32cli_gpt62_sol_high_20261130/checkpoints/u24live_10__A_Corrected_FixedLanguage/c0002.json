@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5e5b5d2424264a68bdcbb0a3ecc36844",
+  "run_id": "bb9145671f783d39",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2b732b6a9f6687aa7811e28b8ff7629f17af84cb9e90d4c616fe8ba9468ce44a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bb9145671f783d39_c0002_4_3ml9jk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5e5b5d2424264a68bdcbb0a3ecc36844",
+      "attempt_uuid": "070434097a964d18b2f14e6b9d85c02f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_01",
+      "base_theory_sha256": "2b732b6a9f6687aa7811e28b8ff7629f17af84cb9e90d4c616fe8ba9468ce44a",
+      "request_sha256": "c1a9dbd20a43fb44a7e32b8bbd0585cbdda5000a646411147b9fc0cf3834a7bf",
+      "known_usage": {
+        "input_tokens": 11078,
+        "cached_input_tokens": 7552,
+        "output_tokens": 994,
+        "scope1_v2_cost_units": 8257.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8257.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b34788e62a2c2df7e594f3d1dc8cb09bb4dca724fe82b3a1fe04441face6caa2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_10__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "08438b5ae2cbcf54f65fd055400a846aa5f41230066e651e14b221d2de2c7f58",
+  "mode": "live",
+  "prompt_tokens": 11078,
+  "uncached_prompt_tokens": 3526,
+  "cached_tokens": 7552,
+  "completion_tokens": 994,
+  "total_tokens": 12072,
+  "proxy_v1_u_025c_1o": 6408,
+  "proxy_v2_u_010c_4o": 8257,
+  "scope1_v2_cost_units": 8257.2,
+  "wall_ms": 29461.15,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with u_y and levels off despite changes in u_x. Its smallest observed response is consistent with the donor's zero-offset quadratic onset, and the plateau-normalized curves are consistent with the same rate. The plateaus differ substantially, so unification should share the shape, not the amplitude. A separate branch is the fallback if unification would force a common amplitude.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b732b6a9f6687aa7811e28b8ff7629f17af84cb9e90d4c616fe8ba9468ce44a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 saturating response shape in dom_1, mapping q_m to u_y. The two domains require different amplitudes but are consistent with a common rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After normalizing each response by its own plateau, both domains reach half of that plateau at approximately the same driver value.",
+          "regime": "Matched positive values of q_m in dom_0 and u_y in dom_1"
+        },
+        {
+          "expected_behavior": "The dom_1 response is approximately quadratic near zero and does not vary systematically with u_x at fixed u_y.",
+          "regime": "Small positive u_y with varying u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b732b6a9f6687aa7811e28b8ff7629f17af84cb9e90d4c616fe8ba9468ce44a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * u_y**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit a separate dom_1 saturating exponential in u_y squared if unification cannot accommodate the different plateaus without changing the validated dom_0 fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically, with no additive offset.",
+          "regime": "u_y approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau from below, with the gap to the plateau decaying exponentially in u_y squared.",
+          "regime": "u_y at or above the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c1a9dbd20a43fb44a7e32b8bbd0585cbdda5000a646411147b9fc0cf3834a7bf",
+  "started_at_utc": "2026-11-30T15:26:45.203496+00:00",
+  "ended_at_utc": "2026-11-30T15:27:13.952689+00:00"
+}

@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "940026cb5818420da864fcbc687268bb",
+  "run_id": "61d375e45e6f2849",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_61d375e45e6f2849_c0001_g8w8421w",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "940026cb5818420da864fcbc687268bb",
+      "attempt_uuid": "3a11e6e18c2541d0aa34d471a856c3c9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0e584f810fb594ad555c75dff442a7c2e3a19e88682577e7d6a12db97c315077",
+      "known_usage": {
+        "input_tokens": 9033,
+        "cached_input_tokens": 0,
+        "output_tokens": 1988,
+        "scope1_v2_cost_units": 16985.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16985.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8eb307086b7f20115de59bf05458183a9d841b154e3fdcfd782b6d292a8bff32",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_18__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "235fe9258c6a83f61bcf11e0fec28188dcefb7cb2eb03593933b038c62bb82f0",
+  "mode": "live",
+  "prompt_tokens": 9033,
+  "uncached_prompt_tokens": 9033,
+  "cached_tokens": 0,
+  "completion_tokens": 1988,
+  "total_tokens": 11021,
+  "proxy_v1_u_025c_1o": 11021,
+  "proxy_v2_u_010c_4o": 16985,
+  "scope1_v2_cost_units": 16985.0,
+  "wall_ms": 66894.89,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the domain's first batch, with no history or donor node. The response is nearly linear at the stated tolerance, but equal input steps yield steadily smaller increments, from about 0.146 to 0.106. A zero intercept is plausible but unmeasured. The candidates test whether an intercept or smooth curvature earns its extra complexity; the observed range does not establish a plateau or distinguish how it would be approached.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law is the simplest baseline: it approaches zero at the origin and appears adequate over the observed range at the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in k_a produce equal increases in the response.",
+          "regime": "Equally spaced measurements within and just above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law tests whether a free baseline improves the fit enough to justify an extra parameter, without assuming the observed curvature persists.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted intercept c0; the slope remains constant.",
+          "regime": "Measurements between k_a = 0 and the smallest observed input"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a/(1 + k1*k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational saturation law explains the shrinking increments while retaining a zero response at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with decreasing slope and approaches A/k1, with the gap decreasing in proportion to 1/(1 + k1*k_a).",
+          "regime": "Measurements beyond k_a = 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1 - exp(-k1*k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential saturation law captures the approximately constant fractional decline in successive response increments.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For a fixed input spacing d, the ratio of successive response increments stays at exp(-k1*d), and the response approaches A.",
+          "regime": "Equally spaced measurements extended beyond k_a = 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0e584f810fb594ad555c75dff442a7c2e3a19e88682577e7d6a12db97c315077",
+  "started_at_utc": "2026-11-30T15:34:16.501001+00:00",
+  "ended_at_utc": "2026-11-30T15:35:22.136766+00:00"
+}

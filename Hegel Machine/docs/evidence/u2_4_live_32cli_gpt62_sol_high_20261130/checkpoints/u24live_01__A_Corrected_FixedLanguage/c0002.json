@@ -1,0 +1,202 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "975536f913e94650a0611578ab9e6f75",
+  "run_id": "eb57c422e4630e4e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eb57c422e4630e4e_c0002_jpxys1fx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "975536f913e94650a0611578ab9e6f75",
+      "attempt_uuid": "2241cfeaa5424b01b254a01473d74b07",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+      "known_usage": {
+        "input_tokens": 10150,
+        "cached_input_tokens": 7552,
+        "output_tokens": 3433,
+        "scope1_v2_cost_units": 17085.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17085.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a23db300d4a6d575492e25f224686f94671d36ba4eb3b0b6fa68ac0a22620c6b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_01__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a0419403e93635ffc171d1cf9cd5344fc9e815bde497c348603b49124bec30c8",
+  "mode": "live",
+  "prompt_tokens": 10150,
+  "uncached_prompt_tokens": 2598,
+  "cached_tokens": 7552,
+  "completion_tokens": 3433,
+  "total_tokens": 13583,
+  "proxy_v1_u_025c_1o": 7919,
+  "proxy_v2_u_010c_4o": 17085,
+  "scope1_v2_cost_units": 17085.2,
+  "wall_ms": 96943.12,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch rises smoothly with n_p, peaks near 1.7, and then declines through the largest measured n_p. The smallest n_p values are consistent with a near-linear onset, and the declining tail does not show a clear floor, so the candidates omit an offset. The batch does not show a clear independent effect of n_q. With no active node or donor, each candidate proposes one smooth law for the full observed range. Measurements beyond that range would distinguish the algebraic and exponential tails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k*n_p)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quartic denominator gives a two-parameter law with a nearly linear onset, a single peak, and a declining tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as n_p approaches zero from above.",
+          "regime": "Near-zero n_p"
+        },
+        {
+          "expected_behavior": "The response peaks at n_p = 1/(3*k) and eventually decays in proportion to n_p**(-3).",
+          "regime": "Peak and extended high-n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k*n_p)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.025,
+          0.8
+        ],
+        "p": [
+          2.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free denominator exponent tests whether the rise and decline require a different power-law tail than the fixed quartic predicts.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero and has a single maximum at n_p = 1/((p-1)*k).",
+          "regime": "Onset and turnover"
+        },
+        {
+          "expected_behavior": "The log-log slope approaches 1-p, which need not equal -3.",
+          "regime": "Extended high-n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.5
+        ],
+        "k2": [
+          0.03,
+          0.7
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation provides an alternative to the power-law tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero with slope A*k1 and reaches a single maximum.",
+          "regime": "Onset and turnover"
+        },
+        {
+          "expected_behavior": "Once the rising factor saturates, equal increments in n_p reduce the response by approximately the same fraction.",
+          "regime": "Extended high-n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+  "started_at_utc": "2026-11-30T15:47:20.975948+00:00",
+  "ended_at_utc": "2026-11-30T15:48:56.578612+00:00"
+}

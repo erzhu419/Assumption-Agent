@@ -1,0 +1,150 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "ccf707e0011a4145af37c4828f12f618",
+  "run_id": "8106369ad1ae274c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "1f38de572f63a53e52b1031c61d0cd60878319c4453f41d7a4a3a170a6887e7f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8106369ad1ae274c_c0004_330d_k19",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ccf707e0011a4145af37c4828f12f618",
+      "attempt_uuid": "4c476e182b4d4a57b663ba50e0fc6801",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_03",
+      "base_theory_sha256": "1f38de572f63a53e52b1031c61d0cd60878319c4453f41d7a4a3a170a6887e7f",
+      "request_sha256": "7532368fe14c1f9794e34fd98caea0a81abd3dd633a1a0303e2c0a158a112242",
+      "known_usage": {
+        "input_tokens": 13067,
+        "cached_input_tokens": 0,
+        "output_tokens": 2067,
+        "scope1_v2_cost_units": 21335.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21335.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "af7fa14b15acf9367b1fdeef498b1a93dbeb4d0fa9c8288ab4665e500ff94ebc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_21__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9f8ffd245885c814678549964d4e346cb4dbfbaf1261b88679a2445f5fa2d83",
+  "mode": "live",
+  "prompt_tokens": 13067,
+  "uncached_prompt_tokens": 13067,
+  "cached_tokens": 0,
+  "completion_tokens": 2067,
+  "total_tokens": 15134,
+  "proxy_v1_u_025c_1o": 15134,
+  "proxy_v2_u_010c_4o": 21335,
+  "scope1_v2_cost_units": 21335.0,
+  "wall_ms": 49535.03,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported dom_2 transfer has RMSE 0.017054 on the six dom_3 rows, below the 0.08 tolerance, so direct unification is the first candidate. The operator alternative isolates the saturation factor already present in dom_2. The dom_0 and dom_1 previews are compatible with its near-linear regime but do not establish gain modulation, so neither candidate replaces their validated fits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1f38de572f63a53e52b1031c61d0cd60878319c4453f41d7a4a3a170a6887e7f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_13"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 saturation law transfers to dom_3 with q_n as the driver and q_k as the gain modulator. The transferred law does not require q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases, but the response per unit q_n decreases.",
+          "regime": "Increase q_n at fixed q_k within the observed range."
+        },
+        {
+          "expected_behavior": "The response does not systematically change.",
+          "regime": "Vary q_m while holding q_n and q_k fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1f38de572f63a53e52b1031c61d0cd60878319c4453f41d7a4a3a170a6887e7f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * q_k) * c_driver_saturation(k1 * q_n)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable saturating driver response multiplied by a domain-specific affine gain is an alternative to direct donor transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and is approximately proportional to q_n.",
+          "regime": "Approach q_n = 0 from above at fixed q_k."
+        },
+        {
+          "expected_behavior": "The response varies affinely with q_k.",
+          "regime": "Vary q_k at fixed positive q_n."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_driver_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7532368fe14c1f9794e34fd98caea0a81abd3dd633a1a0303e2c0a158a112242",
+  "started_at_utc": "2026-11-30T15:52:34.231371+00:00",
+  "ended_at_utc": "2026-11-30T15:53:22.487712+00:00"
+}

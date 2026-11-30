@@ -1,0 +1,148 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "1d300fc8e9a84be3a72e928b5f57b4e6",
+  "run_id": "360c0a9a3116ff15",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "b74dcb504fa3d3e9a7761a7c51ce49b2de3d7e12830519998bd5ff5bfbf6deae",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_360c0a9a3116ff15_c0004_5062dzuu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1d300fc8e9a84be3a72e928b5f57b4e6",
+      "attempt_uuid": "fd1d449cfd6d473ebae4673c1eb10a75",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_02",
+      "base_theory_sha256": "b74dcb504fa3d3e9a7761a7c51ce49b2de3d7e12830519998bd5ff5bfbf6deae",
+      "request_sha256": "9210477940e50f399faaf18c610c33f11d3931ee3efed258ef4210fb4f7bc817",
+      "known_usage": {
+        "input_tokens": 11808,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1589,
+        "scope1_v2_cost_units": 11367.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11367.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4d408fc5ad3a214f5f1806938d4f3df3fb70aacd04024b3053fdae056ed2669c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_27__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2f7fe873220f17c0316f8ec172c9bee58eba78bec934c567e218f1df4f36bcd2",
+  "mode": "live",
+  "prompt_tokens": 11808,
+  "uncached_prompt_tokens": 4256,
+  "cached_tokens": 7552,
+  "completion_tokens": 1589,
+  "total_tokens": 13397,
+  "proxy_v1_u_025c_1o": 7733,
+  "proxy_v2_u_010c_4o": 11367,
+  "scope1_v2_cost_units": 11367.2,
+  "wall_ms": 38029.33,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All five responses are nearly proportional to p_0, from the smallest to the largest observed value. The reported donor match instead binds the driver to p_1, which is negative in two rows with positive responses and would put those rows outside the donor's nonnegative guard under direct reuse. The existing validated link is left intact. A wider p_0 sweep with independently varied p_1 would distinguish the proportional law from the turnover hypothesis.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b74dcb504fa3d3e9a7761a7c51ce49b2de3d7e12830519998bd5ff5bfbf6deae",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range, dom_2 is consistent with a proportional response to p_0. The five rows do not require an offset or a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with p_0, and the ratio of response to p_0 remains approximately constant for small positive p_0.",
+          "regime": "Near-zero and observed positive p_0"
+        },
+        {
+          "expected_behavior": "Sweeping p_1 across both signs produces no systematic response change.",
+          "regime": "Fixed p_0 with independently varied p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b74dcb504fa3d3e9a7761a7c51ce49b2de3d7e12830519998bd5ff5bfbf6deae",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.005,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The proportional response could be the low-input limit of the same rise-and-attenuation form seen in the earlier domains, with p_0 as the driver. The current data do not identify the two rates separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero and rises approximately linearly.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response bends below the low-input linear extrapolation, peaks once, and then decreases toward zero.",
+          "regime": "p_0 extended far enough beyond its current range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9210477940e50f399faaf18c610c33f11d3931ee3efed258ef4210fb4f7bc817",
+  "started_at_utc": "2026-11-30T16:45:12.682109+00:00",
+  "ended_at_utc": "2026-11-30T16:45:49.930450+00:00"
+}

@@ -1,0 +1,187 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "559d817556224227aefbf7e43423c3b5",
+  "run_id": "5eac32cb9ce633bf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "08d1f3d9e83b36e5a65c0f6e882fcabc1622254131cf987141fb367748e4cdf1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5eac32cb9ce633bf_c0004_ofbgtu02",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "559d817556224227aefbf7e43423c3b5",
+      "attempt_uuid": "e99eb25467304fbd9b3ef04b533dd09a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_03",
+      "base_theory_sha256": "08d1f3d9e83b36e5a65c0f6e882fcabc1622254131cf987141fb367748e4cdf1",
+      "request_sha256": "5552192c89199c6c516f53661b7d6dd9dadfb1af05e3875a6623fe8617b777e1",
+      "known_usage": {
+        "input_tokens": 13233,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4084,
+        "scope1_v2_cost_units": 22081.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22081.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ecc345e788c70bdb9d075712d3a991c7fb0e0681b3d793eca56fc98901e60efb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_14__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1787879f9a5bb0c7af4e7c88575e91200db637df31b514acd3eeabee1a032f07",
+  "mode": "live",
+  "prompt_tokens": 13233,
+  "uncached_prompt_tokens": 4913,
+  "cached_tokens": 8320,
+  "completion_tokens": 4084,
+  "total_tokens": 17317,
+  "proxy_v1_u_025c_1o": 11077,
+  "proxy_v2_u_010c_4o": 22081,
+  "scope1_v2_cost_units": 22081.0,
+  "wall_ms": 106713.58,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_3 responses by c_01(b_v) gives an approximately affine relationship with b_w. The visible dom_2 rows show the same pattern with m_0 and m_1. This supports retaining the validated c_01 unchanged while adding a gain modulator, rather than transferring either single-input donor as-is. If the operator is registered, the corresponding dom_2 instantiation is A * c_sat_gain(m_0, k1 * m_1) with domain-specific coefficients. The full dom_2 batch still needs verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "08d1f3d9e83b36e5a65c0f6e882fcabc1622254131cf987141fb367748e4cdf1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_01(b_v) * (A + B * b_w)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, b_v drives the validated saturation curve and b_w modulates its gain. The five rows do not require a b_u term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive b_v, the response is affine in b_w.",
+          "regime": "Vary b_w while holding b_v fixed."
+        },
+        {
+          "expected_behavior": "At fixed b_w, the response approaches zero as b_v approaches zero and levels off at large b_v.",
+          "regime": "Extend the b_v sweep in both directions within its nonnegative range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "08d1f3d9e83b36e5a65c0f6e882fcabc1622254131cf987141fb367748e4cdf1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(m_0) * (A + B * m_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch appears to follow the same saturation-and-gain law, with m_0 as the driver and m_1 as the gain modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y / c_01(m_0) follows one affine line in m_1 across the historical batch, with no systematic trend in m_0.",
+          "regime": "Check the full historical batch at positive m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "08d1f3d9e83b36e5a65c0f6e882fcabc1622254131cf987141fb367748e4cdf1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_sat_gain(b_v, k1 * b_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input operator composes c_01 with a normalized affine gain. The two domains can use different gain scales without changing the saturation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling each modulator and dividing by its domain's baseline gain, both domains follow the same normalized gain law. Changing the modulator does not move the saturation bend.",
+          "regime": "Sweep the driver at several fixed modulator levels in dom_2 and dom_3."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5552192c89199c6c516f53661b7d6dd9dadfb1af05e3875a6623fe8617b777e1",
+  "started_at_utc": "2026-11-30T15:34:14.612334+00:00",
+  "ended_at_utc": "2026-11-30T15:35:59.428148+00:00"
+}

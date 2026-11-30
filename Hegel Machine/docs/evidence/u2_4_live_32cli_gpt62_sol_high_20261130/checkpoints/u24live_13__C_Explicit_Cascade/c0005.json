@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "5083124ab4ff45029a4df327112287a8",
+  "run_id": "f632ba759f48dc5e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7d805187fae988c8950d304fd3d55cca3b9c8e02c1e28c1a16277a6295024137",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f632ba759f48dc5e_c0005_6htpg2co",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5083124ab4ff45029a4df327112287a8",
+      "attempt_uuid": "be9088a32dea4819aff2f75e9013a4a1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_04",
+      "base_theory_sha256": "7d805187fae988c8950d304fd3d55cca3b9c8e02c1e28c1a16277a6295024137",
+      "request_sha256": "152df57eb84aa59fc10d26f7bc7cc15ea39418062b1d5ba6fedfb52b23a05d6b",
+      "known_usage": {
+        "input_tokens": 14831,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2934,
+        "scope1_v2_cost_units": 19079.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19079.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f60fdbba50fc24fb637fd2fe6df58152304bbcf732f080e205507275e1fae4f9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ccb1493296c6806cb2a03b75308ae2e235fcd5c8e4c9817af47f1f4745e32561",
+  "mode": "live",
+  "prompt_tokens": 14831,
+  "uncached_prompt_tokens": 6511,
+  "cached_tokens": 8320,
+  "completion_tokens": 2934,
+  "total_tokens": 17765,
+  "proxy_v1_u_025c_1o": 11525,
+  "proxy_v2_u_010c_4o": 19079,
+  "scope1_v2_cost_units": 19079.0,
+  "wall_ms": 69268.49,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 rows, c_01(p_0) divided by the observed response is nearly affine and increasing in p_1. This supports reusing the saturation curve without transferring a complete donor law: the gain decreases with p_1, unlike the validated increasing gains in dom_2 and dom_3. The small-drive observation and the nearly saturated observations are consistent with a zero baseline, so the first candidate omits an offset. The alternatives test a baseline and a domain-specific saturation rate without changing any historical mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7d805187fae988c8950d304fd3d55cca3b9c8e02c1e28c1a16277a6295024137",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / (1 + k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated c_01 saturation curve transfers to dom_4, but its gain is reciprocal-affine in p_1 rather than increasing affine.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes quadratically as p_0 approaches zero.",
+          "regime": "Small nonnegative p_0 at fixed p_1"
+        },
+        {
+          "expected_behavior": "At fixed positive p_0, the reciprocal response increases linearly with p_1. At large p_0, the response approaches a p_1-dependent plateau.",
+          "regime": "Nonnegative p_1 with p_0 held fixed or increased into saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7d805187fae988c8950d304fd3d55cca3b9c8e02c1e28c1a16277a6295024137",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / (1 + k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a constant baseline in case dom_4 does not vanish exactly at zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All p_1 settings converge to the same baseline c0; after subtracting that baseline, the response vanishes quadratically.",
+          "regime": "p_0 approaching zero at several fixed nonnegative p_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7d805187fae988c8950d304fd3d55cca3b9c8e02c1e28c1a16277a6295024137",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k2 * p_0 ** 2)) / (1 + k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ],
+        "k2": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the saturating functional form but let dom_4 have its own saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The drive required to reach half the plateau is the same at every p_1, even though plateau heights differ.",
+          "regime": "Matched sweeps of p_0 at several fixed nonnegative p_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "152df57eb84aa59fc10d26f7bc7cc15ea39418062b1d5ba6fedfb52b23a05d6b",
+  "started_at_utc": "2026-11-30T15:34:55.138740+00:00",
+  "ended_at_utc": "2026-11-30T15:36:03.136920+00:00"
+}

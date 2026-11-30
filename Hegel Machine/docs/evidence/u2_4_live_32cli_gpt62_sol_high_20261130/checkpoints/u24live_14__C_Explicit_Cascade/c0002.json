@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f3bd18c2fb4e4d97aff45160712f7cf0",
+  "run_id": "cf6d12b46be94c2a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "3c0d81278982f5792248463703cb8dbe8384c67641d97f2ac2c9f6aa85e5f076",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cf6d12b46be94c2a_c0002_yjxqcu9f",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f3bd18c2fb4e4d97aff45160712f7cf0",
+      "attempt_uuid": "c25bea9b88754e41bfba821a4498ce27",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_01",
+      "base_theory_sha256": "3c0d81278982f5792248463703cb8dbe8384c67641d97f2ac2c9f6aa85e5f076",
+      "request_sha256": "1aeb75dad591946b9cebb728ec6ec000cfd2a2c51528091492fcc278e551c60a",
+      "known_usage": {
+        "input_tokens": 11845,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1605,
+        "scope1_v2_cost_units": 10777.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10777.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4784797b502c3a624221f5686dbc50a008c678be79f92cdc3796fbd4fa5cfb4d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95dd43a49804cc9527a7ec4ac5e2ca0bada4176dfd967dce502953a51e2ebc6d",
+  "mode": "live",
+  "prompt_tokens": 11845,
+  "uncached_prompt_tokens": 3525,
+  "cached_tokens": 8320,
+  "completion_tokens": 1605,
+  "total_tokens": 13450,
+  "proxy_v1_u_025c_1o": 7210,
+  "proxy_v2_u_010c_4o": 10777,
+  "scope1_v2_cost_units": 10777.0,
+  "wall_ms": 43251.48,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported donor match using d_n has RMSE 0.018963, below the dom_1 tolerance of 0.042. The donor already explains dom_0 at RMSE 0.001596. Both domains show a steep initial rise followed by a smooth approach to a plateau, so unification is the simplest first test. The second candidate makes the same shared shape explicit as a reusable kernel without adding an offset or a d_m term.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3c0d81278982f5792248463703cb8dbe8384c67641d97f2ac2c9f6aa85e5f076",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 saturation law transfers to dom_1 with d_n as the driver and domain-specific scaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to d_n and tends to zero as d_n tends to zero.",
+          "regime": "Small positive d_n"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau from below without a sharp transition.",
+          "regime": "Large positive d_n"
+        },
+        {
+          "expected_behavior": "Changing d_m produces no systematic change in the response.",
+          "regime": "Fixed d_n and varying d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3c0d81278982f5792248463703cb8dbe8384c67641d97f2ac2c9f6aa85e5f076",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_root_saturation(k1 * d_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized saturation kernel separates the common response shape from the domain-specific plateau and input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A times k1, and the response at d_n = 1/k1 is A divided by sqrt(2).",
+          "regime": "From the low-input regime through the saturation crossover"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A decreases in proportion to the inverse square of d_n.",
+          "regime": "Large positive d_n"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_root_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / sqrt(1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1aeb75dad591946b9cebb728ec6ec000cfd2a2c51528091492fcc278e551c60a",
+  "started_at_utc": "2026-11-30T15:31:46.197425+00:00",
+  "ended_at_utc": "2026-11-30T15:32:28.772885+00:00"
+}

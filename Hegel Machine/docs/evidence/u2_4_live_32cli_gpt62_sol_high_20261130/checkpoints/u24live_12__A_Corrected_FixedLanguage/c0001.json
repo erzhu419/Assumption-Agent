@@ -1,0 +1,212 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "877b57d1da0b42f284e4096b4a7b8cf6",
+  "run_id": "4fd23a826468da27",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4fd23a826468da27_c0001_scvyxtch",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "877b57d1da0b42f284e4096b4a7b8cf6",
+      "attempt_uuid": "2cc389344a514389a856f6f994c9b6aa",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "094bfd346e2ec1a9da5c75e017c88cad3d4e49c31ab0adb8be19ecd7d2d02e23",
+      "known_usage": {
+        "input_tokens": 10039,
+        "cached_input_tokens": 7552,
+        "output_tokens": 4461,
+        "scope1_v2_cost_units": 21086.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21086.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8f1c7b2943363cf4ad0ef95815bfa88a13fe4f372eb6429d111c05af0f4baadd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "523bfc6b9d004507192c05ae9019768b61e1d1859df066c747ffd4a9135e9477",
+  "mode": "live",
+  "prompt_tokens": 10039,
+  "uncached_prompt_tokens": 2487,
+  "cached_tokens": 7552,
+  "completion_tokens": 4461,
+  "total_tokens": 14500,
+  "proxy_v1_u_025c_1o": 8836,
+  "proxy_v2_u_010c_4o": 21086,
+  "scope1_v2_cost_units": 21086.2,
+  "wall_ms": 100691.45,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only batch shows a smooth rise with c_0, a broad peak near 1.47, and a decline through the largest observed c_0. Nearby rows with markedly different c_1 values have similar responses, so the candidates omit c_1. The smallest-c_0 rows are consistent with a linear approach to zero, though there is no measurement at zero. The ratio c_0/y is approximately quadratic with some evidence of increasing curvature, motivating a quadratic baseline, a shifted-power alternative, and a cubic refinement.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0/(1+k1*c_0+k2*c_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator gives a single smooth rise and decline using c_0 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks once at c_0 = 1/sqrt(k2), then declines and eventually scales as 1/c_0.",
+          "regime": "c_0 increases through and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0/(1+k1*c_0)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          2.0
+        ],
+        "p": [
+          1.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted power law can capture the gradual change in curvature without an explicit cubic term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks once at c_0 = 1/(k1*(p-1)) and then declines without a second turning point.",
+          "regime": "c_0 spans the turnover"
+        },
+        {
+          "expected_behavior": "The response declines as a power with exponent 1-p.",
+          "regime": "k1*c_0 is much larger than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0/(1+k1*c_0+k2*c_0**2+k3*c_0**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ],
+        "k3": [
+          0.0001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic denominator captures the increasing curvature of c_0/y and may improve the fit across the full observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curvature of c_0/y increases with c_0 rather than staying constant as in the quadratic model.",
+          "regime": "Repeated measurements across the observed positive c_0 range"
+        },
+        {
+          "expected_behavior": "The response eventually declines as 1/c_0**2.",
+          "regime": "c_0 is large enough for the cubic term to dominate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "094bfd346e2ec1a9da5c75e017c88cad3d4e49c31ab0adb8be19ecd7d2d02e23",
+  "started_at_utc": "2026-11-30T15:34:33.703016+00:00",
+  "ended_at_utc": "2026-11-30T15:36:12.496699+00:00"
+}

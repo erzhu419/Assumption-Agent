@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "02f5de9a5fea464c896bd8da53c8e73a",
+  "run_id": "a989e02c8f0c577d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a989e02c8f0c577d_c0001_8m9majh3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "02f5de9a5fea464c896bd8da53c8e73a",
+      "attempt_uuid": "64fafd1c83d04a5fbe33dd72c6ef9982",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7eb5dd6605fbf36aeb8598f69f0d0579f157a77130b66e778f80bee3b453f7fe",
+      "known_usage": {
+        "input_tokens": 10715,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1370,
+        "scope1_v2_cost_units": 8707.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8707.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f04054aa63bde32e6b341ba7b7b113dd2673768ff23f5d30b2916c51fdeec812",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_10__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4426e61c81d35b8bedcbf35297893f9192a1f0db84612b0de29a5892d7fc2b3e",
+  "mode": "live",
+  "prompt_tokens": 10715,
+  "uncached_prompt_tokens": 2395,
+  "cached_tokens": 8320,
+  "completion_tokens": 1370,
+  "total_tokens": 12085,
+  "proxy_v1_u_025c_1o": 5845,
+  "proxy_v2_u_010c_4o": 8707,
+  "scope1_v2_cost_units": 8707.0,
+  "wall_ms": 41963.94,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch shows a nearly quadratic rise at small q_m and a smooth approach to a plateau near 3.26. The gap to that plateau is consistent with exponential decay in q_m squared. There is no clear evidence that q_n is needed at the stated tolerance. No active node or donor exists, so both candidates specialize the new domain over the nonnegative driver range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A squared-exponential saturation in q_m explains the near-quadratic onset and the plateau without an offset or a q_n term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero; doubling a sufficiently small positive q_m approximately quadruples the response.",
+          "regime": "q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, with the remaining gap decaying exponentially in q_m squared.",
+          "regime": "q_m extends beyond the observed upper range"
+        },
+        {
+          "expected_behavior": "The mean response does not change systematically with q_n.",
+          "regime": "q_n varies at fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * q_m**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law with a free baseline tests whether the response truly vanishes at zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, and the increase above that baseline is approximately quadratic.",
+          "regime": "q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response tends to c0 + A.",
+          "regime": "q_m extends beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7eb5dd6605fbf36aeb8598f69f0d0579f157a77130b66e778f80bee3b453f7fe",
+  "started_at_utc": "2026-11-30T15:24:39.431631+00:00",
+  "ended_at_utc": "2026-11-30T15:25:19.951915+00:00"
+}

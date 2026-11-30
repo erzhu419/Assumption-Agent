@@ -1,0 +1,212 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "57bc3f3e7699469d8f0a6b45d871e7a8",
+  "run_id": "3ce4cfba0c3dec92",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3ce4cfba0c3dec92_c0001_06_hot9_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "57bc3f3e7699469d8f0a6b45d871e7a8",
+      "attempt_uuid": "6ad8d0fe56f44352ba9353746ec6d071",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ffbf7f3f48ff170c73aebca80c9e44ba2614e7efd262c2109bddb4a14074c0ad",
+      "known_usage": {
+        "input_tokens": 9031,
+        "cached_input_tokens": 0,
+        "output_tokens": 1730,
+        "scope1_v2_cost_units": 15951.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15951.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "35cc155c5b48325c6b0c74800ed1b3f1f0c9ee234ddc7f68ff10d5dba0833793",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_17__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 9031,
+  "uncached_prompt_tokens": 9031,
+  "cached_tokens": 0,
+  "completion_tokens": 1730,
+  "total_tokens": 10761,
+  "proxy_v1_u_025c_1o": 10761,
+  "proxy_v2_u_010c_4o": 15951,
+  "scope1_v2_cost_units": 15951.0,
+  "wall_ms": 42480.14,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch in dom_0, with no active node or donor. The response rises smoothly, but equal steps in u_x yield progressively smaller gains. A proportional law appears sufficient at the stated tolerance; the affine law tests an offset because zero was not sampled. The quadratic and exponential alternatives test whether the curvature is better described by constant second differences or by a constant ratio of successive increments. The observed range does not establish a plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law is the simplest baseline and is estimated to stay within tolerance at every observed row.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as u_x approaches zero, and doubling u_x doubles the response.",
+          "regime": "Nonnegative u_x, including values below 0.05"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law tests whether a baseline offset improves the fit without introducing curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted intercept near zero, and equal increments in u_x produce equal response increments.",
+          "regime": "Near zero and on an equally spaced grid beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x + B * u_x ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A concave quadratic captures diminishing increments with two linear coefficients and no intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Second differences are constant and negative on an equally spaced grid; continued extrapolation eventually predicts a turnover rather than a plateau.",
+          "regime": "An equally spaced grid spanning and extending beyond 0.05 to 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation accounts for the roughly constant fractional decrease in successive response increments.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio below one for a fixed step size.",
+          "regime": "Equally spaced measurements of u_x"
+        },
+        {
+          "expected_behavior": "The response starts at zero and approaches a finite plateau from below without turning over.",
+          "regime": "Near zero and well above the observed maximum of 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ffbf7f3f48ff170c73aebca80c9e44ba2614e7efd262c2109bddb4a14074c0ad",
+  "started_at_utc": "2026-11-30T15:28:41.441967+00:00",
+  "ended_at_utc": "2026-11-30T15:29:22.436547+00:00"
+}

@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3854c7a5f07a47a8bea7e8a6e7551d85",
+  "run_id": "dab1e3312bbc4313",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dab1e3312bbc4313_c0001_zio2_yn9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3854c7a5f07a47a8bea7e8a6e7551d85",
+      "attempt_uuid": "0b16932c2cfd40fd9a8b595270200a27",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c89a69f56ba9d9e043e625534ceff473dae2bf7c126f4148cc5b5be1c2dbb0be",
+      "known_usage": {
+        "input_tokens": 10143,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2431,
+        "scope1_v2_cost_units": 12379.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12379.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0afc48af98e2fbd32006249316354316690709c9b3143348c32b83f0f4ec6e6f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_22__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "64cd40782fb86a4e7da48c5db40ef5c1dff8fbf5e944a2d2b114d25118a0afb3",
+  "mode": "live",
+  "prompt_tokens": 10143,
+  "uncached_prompt_tokens": 1823,
+  "cached_tokens": 8320,
+  "completion_tokens": 2431,
+  "total_tokens": 12574,
+  "proxy_v1_u_025c_1o": 6334,
+  "proxy_v2_u_010c_4o": 12379,
+  "scope1_v2_cost_units": 12379.0,
+  "wall_ms": 65622.56,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no donor or historical obligations. The response rises with h_0 and shows no clear dependence on h_1. The response per unit h_0 falls from about 5.0 at the low end to 4.4 at the high end, but the tolerance may still favor a proportional law. There are no measurements at zero or beyond the current range, so a nonzero intercept and eventual saturation are alternatives to test, not established behavior.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to h_0 is the simplest candidate expected to meet the current tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with h_0, and the ratio of response to h_0 is constant up to measurement error.",
+          "regime": "Nonnegative h_0, including values closer to zero than those observed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law tests whether a free intercept accounts for the deviations from proportionality over the measured range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted intercept, while equal increments in h_0 produce equal response increments.",
+          "regime": "Near zero and across the measured h_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 - B * h_0 ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_0",
+          "op": "<=",
+          "value": 0.3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative quadratic correction captures the falling response per unit h_0 without introducing a nonzero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at the origin, and the response divided by h_0 falls linearly as h_0 increases.",
+          "regime": "The observed h_0 range and modest extensions toward zero and above the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response can explain the near-linear low-input behavior and the weaker gain at larger h_0 with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For a positive fitted k1, the response remains increasing but its slope declines, and the response approaches A / k1 rather than turning downward.",
+          "regime": "Nonnegative h_0 extending well above the current range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c89a69f56ba9d9e043e625534ceff473dae2bf7c126f4148cc5b5be1c2dbb0be",
+  "started_at_utc": "2026-11-30T15:49:35.126448+00:00",
+  "ended_at_utc": "2026-11-30T15:50:40.142818+00:00"
+}

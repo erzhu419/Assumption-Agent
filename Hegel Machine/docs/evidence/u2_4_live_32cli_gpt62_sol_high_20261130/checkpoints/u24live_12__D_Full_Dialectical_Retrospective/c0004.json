@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "70ec351f5aa44d3db8fe813f37438444",
+  "run_id": "a45825b44f18d286",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "34216b775ee616b6ecc6ebb13efb1e5f460cb60bdf9d5575adfc09fe585c1085",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a45825b44f18d286_c0004_dloljb69",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "70ec351f5aa44d3db8fe813f37438444",
+      "attempt_uuid": "138fc26f57ec41bfa3c7bbe7095e513c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_02",
+      "base_theory_sha256": "34216b775ee616b6ecc6ebb13efb1e5f460cb60bdf9d5575adfc09fe585c1085",
+      "request_sha256": "3b6c097508b8c0b4468b2e2803ed2f04da67db6d8e3a72351716b6a589035a34",
+      "known_usage": {
+        "input_tokens": 13477,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5021,
+        "scope1_v2_cost_units": 26073.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26073.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9f203afa2dd8d8883b693fc83e191b18524bae0e52906a71bff0259a42da5297",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_12__D_Full_Dialectical_Retrospective/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ef530330355122d2756ec643e38d0ebd6afaaf0c4714c30635b09c14df4c11d",
+  "mode": "live",
+  "prompt_tokens": 13477,
+  "uncached_prompt_tokens": 5157,
+  "cached_tokens": 8320,
+  "completion_tokens": 5021,
+  "total_tokens": 18498,
+  "proxy_v1_u_025c_1o": 12258,
+  "proxy_v2_u_010c_4o": 26073,
+  "scope1_v2_cost_units": 26073.0,
+  "wall_ms": 125521.48,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, responses at nearby h_0 values differ substantially with h_1, so a direct univariate transfer is inadequate. Dividing by the validated c_01(h_0) response gives an approximately affine trend in h_1. This supports reusing the rise-and-decay curve with variable gain while leaving both historical domains unchanged. The offset is a secondary test because no observations reach h_0 = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "34216b775ee616b6ecc6ebb13efb1e5f460cb60bdf9d5575adfc09fe585c1085",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * c_01(h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature modulates the amplitude of the validated response curve without shifting its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly in h_0.",
+          "regime": "h_0 approaches zero at fixed h_1"
+        },
+        {
+          "expected_behavior": "The response rises linearly with h_1, and the slope is largest when h_0 is near 1.47.",
+          "regime": "Sweep h_1 at several fixed values of h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "34216b775ee616b6ecc6ebb13efb1e5f460cb60bdf9d5575adfc09fe585c1085",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * c_01(h_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An h_1-independent baseline may remain after accounting for amplitude modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All h_1 levels approach the same baseline c0. Measurements consistent with zero favor the simpler model.",
+          "regime": "Measure several h_1 levels as h_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "34216b775ee616b6ecc6ebb13efb1e5f460cb60bdf9d5575adfc09fe585c1085",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * c_01(h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain-modulated response is a reusable composition of c_01. A fixed gain recovers the univariate form used in the earlier domains without revising c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio between responses at two fixed h_1 levels stays constant across h_0, and both curves peak at the same h_0.",
+          "regime": "Compare two fixed h_1 levels across the positive h_0 range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_modulated",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(A + B * __a1) * c_01(__a0)",
+        "parameter_names": [
+          "A",
+          "B"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3b6c097508b8c0b4468b2e2803ed2f04da67db6d8e3a72351716b6a589035a34",
+  "started_at_utc": "2026-11-30T15:59:03.639047+00:00",
+  "ended_at_utc": "2026-11-30T16:01:05.848048+00:00"
+}

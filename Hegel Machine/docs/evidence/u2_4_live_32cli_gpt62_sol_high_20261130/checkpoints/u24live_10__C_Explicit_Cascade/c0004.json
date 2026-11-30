@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "8f2bff5c3b06440faa11c013cbc9cf13",
+  "run_id": "1633be257345cf51",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "1541d37cb827f53b37c2e3fef23dac120d23258d3c1abe0580a147e987ff21dd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1633be257345cf51_c0004_acz53ay9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8f2bff5c3b06440faa11c013cbc9cf13",
+      "attempt_uuid": "f4e2e1c798264452ae2325947464d52a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_03",
+      "base_theory_sha256": "1541d37cb827f53b37c2e3fef23dac120d23258d3c1abe0580a147e987ff21dd",
+      "request_sha256": "7ff0faabc7e7185f7b97dbfc799ed9df08b50e5e6e24866d51d83595b12dc69e",
+      "known_usage": {
+        "input_tokens": 13546,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3007,
+        "scope1_v2_cost_units": 18086.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18086.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e3d41c71f5ffa92850537fc44fb3160a27a9c616bf5c03921f4e0671fbc16e97",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_10__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3bf7db07b628eca1c3981b644b0a5dc313997ea8551f286f4ec5715cef144c8a",
+  "mode": "live",
+  "prompt_tokens": 13546,
+  "uncached_prompt_tokens": 5226,
+  "cached_tokens": 8320,
+  "completion_tokens": 3007,
+  "total_tokens": 16553,
+  "proxy_v1_u_025c_1o": 10313,
+  "proxy_v2_u_010c_4o": 18086,
+  "scope1_v2_cost_units": 18086.0,
+  "wall_ms": 72379.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Mapping g_b to the dom_2 driver and g_c to its gain modulator yields nearly the same observed-to-donor ratio across all five rows, favoring a single output rescaling over a new saturation rate. Dividing the responses by the validated c_01 kernel evaluated at g_b also gives a nearly affine function of g_c. The five rows do not require an offset or a g_a term; independent sweeps can test both omissions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1541d37cb827f53b37c2e3fef23dac120d23258d3c1abe0580a147e987ff21dd",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_11"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_2 mechanism to dom_3 by mapping w_p to g_b and w_q to g_c. The donor predictions differ from the new observations mainly by one common output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After one output rescaling, the donor predicts all five rows within tolerance without using g_a.",
+          "regime": "Observed dom_3 rows"
+        },
+        {
+          "expected_behavior": "Changing g_c changes the plateau height but not the saturation rate.",
+          "regime": "Sweep g_b at several fixed g_c values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1541d37cb827f53b37c2e3fef23dac120d23258d3c1abe0580a147e987ff21dd",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * g_c) * c_01(g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define a reusable affine-gain saturation operator that composes the validated c_01 kernel with a second input. Test transfer between dom_2 and dom_3 without changing c_01 or its existing instantiations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends quadratically to zero with no additive offset.",
+          "regime": "g_b approaches zero at fixed g_c"
+        },
+        {
+          "expected_behavior": "The plateau is affine in g_c and unchanged by varying g_a at fixed g_b and g_c.",
+          "regime": "Large g_b with independently varied g_c and g_a"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_affine_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(A + B * __a1) * c_01(__a0)",
+        "parameter_names": [
+          "A",
+          "B"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7ff0faabc7e7185f7b97dbfc799ed9df08b50e5e6e24866d51d83595b12dc69e",
+  "started_at_utc": "2026-11-30T15:28:33.323688+00:00",
+  "ended_at_utc": "2026-11-30T15:29:44.217747+00:00"
+}

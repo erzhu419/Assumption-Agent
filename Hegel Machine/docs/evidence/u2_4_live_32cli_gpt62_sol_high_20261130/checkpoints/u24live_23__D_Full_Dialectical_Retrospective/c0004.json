@@ -1,0 +1,256 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "ce63f3cbd6014e919de0a113eb475d87",
+  "run_id": "6eb5fadf7d668896",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "f7c45d263d7b242e188d0c02b126f852a0edc4b1fc13846b31508e35c880ddb0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6eb5fadf7d668896_c0004_zcx2e63s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ce63f3cbd6014e919de0a113eb475d87",
+      "attempt_uuid": "aac37c07e7a4400d9341701a3ab77bb6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_02",
+      "base_theory_sha256": "f7c45d263d7b242e188d0c02b126f852a0edc4b1fc13846b31508e35c880ddb0",
+      "request_sha256": "27d593cdb6a40d2fdf3b7fc739a52aa0933b9e5a4232bac0a6e4a945e4df3047",
+      "known_usage": {
+        "input_tokens": 12518,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4939,
+        "scope1_v2_cost_units": 24786.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24786.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1e853fa4f2714903b2471fb04e11e266e831b68539d7d1d9d5765960222ca631",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_23__D_Full_Dialectical_Retrospective/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9eba5b62d042e7bde58c4bbe0daa10fdcd228327ddfce8ae422d654f02212f1",
+  "mode": "live",
+  "prompt_tokens": 12518,
+  "uncached_prompt_tokens": 4198,
+  "cached_tokens": 8320,
+  "completion_tokens": 4939,
+  "total_tokens": 17457,
+  "proxy_v1_u_025c_1o": 11217,
+  "proxy_v2_u_010c_4o": 24786,
+  "scope1_v2_cost_units": 24786.0,
+  "wall_ms": 106656.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Rows at comparable p_0 have systematically higher responses at higher p_1, so neither one-driver donor is compatible with direct reuse. At comparable p_1, y/p_0 declines as p_0 increases, favoring smooth saturation over a constant slope. The historical previews show a similar decline in response per unit driver, making a shared shape plausible without validating the candidate link or replacing either historical fit. The current batch contains no measurements at p_0 = 0, so a zero baseline is the parsimonious hypothesis, not an established fact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f7c45d263d7b242e188d0c02b126f852a0edc4b1fc13846b31508e35c880ddb0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "p_0*(A + B*p_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A multiplicative interaction is the simplest local explanation: p_1 changes the slope of the response to p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed p_1.",
+          "regime": "p_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Doubling p_0 doubles the response.",
+          "regime": "Fixed p_1 and both p_0 values within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f7c45d263d7b242e188d0c02b126f852a0edc4b1fc13846b31508e35c880ddb0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B*p_1)*(1 - exp(-k1*p_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to saturation explains the decline in y/p_0 at comparable p_1 without requiring a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is k1*(A + B*p_1), and the response tends to zero.",
+          "regime": "p_0 approaches zero at fixed p_1"
+        },
+        {
+          "expected_behavior": "The response approaches A + B*p_1 rather than continuing to grow linearly.",
+          "regime": "Increasing p_0 beyond the observed range at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f7c45d263d7b242e188d0c02b126f852a0edc4b1fc13846b31508e35c880ddb0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A + B*p_1)*(1 - exp(-k1*p_0))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant offset tests whether the measurements require a baseline in addition to the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response converges to the same baseline c0 for all p_1 values.",
+          "regime": "Measurements at or very near p_0 = 0"
+        },
+        {
+          "expected_behavior": "After subtracting c0 and normalizing by the fitted amplitude A + B*p_1, the curves coincide.",
+          "regime": "Matched p_0 sweeps at different fixed p_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f7c45d263d7b242e188d0c02b126f852a0edc4b1fc13846b31508e35c880ddb0",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B*p_1)*c_driver_saturation(k1*p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The three domains may share a saturation shape with separately calibrated scales: dom_2 has a p_1-dependent gain, while dom_0 and dom_1 are consistent with constant gains over their observed ranges.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With separate scale factors and constant gains, the historical domains bend below their narrow-range linear extrapolations and approach plateaus.",
+          "regime": "Future dom_0 and dom_1 measurements at larger g_a and f_1"
+        },
+        {
+          "expected_behavior": "Dividing by A + B*p_1 collapses the response curves onto the same saturation shape.",
+          "regime": "Future dom_2 measurements at matched p_0 across different p_1 values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_driver_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "27d593cdb6a40d2fdf3b7fc739a52aa0933b9e5a4232bac0a6e4a945e4df3047",
+  "started_at_utc": "2026-11-30T16:42:09.402985+00:00",
+  "ended_at_utc": "2026-11-30T16:43:53.865019+00:00"
+}

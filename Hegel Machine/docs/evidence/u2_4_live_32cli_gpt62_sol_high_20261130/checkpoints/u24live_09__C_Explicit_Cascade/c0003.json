@@ -1,0 +1,188 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "4d9c7eba9e264f7aa57aca606d6e3b83",
+  "run_id": "dfe83cb7efde0356",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "d41feb18f560a4d7342aef63c08e8d64dbd976464d777e94ab9042c884d13021",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dfe83cb7efde0356_c0003_r5wrsd1n",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4d9c7eba9e264f7aa57aca606d6e3b83",
+      "attempt_uuid": "cadb310cfe504e81886a853ff0aedf7c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_02",
+      "base_theory_sha256": "d41feb18f560a4d7342aef63c08e8d64dbd976464d777e94ab9042c884d13021",
+      "request_sha256": "76626309ef03b98c7cd7412a5270efe95709af098696e477dca352fb8c152b28",
+      "known_usage": {
+        "input_tokens": 13490,
+        "cached_input_tokens": 0,
+        "output_tokens": 3375,
+        "scope1_v2_cost_units": 26990.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26990.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "94fac1414e57c658366599427517c969b4fc67a4b267609355820acd7307402f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_09__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cad439af8d9128ac423fbeb0fda55c3444e756807347387c87161c27f73596e7",
+  "mode": "live",
+  "prompt_tokens": 13490,
+  "uncached_prompt_tokens": 13490,
+  "cached_tokens": 0,
+  "completion_tokens": 3375,
+  "total_tokens": 16865,
+  "proxy_v1_u_025c_1o": 16865,
+  "proxy_v2_u_010c_4o": 26990,
+  "scope1_v2_cost_units": 26990.0,
+  "wall_ms": 100820.08,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, nearly equal s_0 values can give very different responses as s_1 varies, so neither univariate donor can transfer unchanged. Dividing the response by c_01(s_0) gives an approximately affine trend in s_1 across the observed range of s_0. This supports reusing the validated pulse shape while fitting a new gain, without changing either historical mapping.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d41feb18f560a4d7342aef63c08e8d64dbd976464d777e94ab9042c884d13021",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated c_01 pulse transfers to dom_2 with a gain that is affine in s_1. No additive baseline is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive s_0, the response increases linearly with s_1, with slope proportional to c_01(s_0).",
+          "regime": "Vary s_1 at fixed s_0."
+        },
+        {
+          "expected_behavior": "The response tends to zero near s_0 = 0 and peaks at the same s_0 as the validated pulse.",
+          "regime": "Sweep s_0 at fixed s_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d41feb18f560a4d7342aef63c08e8d64dbd976464d777e94ab9042c884d13021",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * c_01(s_0) + D",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same gain-modulated pulse may sit on a constant baseline; this tests whether the zero-baseline model is sufficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response converges to the same fitted baseline D for all fixed values of s_1. A detectable nonzero limit distinguishes this model from the zero-baseline model.",
+          "regime": "Measure near s_0 = 0 at several values of s_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d41feb18f560a4d7342aef63c08e8d64dbd976464d777e94ab9042c884d13021",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_gain_pulse(s_0, A + B * s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable gain-modulated pulse composes c_01 with a gain input. The historical mappings are constant-gain cases, while dom_2 uses an affine function of s_1 as its gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Positive gain changes rescale the response without moving the peak; dividing by the gain recovers c_01.",
+          "regime": "Compare fixed-gain sweeps over the pulse driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "76626309ef03b98c7cd7412a5270efe95709af098696e477dca352fb8c152b28",
+  "started_at_utc": "2026-11-30T15:26:47.386222+00:00",
+  "ended_at_utc": "2026-11-30T15:28:26.193666+00:00"
+}
