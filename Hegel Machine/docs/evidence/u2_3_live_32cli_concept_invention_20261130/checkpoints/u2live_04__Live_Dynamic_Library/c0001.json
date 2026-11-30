@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d0a0fa8412614f899899198113eff632",
+  "run_id": "013f6366dc08b4ae",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_013f6366dc08b4ae_c0001_t1aky_lm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d0a0fa8412614f899899198113eff632",
+      "attempt_uuid": "12d38f1532714761ab44e73a66756a4f",
+      "attempt_index": 1,
+      "evidence_id": "u2live_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f0f8791017ce8d7da961bdcefc6c51f7414bb5d3a87059081f62ffd8d447510f",
+      "known_usage": {
+        "input_tokens": 11583,
+        "cached_input_tokens": 0,
+        "output_tokens": 2697,
+        "scope1_v2_cost_units": 22371.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22371.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8dc0f054682f70ade5dfe5c15fb313a5faf9e2499de0db2793ce2f76927e9ad8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_04__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ab3b2ad9dc673cea1d049524981a7e81370e3eda68aa79c895784df02d47b166",
+  "mode": "live",
+  "prompt_tokens": 11583,
+  "uncached_prompt_tokens": 11583,
+  "cached_tokens": 0,
+  "completion_tokens": 2697,
+  "total_tokens": 14280,
+  "proxy_v1_u_025c_1o": 14280,
+  "proxy_v2_u_010c_4o": 22371,
+  "scope1_v2_cost_units": 22371.0,
+  "wall_ms": 66658.93,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no historical prefix or compatible donor. The early rise is consistent with a zero intercept, though no measurement is taken at zero. The response peaks near m_0 = 1.2 and then declines without another turning point or a clear plateau. The late decline is consistent with exponential decay, so the first candidate pairs that decay with a saturating onset. The backups test a constant background and then an additive m_1 effect; neither is clearly required by the observed trend.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k_rise * m_0, k_decay * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          8.0
+        ],
+        "k_decay": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is consistent with a saturating rise multiplied by exponential decay, with no intercept or dependence on m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A*k_rise.",
+          "regime": "m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "For positive fitted A, there is one maximum at m_0 = log1p(k_rise/k_decay)/k_rise, followed by a tail with asymptotic log-slope -k_decay.",
+          "regime": "A sweep of m_0 from the onset through the far tail"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * m_0)) * exp(-k_decay * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          8.0
+        ],
+        "k_decay": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive background may shift the onset and far-tail limit by the same amount without changing the location of the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits are c0; distinct limiting levels would refute a constant background.",
+          "regime": "Measurements near m_0 = 0 and far beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * m_0)) * exp(-k_decay * m_0) + c0 + slope_b * m_1",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          8.0
+        ],
+        "k_decay": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If m_1 contributes to the response, its simplest effect is an additive baseline shift rather than a change in the rise or decay rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in m_1 produce equal changes in y at fixed m_0, with the same slope_b before and after the peak.",
+          "regime": "Repeated m_1 sweeps at fixed m_0 on both sides of the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f0f8791017ce8d7da961bdcefc6c51f7414bb5d3a87059081f62ffd8d447510f",
+  "started_at_utc": "2026-11-30T10:42:18.727686+00:00",
+  "ended_at_utc": "2026-11-30T10:43:24.348501+00:00"
+}

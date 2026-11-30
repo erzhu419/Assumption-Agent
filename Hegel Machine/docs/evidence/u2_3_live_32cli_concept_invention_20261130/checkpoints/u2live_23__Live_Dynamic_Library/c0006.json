@@ -1,0 +1,252 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "1c58da8cd8564c13a886af51283b9e72",
+  "run_id": "ff392a63807fbd8d",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "4532e59d50ab4e23fe4e8707f24f1dd096333085e7555278469676e59af42c4d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ff392a63807fbd8d_c0006_h29j4_gx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1c58da8cd8564c13a886af51283b9e72",
+      "attempt_uuid": "f70444ae1d2f4b3eb4f89d9a2b87aed5",
+      "attempt_index": 1,
+      "evidence_id": "u2live_23_obs_04",
+      "base_theory_sha256": "4532e59d50ab4e23fe4e8707f24f1dd096333085e7555278469676e59af42c4d",
+      "request_sha256": "2371ceea96f218d5c37e847063d7a36f777b76d73cac3f4e70a88de6b955987b",
+      "known_usage": {
+        "input_tokens": 15013,
+        "cached_input_tokens": 8064,
+        "output_tokens": 5010,
+        "scope1_v2_cost_units": 27795.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27795.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5923ee1ba0c7a0f30d343f82989678b90967a5145ea8510e71caec2f0bc42395",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_23__Live_Dynamic_Library/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "556872c2801a0517b1cfc459e75c72cffb6a64ee04e151d4dbe9c9ae97ff4f8c",
+  "mode": "live",
+  "prompt_tokens": 15013,
+  "uncached_prompt_tokens": 6949,
+  "cached_tokens": 8064,
+  "completion_tokens": 5010,
+  "total_tokens": 20023,
+  "proxy_v1_u_025c_1o": 13975,
+  "proxy_v2_u_010c_4o": 27795,
+  "scope1_v2_cost_units": 27795.4,
+  "wall_ms": 115651.81,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 samples are consistent with a nearly zero intercept and a positive initial slope. The new response peaks near n_p = 1.3 and declines to about 1.01 by n_p = 4.75. The tail is approximately log-linear, and the visible response does not track the row-to-row changes in n_q. This favors a single-driver rise followed by attenuation, with a baseline offset and a rational rise as alternatives. Reverify the dom_1 transfer in its observed low-drive range before extending the turnover prediction there. Neither bilinear instantiation of c_01 is contradicted by these data.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4532e59d50ab4e23fe4e8707f24f1dd096333085e7555278469676e59af42c4d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * n_p)) * exp(-k_decay * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.6,
+          4.0
+        ],
+        "k_decay": [
+          0.06,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains both the low-drive linear regime and the high-drive turnover without requiring n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A * k_rise.",
+          "regime": "n_p near zero"
+        },
+        {
+          "expected_behavior": "The response has one maximum and then decays toward zero, with its logarithmic slope approaching -k_decay.",
+          "regime": "Across and beyond the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4532e59d50ab4e23fe4e8707f24f1dd096333085e7555278469676e59af42c4d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * n_p)) * exp(-k_decay * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.6,
+          4.0
+        ],
+        "k_decay": [
+          0.06,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise and attenuation may sit above or below a constant measurement baseline; the data should determine whether an offset is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The zero-drive response and the far-tail asymptote both equal c0; incompatible baselines refute this form.",
+          "regime": "Near zero and far beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4532e59d50ab4e23fe4e8707f24f1dd096333085e7555278469676e59af42c4d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - 1.0 / (1.0 + k_rise * n_p + 0.5 * (k_rise * n_p)**2)) * exp(-k_decay * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.6,
+          4.0
+        ],
+        "k_decay": [
+          0.06,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation provides an alternative rise mechanism: the activation factor approaches its ceiling algebraically rather than exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the exponential attenuation, the gap to the activation ceiling falls as the inverse square of n_p at large drive.",
+          "regime": "Intermediate and high n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4532e59d50ab4e23fe4e8707f24f1dd096333085e7555278469676e59af42c4d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c_activation_decay(n_p)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable single-driver rise-and-attenuation operator captures the turnover without revising the separately validated bilinear concept c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive gain, the operator predicts a linear onset, one maximum, and an exponentially declining tail. The low-drive affine transfer to dom_1 should remain accurate on its validated range.",
+          "regime": "Nonnegative drive in dom_0 and the historical transfer range in dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_activation_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "gain * (1.0 - exp(-k_rise * __a0)) * exp(-k_decay * __a0)",
+        "parameter_names": [
+          "gain",
+          "k_rise",
+          "k_decay"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "gain": [
+            0.0,
+            8.0
+          ],
+          "k_decay": [
+            0.06,
+            0.5
+          ],
+          "k_rise": [
+            0.6,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0.0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2371ceea96f218d5c37e847063d7a36f777b76d73cac3f4e70a88de6b955987b",
+  "started_at_utc": "2026-11-30T11:08:49.107363+00:00",
+  "ended_at_utc": "2026-11-30T11:10:44.759186+00:00"
+}

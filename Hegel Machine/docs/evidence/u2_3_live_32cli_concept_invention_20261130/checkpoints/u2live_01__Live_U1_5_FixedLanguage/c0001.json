@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8ce8eac74bb547259577efbafceba005",
+  "run_id": "e416ed922f08f04c",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e416ed922f08f04c_c0001_6z5vw0ol",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8ce8eac74bb547259577efbafceba005",
+      "attempt_uuid": "efa11b3edd9d4d9fa781574559e94caf",
+      "attempt_index": 1,
+      "evidence_id": "u2live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "6b55da3782bfb51bd3d67d26cafe4d04bd0b50e1c85bd30394c9ac6a536b95df",
+      "known_usage": {
+        "input_tokens": 10637,
+        "cached_input_tokens": 0,
+        "output_tokens": 2396,
+        "scope1_v2_cost_units": 20221.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20221.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f964768573a4ff1798ff2090cb0f5ed1702473aeaaec618d93600209aebce36f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_01__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7a7739da91b22674916e9b873249fa02af5c309039550256d1dbe9f6aaa6db8d",
+  "mode": "live",
+  "prompt_tokens": 10637,
+  "uncached_prompt_tokens": 10637,
+  "cached_tokens": 0,
+  "completion_tokens": 2396,
+  "total_tokens": 13033,
+  "proxy_v1_u_025c_1o": 13033,
+  "proxy_v2_u_010c_4o": 20221,
+  "scope1_v2_cost_units": 20221.0,
+  "wall_ms": 60239.77,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor for dom_0. The response rises steeply with r_u, peaks near 1.1, and then declines without oscillation or a clear plateau. The early rise is consistent with a zero intercept, although zero itself was not sampled. The first candidate uses that simpler boundary condition; the second tests a constant baseline, and the third tests a slower approach to saturation in the buildup. None requires r_w to explain the dominant trend.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * r_u)) * exp(-d_rate * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ],
+        "d_rate": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A buildup from zero followed by exponential decay explains the single peak without an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive initial slope.",
+          "regime": "r_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum near r_u = 1.1, then declines. Far beyond the peak, the logarithm of the response approaches a straight line with negative slope.",
+          "regime": "Near the peak and in the far tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * r_u)) * exp(-d_rate * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ],
+        "d_rate": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise and decay may occur on top of a constant background, which the observed tail does not rule out.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to the same level c0 at both limits.",
+          "regime": "r_u near zero and well beyond the observed upper endpoint"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the far tail has an approximately constant logarithmic decay rate.",
+          "regime": "Far tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u / (1.0 + k_rate * r_u) * exp(-d_rate * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ],
+        "d_rate": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational buildup with an exponential decay envelope tests whether the buildup approaches saturation more slowly than an exponential.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Above the fitted baseline, the response initially rises linearly with r_u.",
+          "regime": "r_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "After subtracting c0 and dividing out the fitted exponential decay, the buildup approaches its plateau with a gap proportional to 1/r_u, rather than exponentially.",
+          "regime": "Measurements spanning the peak and extending into the declining branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6b55da3782bfb51bd3d67d26cafe4d04bd0b50e1c85bd30394c9ac6a536b95df",
+  "started_at_utc": "2026-11-30T10:42:18.368757+00:00",
+  "ended_at_utc": "2026-11-30T10:43:17.570456+00:00"
+}

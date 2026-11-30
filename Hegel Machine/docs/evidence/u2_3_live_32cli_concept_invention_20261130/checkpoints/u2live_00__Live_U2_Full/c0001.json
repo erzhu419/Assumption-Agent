@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "001682ad57ec456b9e773f1cc4dd90aa",
+  "run_id": "f745259b234b7a41",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f745259b234b7a41_c0001__0e92u6h",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "001682ad57ec456b9e773f1cc4dd90aa",
+      "attempt_uuid": "de716430d33149cdacfb7947e4b88448",
+      "attempt_index": 1,
+      "evidence_id": "u2live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5eb4d9dd738e1462a89f3cc2ccec7fcc29cf353273f45bbd61bab79c379b67d9",
+      "known_usage": {
+        "input_tokens": 11583,
+        "cached_input_tokens": 0,
+        "output_tokens": 3861,
+        "scope1_v2_cost_units": 27027.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27027.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dce455f01bbde23a2d27e6ab2ddea0808cb8d1cfd688f619a86181340116a2d8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_00__Live_U2_Full/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e47a2c8fe857ef877dd114f8ea71dbd61ba6586ff5a1029b4d28e703d84e7880",
+  "mode": "live",
+  "prompt_tokens": 11583,
+  "uncached_prompt_tokens": 11583,
+  "cached_tokens": 0,
+  "completion_tokens": 3861,
+  "total_tokens": 15444,
+  "proxy_v1_u_025c_1o": 15444,
+  "proxy_v2_u_010c_4o": 27027,
+  "scope1_v2_cost_units": 27027.0,
+  "wall_ms": 98840.24,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early curvature is consistent with a rise from zero, although no row measures v_a = 0 directly. The response peaks near v_a = 1 and then declines with an approximately exponential tail; the observed tail has not leveled off. Changes in v_b do not show a clear corresponding pattern in the response. With no active node or donor, the first candidate captures the transient as a reusable kernel. The backups test a constant background and then allow the initial value and late-time background to differ.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_transient_pulse(k_rise * v_a, k_decay * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k_rise": [
+          0.05,
+          8.0
+        ],
+        "k_decay": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decay are described by a reusable transient kernel with separate positive rates and a zero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with slope A * k_rise.",
+          "regime": "Near v_a = 0 from above"
+        },
+        {
+          "expected_behavior": "After a single peak, the positive response decays toward zero with a log-slope approaching -k_decay.",
+          "regime": "Large positive v_a"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * v_a)) * exp(-k_decay * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k_rise": [
+          0.05,
+          8.0
+        ],
+        "k_decay": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background may shift the transient vertically without changing its peak location relative to the zero-background law at the same rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to c0.",
+          "regime": "Near v_a = 0 from above"
+        },
+        {
+          "expected_behavior": "The response approaches the same c0, with an exponentially decaying excess.",
+          "regime": "Large positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A_slow * exp(-k_decay * v_a) - A_fast * exp(-(k_decay + k_gap) * v_a) + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_gap",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "A_slow": [
+          0.0,
+          null
+        ],
+        "A_fast": [
+          0.0,
+          null
+        ],
+        "k_gap": [
+          0.05,
+          8.0
+        ],
+        "k_decay": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allowing unequal amplitudes for the fast and slow exponential components tests whether the initial response differs from the late-time background.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to A_slow - A_fast + c0, which need not equal the late-time background.",
+          "regime": "Near v_a = 0 from above"
+        },
+        {
+          "expected_behavior": "The fast component becomes negligible and the excess above c0 approaches A_slow * exp(-k_decay * v_a).",
+          "regime": "Large positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5eb4d9dd738e1462a89f3cc2ccec7fcc29cf353273f45bbd61bab79c379b67d9",
+  "started_at_utc": "2026-11-30T10:42:18.641256+00:00",
+  "ended_at_utc": "2026-11-30T10:43:55.957306+00:00"
+}

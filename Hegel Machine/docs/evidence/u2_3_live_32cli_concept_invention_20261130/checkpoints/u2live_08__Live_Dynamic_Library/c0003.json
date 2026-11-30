@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d323c938522a481b8ecd112c7d784f6c",
+  "run_id": "4c98d18b9b3bacec",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_08_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4c98d18b9b3bacec_c0003_77nqodz_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d323c938522a481b8ecd112c7d784f6c",
+      "attempt_uuid": "e9f89479328145bdb1d1e6d1f2aa0ca2",
+      "attempt_index": 1,
+      "evidence_id": "u2live_08_obs_02",
+      "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+      "request_sha256": "55521f78d3c494f4d1dcdcc128105b751820abd8ad40a8f71a03e976b8b702a1",
+      "known_usage": {
+        "input_tokens": 13639,
+        "cached_input_tokens": 0,
+        "output_tokens": 2936,
+        "scope1_v2_cost_units": 25383.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25383.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6bb4a3e3ebce5a8e6ea7fd52f314ddb09e511c1924cfa084d00258f6e66d173d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_08__Live_Dynamic_Library/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "37d8230458eb6f3c4add2c60ddbc4e4916cccab43116c8960dd90efe9ab208ca",
+  "mode": "live",
+  "prompt_tokens": 13639,
+  "uncached_prompt_tokens": 13639,
+  "cached_tokens": 0,
+  "completion_tokens": 2936,
+  "total_tokens": 16575,
+  "proxy_v1_u_025c_1o": 16575,
+  "proxy_v2_u_010c_4o": 25383,
+  "scope1_v2_cost_units": 25383.0,
+  "wall_ms": 64564.32,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier domains validate a zero-anchored tanh kernel, and the small-q_m rows are consistent with that same onset after accounting for q_n. The large-q_m response does not approach a single plateau: near q_m = 1.36, y rises from 4.70 to 7.37 as q_n rises from 0.67 to 2.06, and at the largest q_m values y still tracks q_n. This favors a q_n-dependent saturation amplitude over direct donor transfer or revision of c_01. The first two patches encode the same zero-baseline law at different levels of reuse; the local backup tests whether freeing the rate and baseline improves the fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_sat(q_m, q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input modulates the amplitude of the transferred saturation kernel without changing its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at each fixed q_n.",
+          "regime": "q_m approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that increases linearly with q_n.",
+          "regime": "q_m is well into the saturation regime"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1.0 + p_gain * __a1)",
+        "parameter_names": [
+          "p_gain"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p_gain": [
+            0.0,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(q_m) + B * c_sat_interaction(q_m, q_n)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The modulation can be represented as a reusable interaction term added to the unmodulated saturation response, with both amplitudes fitted linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing q_n by a fixed amount changes y by an amount proportional to c_01(q_m).",
+          "regime": "Sweep q_n at several fixed values of q_m"
+        },
+        {
+          "expected_behavior": "The interaction vanishes, leaving the transferred tanh response up to an amplitude scale.",
+          "regime": "q_n equals zero"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_interaction",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * q_n) * tanh(k_rate * q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.4,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The local response retains linear amplitude modulation but allows a domain-specific saturation rate and a common additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves at different q_n converge to the same baseline c0, which need not be zero.",
+          "regime": "q_m approaches zero"
+        },
+        {
+          "expected_behavior": "After baseline subtraction and normalization by plateau amplitude, all curves share one tanh profile and one half-saturation point.",
+          "regime": "Sweep q_m at several fixed values of q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "55521f78d3c494f4d1dcdcc128105b751820abd8ad40a8f71a03e976b8b702a1",
+  "started_at_utc": "2026-11-30T10:46:39.049737+00:00",
+  "ended_at_utc": "2026-11-30T10:47:43.614069+00:00"
+}

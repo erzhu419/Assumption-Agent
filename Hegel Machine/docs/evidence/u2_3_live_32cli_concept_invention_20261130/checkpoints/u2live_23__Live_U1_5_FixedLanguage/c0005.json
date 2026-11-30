@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "b162ddaccdb94fffa0bd34e8a148fe2b",
+  "run_id": "83e401bd415f3df0",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "0a6390615c88b48296cbb18b0caf3e9c03ab8e2957a905962abdb953ad97eccf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_83e401bd415f3df0_c0005_jlc041ta",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b162ddaccdb94fffa0bd34e8a148fe2b",
+      "attempt_uuid": "a464158687d24e0c82d0554dafa2b34c",
+      "attempt_index": 1,
+      "evidence_id": "u2live_23_obs_04",
+      "base_theory_sha256": "0a6390615c88b48296cbb18b0caf3e9c03ab8e2957a905962abdb953ad97eccf",
+      "request_sha256": "9077840763630c1049e34e90783493b8db0aedae51a6acbd2f1e38aa9607c3f0",
+      "known_usage": {
+        "input_tokens": 13518,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3091,
+        "scope1_v2_cost_units": 18624.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18624.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "678ff1b75464742e3c3ff1d296f6d5585f4ec694141ac379f562753349a84bda",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_23__Live_U1_5_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "556872c2801a0517b1cfc459e75c72cffb6a64ee04e151d4dbe9c9ae97ff4f8c",
+  "mode": "live",
+  "prompt_tokens": 13518,
+  "uncached_prompt_tokens": 5454,
+  "cached_tokens": 8064,
+  "completion_tokens": 3091,
+  "total_tokens": 16609,
+  "proxy_v1_u_025c_1o": 10561,
+  "proxy_v2_u_010c_4o": 18624,
+  "scope1_v2_cost_units": 18624.4,
+  "wall_ms": 67597.81,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 preview is consistent with a near-zero intercept and a steep positive initial slope. The new observations start near a maximum around n_p = 1.3 and decline to about 1.01 by n_p = 4.75, with no evident oscillation or settled baseline. The portfolio tests whether one smooth law can explain both regimes, ranking exponential attenuation first, then testing a constant background and an algebraic tail. Any accepted revision must also preserve the validated dom_1 transfer.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0a6390615c88b48296cbb18b0caf3e9c03ab8e2957a905962abdb953ad97eccf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * n_p)) * exp(-k_decay * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.1,
+          6.0
+        ],
+        "k_decay": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by slower exponential attenuation explains both the historical near-linear response and the newly observed decline without an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive slope and shows no systematic dependence on n_q at fixed n_p.",
+          "regime": "Near n_p = 0"
+        },
+        {
+          "expected_behavior": "There is one smooth maximum near n_p = 1.3. Beyond the measured range, log(y) approaches a straight line with negative slope.",
+          "regime": "Turnover and far tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0a6390615c88b48296cbb18b0caf3e9c03ab8e2957a905962abdb953ad97eccf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * n_p)) * exp(-k_decay * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.1,
+          6.0
+        ],
+        "k_decay": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background allows a nonzero intercept and tail floor while retaining the same rise and attenuation mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The extrapolated response at zero and the far-tail limit equal the same fitted baseline c0.",
+          "regime": "Near n_p = 0 and well beyond n_p = 4.75"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the positive tail approaches a constant negative logarithmic slope.",
+          "regime": "After the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0a6390615c88b48296cbb18b0caf3e9c03ab8e2957a905962abdb953ad97eccf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * n_p)) / ((1.0 + k_roll * abs(n_p)) ** tail_power)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_roll",
+        "tail_power"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.1,
+          6.0
+        ],
+        "k_roll": [
+          0.005,
+          1.0
+        ],
+        "tail_power": [
+          0.5,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Algebraic attenuation is an alternative to a single exponential decay rate; it can produce the same turnover but predicts a slower far tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero and turns over smoothly between the historical rise and the observed decline.",
+          "regime": "Small positive n_p through the turnover"
+        },
+        {
+          "expected_behavior": "The slope of log(y) against n_p tends to zero, while the slope against log(n_p) tends to -tail_power.",
+          "regime": "Well beyond the measured tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9077840763630c1049e34e90783493b8db0aedae51a6acbd2f1e38aa9607c3f0",
+  "started_at_utc": "2026-11-30T10:58:18.784500+00:00",
+  "ended_at_utc": "2026-11-30T10:59:26.382325+00:00"
+}

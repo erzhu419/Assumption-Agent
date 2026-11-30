@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "91fc13c7578441a386b75164022904db",
+  "run_id": "60de6718565eb15d",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_11_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "df410144473a077d60210600b7dd0055f111eef1a061a350405c0c0548a147d9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_60de6718565eb15d_c0003_7yu5cs_6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "91fc13c7578441a386b75164022904db",
+      "attempt_uuid": "4dc4688cf8ba43aba76f972b6f6d7dad",
+      "attempt_index": 1,
+      "evidence_id": "u2live_11_obs_02",
+      "base_theory_sha256": "df410144473a077d60210600b7dd0055f111eef1a061a350405c0c0548a147d9",
+      "request_sha256": "fd106e4ee195e7e69262a469e27236787bd8c98ae29ce2cac74ae0ba7f0284e3",
+      "known_usage": {
+        "input_tokens": 13612,
+        "cached_input_tokens": 0,
+        "output_tokens": 3199,
+        "scope1_v2_cost_units": 26408.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26408.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "27a907d11b9413d92e843a6d5c7ef73f5fdae421346d856a297faf1e8b2fb6ad",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_11__Live_Dynamic_Library/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "05d5efeac66de8587c29e3da2a907ed22343e091945d0d68202506d8d3c631d8",
+  "mode": "live",
+  "prompt_tokens": 13612,
+  "uncached_prompt_tokens": 13612,
+  "cached_tokens": 0,
+  "completion_tokens": 3199,
+  "total_tokens": 16811,
+  "proxy_v1_u_025c_1o": 16811,
+  "proxy_v2_u_010c_4o": 26408,
+  "scope1_v2_cost_units": 26408.0,
+  "wall_ms": 73489.26,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, dividing the response by c_01(f_0) gives an approximately affine relation in f_1 across both the low-f_0 rise and the high-f_0 tail. The low-f_0 points are consistent with a zero intercept after accounting for gain, while nearby tail points differ systematically with f_1 rather than oscillating around a common mean. A one-input donor transfer would miss this modulation, but the existing wormholes validate the saturation kernel in both earlier domains, so the first proposal composes it without revising it. The local backup tests whether a free rate or nonzero baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "df410144473a077d60210600b7dd0055f111eef1a061a350405c0c0548a147d9",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_sat(f_0, f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated saturation kernel composes with an affine gain in f_1. The second feature changes the plateau height, not the rate of saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, the response approaches zero linearly. The effect of changing f_1 also vanishes at the origin.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "Dividing by c_01(f_0) collapses the observations onto a single straight line in f_1, with no remaining dependence on f_0.",
+          "regime": "Held-out observations across the positive f_0 range"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau at each fixed f_1, and those plateau heights increase linearly with f_1.",
+          "regime": "Large positive f_0"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1.0 + p_gain * __a1)",
+        "parameter_names": [
+          "p_gain"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p_gain": [
+            0.0,
+            3.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "df410144473a077d60210600b7dd0055f111eef1a061a350405c0c0548a147d9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * tanh(k_rate * f_0) + B * f_1 * tanh(k_rate * f_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A local saturation law with a free rate and common baseline tests whether dom_2 needs either departure from the transferred kernel.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response curves at different f_1 values converge to the same fitted baseline c0 rather than necessarily to zero.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "At fixed f_0, the response is affine in f_1. The slope in f_1 changes with f_0 at a single shared saturation rate.",
+          "regime": "Matched observations at several positive f_0 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fd106e4ee195e7e69262a469e27236787bd8c98ae29ce2cac74ae0ba7f0284e3",
+  "started_at_utc": "2026-11-30T10:47:14.846656+00:00",
+  "ended_at_utc": "2026-11-30T10:48:28.335933+00:00"
+}

@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1e85a83592c5449889495861aad00e29",
+  "run_id": "1f1ec7aba6bc0be4",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_19_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1f1ec7aba6bc0be4_c0001__8s9m2id",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1e85a83592c5449889495861aad00e29",
+      "attempt_uuid": "0834533fc2f64fe090cb20d751b0cff3",
+      "attempt_index": 1,
+      "evidence_id": "u2live_19_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f5feca936107381b8620f78500ab81bcb8410597f9bfa87f23e36fe7ee265c77",
+      "known_usage": {
+        "input_tokens": 11019,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3278,
+        "scope1_v2_cost_units": 16873.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16873.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ec35ade0334cec194659f42ed9bd8090acdd1059e1c8570c15aed9d9b3ee591d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_19__Live_U2_Full/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e595249be42798cfbd24c060dcaaacf81ea59b1257f6d4ee0d147a1ff3dc8767",
+  "mode": "live",
+  "prompt_tokens": 11019,
+  "uncached_prompt_tokens": 2955,
+  "cached_tokens": 8064,
+  "completion_tokens": 3278,
+  "total_tokens": 14297,
+  "proxy_v1_u_025c_1o": 8249,
+  "proxy_v2_u_010c_4o": 16873,
+  "scope1_v2_cost_units": 16873.4,
+  "wall_ms": 71799.21,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node, donor, or reusable concept. The response rises smoothly with n_p while n_q varies irregularly. The ratio y/n_p falls from about 3.87 to 3.40, motivating a concave rise, although the reported linear-fit RMSE is already below tolerance and the narrow range does not establish saturation. The smallest observations are consistent with a zero intercept but do not measure it. The ranked candidates therefore test a zero-baseline rise, a free baseline, and a persistent tail slope.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k_rate * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable exponential rise captures the declining gain in n_p without requiring an intercept or a contribution from n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A * k_rate.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches the plateau A, with the gap shrinking exponentially.",
+          "regime": "n_p extends well beyond the observed range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * n_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine exponential rise allows a nonzero baseline because the observations do not include n_p = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements converge to c0 rather than being forced through zero.",
+          "regime": "n_p is sampled at and near zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A with vanishing slope.",
+          "regime": "n_p extends well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * n_p)) + c0 + slope_b * n_p",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed loss of gain may reflect saturation of one component while a separate linear response persists.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The incremental slope approaches slope_b; a reproducibly nonzero terminal slope distinguishes this model from a pure plateau.",
+          "regime": "n_p is large enough for the exponential component to saturate"
+        },
+        {
+          "expected_behavior": "Changing n_q does not systematically alter the response at fixed n_p.",
+          "regime": "n_q is varied independently at matched n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f5feca936107381b8620f78500ab81bcb8410597f9bfa87f23e36fe7ee265c77",
+  "started_at_utc": "2026-11-30T10:49:54.427271+00:00",
+  "ended_at_utc": "2026-11-30T10:51:06.226485+00:00"
+}

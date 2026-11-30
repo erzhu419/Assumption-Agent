@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fbabc81d452948efbc7f9f685de490bd",
+  "run_id": "d44d6771fb661150",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_26_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d44d6771fb661150_c0001_cpvsk8hp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fbabc81d452948efbc7f9f685de490bd",
+      "attempt_uuid": "cf225fad4f5f4ff9b0498418b5de4b19",
+      "attempt_index": 1,
+      "evidence_id": "u2live_26_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e28a9c5d7c1e5c6469ab9f135f9e9c50bc14b83f5d80c729ab6d06e79d0f01e1",
+      "known_usage": {
+        "input_tokens": 11467,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2088,
+        "scope1_v2_cost_units": 12561.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12561.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f57eeda73f134219035fc015c1e5657a9aa6281e360f111ad119aeeb8cc0ca89",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_26__Live_U2_Full/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dea2052631b53e11f39862e63d61626cf3342c8e25bc859f5467146adad1f89f",
+  "mode": "live",
+  "prompt_tokens": 11467,
+  "uncached_prompt_tokens": 3403,
+  "cached_tokens": 8064,
+  "completion_tokens": 2088,
+  "total_tokens": 13555,
+  "proxy_v1_u_025c_1o": 7507,
+  "proxy_v2_u_010c_4o": 12561,
+  "scope1_v2_cost_units": 12561.4,
+  "wall_ms": 49096.67,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises rapidly with w_p and then flattens, reaching about 2.47 at w_p = 3.72. The smallest-w_p measurements are consistent with a rise from zero, but there is no observation at zero to pin down the intercept. The data show neither oscillation nor a clear systematic shift with w_q. With no donor available, the ranked candidates test a reusable zero-intercept exponential rise first and a local affine-baseline alternative second.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k_rate * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable first-order saturation kernel describes the response to w_p without an intercept or a w_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A * k_rate.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A shrinks by the same fraction for each equal increment of w_p.",
+          "regime": "w_p extends beyond the observed upper range"
+        },
+        {
+          "expected_behavior": "Varying w_q does not systematically shift the mean response.",
+          "regime": "Repeated measurements at fixed w_p and different w_q"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * w_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation mechanism may sit on a constant baseline that the current measurements do not resolve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0; sufficiently precise measurements near zero can distinguish a nonzero baseline from the zero-intercept law.",
+          "regime": "Measurements at or very near w_p = 0"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 exponentially rather than continuing to drift.",
+          "regime": "w_p extends beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e28a9c5d7c1e5c6469ab9f135f9e9c50bc14b83f5d80c729ab6d06e79d0f01e1",
+  "started_at_utc": "2026-11-30T10:58:39.995467+00:00",
+  "ended_at_utc": "2026-11-30T10:59:29.092153+00:00"
+}

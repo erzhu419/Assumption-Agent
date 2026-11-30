@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e093dd088469444c98f64d45144ba7f3",
+  "run_id": "7a0777b1e6c14055",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_29_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7a0777b1e6c14055_c0001_9_vdugu5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e093dd088469444c98f64d45144ba7f3",
+      "attempt_uuid": "01cc87f514914fc983b4bbb58ae50735",
+      "attempt_index": 1,
+      "evidence_id": "u2live_29_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "193cf7b67b85893a403f43f80e5d079e3bd80b90f86751acb4051920803e01b2",
+      "known_usage": {
+        "input_tokens": 10531,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1074,
+        "scope1_v2_cost_units": 7569.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7569.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f5ed1aaafe45909313059284c77a54cafa04535d4dc20ac31b3f8fe3f33faa77",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_29__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e1f3ca1f70b72ac74cf69e0130442b3603fb196b7b8f198d730b06c0795c8cad",
+  "mode": "live",
+  "prompt_tokens": 10531,
+  "uncached_prompt_tokens": 2467,
+  "cached_tokens": 8064,
+  "completion_tokens": 1074,
+  "total_tokens": 11605,
+  "proxy_v1_u_025c_1o": 5557,
+  "proxy_v2_u_010c_4o": 7569,
+  "scope1_v2_cost_units": 7569.4,
+  "wall_ms": 27235.53,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises steeply at small p_0 and flattens near 2.8 at the upper end, with no visible oscillation or clear dependence on p_1. The lowest-p_0 observations are consistent with a zero intercept, but none measures the origin directly. A zero-intercept saturation law is therefore the parsimonious first candidate, and the affine backup tests whether the origin requires a baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and approaches a finite plateau exponentially as p_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive initial slope.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the fitted plateau shrinks by a constant factor for each equal increment in p_0.",
+          "regime": "p_0 extends beyond the observed upper range"
+        },
+        {
+          "expected_behavior": "Changing p_1 does not systematically change the response.",
+          "regime": "p_0 is held fixed while p_1 varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline may shift the response at the origin without changing its exponential approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response converges to the fitted baseline c0, which is distinguishable from zero if this extension is warranted.",
+          "regime": "New observations closer to p_0 = 0"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 with no persistent drift.",
+          "regime": "p_0 extends beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "193cf7b67b85893a403f43f80e5d079e3bd80b90f86751acb4051920803e01b2",
+  "started_at_utc": "2026-11-30T10:59:21.728626+00:00",
+  "ended_at_utc": "2026-11-30T10:59:48.964172+00:00"
+}

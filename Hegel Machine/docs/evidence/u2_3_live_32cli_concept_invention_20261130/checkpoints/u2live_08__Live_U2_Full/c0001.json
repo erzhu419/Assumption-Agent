@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "692e139477464dc5b687bb274c89ced2",
+  "run_id": "d05654470dc01008",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_08_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d05654470dc01008_c0001_x4jfezaq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "692e139477464dc5b687bb274c89ced2",
+      "attempt_uuid": "734e207d2f00492d9df4938afdc7d9f7",
+      "attempt_index": 1,
+      "evidence_id": "u2live_08_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c8674e13615e75ef98fe8467b2e913f4b9b78bc8da3111ea639eb27c82e6cdf1",
+      "known_usage": {
+        "input_tokens": 11467,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2965,
+        "scope1_v2_cost_units": 16069.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16069.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c91c3e4bb52ac0577580fefb654220ce805a872864431d1c43bea13d10d76f3f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_08__Live_U2_Full/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "73685779280f08be305d83f9d8f73407a4634d83b39bf087035de23dce776d76",
+  "mode": "live",
+  "prompt_tokens": 11467,
+  "uncached_prompt_tokens": 3403,
+  "cached_tokens": 8064,
+  "completion_tokens": 2965,
+  "total_tokens": 14432,
+  "proxy_v1_u_025c_1o": 8384,
+  "proxy_v2_u_010c_4o": 16069,
+  "scope1_v2_cost_units": 16069.4,
+  "wall_ms": 75311.35,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first two measurements have nearly identical y/v_a ratios, supporting a near-zero intercept, while the tail levels off near 2.59 without oscillation or visible drift. Variation in v_b shows no clear association with departures from the smooth trend. With no active donor, start with a two-parameter saturation kernel, then test a free baseline and a slower approach to the plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_unit_saturation(k_rate * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled tanh kernel captures the near-linear onset and smooth saturation using v_a alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A * k_rate.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A shrinks exponentially, and varying v_b at fixed v_a does not change the response.",
+          "regime": "Large positive v_a with v_b varied independently"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_unit_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "tanh(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine saturation law tests whether the apparent zero intercept hides a small baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 at the origin and to A + c0 at large positive v_a.",
+          "regime": "Measurements at the origin and well into the plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (k_rate * v_a) / sqrt(1.0 + (k_rate * v_a)**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A square-root saturation law tests whether the plateau is approached algebraically rather than exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The gap to A + c0 decays as the inverse square of v_a; doubling a sufficiently large v_a reduces the gap by about a factor of four.",
+          "regime": "Positive v_a beyond the observed plateau onset"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c8674e13615e75ef98fe8467b2e913f4b9b78bc8da3111ea639eb27c82e6cdf1",
+  "started_at_utc": "2026-11-30T10:44:18.967156+00:00",
+  "ended_at_utc": "2026-11-30T10:45:34.278518+00:00"
+}

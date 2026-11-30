@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "eac6b32de25242a8b49dc24d6daf72ee",
+  "run_id": "558338375d2249bd",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_29_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_558338375d2249bd_c0001_mlnci8w5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eac6b32de25242a8b49dc24d6daf72ee",
+      "attempt_uuid": "0d5c4c8c2b4a4a1ba976cb06dbfe85a5",
+      "attempt_index": 1,
+      "evidence_id": "u2live_29_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b8ad78f39ed56f4e7a837487229a00f93c44c5cb3a315581ee4dd675f234b27f",
+      "known_usage": {
+        "input_tokens": 11470,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1561,
+        "scope1_v2_cost_units": 10456.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10456.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8ed07316bd77d6cbbd53f212c83e3e197bd812bd14a6b51e5cbaaf55fc438e91",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_29__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e1f3ca1f70b72ac74cf69e0130442b3603fb196b7b8f198d730b06c0795c8cad",
+  "mode": "live",
+  "prompt_tokens": 11470,
+  "uncached_prompt_tokens": 3406,
+  "cached_tokens": 8064,
+  "completion_tokens": 1561,
+  "total_tokens": 13031,
+  "proxy_v1_u_025c_1o": 6983,
+  "proxy_v2_u_010c_4o": 10456,
+  "scope1_v2_cost_units": 10456.4,
+  "wall_ms": 38013.48,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early measurements are consistent with a rise from zero, and the upper tail clusters near 2.79 despite variation in p_1. With no compatible donor or prior data, the simplest candidate is a reusable unit exponential saturation kernel. The affine backup tests the unmeasured intercept without adding an unsupported oscillation or drift.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_saturation(k_rate * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation accounts for the rise toward a plateau without requiring an offset or a contribution from p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with initial slope A * k_rate.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A shrinks by a factor exp(-k_rate * delta) for each additional increment delta in p_0.",
+          "regime": "Larger p_0 at fixed p_1"
+        },
+        {
+          "expected_behavior": "The mean response does not change with p_1.",
+          "regime": "Matched observations at fixed p_0"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline is a backup because the observations do not reach p_0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0. Near-zero measurements distinguish this law from the zero-intercept law if c0 is measurably nonzero.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 exponentially, with no persistent tail slope.",
+          "regime": "Larger p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b8ad78f39ed56f4e7a837487229a00f93c44c5cb3a315581ee4dd675f234b27f",
+  "started_at_utc": "2026-11-30T10:57:52.203660+00:00",
+  "ended_at_utc": "2026-11-30T10:58:30.217154+00:00"
+}

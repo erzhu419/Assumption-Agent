@@ -1,0 +1,259 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f458ff3749324d349d9936b24208c0d3",
+  "run_id": "ad5fec250fbeca32",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_16_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "1d71a8acc7db1daaa8192a63cda1807c138cefa3eb0c787f2fd6c8c729863e6d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ad5fec250fbeca32_c0005_kcnfkjkc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f458ff3749324d349d9936b24208c0d3",
+      "attempt_uuid": "8674f1ede81b4499b6c937975440bb42",
+      "attempt_index": 1,
+      "evidence_id": "u2live_16_obs_04",
+      "base_theory_sha256": "1d71a8acc7db1daaa8192a63cda1807c138cefa3eb0c787f2fd6c8c729863e6d",
+      "request_sha256": "485a3b25eaa90e4b9b2e7e7b787d4f7f3a88b61635fa87d8d5fbb669e723a131",
+      "known_usage": {
+        "input_tokens": 15021,
+        "cached_input_tokens": 0,
+        "output_tokens": 4245,
+        "scope1_v2_cost_units": 32001.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32001.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ceac102e52fc4e65a8e324a638dceb9a76aa99327696733c4f5e3f172d936d75",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_16__Live_Dynamic_Library/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a9353c22067a4b5347841e14262a241b750e2e9fb99054b1d294fa03483bc94e",
+  "mode": "live",
+  "prompt_tokens": 15021,
+  "uncached_prompt_tokens": 15021,
+  "cached_tokens": 0,
+  "completion_tokens": 4245,
+  "total_tokens": 19266,
+  "proxy_v1_u_025c_1o": 19266,
+  "proxy_v2_u_010c_4o": 32001,
+  "scope1_v2_cost_units": 32001.0,
+  "wall_ms": 102154.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 response rises nearly linearly at small p_0 and is consistent with a zero-origin extrapolation. The new observations peak near p_0 = 1.4 and decline to about 1.10 at p_0 = 4.76, with no comparably clear dependence on p_1. This supports a rise-and-attenuation law rather than an extrapolated line or an oscillation. The observed tail is still falling, so it does not establish a nonzero asymptote. The candidates distinguish exponential from algebraic decay while retaining the historical onset. Reverify the low-p_0 dom_0 observations and their affine transfer to dom_1; the contradiction does not implicate c_01 or its validated dom_2 and dom_3 instantiations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1d71a8acc7db1daaa8192a63cda1807c138cefa3eb0c787f2fd6c8c729863e6d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0)) * exp(-d_rate * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          3.5
+        ],
+        "d_rate": [
+          0.05,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains both the approximately linear onset and the turnover without an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to zero with positive slope A * k_rate, preserving the historical near-linear onset.",
+          "regime": "p_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response has a single maximum near the observed turnover around p_0 = 1.4, then declines; sufficiently far beyond the maximum, its log approaches a straight line.",
+          "regime": "Turnover and extended positive-p_0 tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1d71a8acc7db1daaa8192a63cda1807c138cefa3eb0c787f2fd6c8c729863e6d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0)) * exp(-d_rate * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          3.5
+        ],
+        "d_rate": [
+          0.05,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline tests whether the historical intercept persists beyond the attenuating transient or merely reflects fitting a line to the early rise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The near-origin intercept and the far-tail asymptote equal the same fitted c0.",
+          "regime": "Near-zero and far-tail measurements"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the positive tail approaches exponential decay without a second turning point.",
+          "regime": "Beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1d71a8acc7db1daaa8192a63cda1807c138cefa3eb0c787f2fd6c8c729863e6d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0)) / (1.0 + d_rate * p_0 + q_curve * p_0**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate",
+        "q_curve"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          3.5
+        ],
+        "d_rate": [
+          0.0,
+          0.65
+        ],
+        "q_curve": [
+          0.001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational attenuation is a competing explanation for the turnover that predicts a slower, algebraic far tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately c0 + A * k_rate * p_0 at low positive p_0.",
+          "regime": "Historical low-p_0 regime"
+        },
+        {
+          "expected_behavior": "The baseline-subtracted response approaches inverse-square decay, so doubling a sufficiently large p_0 reduces the excess by a factor approaching four.",
+          "regime": "Far beyond the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1d71a8acc7db1daaa8192a63cda1807c138cefa3eb0c787f2fd6c8c729863e6d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_attenuate(k_rate * p_0, d_rate * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          3.5
+        ],
+        "d_rate": [
+          0.05,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the saturating rise and exponential attenuation into a reusable two-input kernel without revising the validated bilinear concept c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Holding the scaled attenuation input fixed, the baseline-subtracted output saturates as the scaled rise input increases. Holding the scaled rise input fixed and positive, the excess falls exponentially with the scaled attenuation input.",
+          "regime": "Independent variation of the two kernel inputs in a prospective transfer test"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuate",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "485a3b25eaa90e4b9b2e7e7b787d4f7f3a88b61635fa87d8d5fbb669e723a131",
+  "started_at_utc": "2026-11-30T10:51:21.566080+00:00",
+  "ended_at_utc": "2026-11-30T10:53:03.720475+00:00"
+}

@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "57df50efcd4c41e4a829c2c90a578963",
+  "run_id": "daaa8bbb942e59a3",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_26_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_daaa8bbb942e59a3_c0001_xog5iido",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "57df50efcd4c41e4a829c2c90a578963",
+      "attempt_uuid": "b720bdb6e5594b98bd71f98fb2715369",
+      "attempt_index": 1,
+      "evidence_id": "u2live_26_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e28a9c5d7c1e5c6469ab9f135f9e9c50bc14b83f5d80c729ab6d06e79d0f01e1",
+      "known_usage": {
+        "input_tokens": 11469,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2314,
+        "scope1_v2_cost_units": 13467.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13467.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "49d842667c5db7cb7417a2c5f2facd176f92dabd4fefb20e7771098980fc4e4c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_26__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dea2052631b53e11f39862e63d61626cf3342c8e25bc859f5467146adad1f89f",
+  "mode": "live",
+  "prompt_tokens": 11469,
+  "uncached_prompt_tokens": 3405,
+  "cached_tokens": 8064,
+  "completion_tokens": 2314,
+  "total_tokens": 13783,
+  "proxy_v1_u_025c_1o": 7735,
+  "proxy_v2_u_010c_4o": 13467,
+  "scope1_v2_cost_units": 13467.4,
+  "wall_ms": 54092.76,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises monotonically with w_p and flattens near 2.47 at the upper end of the observed range, even as w_q fluctuates. The earliest points are consistent with a zero intercept, but the origin is unsampled and the upper tail does not establish a true plateau. Rank the zero-intercept relaxation first, then test a free baseline and a persistent tail slope.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_saturation(k_rate * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable exponential relaxation kernel describes the rise from zero toward a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A * k_rate.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A shrinks by the same factor for each equal forward increment in w_p, regardless of w_q.",
+          "regime": "Above the observed w_p range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * w_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline tests whether the exponential rise starts from a nonzero value.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being constrained to zero.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A and its slope vanishes.",
+          "regime": "Above the observed w_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * w_p)) + c0 + slope_b * w_p",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear drift term tests whether the flattening response retains a nonzero tail slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope tends to slope_b rather than necessarily vanishing.",
+          "regime": "Beyond the exponential relaxation scale"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e28a9c5d7c1e5c6469ab9f135f9e9c50bc14b83f5d80c729ab6d06e79d0f01e1",
+  "started_at_utc": "2026-11-30T10:53:56.629407+00:00",
+  "ended_at_utc": "2026-11-30T10:54:50.722182+00:00"
+}

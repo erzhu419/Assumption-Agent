@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c2ad59a33a31433cad4a941a66c058d5",
+  "run_id": "fa83d1cbe6c7c914",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_15_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fa83d1cbe6c7c914_c0001_f3fz2z3d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c2ad59a33a31433cad4a941a66c058d5",
+      "attempt_uuid": "cf65c1a41f854dc09afc8fe07e744d43",
+      "attempt_index": 1,
+      "evidence_id": "u2live_15_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ee49eeed833a1519297acf51a8920c5d95beee4129d4407b5651ca30cfe237d6",
+      "known_usage": {
+        "input_tokens": 10532,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1807,
+        "scope1_v2_cost_units": 10502.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10502.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "18fbe92188efb9c0543e78baeeeea27cff879da70092a1bf4751ed1a5f104107",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_15__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6d69b766ea8ff9c5361f33b3cc8c4613203b5f62e9ac963bdc95eceef82cebaf",
+  "mode": "live",
+  "prompt_tokens": 10532,
+  "uncached_prompt_tokens": 2468,
+  "cached_tokens": 8064,
+  "completion_tokens": 1807,
+  "total_tokens": 12339,
+  "proxy_v1_u_025c_1o": 6291,
+  "proxy_v2_u_010c_4o": 10502,
+  "scope1_v2_cost_units": 10502.4,
+  "wall_ms": 42175.07,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There are no historical observations or donor nodes. The smallest observed responses are consistent with a rise from zero, and the tail levels off near 2.15 without oscillating. A zero-intercept tanh is therefore the simplest candidate. The offset model tests the unobserved intercept directly, and the exponential-gap model tests a different approach to the plateau. The smooth rise with m_0 does not require an m_1 term in this first fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-intercept tanh law captures the nearly linear onset and the smooth approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with finite initial slope A * k_rate.",
+          "regime": "m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, and the log of the remaining gap becomes linear in m_0 with slope -2 * k_rate.",
+          "regime": "m_0 extends beyond the observed plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine offset tests whether the apparent passage through the origin conceals a small baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Direct measurements at m_0 = 0 recover the fitted c0. If they are consistent with zero, the extra parameter is not supported.",
+          "regime": "m_0 at or very near zero"
+        },
+        {
+          "expected_behavior": "The plateau is A + c0, so the total rise above the baseline is A.",
+          "regime": "m_0 well above the onset range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * m_0 - k_curve * m_0**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_curve"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          5.0
+        ],
+        "k_curve": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential gap with a driver-dependent decay rate offers a distinct saturation mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at c0 with initial slope A * k_rate.",
+          "regime": "m_0 at or very near zero"
+        },
+        {
+          "expected_behavior": "If k_curve is positive, the log of the gap below A + c0 bends downward quadratically rather than approaching a straight line.",
+          "regime": "m_0 extends past the observed shoulder while the gap remains measurable"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ee49eeed833a1519297acf51a8920c5d95beee4129d4407b5651ca30cfe237d6",
+  "started_at_utc": "2026-11-30T10:47:14.751478+00:00",
+  "ended_at_utc": "2026-11-30T10:47:56.926558+00:00"
+}

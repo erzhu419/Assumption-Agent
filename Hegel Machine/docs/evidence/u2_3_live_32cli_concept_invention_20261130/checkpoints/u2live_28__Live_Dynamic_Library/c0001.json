@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "82cead5d836249a893b5bcd9a5289b51",
+  "run_id": "b05ab898f49bcc9b",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_28_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b05ab898f49bcc9b_c0001_tfccowm1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "82cead5d836249a893b5bcd9a5289b51",
+      "attempt_uuid": "df39721858f94386a306baa5c894aca9",
+      "attempt_index": 1,
+      "evidence_id": "u2live_28_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5dec2b6b3a60cafdd1aaac4a823da8ba2d8da1d470a9e40365668e9ce4967240",
+      "known_usage": {
+        "input_tokens": 11467,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1986,
+        "scope1_v2_cost_units": 12153.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12153.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea4baa5f0ad6c7902c8dc030a5439ba102272b4c78cab8bd97c864c9d7ed1159",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_28__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "caa5cd84e3e17f5680ffecd0e4d87481fb552ecaf928849f61c6ad61e7b7b112",
+  "mode": "live",
+  "prompt_tokens": 11467,
+  "uncached_prompt_tokens": 3403,
+  "cached_tokens": 8064,
+  "completion_tokens": 1986,
+  "total_tokens": 13453,
+  "proxy_v1_u_025c_1o": 7405,
+  "proxy_v2_u_010c_4o": 12153,
+  "scope1_v2_cost_units": 12153.4,
+  "wall_ms": 45495.94,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no historical evidence or donor for this new domain. The first few observations are consistent with a smooth rise from zero, while the tail flattens near 2.70. The response shows no sustained oscillation or clear dependence on f_1. A zero-baseline exponential relaxation is therefore the simplest candidate. Since the origin was not sampled, the affine backup tests whether the apparent zero intercept is an extrapolation artifact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exponential_relaxation(k_rate * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a first-order relaxation toward a plateau, with no baseline offset and no dependence on f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and its initial slope tends to A times k_rate.",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A shrinks exponentially at rate k_rate.",
+          "regime": "f_0 extends beyond the observed range"
+        },
+        {
+          "expected_behavior": "Varying f_1 produces no systematic change in the response.",
+          "regime": "f_0 is held fixed"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_relaxation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * f_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same relaxation may start from a constant nonzero baseline rather than from zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0; measurements near the origin can distinguish a persistent baseline from the zero-origin law.",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0, and the remaining gap decays exponentially rather than showing a persistent drift.",
+          "regime": "f_0 extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5dec2b6b3a60cafdd1aaac4a823da8ba2d8da1d470a9e40365668e9ce4967240",
+  "started_at_utc": "2026-11-30T10:59:27.303661+00:00",
+  "ended_at_utc": "2026-11-30T11:00:12.799617+00:00"
+}

@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8901d74694f443188fd49d62832ec99b",
+  "run_id": "65128133d1170cce",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_26_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_65128133d1170cce_c0001_sz4bxyus",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8901d74694f443188fd49d62832ec99b",
+      "attempt_uuid": "ddcc4f7aaf804c809684ff4242c4aba6",
+      "attempt_index": 1,
+      "evidence_id": "u2live_26_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "69c95cc2020aa1691738efdd6ff8fe39cfa98c19a74f61e47ea3e9b8a0c7c046",
+      "known_usage": {
+        "input_tokens": 10522,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1245,
+        "scope1_v2_cost_units": 8244.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8244.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cef4a67b7348e11d6e1466d02dba6e193b564bf76cefa60944da3e2717215f85",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_26__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dea2052631b53e11f39862e63d61626cf3342c8e25bc859f5467146adad1f89f",
+  "mode": "live",
+  "prompt_tokens": 10522,
+  "uncached_prompt_tokens": 2458,
+  "cached_tokens": 8064,
+  "completion_tokens": 1245,
+  "total_tokens": 11767,
+  "proxy_v1_u_025c_1o": 5719,
+  "proxy_v2_u_010c_4o": 8244,
+  "scope1_v2_cost_units": 8244.4,
+  "wall_ms": 31765.0,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor to reuse. The response rises monotonically with w_p and flattens to about 2.47 by the last sample, while w_q changes sign without disrupting the trend. The low-w_p measurements are consistent with a concave rise from zero, but the first sample is at w_p = 0.11, so an offset remains testable. The zero-baseline saturation law therefore ranks first, followed by the affine alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * w_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a single-rate exponential saturation in w_p, with zero baseline and no dependence on w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and rises approximately linearly with w_p.",
+          "regime": "w_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau; the remaining gap shrinks by a constant factor for each equal increment in w_p.",
+          "regime": "w_p beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * w_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential approach holds, but the response may have a baseline offset because the origin was not sampled.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0; new measurements near zero can test whether that baseline differs from zero.",
+          "regime": "w_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 with no persistent slope, and changing w_q at fixed w_p does not shift the predicted response.",
+          "regime": "Large w_p with independently varied w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "69c95cc2020aa1691738efdd6ff8fe39cfa98c19a74f61e47ea3e9b8a0c7c046",
+  "started_at_utc": "2026-11-30T10:53:58.683778+00:00",
+  "ended_at_utc": "2026-11-30T10:54:30.448789+00:00"
+}

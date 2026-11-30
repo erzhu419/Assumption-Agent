@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "8cfe63fb30e24113aa48e0c43bb95924",
+  "run_id": "f5a0e43634833f88",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "fbff38648a375f20cc8545b94290f5efe524b3098cda80e7f35eb7b43dca9afd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f5a0e43634833f88_c0005_y59khdv4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8cfe63fb30e24113aa48e0c43bb95924",
+      "attempt_uuid": "ab10147f784c4609929d1895c6a119ca",
+      "attempt_index": 1,
+      "evidence_id": "u2live_21_obs_04",
+      "base_theory_sha256": "fbff38648a375f20cc8545b94290f5efe524b3098cda80e7f35eb7b43dca9afd",
+      "request_sha256": "c0c8de81f53f2d181a7760510ab14aa9cd993e3542522c02b92e83225b343ace",
+      "known_usage": {
+        "input_tokens": 15040,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4923,
+        "scope1_v2_cost_units": 27474.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27474.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1e5df2e07a2c0e185b999bd6c8723ea94548ec8183e51ffabadc2ece4867770f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_21__Live_U2_Full/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8ea20bec4daa3ed9b75f3ac336793883fc478fb1cc78a4a655152d2d8cba4d16",
+  "mode": "live",
+  "prompt_tokens": 15040,
+  "uncached_prompt_tokens": 6976,
+  "cached_tokens": 8064,
+  "completion_tokens": 4923,
+  "total_tokens": 19963,
+  "proxy_v1_u_025c_1o": 13915,
+  "proxy_v2_u_010c_4o": 27474,
+  "scope1_v2_cost_units": 27474.4,
+  "wall_ms": 104334.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 observations approach the origin with an approximately linear rise. The expanded observations peak near u_x = 1.45 and fall to about 0.80 by u_x = 4.77, without an observed plateau or oscillation. A zero-intercept turnover is therefore the first candidate; the offset and exponential-tail alternatives test what the present range does not establish. The validated dom_1 wormhole links the near-linear regimes but does not establish transfer of the turnover. The separate c_01 interaction concept and its validated transfers are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fbff38648a375f20cc8545b94290f5efe524b3098cda80e7f35eb7b43dca9afd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x / (1.0 + k_rate * u_x)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single turnover law extends the validated low-input linear response without requiring a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks once at u_x = 1/(3*k_rate), then falls toward zero with an inverse-cube tail.",
+          "regime": "Positive u_x through and beyond the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fbff38648a375f20cc8545b94290f5efe524b3098cda80e7f35eb7b43dca9afd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x / (1.0 + k_rate * u_x)**4 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline can account for a small offset while preserving the same turnover shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements near zero and far beyond the turnover converge to the same baseline c0.",
+          "regime": "Near-origin and far-tail measurements"
+        },
+        {
+          "expected_behavior": "Subtracting the baseline leaves an inverse-cube tail.",
+          "regime": "u_x well above the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fbff38648a375f20cc8545b94290f5efe524b3098cda80e7f35eb7b43dca9afd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * u_x)) * exp(-d_rate * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          4.0
+        ],
+        "d_rate": [
+          0.03,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating activation combined with exponential attenuation provides a competing explanation for the rise and fall.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at c0 with slope A*k_rate.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "Once activation saturates, the logarithm of the baseline-subtracted response falls linearly with slope -d_rate, unlike the power-law candidate.",
+          "regime": "u_x well above the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fbff38648a375f20cc8545b94290f5efe524b3098cda80e7f35eb7b43dca9afd",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_turnover_response(k_rate * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rational response defines a reusable dimensionless turnover shape whose input and output scales can be fitted separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response peaks at scaled input 1/3 and has an inverse-cube tail.",
+          "regime": "Positive scaled input"
+        },
+        {
+          "expected_behavior": "If the same kernel transfers, measurements spanning both sides of the peak collapse onto one curve after rescaling input and output.",
+          "regime": "A transfer domain with observations beyond its near-linear range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover_response",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1.0 + abs(__a0))**4",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c0c8de81f53f2d181a7760510ab14aa9cd993e3542522c02b92e83225b343ace",
+  "started_at_utc": "2026-11-30T10:56:37.840338+00:00",
+  "ended_at_utc": "2026-11-30T10:58:22.174851+00:00"
+}

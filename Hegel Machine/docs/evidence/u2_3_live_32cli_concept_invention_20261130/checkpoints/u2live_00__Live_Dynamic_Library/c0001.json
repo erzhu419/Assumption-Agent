@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "157df1a3530341c99c8568da856cde0a",
+  "run_id": "9fb8a17d6f13c779",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9fb8a17d6f13c779_c0001_gmag28uj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "157df1a3530341c99c8568da856cde0a",
+      "attempt_uuid": "081184e6ff044f26b1e2f2b61a0de0e9",
+      "attempt_index": 1,
+      "evidence_id": "u2live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5eb4d9dd738e1462a89f3cc2ccec7fcc29cf353273f45bbd61bab79c379b67d9",
+      "known_usage": {
+        "input_tokens": 11583,
+        "cached_input_tokens": 0,
+        "output_tokens": 2697,
+        "scope1_v2_cost_units": 22371.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22371.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7dac8edf2797183fc235114b265ead1a981f88bafd0d46b1ece4e04df501bb1c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_00__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e47a2c8fe857ef877dd114f8ea71dbd61ba6586ff5a1029b4d28e703d84e7880",
+  "mode": "live",
+  "prompt_tokens": 11583,
+  "uncached_prompt_tokens": 11583,
+  "cached_tokens": 0,
+  "completion_tokens": 2697,
+  "total_tokens": 14280,
+  "proxy_v1_u_025c_1o": 14280,
+  "proxy_v2_u_010c_4o": 22371,
+  "scope1_v2_cost_units": 22371.0,
+  "wall_ms": 67192.09,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises steeply at small v_a, peaks near v_a = 1, then falls by about half between v_a = 3.32 and 5.17, consistent with an exponential tail. There is no evident oscillation or systematic effect from v_b. The early rise is consistent with a zero intercept, but neither the origin nor the far-tail limit is observed, so the second candidate tests a shared baseline at both limits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k_rise * v_a, k_decay * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.1,
+          6.0
+        ],
+        "k_decay": [
+          0.03,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A first-order buildup multiplied by first-order attenuation produces the observed single peak without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A * k_rise.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one peak at log(1 + k_rise / k_decay) / k_rise.",
+          "regime": "Transition from buildup to decay"
+        },
+        {
+          "expected_behavior": "The response approaches zero with an asymptotic log-slope of -k_decay.",
+          "regime": "v_a well beyond the peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * v_a)) * exp(-k_decay * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.1,
+          6.0
+        ],
+        "k_decay": [
+          0.03,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same transient may sit on a constant background that cannot be ruled out without data closer to zero or farther into the tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being forced through zero.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response returns to the same baseline c0, and the excess above it decays exponentially.",
+          "regime": "v_a well beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5eb4d9dd738e1462a89f3cc2ccec7fcc29cf353273f45bbd61bab79c379b67d9",
+  "started_at_utc": "2026-11-30T10:42:18.620258+00:00",
+  "ended_at_utc": "2026-11-30T10:43:24.774228+00:00"
+}

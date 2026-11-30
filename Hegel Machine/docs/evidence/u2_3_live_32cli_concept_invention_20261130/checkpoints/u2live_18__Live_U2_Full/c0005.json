@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "320918d73ee0472b9a1f9a939fb9cd71",
+  "run_id": "ce20bf02fc909513",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_18_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "49af45c59758d74476b14fa8e8c95c1ce5f4cd11cfea146ddbe391abeaf3759e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ce20bf02fc909513_c0005_ldc_p0v8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "320918d73ee0472b9a1f9a939fb9cd71",
+      "attempt_uuid": "41172e901620468389886baa394ee7ac",
+      "attempt_index": 1,
+      "evidence_id": "u2live_18_obs_04",
+      "base_theory_sha256": "49af45c59758d74476b14fa8e8c95c1ce5f4cd11cfea146ddbe391abeaf3759e",
+      "request_sha256": "66669576df44fb7e4536382e327a9d1b9f7acea5b96220704dc526124fcfd803",
+      "known_usage": {
+        "input_tokens": 15042,
+        "cached_input_tokens": 8064,
+        "output_tokens": 5132,
+        "scope1_v2_cost_units": 28312.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28312.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8b6c305e214eeae779ca766c9a17e05c2e71d6b49e3186e4b7d70169da9df50d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_18__Live_U2_Full/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6ed9e530136b1a0ce4d737ef3df85cd50ae98b5309ef8c45281304dbbed14d24",
+  "mode": "live",
+  "prompt_tokens": 15042,
+  "uncached_prompt_tokens": 6978,
+  "cached_tokens": 8064,
+  "completion_tokens": 5132,
+  "total_tokens": 20174,
+  "proxy_v1_u_025c_1o": 14126,
+  "proxy_v2_u_010c_4o": 28312,
+  "scope1_v2_cost_units": 28312.4,
+  "wall_ms": 116522.12,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 response extrapolates toward zero, but the expanded observations peak near d_m = 1.4 and fall to about 1.01 by d_m = 4.77, with no evident systematic dependence on d_n. The dom_1 affine donor fits the new window locally, but a single affine response cannot preserve the earlier positive slope and capture the turnover. The portfolio therefore starts with a zero-intercept law and tests an independent rise-and-loss mechanism and a reusable variable-exponent kernel as backups. The declining tail does not yet establish a nonzero asymptote, and it supplies no reason to revise c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "49af45c59758d74476b14fa8e8c95c1ce5f4cd11cfea146ddbe391abeaf3759e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1.0 + k_rate * d_m) ** 3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single attenuation scale explains both the near-origin linear response and the broad maximum near d_m = 1.4, without an intercept or a d_n term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, with initial slope A.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum at d_m = 1 / (2 * k_rate), then decays toward zero as d_m**(-2).",
+          "regime": "positive d_m through and beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "49af45c59758d74476b14fa8e8c95c1ce5f4cd11cfea146ddbe391abeaf3759e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * d_m)) / (1.0 + k_loss * d_m ** 2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_loss"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          5.0
+        ],
+        "k_loss": [
+          0.005,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative separates the rise from the attenuation: an exponentially saturating response is suppressed by quadratic loss, with an independently fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The intercept is c0 and the initial slope is A * k_rate. Near-origin measurements test whether a nonzero baseline is justified.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0, with excess above baseline proportional to d_m**(-2).",
+          "regime": "d_m well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "49af45c59758d74476b14fa8e8c95c1ce5f4cd11cfea146ddbe391abeaf3759e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_gain(k_rate * d_m, shape_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          1.2
+        ],
+        "shape_p": [
+          2.0,
+          4.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable gain kernel lets the data test whether the cubic attenuation law needs a different exponent. It does not revise the independently validated bilinear concept c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The maximum occurs at d_m = 1 / (k_rate * (shape_p - 1)).",
+          "regime": "positive d_m spanning the turnover"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the far-tail log-log slope tends to 1 - shape_p. A slope of -2 supports the simpler cubic law.",
+          "regime": "d_m well beyond the observed range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1.0 + __a0) ** __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0.0
+          },
+          {
+            "field": "__a1",
+            "op": ">",
+            "value": 1.0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "66669576df44fb7e4536382e327a9d1b9f7acea5b96220704dc526124fcfd803",
+  "started_at_utc": "2026-11-30T10:54:07.405643+00:00",
+  "ended_at_utc": "2026-11-30T10:56:03.927774+00:00"
+}

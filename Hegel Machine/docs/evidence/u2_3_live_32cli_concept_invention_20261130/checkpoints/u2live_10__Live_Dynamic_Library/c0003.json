@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "18c27c7d78f545a085ba7fd662a0d0f5",
+  "run_id": "75df0240836cbb82",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "04de63156cdb4f0a7da999d8426a890a3b184162210730f12e056f5944a5c5ec",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_75df0240836cbb82_c0003_uhycjlof",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "18c27c7d78f545a085ba7fd662a0d0f5",
+      "attempt_uuid": "85e63a56568940b2ad54aa6482e66702",
+      "attempt_index": 1,
+      "evidence_id": "u2live_10_obs_02",
+      "base_theory_sha256": "04de63156cdb4f0a7da999d8426a890a3b184162210730f12e056f5944a5c5ec",
+      "request_sha256": "2c11e2112e14d1918e50669124f5ecba95bf1b63fee1e1bf09d90a1ebfc5e2d2",
+      "known_usage": {
+        "input_tokens": 13608,
+        "cached_input_tokens": 0,
+        "output_tokens": 3400,
+        "scope1_v2_cost_units": 27208.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27208.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5a0300229113781a356bf3681e2f2072769c5eef119f8b5934935d7f06ebaecc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_10__Live_Dynamic_Library/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f7d78020ce95a3397e275ca843eda2e250ed3ae27c7564e5c0345d697029a619",
+  "mode": "live",
+  "prompt_tokens": 13608,
+  "uncached_prompt_tokens": 13608,
+  "cached_tokens": 0,
+  "completion_tokens": 3400,
+  "total_tokens": 17008,
+  "proxy_v1_u_025c_1o": 17008,
+  "proxy_v2_u_010c_4o": 27208,
+  "scope1_v2_cost_units": 27208.0,
+  "wall_ms": 75073.47,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated donors describe one-input saturation. In dom_2, nearly equal h_0 values can give very different responses: around h_0 = 2.3, the response is about 3.55 at h_1 = 0.23 and about 7.46 at h_1 = 1.71. Dividing by the inherited tanh kernel approximately reduces the observations to an affine function of h_1, suggesting that h_1 changes the plateau height rather than the saturation rate. The early rise is consistent with a zero intercept, though there is no measurement at h_0 = 0. Test the zero-baseline composition first, then allow a baseline and, finally, a local rate. Neither donor needs revision.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "04de63156cdb4f0a7da999d8426a890a3b184162210730f12e056f5944a5c5ec",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_affine_gain(h_0, h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The transferred saturation kernel sets the response shape, while h_1 changes its amplitude affinely.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, and its initial slope increases affinely with h_1.",
+          "regime": "h_0 approaches zero at fixed h_1"
+        },
+        {
+          "expected_behavior": "The response plateaus as h_0 increases, with plateau height affine in h_1.",
+          "regime": "h_0 well into saturation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_affine_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1.0 + p_gain * __a1)",
+        "parameter_names": [
+          "p_gain"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p_gain": [
+            0.0,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "04de63156cdb4f0a7da999d8426a890a3b184162210730f12e056f5944a5c5ec",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(h_0) + gain_b * c_saturating_product(h_0, h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "gain_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation kernel gates the interaction with h_1, but the response may also have an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All h_1 settings converge to the same fitted baseline c0.",
+          "regime": "h_0 approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed h_0, the response difference between two h_1 settings is proportional to their separation, with proportionality following c_01(h_0).",
+          "regime": "Vary h_1 at several fixed h_0 levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturating_product",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "04de63156cdb4f0a7da999d8426a890a3b184162210730f12e056f5944a5c5ec",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + gain_b * h_1) * tanh(k_rate * h_0) + c0",
+      "linear_parameters": [
+        "A",
+        "gain_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.45,
+          1.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the inherited rate is too restrictive, dom_2 can have its own saturation rate without changing the validated donor concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0 and normalizing by the fitted plateau above c0, all curves share one saturation rate independent of h_1.",
+          "regime": "Compare h_0 sweeps at distinct fixed h_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2c11e2112e14d1918e50669124f5ecba95bf1b63fee1e1bf09d90a1ebfc5e2d2",
+  "started_at_utc": "2026-11-30T10:45:42.228137+00:00",
+  "ended_at_utc": "2026-11-30T10:46:57.301621+00:00"
+}

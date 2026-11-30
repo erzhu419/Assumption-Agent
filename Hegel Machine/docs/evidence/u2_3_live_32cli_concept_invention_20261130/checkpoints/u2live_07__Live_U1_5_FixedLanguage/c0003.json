@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9e7f7de09bc249e7b8b14fa4aa7f67bd",
+  "run_id": "1a5c7f39e567dfd4",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1cd26a2b2beda36b1ef73d341a0e51d1b081e8f17820a5ec72012f5c07421730",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1a5c7f39e567dfd4_c0003_p3wuhk_v",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9e7f7de09bc249e7b8b14fa4aa7f67bd",
+      "attempt_uuid": "cb7f5829aee4477eb662ba7534dbc57b",
+      "attempt_index": 1,
+      "evidence_id": "u2live_07_obs_02",
+      "base_theory_sha256": "1cd26a2b2beda36b1ef73d341a0e51d1b081e8f17820a5ec72012f5c07421730",
+      "request_sha256": "b28e1a20aaad80755edf562dddfd6e3e86de9fc2e8393fd51d45298be5aad68b",
+      "known_usage": {
+        "input_tokens": 11512,
+        "cached_input_tokens": 0,
+        "output_tokens": 3498,
+        "scope1_v2_cost_units": 25504.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25504.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fbe4b0e5c838b5eab2b50ab0bd24edf4847c95141886eedb725d08f40770f022",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_07__Live_U1_5_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "331196e49b1accef86bcefa93483da0524762b3c3aa53c9d0595d88daada88d8",
+  "mode": "live",
+  "prompt_tokens": 11512,
+  "uncached_prompt_tokens": 11512,
+  "cached_tokens": 0,
+  "completion_tokens": 3498,
+  "total_tokens": 15010,
+  "proxy_v1_u_025c_1o": 15010,
+  "proxy_v2_u_010c_4o": 25504,
+  "scope1_v2_cost_units": 25504.0,
+  "wall_ms": 80212.85,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises and falls as s_1 increases, consistent with the donors' single-peak mechanism. But both donors have the same zero-baseline shape, and rescaling that shape alone gives an estimated RMSE of 0.097, above the 0.05 tolerance, chiefly because it overpredicts the lowest-driver observation. An additive baseline accounts for that discrepancy while preserving the donor shape. Neither the zero-driver value nor the far-tail baseline is directly observed, so the second candidate tests whether buildup also needs a delayed onset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1cd26a2b2beda36b1ef73d341a0e51d1b081e8f17820a5ec72012f5c07421730",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1.0 - exp(-5.0 * k_rate * s_1)) * exp(-k_rate * s_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          0.32
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the donor rise-and-decay shape and its approximately 5:1 rate ratio, but fit a separate baseline for dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative fitted baseline as s_1 approaches zero and rises immediately above it.",
+          "regime": "New measurements between s_1 = 0 and s_1 = 0.18"
+        },
+        {
+          "expected_behavior": "The declining response approaches the same baseline without a second peak.",
+          "regime": "Measurements well beyond s_1 = 2.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1cd26a2b2beda36b1ef73d341a0e51d1b081e8f17820a5ec72012f5c07421730",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1.0 - exp(-5.0 * k_rate * 0.5 * (s_1 - onset + abs(s_1 - onset)))) * exp(-k_rate * 0.5 * (s_1 - onset + abs(s_1 - onset))) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "onset"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          0.32
+        ],
+        "onset": [
+          0.0,
+          0.18
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow buildup to start after a short interval at the fitted baseline while retaining the donor rate ratio.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted onset is positive, the response stays flat at c0 up to that onset and then rises continuously. An immediate rise from zero driver favors the simpler no-delay model.",
+          "regime": "Closely spaced measurements below s_1 = 0.18"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b28e1a20aaad80755edf562dddfd6e3e86de9fc2e8393fd51d45298be5aad68b",
+  "started_at_utc": "2026-11-30T10:45:38.841370+00:00",
+  "ended_at_utc": "2026-11-30T10:46:59.054231+00:00"
+}

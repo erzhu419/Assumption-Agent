@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "53ad0b32945e4e13a4dcc2bd581bd190",
+  "run_id": "641b84351143064d",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "82264c9f9ac0cce66dc95111d0b8a9bafdf1a49438aa5159fcfa084d9bf858fc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_641b84351143064d_c0003_bzsb2hok",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "53ad0b32945e4e13a4dcc2bd581bd190",
+      "attempt_uuid": "245694ee0ea34de6a64510b3badf54d7",
+      "attempt_index": 1,
+      "evidence_id": "u2live_13_obs_02",
+      "base_theory_sha256": "82264c9f9ac0cce66dc95111d0b8a9bafdf1a49438aa5159fcfa084d9bf858fc",
+      "request_sha256": "01360c452a91a3f03f1b22409c742ffac4b89520f2e70356012f6b5bbff78347",
+      "known_usage": {
+        "input_tokens": 13612,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3085,
+        "scope1_v2_cost_units": 18694.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18694.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0db98fa0bb71913b231fe7985caa549bb2f75589dfe8e164d189463d337e812b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_13__Live_Dynamic_Library/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "de1a0adaa255e891edd83165862747e8eb5ab5fa5a4ce83623537cc163f135ea",
+  "mode": "live",
+  "prompt_tokens": 13612,
+  "uncached_prompt_tokens": 5548,
+  "cached_tokens": 8064,
+  "completion_tokens": 3085,
+  "total_tokens": 16697,
+  "proxy_v1_u_025c_1o": 10649,
+  "proxy_v2_u_010c_4o": 18694,
+  "scope1_v2_cost_units": 18694.4,
+  "wall_ms": 66753.45,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, dividing y by c_01(k_a) gives an approximately affine function of k_b across both the rising region and the tail. The smallest-k_a rows are consistent with a zero intercept after accounting for this gain; the spread at large k_a tracks k_b rather than oscillation or drift. Neither validated unary donor can explain that spread by itself. Composing c_01@v1 with a gain preserves both validated donor laws and tests the new two-input mechanism. The backups test whether a common offset or a distinct local saturation rate is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "82264c9f9ac0cce66dc95111d0b8a9bafdf1a49438aa5159fcfa084d9bf858fc",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_sat(k_a, k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated c_01 saturation kernel retains its shape; k_b changes its amplitude through an affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, with an initial slope that increases linearly with k_b.",
+          "regime": "k_a approaches zero at fixed k_b"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that is affine in k_b. Dividing by the gain collapses fixed-k_b curves onto the same saturation shape.",
+          "regime": "Large k_a for several fixed values of k_b"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 + p_gain * __a1) * c_01(__a0)",
+        "parameter_names": [
+          "p_gain"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p_gain": [
+            0.0,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "82264c9f9ac0cce66dc95111d0b8a9bafdf1a49438aa5159fcfa084d9bf858fc",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) + gain_b * c_sat_product(k_a, k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "gain_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable product of the saturation kernel and the modulator explains the gain variation, while an independent offset tests for a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves at different k_b converge to the same intercept c0, which need not be zero.",
+          "regime": "k_a approaches zero at several fixed k_b values"
+        },
+        {
+          "expected_behavior": "Equal increments in k_b produce equal increments in y, with a larger effect at higher k_a until saturation.",
+          "regime": "k_b sweeps at fixed positive k_a"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_product",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "82264c9f9ac0cce66dc95111d0b8a9bafdf1a49438aa5159fcfa084d9bf858fc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + gain_b * k_b) * tanh(k_rate * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "gain_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The local response retains affine gain modulation but may have a different saturation rate from the donor domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0 and normalizing by each plateau amplitude, all curves reach half saturation at the same k_a. That location may differ from the validated donor kernel.",
+          "regime": "Fixed-k_b sweeps through the transition to saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "01360c452a91a3f03f1b22409c742ffac4b89520f2e70356012f6b5bbff78347",
+  "started_at_utc": "2026-11-30T10:49:15.686062+00:00",
+  "ended_at_utc": "2026-11-30T10:50:22.439523+00:00"
+}

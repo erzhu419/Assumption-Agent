@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f09cc136747c414db770c5a81c20dd1e",
+  "run_id": "eb47fad28268c52c",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_14_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "726f94891c58fc630da76e173f451c55fe6afafbb01248b9451ba6f8f312ca25",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eb47fad28268c52c_c0003_6_alntte",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f09cc136747c414db770c5a81c20dd1e",
+      "attempt_uuid": "57d140c3394a42308dbb170a44d4d781",
+      "attempt_index": 1,
+      "evidence_id": "u2live_14_obs_02",
+      "base_theory_sha256": "726f94891c58fc630da76e173f451c55fe6afafbb01248b9451ba6f8f312ca25",
+      "request_sha256": "ddb8678185becacd9f9fe9b786900a75d7a4a400429dec8aaca69217a1c2342a",
+      "known_usage": {
+        "input_tokens": 13604,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2952,
+        "scope1_v2_cost_units": 18154.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18154.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "23093c32e22e29821479d35f48f5526a335b45956a97e59d4cfb18efcc47c8d2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_14__Live_U2_Full/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2db51c565a4e4a3f8c440b787e0d31b5c0aa48008062c3b93188c39d2f4a6095",
+  "mode": "live",
+  "prompt_tokens": 13604,
+  "uncached_prompt_tokens": 5540,
+  "cached_tokens": 8064,
+  "completion_tokens": 2952,
+  "total_tokens": 16556,
+  "proxy_v1_u_025c_1o": 10508,
+  "proxy_v2_u_010c_4o": 18154,
+  "scope1_v2_cost_units": 18154.4,
+  "wall_ms": 64931.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_2 response by c_01(h_0) reveals an approximately affine dependence on h_1 in both the rising and saturated regimes. The nonzero tail tracks h_1 rather than a common offset or an oscillatory phase. The smallest sampled h_0 is about 0.16, so the zero-intercept limit is an extrapolation; the second candidate tests it explicitly. The last candidate tests whether dom_2 shares the saturation shape but not its rate. A direct donor transfer would miss the gain modulation, and neither historical domain provides evidence for revising c_01 itself.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "726f94891c58fc630da76e173f451c55fe6afafbb01248b9451ba6f8f312ca25",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_modulated_saturation(h_0, h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the second input modulates the gain of the transferred saturation kernel rather than changing its saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both the response and its sensitivity to h_1 tend to zero as h_0 tends to zero.",
+          "regime": "h_0 approaches zero at fixed h_1"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau whose height increases affinely with h_1. Dividing each fixed-h_1 curve by its plateau collapses the curves onto c_01(h_0).",
+          "regime": "Fixed-h_1 sweeps of h_0 through saturation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modulated_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1.0 + p_gain * __a1)",
+        "parameter_names": [
+          "p_gain"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p_gain": [
+            0.0,
+            3.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "726f94891c58fc630da76e173f451c55fe6afafbb01248b9451ba6f8f312ca25",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B_gain * h_1) * c_01(h_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B_gain",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the transferred saturation rate while testing whether dom_2 requires an additive baseline beyond the modulated gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves at different h_1 converge to the same baseline c0, which need not be zero.",
+          "regime": "h_0 approaches zero at several fixed h_1 values"
+        },
+        {
+          "expected_behavior": "At fixed h_0, the response is affine in h_1, with slope proportional to c_01(h_0).",
+          "regime": "Sweep h_1 at several fixed positive h_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "726f94891c58fc630da76e173f451c55fe6afafbb01248b9451ba6f8f312ca25",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B_gain * h_1) * tanh(k_rate * h_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B_gain",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a dom_2-specific saturation rate if the transferred kernel misses the shape of the rise even after gain and baseline are fitted.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the common baseline and normalizing by the plateau above baseline, all curves reach half-height at the same h_0, but that location can differ from the prediction of c_01.",
+          "regime": "Fixed-h_1 sweeps across the rising part of the response"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ddb8678185becacd9f9fe9b786900a75d7a4a400429dec8aaca69217a1c2342a",
+  "started_at_utc": "2026-11-30T10:48:49.236454+00:00",
+  "ended_at_utc": "2026-11-30T10:49:54.167860+00:00"
+}

@@ -1,0 +1,236 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "643b2e5dfe954a6a933f3e3e1349b83a",
+  "run_id": "a5940a1c7c7e76fd",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a5940a1c7c7e76fd_c0001_wo1li9o4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "643b2e5dfe954a6a933f3e3e1349b83a",
+      "attempt_uuid": "4606be8cc35f4ea9aae7c3be88e7ba5c",
+      "attempt_index": 1,
+      "evidence_id": "u2live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "93924e32b6ff3a8a291d772ce0f52b0b1816304331bc85d9b498ccacf724065d",
+      "known_usage": {
+        "input_tokens": 11590,
+        "cached_input_tokens": 0,
+        "output_tokens": 3628,
+        "scope1_v2_cost_units": 26102.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26102.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6fe43aac5a62a74f0b6f44d4b8d04f364c6c077f94d6ab586dac1146f8a42038",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_01__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7a7739da91b22674916e9b873249fa02af5c309039550256d1dbe9f6aaa6db8d",
+  "mode": "live",
+  "prompt_tokens": 11590,
+  "uncached_prompt_tokens": 11590,
+  "cached_tokens": 0,
+  "completion_tokens": 3628,
+  "total_tokens": 15218,
+  "proxy_v1_u_025c_1o": 15218,
+  "proxy_v2_u_010c_4o": 26102,
+  "scope1_v2_cost_units": 26102.0,
+  "wall_ms": 86851.02,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises steeply, peaks near r_u = 1.1, and then falls without oscillating. Its early rise is consistent with a zero intercept, though no sample is taken at zero. The upper tail is still falling, so its positive values do not establish a nonzero baseline. Variation in r_w supplies no clear evidence of a separate effect. With no historical data or donor node, test the reusable zero-intercept kernel first, then check whether a constant background or an algebraic tail explains the observations better.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k_rise * r_u, k_decay * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          6.0
+        ],
+        "k_decay": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential buildup multiplied by exponential decay explains the single peak. The kernel separates buildup and decay into reusable scaled inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A * k_rise.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at log1p(k_rise / k_decay) / k_rise, then falls with an asymptotic log-slope of -k_decay.",
+          "regime": "From the peak into the large-r_u tail"
+        },
+        {
+          "expected_behavior": "Changing r_w at fixed r_u does not systematically change the mean response.",
+          "regime": "Matched observations at fixed r_u"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * r_u)) * exp(-k_decay * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          6.0
+        ],
+        "k_decay": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay mechanism may sit on a constant background that the observed tail has not yet reached.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The near-zero limit and the far-tail plateau agree at c0.",
+          "regime": "Measurements closer to zero and well beyond the observed upper range"
+        },
+        {
+          "expected_behavior": "After subtracting c0, equal increments in r_u asymptotically reduce the response by the same factor.",
+          "regime": "Large r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u / (1.0 + shape_1 * r_u + shape_2 * r_u**2 + shape_3 * r_u**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "shape_1",
+        "shape_2",
+        "shape_3"
+      ],
+      "parameter_constraints": {
+        "shape_1": [
+          0.0,
+          8.0
+        ],
+        "shape_2": [
+          0.0,
+          8.0
+        ],
+        "shape_3": [
+          0.001,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response can also rise and fall once, but predicts a slower algebraic tail rather than exponential decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "Once the cubic denominator term dominates, doubling r_u reduces the response to approximately one quarter.",
+          "regime": "Large r_u beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "93924e32b6ff3a8a291d772ce0f52b0b1816304331bc85d9b498ccacf724065d",
+  "started_at_utc": "2026-11-30T10:42:18.690197+00:00",
+  "ended_at_utc": "2026-11-30T10:43:44.017034+00:00"
+}

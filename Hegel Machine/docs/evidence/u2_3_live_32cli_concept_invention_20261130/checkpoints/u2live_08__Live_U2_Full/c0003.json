@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "2edc59e4340f4000a95d5cba96675b45",
+  "run_id": "d05654470dc01008",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_08_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d05654470dc01008_c0003_g3pktopz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2edc59e4340f4000a95d5cba96675b45",
+      "attempt_uuid": "a4b816bcb7cc42b29bc66d85f78a468e",
+      "attempt_index": 1,
+      "evidence_id": "u2live_08_obs_02",
+      "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+      "request_sha256": "55521f78d3c494f4d1dcdcc128105b751820abd8ad40a8f71a03e976b8b702a1",
+      "known_usage": {
+        "input_tokens": 13625,
+        "cached_input_tokens": 0,
+        "output_tokens": 3606,
+        "scope1_v2_cost_units": 28049.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28049.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "728db1d88447624b8b1238a9572fe28d225fb3e2797bce175d5b1ffb1340930d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_08__Live_U2_Full/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "37d8230458eb6f3c4add2c60ddbc4e4916cccab43116c8960dd90efe9ab208ca",
+  "mode": "live",
+  "prompt_tokens": 13625,
+  "uncached_prompt_tokens": 13625,
+  "cached_tokens": 0,
+  "completion_tokens": 3606,
+  "total_tokens": 17231,
+  "proxy_v1_u_025c_1o": 17231,
+  "proxy_v2_u_010c_4o": 28049,
+  "scope1_v2_cost_units": 28049.0,
+  "wall_ms": 77494.87,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dominant pattern is a saturating rise in q_m with a plateau that depends on q_n. Near q_m = 1.36, y rises from about 4.70 to 7.37 as q_n rises from 0.67 to 2.06 despite little change in q_m. Dividing by c_01(q_m) leaves an approximately affine relation in q_n across the sampled range. The first rows have positive q_m and are consistent with a zero-intercept rise; they do not establish a nonzero baseline. Neither one-input donor can explain the q_n dependence on its own, but both support retaining c_01@v1 as the saturation kernel rather than revising it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_tanh_affine_gain(q_m, q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated tanh kernel sets the rise and saturation in q_m, while q_n changes the response amplitude through an affine gain. This composition preserves c_01@v1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed q_n, with an initial slope that increases with q_n.",
+          "regime": "q_m approaching zero at several fixed q_n values"
+        },
+        {
+          "expected_behavior": "The response approaches a q_n-dependent plateau that is affine in q_n. Dividing each curve by its own plateau recovers the same c_01 curve.",
+          "regime": "Fixed-q_n sweeps from small q_m through saturation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_tanh_affine_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1.0 + p_gain * __a1)",
+        "parameter_names": [
+          "p_gain"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p_gain": [
+            0.0,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(q_m) * (A + A_n * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "A_n",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The transferred tanh shape and affine gain suffice once a domain-specific additive baseline is allowed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All fixed-q_n curves converge to the same fitted baseline c0.",
+          "regime": "q_m approaching zero across q_n values"
+        },
+        {
+          "expected_behavior": "At each fixed q_m the response is affine in q_n, with a slope proportional to c_01(q_m).",
+          "regime": "Sweeps in q_n at several fixed q_m values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "57931e6ccfbf86a1a872a57aae67b246417a7b1fb53ae8ac3dac006f36c46641",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "tanh(k_rate * q_m + shift_b) * (A + A_n * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "A_n",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "shift_b"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "shift_b": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two-input gain law holds locally, but dom_2 may have a different saturation rate or horizontal origin from the donor domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0 and normalizing by the fitted gain, all curves collapse to one shifted tanh with the same rate and center, independent of q_n.",
+          "regime": "Dense fixed-q_n sweeps through the rising region"
+        },
+        {
+          "expected_behavior": "The contrast between two fixed q_n values approaches A_n times their separation as q_m increases.",
+          "regime": "Large q_m at two fixed q_n values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "55521f78d3c494f4d1dcdcc128105b751820abd8ad40a8f71a03e976b8b702a1",
+  "started_at_utc": "2026-11-30T10:45:50.603463+00:00",
+  "ended_at_utc": "2026-11-30T10:47:08.098354+00:00"
+}

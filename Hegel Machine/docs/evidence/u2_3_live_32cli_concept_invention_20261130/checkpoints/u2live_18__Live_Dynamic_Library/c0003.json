@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f962e113d01043afbb8b947e15b63c34",
+  "run_id": "7cca72b6b4c12de3",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_18_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "cdfb6d8ffb4ec85ebaf58933b9f1c60c76ee04d998f3e1f44fc0038b5b62d337",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7cca72b6b4c12de3_c0003_ax1bjy2m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f962e113d01043afbb8b947e15b63c34",
+      "attempt_uuid": "2198e581ddb34b878aec08c4244abb2e",
+      "attempt_index": 1,
+      "evidence_id": "u2live_18_obs_02",
+      "base_theory_sha256": "cdfb6d8ffb4ec85ebaf58933b9f1c60c76ee04d998f3e1f44fc0038b5b62d337",
+      "request_sha256": "2659bb34397041251f39f445f5a109448c349ec11f47d9959499eebed1a28204",
+      "known_usage": {
+        "input_tokens": 12849,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3978,
+        "scope1_v2_cost_units": 21503.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21503.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b60e145dcdc3143755531c06092513514c82031dd0ad0c4bbbce95b4a06f614a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_18__Live_Dynamic_Library/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e8f6ae429b4f5bee006f6815d53559b9cb3ee3b6d9c915b6c0c45e9fcbff640e",
+  "mode": "live",
+  "prompt_tokens": 12849,
+  "uncached_prompt_tokens": 4785,
+  "cached_tokens": 8064,
+  "completion_tokens": 3978,
+  "total_tokens": 16827,
+  "proxy_v1_u_025c_1o": 10779,
+  "proxy_v2_u_010c_4o": 21503,
+  "scope1_v2_cost_units": 21503.4,
+  "wall_ms": 85879.47,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched g_a, larger g_b consistently gives a larger response. The validated donor laws use only one driver and cannot represent this gain modulation, so the proposals leave the existing wormhole unchanged. The smallest-driver observations are consistent with a zero intercept but do not measure it directly. There is no observed plateau or oscillation; the portfolio tests proportional response, two different saturation tails, and a baseline offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cdfb6d8ffb4ec85ebaf58933b9f1c60c76ee04d998f3e1f44fc0038b5b62d337",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "slope_a * g_a + slope_ab * g_a * g_b",
+      "linear_parameters": [
+        "slope_a",
+        "slope_ab"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The small-driver response is approximately linear in g_a, with a gain that varies affinely with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, doubling g_a doubles the response. Systematic curvature in a fixed-g_b sweep would reject this approximation.",
+          "regime": "Small nonnegative g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cdfb6d8ffb4ec85ebaf58933b9f1c60c76ee04d998f3e1f44fc0038b5b62d337",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_saturating_rise(k_rate * g_a) + A_b * g_b * c_saturating_rise(k_rate * g_a)",
+      "linear_parameters": [
+        "A",
+        "A_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable exponential saturation kernel describes the driver response, while g_b changes its amplitude rather than its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the response starts at zero and approaches a plateau exponentially. Sweeps at different g_b collapse to the same curve after dividing by their fitted amplitudes.",
+          "regime": "Fixed-g_b sweeps from the origin beyond the observed g_a range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturating_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cdfb6d8ffb4ec85ebaf58933b9f1c60c76ee04d998f3e1f44fc0038b5b62d337",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(slope_a * g_a + slope_ab * g_a * g_b) / (1.0 + k_rate * g_a)",
+      "linear_parameters": [
+        "slope_a",
+        "slope_ab"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational saturation law tests whether the response approaches its plateau more slowly than an exponential.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the gap to the plateau decreases in proportion to 1/g_a at large g_a, rather than exponentially.",
+          "regime": "Large g_a beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cdfb6d8ffb4ec85ebaf58933b9f1c60c76ee04d998f3e1f44fc0038b5b62d337",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * g_a)) + A_b * g_b * (1.0 - exp(-k_rate * g_a)) + c0",
+      "linear_parameters": [
+        "A",
+        "A_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine exponential model allows a common baseline independent of the gain modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As g_a tends to zero, responses at different g_b converge to the same fitted baseline. A reproducible nonzero baseline would reject the zero-intercept laws.",
+          "regime": "Measurements closer to g_a = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2659bb34397041251f39f445f5a109448c349ec11f47d9959499eebed1a28204",
+  "started_at_utc": "2026-11-30T10:50:37.088409+00:00",
+  "ended_at_utc": "2026-11-30T10:52:02.967896+00:00"
+}

@@ -1,0 +1,202 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f392692a7e474c0287b7fe07ad1bbd32",
+  "run_id": "23710b4cf5be662b",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "3209de7741b23b032ef789b37891ee92ddd6f1d972ec129b16fa19c93d099cda",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_23710b4cf5be662b_c0003_lctaacs_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f392692a7e474c0287b7fe07ad1bbd32",
+      "attempt_uuid": "bc8928e6d513473aa303e2a5499335cb",
+      "attempt_index": 1,
+      "evidence_id": "u2live_10_obs_02",
+      "base_theory_sha256": "3209de7741b23b032ef789b37891ee92ddd6f1d972ec129b16fa19c93d099cda",
+      "request_sha256": "fa0fd7f1e9f10aedbd947873bfaa9e659b72262477d799b9fef0fed5d2ec51e6",
+      "known_usage": {
+        "input_tokens": 12462,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2288,
+        "scope1_v2_cost_units": 14356.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14356.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25e9e24c3caf182016b0acbc6fa83b77c5b19a34856440384bccfebc25f5a190",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_10__Live_U1_5_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f7d78020ce95a3397e275ca843eda2e250ed3ae27c7564e5c0345d697029a619",
+  "mode": "live",
+  "prompt_tokens": 12462,
+  "uncached_prompt_tokens": 4398,
+  "cached_tokens": 8064,
+  "completion_tokens": 2288,
+  "total_tokens": 14750,
+  "proxy_v1_u_025c_1o": 8702,
+  "proxy_v2_u_010c_4o": 14356,
+  "scope1_v2_cost_units": 14356.4,
+  "wall_ms": 52713.08,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical domains support single-driver tanh saturation, but neither donor accounts for the second-feature effect in dom_2. At nearly identical h_0 values of 2.878 and 2.889, increasing h_1 from 0.654 to 1.726 accompanies an increase in y from 4.752 to 7.664. The late scatter therefore favors an h_1-dependent plateau over an oscillation in h_0. The low-h_0 measurements are consistent with a zero-onset response after accounting for h_1, though they do not directly measure the intercept. The ranked candidates test a shared saturation rate first, then a constant background, then separate saturation rates, without modifying either historical branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3209de7741b23b032ef789b37891ee92ddd6f1d972ec129b16fa19c93d099cda",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + slope_b * h_1) * tanh(k_rate * h_0)",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature changes the amplitude of a shared tanh response, not its saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_1, the response extrapolates to zero at h_0 = 0. The effect of h_1 also vanishes there.",
+          "regime": "Near h_0 = 0"
+        },
+        {
+          "expected_behavior": "At fixed h_1, the response approaches A + slope_b * h_1. The late observations suggest a plateau increase of about 2.7 per unit of h_1.",
+          "regime": "Large positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3209de7741b23b032ef789b37891ee92ddd6f1d972ec129b16fa19c93d099cda",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + slope_b * h_1) * tanh(k_rate * h_0) + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background may remain after accounting for the amplitude-modulated tanh response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different h_1 values converge to the same intercept c0; a resolved nonzero intercept distinguishes this model from the zero-intercept law.",
+          "regime": "Near h_0 = 0"
+        },
+        {
+          "expected_behavior": "At fixed h_0, equal increments in h_1 produce equal increments in the response, regardless of the fitted background.",
+          "regime": "Sweep h_1 at fixed h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3209de7741b23b032ef789b37891ee92ddd6f1d972ec129b16fa19c93d099cda",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * tanh(k_rate * h_0) + slope_b * h_1 * tanh(k_mod * h_0) + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_mod"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ],
+        "k_mod": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline response and the modulation by h_1 may saturate on different h_0 scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the rates differ, sensitivity to h_1 reaches half its plateau at a different h_0 than the baseline response does.",
+          "regime": "Matched h_1 sweeps from onset to saturation"
+        },
+        {
+          "expected_behavior": "Even with different onset scales, the limiting response remains affine in h_1.",
+          "regime": "Large positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fa0fd7f1e9f10aedbd947873bfaa9e659b72262477d799b9fef0fed5d2ec51e6",
+  "started_at_utc": "2026-11-30T10:45:27.577634+00:00",
+  "ended_at_utc": "2026-11-30T10:46:20.290733+00:00"
+}

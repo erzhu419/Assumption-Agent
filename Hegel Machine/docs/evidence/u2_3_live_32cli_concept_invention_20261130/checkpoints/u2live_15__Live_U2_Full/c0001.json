@@ -1,0 +1,178 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "cbb5c638a6d040b6977d2bae87b0c483",
+  "run_id": "4a19e19ba0a5c488",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_15_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a19e19ba0a5c488_c0001_1fhwnav4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cbb5c638a6d040b6977d2bae87b0c483",
+      "attempt_uuid": "9bd1ec8a8b82425ba77a496f7b071db0",
+      "attempt_index": 1,
+      "evidence_id": "u2live_15_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "cf139ed9e11c5126bd4864cf76c21ffcaf959765972d43c0d27b244fd2218040",
+      "known_usage": {
+        "input_tokens": 11477,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2337,
+        "scope1_v2_cost_units": 13567.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13567.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e2f8703efa9989797434bd706e7ef86a8d8fe9e478affeae5a3e3785e41df0ee",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_15__Live_U2_Full/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6d69b766ea8ff9c5361f33b3cc8c4613203b5f62e9ac963bdc95eceef82cebaf",
+  "mode": "live",
+  "prompt_tokens": 11477,
+  "uncached_prompt_tokens": 3413,
+  "cached_tokens": 8064,
+  "completion_tokens": 2337,
+  "total_tokens": 13814,
+  "proxy_v1_u_025c_1o": 7766,
+  "proxy_v2_u_010c_4o": 13567,
+  "scope1_v2_cost_units": 13567.4,
+  "wall_ms": 52867.52,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no historical prefix or donor. The smallest-m_0 observations are consistent with a linear rise from zero, and the tail levels off near 2.15 as m_1 varies. This favors zero-intercept tanh saturation; the shifted affine backup tests whether an onset shift or baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_tanh_saturation(k_rate * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single tanh saturation kernel accounts for the rise and plateau without an intercept or shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A * k_rate.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A exponentially, without residual drift.",
+          "regime": "m_0 grows beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing m_1 does not systematically change the response.",
+          "regime": "m_0 held fixed while m_1 varies"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_tanh_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "tanh(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * (m_0 - x_center)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "x_center"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          3.0
+        ],
+        "x_center": [
+          -0.75,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An independently shifted onset and affine baseline are a backup if the near-origin response departs from the zero-intercept law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero is c0 - A * tanh(k_rate * x_center), and the point of maximum slope is at x_center.",
+          "regime": "Measurements near zero and the fitted transition center"
+        },
+        {
+          "expected_behavior": "The response approaches the constant c0 + A rather than continuing to rise.",
+          "regime": "m_0 grows beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cf139ed9e11c5126bd4864cf76c21ffcaf959765972d43c0d27b244fd2218040",
+  "started_at_utc": "2026-11-30T10:47:14.468025+00:00",
+  "ended_at_utc": "2026-11-30T10:48:07.335561+00:00"
+}

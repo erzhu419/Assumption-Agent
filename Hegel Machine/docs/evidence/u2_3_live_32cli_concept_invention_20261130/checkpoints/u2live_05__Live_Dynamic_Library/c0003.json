@@ -1,0 +1,124 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f1eb0b0fce864f8b8acfe11f8c43eb6b",
+  "run_id": "0a14313b7a5d6f14",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7a73aafb8768d6ee7a2ecc9a045a2720f7077dbc73ada4a769fe54e84128c776",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0a14313b7a5d6f14_c0003_4krkiri2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f1eb0b0fce864f8b8acfe11f8c43eb6b",
+      "attempt_uuid": "ed76ec5a68f34c419f78c448d38a0ff9",
+      "attempt_index": 1,
+      "evidence_id": "u2live_05_obs_02",
+      "base_theory_sha256": "7a73aafb8768d6ee7a2ecc9a045a2720f7077dbc73ada4a769fe54e84128c776",
+      "request_sha256": "e370a326a7558142a8639896b95f881d5f43a28149a1b31ff68f88f244da1271",
+      "known_usage": {
+        "input_tokens": 12572,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1125,
+        "scope1_v2_cost_units": 9814.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9814.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0713dccb597dbf26bc156485cf5e188a44a49f768b0ac842a94956eee7eb1713",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_05__Live_Dynamic_Library/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2f662ad899fe5c38945a7f8003ed783a1eb5e05073b9adf25c9034e7c9edd145",
+  "mode": "live",
+  "prompt_tokens": 12572,
+  "uncached_prompt_tokens": 4508,
+  "cached_tokens": 8064,
+  "completion_tokens": 1125,
+  "total_tokens": 13697,
+  "proxy_v1_u_025c_1o": 7649,
+  "proxy_v2_u_010c_4o": 9814,
+  "scope1_v2_cost_units": 9814.4,
+  "wall_ms": 28671.41,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The four dom_2 observations are consistent with the validated rise\u2013decay kernel on p_1: the largest response occurs near the donor peak, and p_1 = 0.65 and 2.8 give nearly equal responses on opposite sides of that peak. Rescaling alone would overpredict the response at p_1 = 0.18 when calibrated near the peak; a fitted output offset accounts for this discrepancy without changing the shared kernel. The dom_1 donor ranks first because its driver is also the second feature. The two donors share the same kernel, so the second is an alternative transfer route, not a distinct mechanism. Neither the response at zero nor the far-tail limit has been measured in dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7a73aafb8768d6ee7a2ecc9a045a2720f7077dbc73ada4a769fe54e84128c776",
+      "operation": "Unify",
+      "target_node_ids": [
+        "inst_dom_1_8"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the rise\u2013decay kernel from dom_1, binding its second-feature driver to p_1 and allowing a domain-specific output scale and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises to a single maximum near p_1 = 1.4 and then declines; the responses at p_1 = 0.65 and p_1 = 2.8 are nearly equal.",
+          "regime": "Samples spanning both sides of the peak"
+        },
+        {
+          "expected_behavior": "Changing p_0 alone does not systematically change the response.",
+          "regime": "Repeated measurements at fixed p_1 with varying p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7a73aafb8768d6ee7a2ecc9a045a2720f7077dbc73ada4a769fe54e84128c776",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_0_3"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the validated nonnegative-driver branch from dom_0 as an alternative donor, mapping b_u to p_1 without carrying over dom_0's output calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The low-driver measurements distinguish a negative fitted output offset from a rescaling that would force the response through zero.",
+          "regime": "New measurements between p_1 = 0 and p_1 = 0.18"
+        },
+        {
+          "expected_behavior": "The response continues to decline beyond the observed range, approaching the fitted output offset rather than turning upward.",
+          "regime": "New measurements above p_1 = 2.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e370a326a7558142a8639896b95f881d5f43a28149a1b31ff68f88f244da1271",
+  "started_at_utc": "2026-11-30T10:46:25.155259+00:00",
+  "ended_at_utc": "2026-11-30T10:46:53.826682+00:00"
+}

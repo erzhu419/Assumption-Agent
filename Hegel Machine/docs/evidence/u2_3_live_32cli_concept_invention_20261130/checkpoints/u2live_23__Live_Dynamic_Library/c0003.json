@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c86e73a80689434f978fd7a77c4d472a",
+  "run_id": "ff392a63807fbd8d",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "a4e1010dfcb7442d877a2ddb03de8db8676dd8f4daaf56ef8da486827619f05b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ff392a63807fbd8d_c0003_4bas3u0g",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c86e73a80689434f978fd7a77c4d472a",
+      "attempt_uuid": "2182809e496f408ab6ccd6be5bca1196",
+      "attempt_index": 1,
+      "evidence_id": "u2live_23_obs_02",
+      "base_theory_sha256": "a4e1010dfcb7442d877a2ddb03de8db8676dd8f4daaf56ef8da486827619f05b",
+      "request_sha256": "acb18ff04fa6a46ccee166f738bd0220a94e97e7c8bc77ae6ce566799662a0b4",
+      "known_usage": {
+        "input_tokens": 12871,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3949,
+        "scope1_v2_cost_units": 21409.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21409.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1c386e401202a67402f662ce72296b7f9f3c88334baba71c6aa033457b2e9296",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_23__Live_Dynamic_Library/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8a72b148a6f59ee2f3c4842918ee4ec2f0e28fc956bf0388e40ff3917f30d48c",
+  "mode": "live",
+  "prompt_tokens": 12871,
+  "uncached_prompt_tokens": 4807,
+  "cached_tokens": 8064,
+  "completion_tokens": 3949,
+  "total_tokens": 16820,
+  "proxy_v1_u_025c_1o": 10772,
+  "proxy_v2_u_010c_4o": 21409,
+  "scope1_v2_cost_units": 21409.4,
+  "wall_ms": 84865.74,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near b_u = 0.10, two observations differ by only about 0.00006 in b_u but by about 0.135 in y, with the larger response at the larger b_v. Similar contrasts recur across the sample, so an unchanged single-input affine donor would miss the modulation. At comparable b_v, y/b_u tends to decline as b_u increases, motivating curvature tests. No observation reaches the origin, so a zero baseline is a parsimonious hypothesis rather than an observed boundary condition. Neither the current sample nor the historical previews reaches a large-driver tail, so the saturation laws make distinct extrapolations rather than describing an observed plateau. The existing donor nodes and validated wormhole are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a4e1010dfcb7442d877a2ddb03de8db8676dd8f4daaf56ef8da486827619f05b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * b_u + B * b_u * b_v",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, b_v modulates the gain of an otherwise linear response to b_u. Both contributions vanish at b_u = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_u, y is affine in b_v, and the difference between two b_v settings is proportional to b_u.",
+          "regime": "Matched b_u values at different b_v settings"
+        },
+        {
+          "expected_behavior": "Responses at all b_v settings converge to zero.",
+          "regime": "b_u approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a4e1010dfcb7442d877a2ddb03de8db8676dd8f4daaf56ef8da486827619f05b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * b_u + B * b_u * b_v + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain modulation remains linear in b_u, but the response may have a common baseline that the sampled range does not resolve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The responses converge to the same fitted c0 at every b_v setting, while differences between settings vanish.",
+          "regime": "Measurements near b_u = 0 at several b_v settings"
+        },
+        {
+          "expected_behavior": "At each fixed b_v, y has constant slope in b_u. Systematic curvature would reject this model.",
+          "regime": "Driver sweep at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a4e1010dfcb7442d877a2ddb03de8db8676dd8f4daaf56ef8da486827619f05b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (b_u / (1.0 + k_rate * b_u)) + B * b_v * (b_u / (1.0 + k_rate * b_u))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decline in y/b_u at comparable b_v may reflect a shared rational saturation, with b_v changing amplitude but not the saturation scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts linearly at the origin and approaches a finite plateau with an inverse-b_u gap.",
+          "regime": "Driver sweep from near zero to well beyond the sampled range at fixed b_v"
+        },
+        {
+          "expected_behavior": "The value of b_u at half the fitted plateau is the same at every b_v setting.",
+          "regime": "Matched driver sweeps at several fixed b_v settings"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a4e1010dfcb7442d877a2ddb03de8db8676dd8f4daaf56ef8da486827619f05b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_exponential_rise(k_rate * b_u) + B * b_v * c_exponential_rise(k_rate * b_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a reusable exponential approach-to-plateau kernel. In dom_2, b_v changes the amplitude, while the driver scale and baseline are shared.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The gap to the fitted plateau decays exponentially in b_u with the same rate at every b_v setting, unlike the inverse-driver gap of rational saturation.",
+          "regime": "Extended driver sweeps at fixed b_v"
+        },
+        {
+          "expected_behavior": "The response converges to c0 independently of b_v.",
+          "regime": "b_u approaches zero from above"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "acb18ff04fa6a46ccee166f738bd0220a94e97e7c8bc77ae6ce566799662a0b4",
+  "started_at_utc": "2026-11-30T10:55:31.599905+00:00",
+  "ended_at_utc": "2026-11-30T10:56:56.465655+00:00"
+}

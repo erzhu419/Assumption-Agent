@@ -1,0 +1,203 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d7b4a0dbd1e94727ad789b9c4417d855",
+  "run_id": "84aa8e57d47c2a75",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_11_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_84aa8e57d47c2a75_c0001_pemmqixx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d7b4a0dbd1e94727ad789b9c4417d855",
+      "attempt_uuid": "323076d9a116460ebe7220c0fdf86391",
+      "attempt_index": 1,
+      "evidence_id": "u2live_11_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e20bdebbee95e187d306f1e8572f1d1acda9bff3503dd31aecaa9f1cc96fa56f",
+      "known_usage": {
+        "input_tokens": 10527,
+        "cached_input_tokens": 0,
+        "output_tokens": 1910,
+        "scope1_v2_cost_units": 18167.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18167.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ba1fbb6f36778048533123c68b404f4709e0bc57e50ce351a23eaba8d2ae4a99",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_11__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "275f0056e0486c173ca2a9958df236291783c62be76d2f222b6d1e6164d6a381",
+  "mode": "live",
+  "prompt_tokens": 10527,
+  "uncached_prompt_tokens": 10527,
+  "cached_tokens": 0,
+  "completion_tokens": 1910,
+  "total_tokens": 12437,
+  "proxy_v1_u_025c_1o": 12437,
+  "proxy_v2_u_010c_4o": 18167,
+  "scope1_v2_cost_units": 18167.0,
+  "wall_ms": 45946.0,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor for dom_0. The smallest m_0 values show a nearly proportional rise consistent with a zero intercept, although zero itself is unmeasured. At the upper end, y levels off near 2.76 without oscillation. Near-matched m_0 rows show little change in y despite substantial differences in m_1. The portfolio therefore starts with a two-parameter tanh, then tests a baseline offset and a competing law for how the response approaches its plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-intercept tanh response captures the nearly linear onset and smooth saturation using m_0 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope as m_0 approaches zero from above.",
+          "regime": "New measurements with 0 <= m_0 < 0.1"
+        },
+        {
+          "expected_behavior": "The response continues toward a plateau near 2.77, with an approximately exponential decay in the gap to the plateau.",
+          "regime": "Measurements beyond m_0 = 3.6"
+        },
+        {
+          "expected_behavior": "Changing m_1 does not systematically shift the response.",
+          "regime": "Repeated measurements at fixed m_0 and different m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine tanh tests whether the zero-input response differs from zero without changing the saturation mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero equals the fitted c0. Repeated measurements consistent with zero would favor the simpler law.",
+          "regime": "Repeated measurements at and near m_0 = 0"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 without a persistent linear drift.",
+          "regime": "Measurements well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * m_0 - k_curve * m_0**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_curve"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          4.0
+        ],
+        "k_curve": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential saturation law with a quadratic exponent tests whether the gap closes at a rate that increases with m_0 rather than leveling off.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The log gap to the fitted plateau has constant negative curvature if k_curve is positive; a tail that instead becomes log-linear favors tanh over a nonzero quadratic term.",
+          "regime": "Upper-range measurements with a plateau gap larger than measurement noise"
+        },
+        {
+          "expected_behavior": "The response tends to c0 with initial slope A * k_rate.",
+          "regime": "Measurements near m_0 = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e20bdebbee95e187d306f1e8572f1d1acda9bff3503dd31aecaa9f1cc96fa56f",
+  "started_at_utc": "2026-11-30T10:46:10.972103+00:00",
+  "ended_at_utc": "2026-11-30T10:46:56.918116+00:00"
+}

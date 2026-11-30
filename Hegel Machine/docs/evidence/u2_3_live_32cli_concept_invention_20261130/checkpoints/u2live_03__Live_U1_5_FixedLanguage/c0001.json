@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f5bdbbf762d14fe2a4b0e7e18aa3eb43",
+  "run_id": "06500694ad6cfc9c",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_06500694ad6cfc9c_c0001_lsvdko2z",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f5bdbbf762d14fe2a4b0e7e18aa3eb43",
+      "attempt_uuid": "7971171705e748de9ebc60a3dccb7347",
+      "attempt_index": 1,
+      "evidence_id": "u2live_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f8ac4a226dc9f545c31e167afd1bbbf68aeebf7097695265a0a2e616ae53e0b7",
+      "known_usage": {
+        "input_tokens": 10634,
+        "cached_input_tokens": 0,
+        "output_tokens": 3072,
+        "scope1_v2_cost_units": 22922.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22922.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "21687599e8b225d14df4d95ed685dd5a74c1d2417fd9470da4a32ebf7bf9badb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_03__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b8cdc0f0b08e34fc67bee6bae113b608203184a0f2fd496e3d7854b19e819c0c",
+  "mode": "live",
+  "prompt_tokens": 10634,
+  "uncached_prompt_tokens": 10634,
+  "cached_tokens": 0,
+  "completion_tokens": 3072,
+  "total_tokens": 13706,
+  "proxy_v1_u_025c_1o": 13706,
+  "proxy_v2_u_010c_4o": 22922,
+  "scope1_v2_cost_units": 22922.0,
+  "wall_ms": 73340.52,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor for dom_0. The response rises steeply, peaks near d_m = 1.14, and then declines smoothly to about 0.58 at d_m = 5.17 despite substantial variation in d_n. The smallest d_m values are consistent with a rise from zero, but the origin is unsampled; the declining tail likewise does not establish a nonzero asymptote. The portfolio therefore starts with a zero-baseline pulse, then tests a free baseline and a distinct law for how the buildup saturates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * d_m)) * exp(-k_decay * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.1,
+          6.0
+        ],
+        "k_decay": [
+          0.03,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential buildup followed by slower exponential decay explains the single peak without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as d_m approaches zero from above.",
+          "regime": "Near d_m = 0"
+        },
+        {
+          "expected_behavior": "Beyond the peak, the log of the response approaches a straight line with slope -k_decay.",
+          "regime": "Large d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * d_m)) * exp(-k_decay * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.1,
+          6.0
+        ],
+        "k_decay": [
+          0.03,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same buildup and decay take place above a constant baseline, allowing the data to test whether the zero intercept is warranted.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at d_m = 0 equals the baseline approached at large d_m.",
+          "regime": "At the origin and well beyond the observed peak"
+        },
+        {
+          "expected_behavior": "The log of the response above the fitted baseline approaches a straight line with slope -k_decay.",
+          "regime": "Large d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (k_rise * d_m / (1.0 + k_rise * d_m)) * exp(-k_decay * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          12.0
+        ],
+        "k_decay": [
+          0.03,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational buildup factor offers a distinct explanation for the peak: buildup approaches saturation algebraically rather than exponentially, while the late decay remains exponential.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0 and dividing out the exponential decay, the response approaches its fitted plateau with a gap proportional to 1/d_m.",
+          "regime": "Beyond the peak, with d_m large relative to 1/k_rise"
+        },
+        {
+          "expected_behavior": "The response does not vary systematically with d_n.",
+          "regime": "Matched d_m values with different d_n values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f8ac4a226dc9f545c31e167afd1bbbf68aeebf7097695265a0a2e616ae53e0b7",
+  "started_at_utc": "2026-11-30T10:42:18.396262+00:00",
+  "ended_at_utc": "2026-11-30T10:43:30.698664+00:00"
+}

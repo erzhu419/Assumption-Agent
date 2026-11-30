@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2e38003efe344304b6ccf0d56daeb27e",
+  "run_id": "420173050ac7aed0",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_420173050ac7aed0_c0001_7th5ooln",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2e38003efe344304b6ccf0d56daeb27e",
+      "attempt_uuid": "4669e54026854391931f6e9e3f1d2ae1",
+      "attempt_index": 1,
+      "evidence_id": "u2live_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5ad9128843695a9ae7bccf3ea8e75d4e846a4a7bff3709449735d0e03c258dd1",
+      "known_usage": {
+        "input_tokens": 11579,
+        "cached_input_tokens": 0,
+        "output_tokens": 5009,
+        "scope1_v2_cost_units": 31615.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31615.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9119bcc624d2f5b45f3ce1df992c9c57f4da1bd97500ee233047b59cd0d95010",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_07__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "384db205dd53bf34eede674bfeea8329183c0d62751808c9620e6f561c1ced08",
+  "mode": "live",
+  "prompt_tokens": 11579,
+  "uncached_prompt_tokens": 11579,
+  "cached_tokens": 0,
+  "completion_tokens": 5009,
+  "total_tokens": 16588,
+  "proxy_v1_u_025c_1o": 16588,
+  "proxy_v2_u_010c_4o": 31615,
+  "scope1_v2_cost_units": 31615.0,
+  "wall_ms": 109432.58,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In this new domain, the response rises steeply from the smallest sampled u_x, peaks near u_x = 1.4, then declines smoothly despite fluctuations in u_y. The early rise is consistent with a zero intercept, but the origin was not sampled. The positive tail is still declining and does not establish a nonzero asymptote. The portfolio therefore starts with a reusable zero-baseline rise\u2013attenuation kernel, then tests a constant background and an algebraic rather than exponential tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_attenuation(k_rise * u_x, k_loss * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_loss"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.2,
+          4.0
+        ],
+        "k_loss": [
+          0.04,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is the product of a saturating rise and exponential attenuation, with no independent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises approximately linearly, with initial slope A times k_rise.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "After a single peak, the response decays toward zero and its log slope approaches -k_loss.",
+          "regime": "u_x extends beyond the observed declining branch"
+        },
+        {
+          "expected_behavior": "Varying u_y does not systematically change the response.",
+          "regime": "u_y varies at fixed u_x"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * u_x)) * exp(-k_loss * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_loss"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.2,
+          4.0
+        ],
+        "k_loss": [
+          0.04,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background may shift the response without changing the single-peak rise and decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The onset and the far tail converge to the same level c0. Distinct onset and tail levels would refute this model.",
+          "regime": "Measurements near u_x = 0 and far beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * u_x)) / (1.0 + k_scale * u_x)**tail_power + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_scale",
+        "tail_power"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.2,
+          4.0
+        ],
+        "k_scale": [
+          0.01,
+          2.0
+        ],
+        "tail_power": [
+          1.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise followed by algebraic attenuation is a competing explanation for the observed peak and decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above c0 follows a power-law tail. Its semilog slope tends to zero instead of approaching a negative constant.",
+          "regime": "u_x is large relative to both fitted scales"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5ad9128843695a9ae7bccf3ea8e75d4e846a4a7bff3709449735d0e03c258dd1",
+  "started_at_utc": "2026-11-30T10:44:21.530922+00:00",
+  "ended_at_utc": "2026-11-30T10:46:10.963513+00:00"
+}

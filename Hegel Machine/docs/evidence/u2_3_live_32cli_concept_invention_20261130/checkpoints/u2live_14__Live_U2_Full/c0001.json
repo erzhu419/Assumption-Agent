@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "187c20f5d21b4bd7b7df4e9b08ec4955",
+  "run_id": "eb47fad28268c52c",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_14_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eb47fad28268c52c_c0001_lhpmuzpc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "187c20f5d21b4bd7b7df4e9b08ec4955",
+      "attempt_uuid": "db95cae119a243149fc52973b13ecafc",
+      "attempt_index": 1,
+      "evidence_id": "u2live_14_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "bc51d78ad35c237a79e2422f1c07713de32ec91c907f1172a2e2ce79371768e7",
+      "known_usage": {
+        "input_tokens": 11469,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2676,
+        "scope1_v2_cost_units": 14915.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14915.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "86b7d2490c4e7db1b9c55e1ab7b356585a8fcde7a4b7e74853d2ec4b21719d3d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_14__Live_U2_Full/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3ba5d9ef2e74309bd84fb1f5dc29d2956fab7f2aa365dbb678953e2d5ae4c6bc",
+  "mode": "live",
+  "prompt_tokens": 11469,
+  "uncached_prompt_tokens": 3405,
+  "cached_tokens": 8064,
+  "completion_tokens": 2676,
+  "total_tokens": 14145,
+  "proxy_v1_u_025c_1o": 8097,
+  "proxy_v2_u_010c_4o": 14915,
+  "scope1_v2_cost_units": 14915.4,
+  "wall_ms": 61211.21,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no historical prefix or donor. The first few measurements are consistent with a near-linear rise from zero, and the tail clusters around 2.33 without oscillation or a clear trend. Nearby measurements with different w_q values show no clear secondary effect. The portfolio starts with a reusable zero-intercept saturation kernel, then tests an offset and a more flexible transition shape.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_odd_saturation(k_rate * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable odd saturation kernel explains the rise and plateau using w_p alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response passes through zero with initial slope A * k_rate. Small negative drives reverse the sign of the response.",
+          "regime": "w_p near zero"
+        },
+        {
+          "expected_behavior": "The response approaches A exponentially. At fixed w_p, varying w_q does not systematically change the response.",
+          "regime": "large positive w_p or matched observations with varying w_q"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_odd_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "tanh(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline tests whether the apparent zero intercept is an artifact of not sampling w_p exactly at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero is c0, and the positive-drive plateau is A + c0.",
+          "regime": "measurements at zero drive and well above the saturation threshold"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * w_p)) / (1.0 + shape_b * exp(-k_rate * w_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "shape_b"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          10.0
+        ],
+        "shape_b": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A skewable saturation curve tests whether the early rise and the late approach to the plateau require a shape other than tanh.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A * k_rate / (1 + shape_b). A reproducible departure of shape_b from one distinguishes this curve from affine tanh.",
+          "regime": "densely sampled low and intermediate positive drive"
+        },
+        {
+          "expected_behavior": "The gap to A + c0 decays exponentially at rate k_rate, without a persistent linear drift.",
+          "regime": "large positive w_p beyond the observed plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bc51d78ad35c237a79e2422f1c07713de32ec91c907f1172a2e2ce79371768e7",
+  "started_at_utc": "2026-11-30T10:47:28.550469+00:00",
+  "ended_at_utc": "2026-11-30T10:48:29.761693+00:00"
+}

@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "bb7eca0cb8cc491b943174c6aca11e93",
+  "run_id": "4a1ab8f7e453f3b7",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a1ab8f7e453f3b7_c0001_oqy4q6l8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bb7eca0cb8cc491b943174c6aca11e93",
+      "attempt_uuid": "b767044621a84f3d927641b85c2895fa",
+      "attempt_index": 1,
+      "evidence_id": "u2live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a96896de17fb13e70dabc5f7d2214190a6bcaf22cd7c77fea8834ea0cd103d1d",
+      "known_usage": {
+        "input_tokens": 11026,
+        "cached_input_tokens": 0,
+        "output_tokens": 3507,
+        "scope1_v2_cost_units": 25054.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25054.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d67430589524a49a599ab1d11ee9252fff49857b35ad7522419d191cf2ddba7e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_17__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "704132fcbadc5d7677dcc51fa6d577a81f90d93eb724fa2013c87b7ed5009cc3",
+  "mode": "live",
+  "prompt_tokens": 11026,
+  "uncached_prompt_tokens": 11026,
+  "cached_tokens": 0,
+  "completion_tokens": 3507,
+  "total_tokens": 14533,
+  "proxy_v1_u_025c_1o": 14533,
+  "proxy_v2_u_010c_4o": 25054,
+  "scope1_v2_cost_units": 25054.0,
+  "wall_ms": 78957.01,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor for dom_0. The response rises monotonically with u_x despite sign changes in u_y, and y/u_x falls from about 4.15 to 3.69. The data are consistent with a zero intercept and weak concavity, but neither the origin nor the large-drive tail was sampled. The candidates test a zero-intercept relaxation first, then a free baseline and alternatives with distinct large-drive behavior.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_relaxation(k_rate * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable normalized exponential relaxation explains the rising response and its decreasing slope without an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A * k_rate.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A, with the gap to A decaying exponentially.",
+          "regime": "u_x well above the sampled range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_relaxation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * u_x)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential relaxation with a fitted baseline tests whether the apparent zero intercept is an artifact of not sampling the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0; measurements near zero can test whether this baseline is distinguishable from zero.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response levels off at c0 + A.",
+          "regime": "u_x well above the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k_rate * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic law can explain the observed concavity without predicting a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive fitted A, the response keeps rising while its slope decays in proportion to 1 / u_x.",
+          "regime": "u_x well above the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * u_x)) + slope_b * u_x + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating component plus linear drift tests whether the initial curvature coexists with a persistent response at larger drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the exponential component saturates, the slope tends to slope_b; a reproducible nonzero slope distinguishes this law from a plateau.",
+          "regime": "u_x well above the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a96896de17fb13e70dabc5f7d2214190a6bcaf22cd7c77fea8834ea0cd103d1d",
+  "started_at_utc": "2026-11-30T10:48:26.644653+00:00",
+  "ended_at_utc": "2026-11-30T10:49:45.601674+00:00"
+}

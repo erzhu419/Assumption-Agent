@@ -1,0 +1,263 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6cbfb5ecdb354c6f93b47a565043e404",
+  "run_id": "81ce6311c4c61288",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_81ce6311c4c61288_c0001_ceronnuz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6cbfb5ecdb354c6f93b47a565043e404",
+      "attempt_uuid": "c180fdb0a7a64386bdd7ed218e60d3bc",
+      "attempt_index": 1,
+      "evidence_id": "u2live_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "11daea5f6f9fe9bf38e6de8788fb8c6fff8c657060f14fc8b0ca64ffc24c2cec",
+      "known_usage": {
+        "input_tokens": 11581,
+        "cached_input_tokens": 0,
+        "output_tokens": 2760,
+        "scope1_v2_cost_units": 22621.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22621.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8d4b7d13c81054081d3376cc30ae3c8605b014eec99318c109e111a520ca23f7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_02__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b69d865e9cfc1faf3284062f424d61c0e13ccf1ddd9a3f0ba957fcc1c7e8a566",
+  "mode": "live",
+  "prompt_tokens": 11581,
+  "uncached_prompt_tokens": 11581,
+  "cached_tokens": 0,
+  "completion_tokens": 2760,
+  "total_tokens": 14341,
+  "proxy_v1_u_025c_1o": 14341,
+  "proxy_v2_u_010c_4o": 22621,
+  "scope1_v2_cost_units": 22621.0,
+  "wall_ms": 67163.15,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises rapidly, peaks near k_a = 1.2, and then declines with a nearly constant fractional decay rate. The early rise is consistent with a zero intercept, but the origin was not sampled. The tail is still falling, so its positive values do not establish a nonzero asymptote. Nearby k_a values with different k_b values show little response separation. These observations favor a rise\u2013decay kernel driven by k_a, with backups that distinguish a nonzero initial response from a persistent background.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k_rate * k_a, k_decay * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          5.0
+        ],
+        "k_decay": [
+          0.04,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable kernel represents exponential activation followed by exponential decay. Both processes depend on k_a; no k_b term is needed in the leading model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with initial slope A * k_rate.",
+          "regime": "k_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response has one peak and then decays, with the slope of log(y) approaching -k_decay. At fixed k_a the prediction does not vary with k_b.",
+          "regime": "Positive k_a spanning the peak and the declining tail"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (exp(-k_decay * k_a) - exp(-(k_decay + k_rate) * k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          5.0
+        ],
+        "k_decay": [
+          0.04,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-intercept rise and decay can be represented directly as the difference of two exponential modes with equal and opposite amplitudes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two modes cancel at zero, and the slower mode dominates after the peak.",
+          "regime": "Measurements near k_a = 0 and beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A_slow * exp(-k_decay * k_a) - A_fast * exp(-(k_decay + k_rate) * k_a)",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          5.0
+        ],
+        "k_decay": [
+          0.04,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Unequal mode amplitudes allow a nonzero initial response without introducing a persistent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A_slow minus A_fast at zero but still tends to zero at large k_a.",
+          "regime": "Measurements closer to zero and well beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * k_a)) * exp(-k_decay * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          5.0
+        ],
+        "k_decay": [
+          0.04,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background tests whether the transient returns to a nonzero baseline rather than to zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the same baseline c0 at both endpoints.",
+          "regime": "k_a approaching zero and k_a far beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "11daea5f6f9fe9bf38e6de8788fb8c6fff8c657060f14fc8b0ca64ffc24c2cec",
+  "started_at_utc": "2026-11-30T10:42:18.690725+00:00",
+  "ended_at_utc": "2026-11-30T10:43:24.815773+00:00"
+}

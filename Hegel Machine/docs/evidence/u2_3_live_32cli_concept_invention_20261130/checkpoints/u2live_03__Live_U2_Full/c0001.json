@@ -1,0 +1,276 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "55f7dfd1bc234291a9ed6618376e7c02",
+  "run_id": "25f7da1e539bc705",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_25f7da1e539bc705_c0001_7003yqxf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "55f7dfd1bc234291a9ed6618376e7c02",
+      "attempt_uuid": "f481a500d6a94e2cb6856685c12f9cd0",
+      "attempt_index": 1,
+      "evidence_id": "u2live_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4a9c98d9400963d9231c1c155a08692d24d34e54aea02749edc614824b42f533",
+      "known_usage": {
+        "input_tokens": 11581,
+        "cached_input_tokens": 0,
+        "output_tokens": 4214,
+        "scope1_v2_cost_units": 28437.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28437.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "590cdfef35b0fe0e26d2a336d0230b68e3091de7ccaa7534e4e0ed6ad8595d7d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_03__Live_U2_Full/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b8cdc0f0b08e34fc67bee6bae113b608203184a0f2fd496e3d7854b19e819c0c",
+  "mode": "live",
+  "prompt_tokens": 11581,
+  "uncached_prompt_tokens": 11581,
+  "cached_tokens": 0,
+  "completion_tokens": 4214,
+  "total_tokens": 15795,
+  "proxy_v1_u_025c_1o": 15795,
+  "proxy_v2_u_010c_4o": 28437,
+  "scope1_v2_cost_units": 28437.0,
+  "wall_ms": 105879.82,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises steeply at small d_m, peaks near 1.14, and then falls without another turning point. The first measurements are consistent with a zero intercept, though none is at zero. The late decline is approximately exponential, but the measured tail does not establish its limiting baseline. Variation in d_n does not visibly disrupt the smooth trend in d_m, so the candidates omit it. With no active local law or donor, the portfolio tests a zero-intercept pulse first, then tests a free baseline and a different buildup mechanism, and proposes a reusable buildup\u2013loss operator.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * d_m)) * exp(-k_decay * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          6.0
+        ],
+        "k_decay": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and then decays because an exponential buildup is multiplied by a slower exponential loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite initial slope, approximately proportional to d_m.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "After a single peak, the response approaches zero and its logarithm becomes approximately linear in d_m.",
+          "regime": "d_m beyond the observed peak and into the tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * d_m)) * exp(-k_decay * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          6.0
+        ],
+        "k_decay": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same buildup and loss may sit on a constant background that cannot be resolved from the available boundary data.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to the same baseline c0 at both limits.",
+          "regime": "Near zero and far beyond the measured tail"
+        },
+        {
+          "expected_behavior": "Subtracting c0 leaves a pulse whose late logarithmic slope approaches -k_decay.",
+          "regime": "Late decay"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (d_m + rise_scale) * exp(-k_decay * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "rise_scale",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "rise_scale": [
+          0.02,
+          6.0
+        ],
+        "k_decay": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational buildup is a competing mechanism: the buildup approaches saturation algebraically rather than exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0 and dividing out the fitted exponential loss, the remaining buildup reaches half its limiting amplitude at d_m equal to rise_scale.",
+          "regime": "Buildup and peak neighborhood"
+        },
+        {
+          "expected_behavior": "After dividing out the fitted loss, the gap from full buildup decreases approximately as the inverse of d_m.",
+          "regime": "Large d_m with signal still resolvable above baseline"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_loss(k_rise * d_m, k_decay * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          6.0
+        ],
+        "k_decay": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The buildup\u2013loss law can be reused as a two-input kernel with separate scaled coordinates for buildup and loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed loss coordinate, the kernel rises from zero toward a plateau as the buildup coordinate increases.",
+          "regime": "Independent buildup variation in a future domain"
+        },
+        {
+          "expected_behavior": "At fixed positive buildup coordinate, the logarithm of the kernel falls with unit negative slope in the scaled loss coordinate.",
+          "regime": "Independent loss variation in a future domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_loss",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4a9c98d9400963d9231c1c155a08692d24d34e54aea02749edc614824b42f533",
+  "started_at_utc": "2026-11-30T10:42:18.675042+00:00",
+  "ended_at_utc": "2026-11-30T10:44:03.030674+00:00"
+}

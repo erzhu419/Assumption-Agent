@@ -1,0 +1,278 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "074b0ffbe4b0419096353aee6a7c402a",
+  "run_id": "7fcfdce76022073f",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "a44176728295e46703dbf2961ed6a61ac0098dd4afd1997053946bfea396b2f8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7fcfdce76022073f_c0002_llbiwb_c",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "074b0ffbe4b0419096353aee6a7c402a",
+      "attempt_uuid": "58af27e34add4d76bd25e02b7c42876c",
+      "attempt_index": 1,
+      "evidence_id": "u2live_02_obs_01",
+      "base_theory_sha256": "a44176728295e46703dbf2961ed6a61ac0098dd4afd1997053946bfea396b2f8",
+      "request_sha256": "f4f46485e854f6e9db7f5b91b42d0c6910d11b9d3e658e9d17db15043835e292",
+      "known_usage": {
+        "input_tokens": 12664,
+        "cached_input_tokens": 0,
+        "output_tokens": 4153,
+        "scope1_v2_cost_units": 29276.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29276.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "01134254a6c0e0e18273ac964c69fdc64a8996a25614732520f9b60dc868bc9c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_02__Live_U2_Full/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d0753db8ae32d13aa3812de99a43146bfe9e683796d3f21ad9d8a98424c1d411",
+  "mode": "live",
+  "prompt_tokens": 12664,
+  "uncached_prompt_tokens": 12664,
+  "cached_tokens": 0,
+  "completion_tokens": 4153,
+  "total_tokens": 16817,
+  "proxy_v1_u_025c_1o": 16817,
+  "proxy_v2_u_010c_4o": 29276,
+  "scope1_v2_cost_units": 29276.0,
+  "wall_ms": 97757.56,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a rise and turnover, but direct role transfer from dom_0 has reported RMSE 0.04954, just above the 0.048 tolerance. The 40 dom_1 rows support fitting a local mechanism without revising the validated donor. The response follows s_1 despite changes in s_0, peaks near s_1 = 1.15, and declines smoothly thereafter. The earliest points are consistent with a steep rise from zero, while the tail shows no resolved plateau or oscillation. The zero-background transient is therefore ranked first. A constant-background variant tests the unresolved intercept, and a rational alternative tests whether the far tail is algebraic rather than exponential.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a44176728295e46703dbf2961ed6a61ac0098dd4afd1997053946bfea396b2f8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1.0 - exp(-rise_rate * s_1)) * exp(-fall_rate * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "rise_rate",
+        "fall_rate"
+      ],
+      "parameter_constraints": {
+        "rise_rate": [
+          0.1,
+          5.0
+        ],
+        "fall_rate": [
+          0.05,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_1 is a transient driven by s_1: exponential buildup followed by exponential decay, with no independent contribution from s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As s_1 approaches zero from above, the response approaches zero linearly.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "Beyond a single maximum, log(y) approaches a straight line with slope -fall_rate.",
+          "regime": "Large positive s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a44176728295e46703dbf2961ed6a61ac0098dd4afd1997053946bfea396b2f8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1.0 - exp(-rise_rate * s_1)) * exp(-fall_rate * s_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "rise_rate",
+        "fall_rate"
+      ],
+      "parameter_constraints": {
+        "rise_rate": [
+          0.1,
+          5.0
+        ],
+        "fall_rate": [
+          0.05,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same transient may sit on a constant background that the present window does not independently resolve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at s_1 = 0 and its far-tail limit equal the same constant c0.",
+          "regime": "Origin and far tail"
+        },
+        {
+          "expected_behavior": "Subtracting c0 leaves a single peak and an asymptotically exponential decline.",
+          "regime": "Positive s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a44176728295e46703dbf2961ed6a61ac0098dd4afd1997053946bfea396b2f8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * s_1 / (1.0 + den_lin * s_1 + den_quad * s_1**2 + den_cub * s_1**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "den_lin",
+        "den_quad",
+        "den_cub"
+      ],
+      "parameter_constraints": {
+        "den_lin": [
+          0.0,
+          6.0
+        ],
+        "den_quad": [
+          0.0,
+          4.0
+        ],
+        "den_cub": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A local extension of the donor's rational shape can also produce the turnover, but predicts algebraic rather than exponential decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with slope A and then passes through a single maximum.",
+          "regime": "Near the origin and through the turnover"
+        },
+        {
+          "expected_behavior": "The product s_1**2 * y tends to a nonzero constant, unlike the exponential model.",
+          "regime": "Large positive s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a44176728295e46703dbf2961ed6a61ac0098dd4afd1997053946bfea396b2f8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Register the exponential buildup-and-decay kernel as a reusable concept without revising the validated dom_0 concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With the kernel rates fixed, changing only A rescales the response without moving its maximum.",
+          "regime": "Amplitude-only transfer"
+        },
+        {
+          "expected_behavior": "After amplitude normalization, a valid transfer must preserve both the turnover location and the far-tail log slope.",
+          "regime": "Held-out transfer across the full driver range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-rise_rate * __a0)) * exp(-fall_rate * __a0)",
+        "parameter_names": [
+          "rise_rate",
+          "fall_rate"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "fall_rate": [
+            0.05,
+            1.5
+          ],
+          "rise_rate": [
+            0.1,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f4f46485e854f6e9db7f5b91b42d0c6910d11b9d3e658e9d17db15043835e292",
+  "started_at_utc": "2026-11-30T10:43:32.492385+00:00",
+  "ended_at_utc": "2026-11-30T10:45:09.763912+00:00"
+}

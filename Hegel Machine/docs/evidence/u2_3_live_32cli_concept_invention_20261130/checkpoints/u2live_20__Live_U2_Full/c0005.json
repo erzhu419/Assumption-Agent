@@ -1,0 +1,261 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "7c6acb0a8efb48b3a5cebf38c2f16acf",
+  "run_id": "950ad90c27d2c08d",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_20_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "78fb87a7d34f88fa3410dbfff980da6f521275d5f5b738a63343d8a4cbd0b1a0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_950ad90c27d2c08d_c0005_i2kx9ssh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7c6acb0a8efb48b3a5cebf38c2f16acf",
+      "attempt_uuid": "4f44546bf2c04fa6a05bd317109246dd",
+      "attempt_index": 1,
+      "evidence_id": "u2live_20_obs_04",
+      "base_theory_sha256": "78fb87a7d34f88fa3410dbfff980da6f521275d5f5b738a63343d8a4cbd0b1a0",
+      "request_sha256": "4d58114d46a7a2a1f4754827332303fc302da77508d3054c22a1734284f13ada",
+      "known_usage": {
+        "input_tokens": 15031,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4557,
+        "scope1_v2_cost_units": 26001.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26001.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "be393afebe36323cb6f57f79f960ba2ec571f800697d16b62c8878ba8e9212d7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_20__Live_U2_Full/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01b48f0bebba87b86f35e56ec1cd9f3d19398b205f1459122400db3377f563bb",
+  "mode": "live",
+  "prompt_tokens": 15031,
+  "uncached_prompt_tokens": 6967,
+  "cached_tokens": 8064,
+  "completion_tokens": 4557,
+  "total_tokens": 19588,
+  "proxy_v1_u_025c_1o": 13540,
+  "proxy_v2_u_010c_4o": 26001,
+  "scope1_v2_cost_units": 26001.4,
+  "wall_ms": 98652.1,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The low-p_0 history is consistent with a rise from zero, while the new data decline smoothly from about 1.71 to 0.85 with no evident oscillation or systematic p_1 effect. A saturating rise multiplied by exponential decay connects both regimes and matches the nearly constant semilog slope late in the observed tail. The offset and algebraic-tail candidates test what the finite range cannot establish. The dom_1 wormhole should be rechecked on its validated low-input range; the new evidence does not refute the separate two-input c_01 concept used by dom_2 and dom_3.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "78fb87a7d34f88fa3410dbfff980da6f521275d5f5b738a63343d8a4cbd0b1a0",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0)) * exp(-decay_rate * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "decay_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          4.0
+        ],
+        "decay_rate": [
+          0.08,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical linear response is the small-input limit of a rise that is progressively suppressed by exponential decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A * k_rate and no systematic dependence on p_1.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "The response has one maximum between the historical rising regime and the observed falling regime, then approaches zero exponentially.",
+          "regime": "Across the regime gap and beyond the observed tail"
+        },
+        {
+          "expected_behavior": "The existing output scaling preserves the small-input rise without adding a new driver.",
+          "regime": "Previously validated dom_1 transfer"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "78fb87a7d34f88fa3410dbfff980da6f521275d5f5b738a63343d8a4cbd0b1a0",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0)) * exp(-decay_rate * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "decay_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          4.0
+        ],
+        "decay_rate": [
+          0.08,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same turnover may occur above a constant background; the available data do not establish a nonzero background.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The zero-input response and the far-tail plateau equal the same constant c0.",
+          "regime": "Near zero and well beyond the measured tail"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the descending tail becomes approximately linear on a semilog plot.",
+          "regime": "After the rising factor has saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "78fb87a7d34f88fa3410dbfff980da6f521275d5f5b738a63343d8a4cbd0b1a0",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * p_0 / (1.0 + k_rate * p_0)**power_b + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "power_b"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.12,
+          0.8
+        ],
+        "power_b": [
+          2.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Algebraic suppression is a competing explanation for the turnover and predicts a slower far-tail decay than the exponential model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately affine with slope A before suppression becomes appreciable.",
+          "regime": "Small p_0"
+        },
+        {
+          "expected_behavior": "The response above c0 approaches a power law with log-log slope 1 - power_b, rather than a constant semilog slope.",
+          "regime": "p_0 much larger than 1 / k_rate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "78fb87a7d34f88fa3410dbfff980da6f521275d5f5b738a63343d8a4cbd0b1a0",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k_rate * p_0, decay_rate * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "decay_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          4.0
+        ],
+        "decay_rate": [
+          0.08,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise-and-decay mechanism can be represented as a reusable kernel with separate dimensionless rise and decay inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive rise input, increasing the decay input reduces the kernel output exponentially.",
+          "regime": "Separate variation of the normalized inputs in a transfer test"
+        },
+        {
+          "expected_behavior": "With both inputs proportional to the same nonnegative driver, the response starts linearly, peaks once, and decays.",
+          "regime": "One-driver instantiation with positive rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4d58114d46a7a2a1f4754827332303fc302da77508d3054c22a1734284f13ada",
+  "started_at_utc": "2026-11-30T10:52:19.548632+00:00",
+  "ended_at_utc": "2026-11-30T10:53:58.200743+00:00"
+}

@@ -1,0 +1,256 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7dfd028cd0994f309b02e56d0775cea5",
+  "run_id": "f136fdcf7ae43010",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_22_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f136fdcf7ae43010_c0001_te6e4hcp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7dfd028cd0994f309b02e56d0775cea5",
+      "attempt_uuid": "ee8b964079ca4543b975c37cf4d2ea07",
+      "attempt_index": 1,
+      "evidence_id": "u2live_22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "48747f41722bf546692a26cae9ac2668a5c244d0ebf1837fb29f378a42cc1e8f",
+      "known_usage": {
+        "input_tokens": 11008,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4443,
+        "scope1_v2_cost_units": 21522.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21522.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b91c59e193f35a7b8bcd8185d6d58c8f7c8080c23f0f9dc1eace082d21758a58",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_22__Live_U2_Full/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ee03325755dfc2e34ba9ce934c7478d42e87962d9dd50dbc80be329f6fe97a3d",
+  "mode": "live",
+  "prompt_tokens": 11008,
+  "uncached_prompt_tokens": 2944,
+  "cached_tokens": 8064,
+  "completion_tokens": 4443,
+  "total_tokens": 15451,
+  "proxy_v1_u_025c_1o": 9403,
+  "proxy_v2_u_010c_4o": 21522,
+  "scope1_v2_cost_units": 21522.4,
+  "wall_ms": 94239.76,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active law or donor for dom_0. The response rises monotonically with d_m, but y/d_m falls from about 4.29 to 3.83, and the middle of the trace lies above the chord joining the endpoints. That pattern supports testing concavity even though an affine fit is already within tolerance. The small-d_m observations are consistent with a zero intercept, but none measures the origin. The data stop near d_m = 0.157, so they do not establish a plateau, logarithmic growth, or a persistent tail slope. There is no observed oscillation to justify a phase parameter, and d_n varies without an evident systematic effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * d_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating response to d_m explains the declining gain without requiring an offset or a d_n term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from above with finite positive slope.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau, with the gap shrinking exponentially.",
+          "regime": "d_m extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * d_m)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background can shift the response away from zero without changing the relaxation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0; measurements closer to zero can test whether c0 is distinguishable from zero.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response levels off at A + c0.",
+          "regime": "d_m extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k_rate * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response explains the declining gain without predicting a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to grow, with its slope decreasing approximately as 1/d_m rather than exponentially.",
+          "regime": "d_m well above the observed range"
+        },
+        {
+          "expected_behavior": "Varying d_n at fixed d_m produces no systematic response shift.",
+          "regime": "Matched observations at fixed d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_unit_exp_relaxation(k_rate * d_m) + c0 + slope_b * d_m",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable unit exponential relaxation kernel captures the curvature while a separate linear term allows a persistent tail slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The incremental slope tends to slope_b. A nonzero limiting slope distinguishes this model from a plateau or a logarithmic tail.",
+          "regime": "d_m well above the relaxation scale"
+        },
+        {
+          "expected_behavior": "After subtracting c0 and the linear trend, the normalized residual approaches one exponentially in the scaled driver.",
+          "regime": "Across a broader range of the scaled driver k_rate * d_m"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_unit_exp_relaxation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "48747f41722bf546692a26cae9ac2668a5c244d0ebf1837fb29f378a42cc1e8f",
+  "started_at_utc": "2026-11-30T10:53:44.140147+00:00",
+  "ended_at_utc": "2026-11-30T10:55:18.379925+00:00"
+}

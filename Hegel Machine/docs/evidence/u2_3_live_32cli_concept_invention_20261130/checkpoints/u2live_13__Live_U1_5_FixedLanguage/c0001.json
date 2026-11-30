@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7d263e1970084a7db00cead4fa14c185",
+  "run_id": "cd8d33bda26f8237",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_13_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cd8d33bda26f8237_c0001_zo6evm6s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7d263e1970084a7db00cead4fa14c185",
+      "attempt_uuid": "ced493c8419244f29140ccf044061355",
+      "attempt_index": 1,
+      "evidence_id": "u2live_13_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "985d8d72a91508672ec9bdf49dc4a572afced1bf66a39e605c7e79b6a6a9a758",
+      "known_usage": {
+        "input_tokens": 10529,
+        "cached_input_tokens": 0,
+        "output_tokens": 1853,
+        "scope1_v2_cost_units": 17941.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17941.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d273fc8a8c1060bcc8c6a77541fa5e4defd0909d4732f1007f2e540be0a5a74a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_13__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1821a72a9a6487ee1266f36765dc97b6a73bd3e1f49e753e1c563453773e9cfe",
+  "mode": "live",
+  "prompt_tokens": 10529,
+  "uncached_prompt_tokens": 10529,
+  "cached_tokens": 0,
+  "completion_tokens": 1853,
+  "total_tokens": 12382,
+  "proxy_v1_u_025c_1o": 12382,
+  "proxy_v2_u_010c_4o": 17941,
+  "scope1_v2_cost_units": 17941.0,
+  "wall_ms": 43806.85,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The lowest-c_0 observations extrapolate close to zero, while the upper tail levels off near 2.62 without a visible oscillation or sustained drift. Variation in c_1 does not visibly disrupt the smooth c_0 trend. With no existing node or donor, the portfolio starts with a zero-intercept saturation law, then tests baseline uncertainty and an alternative approach to the plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An origin-anchored tanh response captures the rise and saturation using c_0 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "c_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near 2.62 from below, with an exponentially shrinking gap.",
+          "regime": "c_0 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * c_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether the apparent zero crossing masks a constant measurement offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements converge to c0; if they converge to zero, the offset is unnecessary.",
+          "regime": "c_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The response saturates at A + c0 rather than continuing to drift.",
+          "regime": "large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * c_0 ** power_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "power_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          5.0
+        ],
+        "power_p": [
+          0.7,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized exponential saturation law tests whether the onset and tail require a power-law dependence in the decay exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The baseline-subtracted response scales as c_0 raised to power_p.",
+          "regime": "small positive c_0"
+        },
+        {
+          "expected_behavior": "The negative log of the remaining gap to the plateau scales as c_0 raised to the same power_p.",
+          "regime": "large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "985d8d72a91508672ec9bdf49dc4a572afced1bf66a39e605c7e79b6a6a9a758",
+  "started_at_utc": "2026-11-30T10:46:57.149676+00:00",
+  "ended_at_utc": "2026-11-30T10:47:40.956546+00:00"
+}

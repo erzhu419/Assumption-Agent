@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "cc08d3fd2b4846fa8a328a073ab69d1f",
+  "run_id": "838c1f40d4c47504",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_18_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8f017ec93cc1d167198c0b650c0beb13ca67a5aaa37c2c1f2c51a588d24c0a09",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_838c1f40d4c47504_c0003_5l1pz127",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cc08d3fd2b4846fa8a328a073ab69d1f",
+      "attempt_uuid": "c7e5899134314790a809d9f51972c18f",
+      "attempt_index": 1,
+      "evidence_id": "u2live_18_obs_02",
+      "base_theory_sha256": "8f017ec93cc1d167198c0b650c0beb13ca67a5aaa37c2c1f2c51a588d24c0a09",
+      "request_sha256": "c2fa590172ca4166a4d6c53f375438b78d9e225ab44fa8a15c12fdbda32e8543",
+      "known_usage": {
+        "input_tokens": 11720,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2472,
+        "scope1_v2_cost_units": 14350.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14350.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4a115247f6210ae73e892e7698f3b2a51269c51f7547fefc0e4829559d2fb4f3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_18__Live_U1_5_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e8f6ae429b4f5bee006f6815d53559b9cb3ee3b6d9c915b6c0c45e9fcbff640e",
+  "mode": "live",
+  "prompt_tokens": 11720,
+  "uncached_prompt_tokens": 3656,
+  "cached_tokens": 8064,
+  "completion_tokens": 2472,
+  "total_tokens": 14192,
+  "proxy_v1_u_025c_1o": 8144,
+  "proxy_v2_u_010c_4o": 14350,
+  "scope1_v2_cost_units": 14350.4,
+  "wall_ms": 59867.17,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical donors capture single-driver trends, but in dom_2 nearly equal g_a values yield substantially different responses as g_b varies. At comparable g_b, the response grows roughly in proportion to g_a, with some decline in response per unit g_a toward the upper end. This supports a gain interaction first and saturation as a backup. The observations reach neither zero nor a plateau, so the zero intercept is a parsimonious hypothesis rather than an observed boundary condition, and the large-g_a limits are extrapolations. The patches leave both validated donor domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8f017ec93cc1d167198c0b650c0beb13ca67a5aaa37c2c1f2c51a588d24c0a09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * g_a + B * g_a * g_b",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to g_a, with a gain that varies linearly with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, and the difference between responses at two fixed g_b levels shrinks in proportion to g_a.",
+          "regime": "g_a approaching zero"
+        },
+        {
+          "expected_behavior": "At fixed g_b, doubling g_a doubles the response. Systematic downward curvature would reject this approximation.",
+          "regime": "Fixed g_b across the observed g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8f017ec93cc1d167198c0b650c0beb13ca67a5aaa37c2c1f2c51a588d24c0a09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * g_a)) + B * g_b * (1.0 - exp(-k_rate * g_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared saturation rate explains the decline in response per unit g_a at comparable g_b, while g_b sets the saturation amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the response increases with diminishing slope. The fractional approach to saturation follows the same curve at every g_b.",
+          "regime": "Sweeps of g_a at several fixed g_b levels"
+        },
+        {
+          "expected_behavior": "At fixed g_b, the response approaches A + B * g_b rather than growing without bound.",
+          "regime": "g_a substantially above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8f017ec93cc1d167198c0b650c0beb13ca67a5aaa37c2c1f2c51a588d24c0a09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * g_a)) + B * g_b * (1.0 - exp(-k_rate * g_a)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common additive baseline may persist independently of the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All g_b levels converge to the same baseline c0. Distinct limiting values across g_b would reject this model.",
+          "regime": "Measurements at or very near g_a = 0"
+        },
+        {
+          "expected_behavior": "At fixed g_b, the response approaches c0 + A + B * g_b.",
+          "regime": "g_a substantially above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c2fa590172ca4166a4d6c53f375438b78d9e225ab44fa8a15c12fdbda32e8543",
+  "started_at_utc": "2026-11-30T10:51:21.735443+00:00",
+  "ended_at_utc": "2026-11-30T10:52:21.602626+00:00"
+}

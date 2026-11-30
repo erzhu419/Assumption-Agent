@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4638cea909f94b23b8bb7383a2fccc58",
+  "run_id": "c718d5f21707ab07",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_14_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c718d5f21707ab07_c0001_oiel2oc4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4638cea909f94b23b8bb7383a2fccc58",
+      "attempt_uuid": "770120a105d948f99829ecd835905e22",
+      "attempt_index": 1,
+      "evidence_id": "u2live_14_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "191e4c8ec2d3fbb1e728aec55ee3967aee62d021f9ac4b38d5ee739a4f470f65",
+      "known_usage": {
+        "input_tokens": 10522,
+        "cached_input_tokens": 0,
+        "output_tokens": 1087,
+        "scope1_v2_cost_units": 14870.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14870.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "102ada9ad6f56b70a6cbb500c168aed8180f318be41a7b03dd961ea28a790dc0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_14__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3ba5d9ef2e74309bd84fb1f5dc29d2956fab7f2aa365dbb678953e2d5ae4c6bc",
+  "mode": "live",
+  "prompt_tokens": 10522,
+  "uncached_prompt_tokens": 10522,
+  "cached_tokens": 0,
+  "completion_tokens": 1087,
+  "total_tokens": 11609,
+  "proxy_v1_u_025c_1o": 11609,
+  "proxy_v2_u_010c_4o": 14870,
+  "scope1_v2_cost_units": 14870.0,
+  "wall_ms": 27989.87,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor for dom_0. The smallest positive w_p values are consistent with a near-linear rise from zero, and the upper tail levels off near 2.33 without oscillation or visible drift. The intermediate rise is consistent with a hyperbolic tangent, and the data show no clear systematic dependence on w_q. The zero-intercept law is ranked first because the low-end observations support it; the offset variant tests the baseline because no measurement was taken at exactly w_p = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-intercept hyperbolic tangent captures the rise and plateau using w_p alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and is approximately linear, with an initial slope near 2.9.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near 2.33, with the gap to the plateau shrinking exponentially.",
+          "regime": "w_p extends beyond the observed upper range"
+        },
+        {
+          "expected_behavior": "Varying w_q does not systematically change the response.",
+          "regime": "w_p is held fixed while w_q varies within its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine offset tests whether the same saturation law needs a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response intercept is c0. If the fitted offset is meaningful, measurements closer to zero should reproduce it.",
+          "regime": "Independent measurements at and near w_p = 0"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 exponentially, so the plateau-to-baseline difference is A.",
+          "regime": "w_p is large and positive"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "191e4c8ec2d3fbb1e728aec55ee3967aee62d021f9ac4b38d5ee739a4f470f65",
+  "started_at_utc": "2026-11-30T10:47:25.604714+00:00",
+  "ended_at_utc": "2026-11-30T10:47:53.594596+00:00"
+}

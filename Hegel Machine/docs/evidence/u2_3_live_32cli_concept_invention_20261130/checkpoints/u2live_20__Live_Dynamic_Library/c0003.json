@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "64e932b9d78f4abc8085b396769daa09",
+  "run_id": "8a78fe5d3b300a67",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "be3e0ff3aae326f4ef1ebabdbdd78ded1e2fe272967fbd52a5cc4cdf9857e77d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8a78fe5d3b300a67_c0003_76qv2o46",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "64e932b9d78f4abc8085b396769daa09",
+      "attempt_uuid": "72a6ad703e204b00a8227bc245497803",
+      "attempt_index": 1,
+      "evidence_id": "u2live_20_obs_02",
+      "base_theory_sha256": "be3e0ff3aae326f4ef1ebabdbdd78ded1e2fe272967fbd52a5cc4cdf9857e77d",
+      "request_sha256": "7ddf5f08fcedca5eafee41af55fb36ebb93f8793ff4511b444bf7b6d989a3a02",
+      "known_usage": {
+        "input_tokens": 12877,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3347,
+        "scope1_v2_cost_units": 19007.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19007.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cfbc3a8b3fa78ce38ecb69715e73102801bb6b48d781d0a7f280154d11ce94d5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_20__Live_Dynamic_Library/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "169b368fb121c1a1eb9b80dd1b28e8a9736bbb5e62af37bc8e61e5070097fa16",
+  "mode": "live",
+  "prompt_tokens": 12877,
+  "uncached_prompt_tokens": 4813,
+  "cached_tokens": 8064,
+  "completion_tokens": 3347,
+  "total_tokens": 16224,
+  "proxy_v1_u_025c_1o": 10176,
+  "proxy_v2_u_010c_4o": 19007,
+  "scope1_v2_cost_units": 19007.4,
+  "wall_ms": 76951.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical nodes describe single-driver affine responses. In dom_2, near r_u = 0.035, y rises from about 0.216 to 0.436 as r_w rises from 0.267 to 1.794, despite little change in r_u. At r_w near 0.267, y/r_u falls from about 6.25 to 5.51 as r_u increases, suggesting curvature beyond a constant gain. The donor laws do not capture this modulation. The candidates test a proportional interaction, a shared saturating response, and a baseline offset. No sample is at r_u = 0 or far enough into the tail to establish either the intercept or the asymptote, and the data show no evidence of oscillation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "be3e0ff3aae326f4ef1ebabdbdd78ded1e2fe272967fbd52a5cc4cdf9857e77d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "r_u * (A + B_w * r_w)",
+      "linear_parameters": [
+        "A",
+        "B_w"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range, r_w changes the gain of a response proportional to r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed r_w, doubling r_u doubles y.",
+          "regime": "Matched r_w within the observed r_u range"
+        },
+        {
+          "expected_behavior": "y approaches zero, and its initial slope increases with r_w.",
+          "regime": "r_u approaches zero from above at fixed r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "be3e0ff3aae326f4ef1ebabdbdd78ded1e2fe272967fbd52a5cc4cdf9857e77d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B_w * r_w) * c_exp_rise(k_rate * r_u)",
+      "linear_parameters": [
+        "A",
+        "B_w"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable exponential rise describes the curvature in r_u, while r_w changes the amplitude but not the rise rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed r_w, y divided by r_u decreases as r_u increases. Curves at different r_w collapse after division by their fitted amplitudes.",
+          "regime": "Sweeps of r_u at several fixed r_w values"
+        },
+        {
+          "expected_behavior": "At fixed r_w, y approaches A + B_w * r_w rather than continuing to grow linearly.",
+          "regime": "r_u well beyond the measured range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "be3e0ff3aae326f4ef1ebabdbdd78ded1e2fe272967fbd52a5cc4cdf9857e77d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B_w * r_w) * (1.0 - exp(-k_rate * r_u)) + c0",
+      "linear_parameters": [
+        "A",
+        "B_w",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common baseline may remain when the gain-modulated exponential response is zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All curves extrapolate to the same baseline c0, independent of r_w.",
+          "regime": "Measurements at r_u equal to zero across several r_w values"
+        },
+        {
+          "expected_behavior": "Subtracting c0 and dividing by A + B_w * r_w yields the same exponential rise at each r_w.",
+          "regime": "Matched sweeps of r_u at different r_w values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7ddf5f08fcedca5eafee41af55fb36ebb93f8793ff4511b444bf7b6d989a3a02",
+  "started_at_utc": "2026-11-30T10:50:52.649780+00:00",
+  "ended_at_utc": "2026-11-30T10:52:09.601333+00:00"
+}

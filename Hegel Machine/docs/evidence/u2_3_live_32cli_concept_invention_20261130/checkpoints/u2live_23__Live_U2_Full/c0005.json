@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "b9162f5271a846aa978bd21dc73c747c",
+  "run_id": "d7c6b43f5ad41447",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "ff2d45001aeadf0c1ebf203fd908dfd0f2b5fef50aef7ac2082a56eba37271ca",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d7c6b43f5ad41447_c0005_lac4vq4u",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b9162f5271a846aa978bd21dc73c747c",
+      "attempt_uuid": "bc2a1617ed5e4448b3eb95e9c3a335f5",
+      "attempt_index": 1,
+      "evidence_id": "u2live_23_obs_04",
+      "base_theory_sha256": "ff2d45001aeadf0c1ebf203fd908dfd0f2b5fef50aef7ac2082a56eba37271ca",
+      "request_sha256": "69dc6f2a42960b16da0b85010d77dd2b83dcb79fa8267882aacd5e682deb158e",
+      "known_usage": {
+        "input_tokens": 14650,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3353,
+        "scope1_v2_cost_units": 20804.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20804.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5858264d6c83f42d880545f11292c9fa7e59564387dc1e724a509438ec387fe3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_23__Live_U2_Full/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "556872c2801a0517b1cfc459e75c72cffb6a64ee04e151d4dbe9c9ae97ff4f8c",
+  "mode": "live",
+  "prompt_tokens": 14650,
+  "uncached_prompt_tokens": 6586,
+  "cached_tokens": 8064,
+  "completion_tokens": 3353,
+  "total_tokens": 18003,
+  "proxy_v1_u_025c_1o": 11955,
+  "proxy_v2_u_010c_4o": 20804,
+  "scope1_v2_cost_units": 20804.4,
+  "wall_ms": 77665.77,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Historical dom_0 measurements are consistent with a steep rise from zero, while the new measurements peak near n_p = 1.3 and then decline with an approximately exponential tail. The old linear law captures the initial slope but cannot account for the turnover. Saturating activation multiplied by exponential attenuation explains both regimes without a breakpoint or an oscillatory phase. The zero-intercept form comes first because the historical trend extrapolates close to zero; the affine backup tests for a background that the observed tail does not yet resolve. Reverify the historical dom_0 fit and the validated dom_1 transfer after revision, without changing the unrelated dom_2-to-dom_3 mapping.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ff2d45001aeadf0c1ebf203fd908dfd0f2b5fef50aef7ac2082a56eba37271ca",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * n_p)) * exp(-decay_rate * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "decay_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          5.0
+        ],
+        "decay_rate": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical linear rise is the small-input limit of a single mechanism: activation saturates while exponential attenuation drives the decline beyond the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to zero with positive initial slope A * k_rate, without a systematic dependence on n_q.",
+          "regime": "Historical small n_p and the approach to zero"
+        },
+        {
+          "expected_behavior": "The curve rises smoothly to one maximum near n_p = 1.3, then falls. Farther out, its log slope approaches -decay_rate.",
+          "regime": "The gap between observations, the current peak, and the high-n_p tail"
+        },
+        {
+          "expected_behavior": "Applying the validated output scale to the revised prediction at n_p = f_1 continues to explain the historical dom_1 observations within tolerance.",
+          "regime": "Historical dom_1 under the validated wormhole"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ff2d45001aeadf0c1ebf203fd908dfd0f2b5fef50aef7ac2082a56eba37271ca",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * n_p)) * exp(-decay_rate * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "decay_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          5.0
+        ],
+        "decay_rate": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decline follow the same activation and attenuation mechanism, but a constant background may shift both the origin and the far-tail limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements approaching zero and measurements well beyond the observed tail converge to the same fitted baseline c0.",
+          "regime": "Near-origin and far-tail measurements"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the response still has a single maximum and approaches an exponential decay on the descending branch.",
+          "regime": "Turnover and descending branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ff2d45001aeadf0c1ebf203fd908dfd0f2b5fef50aef7ac2082a56eba37271ca",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_activation(k_rate * n_p, decay_rate * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "decay_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          5.0
+        ],
+        "decay_rate": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable operator separates the dimensionless activation and attenuation inputs; in dom_0 both inputs are set by n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The operator predicts the historical rise, a single peak, and a falling tail, with no separate regime threshold.",
+          "regime": "Held-out dom_0 measurements spanning both observed regimes"
+        },
+        {
+          "expected_behavior": "At fixed activation input, increasing the attenuation input by delta multiplies the response by exp(-delta). At fixed attenuation, increasing activation yields a saturating rise.",
+          "regime": "Any candidate transfer domain where the two inputs can be varied independently"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_activation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "69dc6f2a42960b16da0b85010d77dd2b83dcb79fa8267882aacd5e682deb158e",
+  "started_at_utc": "2026-11-30T10:58:03.759314+00:00",
+  "ended_at_utc": "2026-11-30T10:59:21.425096+00:00"
+}

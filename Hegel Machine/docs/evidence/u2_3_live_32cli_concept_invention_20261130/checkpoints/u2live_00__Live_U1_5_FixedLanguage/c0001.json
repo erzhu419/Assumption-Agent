@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3d07baa5ac714aabb610408a93b758c1",
+  "run_id": "4a42b0f90ebcfbb5",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a42b0f90ebcfbb5_c0001_kobaqr8f",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3d07baa5ac714aabb610408a93b758c1",
+      "attempt_uuid": "7009d034dd6e44978207cdcd37d1a1fb",
+      "attempt_index": 1,
+      "evidence_id": "u2live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ba2967064ceed511a41d55ee10f8cbebab3d5c5901fe91ba11436af12c3137cd",
+      "known_usage": {
+        "input_tokens": 10640,
+        "cached_input_tokens": 0,
+        "output_tokens": 4366,
+        "scope1_v2_cost_units": 28104.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28104.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b5504b9d1a64dbd515bf0ddd059a95bf38ff6967c5eadb5a851faf5c0e1a7fb9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_00__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e47a2c8fe857ef877dd114f8ea71dbd61ba6586ff5a1029b4d28e703d84e7880",
+  "mode": "live",
+  "prompt_tokens": 10640,
+  "uncached_prompt_tokens": 10640,
+  "cached_tokens": 0,
+  "completion_tokens": 4366,
+  "total_tokens": 15006,
+  "proxy_v1_u_025c_1o": 15006,
+  "proxy_v2_u_010c_4o": 28104,
+  "scope1_v2_cost_units": 28104.0,
+  "wall_ms": 114742.22,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises rapidly with v_a, peaks near 1, and then falls from about 1.59 to 0.41 without a second turning point. The first measurement is at v_a = 0.079, not at the origin; the steep early rise is consistent with a zero intercept. The tail is still declining, so it does not establish a nonzero baseline. Nearby observations with differing v_b show no clear systematic shift. With no active node or compatible donor, the portfolio tests a minimal one-driver pulse first, then separates uncertainty about the baseline from uncertainty about how activation saturates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * v_a)) * exp(-d_rate * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ],
+        "d_rate": [
+          0.05,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains the single peak and the long declining tail without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as v_a approaches zero from above.",
+          "regime": "Near v_a = 0"
+        },
+        {
+          "expected_behavior": "The response has one maximum near v_a = 1. Beyond the peak it remains positive, approaches zero, and its logarithmic slope tends to -d_rate.",
+          "regime": "Peak and late tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * v_a)) * exp(-d_rate * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ],
+        "d_rate": [
+          0.05,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay pulse sits on a constant background that the observed tail has not yet reached.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at the origin rather than being forced through zero.",
+          "regime": "Near v_a = 0"
+        },
+        {
+          "expected_behavior": "The far tail approaches the same c0 measured at the origin, while the magnitude of the baseline-subtracted response decays exponentially.",
+          "regime": "Far beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - (1.0 + k_rate * v_a)**(-shape_p)) * exp(-d_rate * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ],
+        "d_rate": [
+          0.05,
+          1.2
+        ],
+        "shape_p": [
+          0.25,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Activation approaches saturation as a power law rather than exponentially, changing the shape of the shoulder while preserving exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A * k_rate * shape_p, and the response passes through zero.",
+          "regime": "Near v_a = 0"
+        },
+        {
+          "expected_behavior": "After removing the exponential attenuation, the deficit from the saturation level A decreases as v_a to the power -shape_p, not exponentially.",
+          "regime": "Beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ba2967064ceed511a41d55ee10f8cbebab3d5c5901fe91ba11436af12c3137cd",
+  "started_at_utc": "2026-11-30T10:42:18.351484+00:00",
+  "ended_at_utc": "2026-11-30T10:44:11.569557+00:00"
+}

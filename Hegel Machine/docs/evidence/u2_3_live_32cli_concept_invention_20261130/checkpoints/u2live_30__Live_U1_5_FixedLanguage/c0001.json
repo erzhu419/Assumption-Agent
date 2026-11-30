@@ -1,0 +1,195 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "577a241445e74a569e9850be0773b734",
+  "run_id": "6a4037afa2ee7dc1",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_30_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6a4037afa2ee7dc1_c0001_mpmyy0qy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "577a241445e74a569e9850be0773b734",
+      "attempt_uuid": "b4b7cbd2f8f64b66a306caf38b0b504b",
+      "attempt_index": 1,
+      "evidence_id": "u2live_30_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "98069da11f0ae133dd488bacda494d8a491409810f518a497bd5a9bee777ac95",
+      "known_usage": {
+        "input_tokens": 10528,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1694,
+        "scope1_v2_cost_units": 10046.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10046.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5402f3dbb20ac627545830ec6c42c5f7c5fef11cee6c2fb832ba4446c0adb807",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_30__Live_U1_5_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f8e913080ac41ae91d6ace9fd6f7b69ee4ceb45365ac8e75c6c72172f4361483",
+  "mode": "live",
+  "prompt_tokens": 10528,
+  "uncached_prompt_tokens": 2464,
+  "cached_tokens": 8064,
+  "completion_tokens": 1694,
+  "total_tokens": 12222,
+  "proxy_v1_u_025c_1o": 6174,
+  "proxy_v2_u_010c_4o": 10046,
+  "scope1_v2_cost_units": 10046.4,
+  "wall_ms": 39400.26,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active law or donor for dom_0. The response rises steeply with c_0, then flattens near 2.30 without a visible oscillation. The smallest observations are consistent with an origin crossing, but none is at zero, so the zero-intercept exponential ranks first and the free-baseline version tests that extrapolation. The final candidate tests an additive c_1 effect rather than assuming that c_1 drives the small residual variation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation explains the rise and plateau without an intercept or a contribution from c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near 2.3 from below, and its slope decays exponentially toward zero.",
+          "regime": "c_0 extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * c_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline can account for a nonzero origin response while preserving the single exponential approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0; a reproducibly nonzero limit distinguishes this model from the zero-intercept law.",
+          "regime": "New measurements at or closer to c_0 = 0"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 with no persistent tail drift.",
+          "regime": "c_0 extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * c_0)) + c0 + slope_b * c_1",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive c_1 term tests whether the second feature explains residual variation without changing the relaxation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference is proportional to the difference in c_1, with the same proportionality at every fixed c_0. No reproducible difference supports the simpler models.",
+          "regime": "Matched c_0 measurements spanning different c_1 values"
+        },
+        {
+          "expected_behavior": "Each fixed c_1 level approaches its own plateau, with plateau differences given by the same additive term.",
+          "regime": "Large c_0 at two or more fixed c_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "98069da11f0ae133dd488bacda494d8a491409810f518a497bd5a9bee777ac95",
+  "started_at_utc": "2026-11-30T10:55:49.776956+00:00",
+  "ended_at_utc": "2026-11-30T10:56:29.177227+00:00"
+}

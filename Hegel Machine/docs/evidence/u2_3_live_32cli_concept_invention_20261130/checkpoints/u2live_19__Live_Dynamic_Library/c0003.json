@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7584c14cecc5412582e95a5a089a680d",
+  "run_id": "faf2c0e52bbe3ac1",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_19_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "aa514af78b395545923d36948ebfd83293f5c41312038a787ffab58673a59e6d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_faf2c0e52bbe3ac1_c0003_iv8dz22x",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7584c14cecc5412582e95a5a089a680d",
+      "attempt_uuid": "fe9e243155da4589b92d4bbd23896969",
+      "attempt_index": 1,
+      "evidence_id": "u2live_19_obs_02",
+      "base_theory_sha256": "aa514af78b395545923d36948ebfd83293f5c41312038a787ffab58673a59e6d",
+      "request_sha256": "c8f01ec237a017733a50182a75bab12b0cf4f2c2a936b54d1426f49a89686c61",
+      "known_usage": {
+        "input_tokens": 12833,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4207,
+        "scope1_v2_cost_units": 22403.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22403.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4ec32a6d3a24578802b91b3c101cb3ad76bcc06fa3735198b1666d5d4fd4f04d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_19__Live_Dynamic_Library/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e38accb7fce40edf766b06f0406da8239ffe4af095a2d82b3de492dda8b030cc",
+  "mode": "live",
+  "prompt_tokens": 12833,
+  "uncached_prompt_tokens": 4769,
+  "cached_tokens": 8064,
+  "completion_tokens": 4207,
+  "total_tokens": 17040,
+  "proxy_v1_u_025c_1o": 10992,
+  "proxy_v2_u_010c_4o": 22403,
+  "scope1_v2_cost_units": 22403.4,
+  "wall_ms": 94271.18,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor nodes use one driver, but dom_2 shows a strong second-feature effect: near b_u = 0.09, y ranges from about 0.48 to 0.92 as b_v varies. A donor rescaling would miss that dependence. At comparable b_v, y/b_u declines modestly as b_u rises, motivating curvature as a backup to the simpler gain-modulated linear law. The observed range neither reaches b_u = 0 nor establishes a large-b_u plateau, so the intercept and saturation remain testable alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aa514af78b395545923d36948ebfd83293f5c41312038a787ffab58673a59e6d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + gain_b * b_v) * b_u",
+      "linear_parameters": [
+        "A",
+        "gain_b"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, b_v modifies the gain on b_u rather than acting as an independent offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, y is proportional to b_u and tends to zero as b_u tends to zero.",
+          "regime": "Near-zero driver with b_v held fixed"
+        },
+        {
+          "expected_behavior": "The slope of y versus b_v is proportional to b_u.",
+          "regime": "Sweeps of b_v at several fixed positive b_u values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "aa514af78b395545923d36948ebfd83293f5c41312038a787ffab58673a59e6d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + gain_b * b_v) * c_exp_onset(k_rate * b_u)",
+      "linear_parameters": [
+        "A",
+        "gain_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed gain decline at similar b_v may reflect an exponential onset. The onset kernel is reusable separately from the domain-specific gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and is approximately linear in b_u.",
+          "regime": "Near-zero driver at fixed b_v"
+        },
+        {
+          "expected_behavior": "The incremental response to b_u falls, and y approaches a plateau whose height varies affinely with b_v.",
+          "regime": "Larger b_u than observed, at fixed b_v and positive fitted gain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_onset",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1.0 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "aa514af78b395545923d36948ebfd83293f5c41312038a787ffab58673a59e6d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + gain_b * b_v) * (1.0 - exp(-k_rate * b_u)) + c0",
+      "linear_parameters": [
+        "A",
+        "gain_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common additive baseline may coexist with a saturating response whose amplitude depends on b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All curves approach the same c0 as b_u tends to zero, regardless of b_v.",
+          "regime": "Near-zero b_u measured across several b_v values"
+        },
+        {
+          "expected_behavior": "After subtracting c0 and normalizing by the fitted gain, the curves at different b_v share one onset rate.",
+          "regime": "Driver sweeps at several fixed b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c8f01ec237a017733a50182a75bab12b0cf4f2c2a936b54d1426f49a89686c61",
+  "started_at_utc": "2026-11-30T10:50:53.223358+00:00",
+  "ended_at_utc": "2026-11-30T10:52:27.494557+00:00"
+}

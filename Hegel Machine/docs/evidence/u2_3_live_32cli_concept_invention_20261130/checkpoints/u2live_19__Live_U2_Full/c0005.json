@@ -1,0 +1,251 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "bf8c834b9b4146348aa4322580687f12",
+  "run_id": "1f1ec7aba6bc0be4",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "e35f448358f4f8923162a4339a314334ece7ebe3e0b96ac2967c4d2eb80c7e5e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1f1ec7aba6bc0be4_c0005_l2aptc74",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bf8c834b9b4146348aa4322580687f12",
+      "attempt_uuid": "18358831bfa54c1caff616033687ab57",
+      "attempt_index": 1,
+      "evidence_id": "u2live_19_obs_04",
+      "base_theory_sha256": "e35f448358f4f8923162a4339a314334ece7ebe3e0b96ac2967c4d2eb80c7e5e",
+      "request_sha256": "ebd38f9bb1035067e41c68e8fe2e64db3e27d1609b5cf1d586303c7fbb7d946b",
+      "known_usage": {
+        "input_tokens": 14623,
+        "cached_input_tokens": 0,
+        "output_tokens": 4112,
+        "scope1_v2_cost_units": 31071.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31071.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "426c1391242bfd1c821cdacb03492fe6d361320b9d784dd287db15ce7c1ca942",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_19__Live_U2_Full/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ed640411f472ad9ae66c5bb2115a3481c8cb86e57b60a43e981609bbf4416aea",
+  "mode": "live",
+  "prompt_tokens": 14623,
+  "uncached_prompt_tokens": 14623,
+  "cached_tokens": 0,
+  "completion_tokens": 4112,
+  "total_tokens": 18735,
+  "proxy_v1_u_025c_1o": 18735,
+  "proxy_v2_u_010c_4o": 31071,
+  "scope1_v2_cost_units": 31071.0,
+  "wall_ms": 96275.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 response approaches the origin approximately linearly. The new data rise to about 1.76 near n_p = 1.4 and then fall smoothly to about 0.95 at n_p = 4.72, with no clear modulation by n_q. The declining tail is approximately exponential over the observed range, so the simplest candidate combines a saturating rise with exponential decay. The backups distinguish a persistent background from a mismatch that affects the origin but vanishes in the tail. The validated dom_1 wormhole supports rechecking the shared near-origin behavior, but dom_1 has not yet been observed through the turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e35f448358f4f8923162a4339a314334ece7ebe3e0b96ac2967c4d2eb80c7e5e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * n_p)) * exp(-k_decay * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.5,
+          3.0
+        ],
+        "k_decay": [
+          0.08,
+          0.55
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rise that saturates under an exponential decay envelope explains both the historical near-origin slope and the newly observed peak and decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A * k_rise and has no systematic dependence on n_q at fixed n_p.",
+          "regime": "Near n_p = 0"
+        },
+        {
+          "expected_behavior": "There is exactly one maximum, near the observed turnover at n_p = 1.4. Far beyond the peak, the log-response slope approaches -k_decay without a second rise.",
+          "regime": "From the turnover into the high-n_p tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e35f448358f4f8923162a4339a314334ece7ebe3e0b96ac2967c4d2eb80c7e5e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * n_p)) * exp(-k_decay * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.5,
+          3.0
+        ],
+        "k_decay": [
+          0.08,
+          0.55
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same transient may sit on a constant background; the observed tail is not long enough to establish whether that background is zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The near-origin limit and the far-tail limit equal the same fitted c0. If c0 is distinguishable from zero, measurements at both boundaries should recover it.",
+          "regime": "Near n_p = 0 and well beyond the current high-n_p observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e35f448358f4f8923162a4339a314334ece7ebe3e0b96ac2967c4d2eb80c7e5e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A_slow * exp(-k_decay * n_p) - A_fast * exp(-(k_rise + k_decay) * n_p)",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.5,
+          3.0
+        ],
+        "k_decay": [
+          0.08,
+          0.55
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two exponential contributions with independent amplitudes allow incomplete cancellation at the origin without requiring a persistent background.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A_slow - A_fast, which the historical data should constrain to be small.",
+          "regime": "Near n_p = 0"
+        },
+        {
+          "expected_behavior": "Any initial amplitude mismatch decays away, leaving the slow exponential and no constant background.",
+          "regime": "Beyond the observed high-n_p tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e35f448358f4f8923162a4339a314334ece7ebe3e0b96ac2967c4d2eb80c7e5e",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_transient_peak(k_rise * n_p, k_decay * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.5,
+          3.0
+        ],
+        "k_decay": [
+          0.08,
+          0.55
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating rise and decaying envelope form a reusable dimensionless kernel with separate rate scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After fitting each domain's amplitude and two rate scales, responses agree at matched dimensionless rise and decay inputs. A persistent baseline or repeated peaks would refute this transfer.",
+          "regime": "Independent broad-range measurements in a candidate transfer domain, including dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ebd38f9bb1035067e41c68e8fe2e64db3e27d1609b5cf1d586303c7fbb7d946b",
+  "started_at_utc": "2026-11-30T10:53:37.341241+00:00",
+  "ended_at_utc": "2026-11-30T10:55:13.616921+00:00"
+}

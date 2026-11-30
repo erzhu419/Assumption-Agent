@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6c13db44921b42f3b5f9cbb2bbb54194",
+  "run_id": "75c0328588708ea7",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_75c0328588708ea7_c0001_5s5vu7zp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6c13db44921b42f3b5f9cbb2bbb54194",
+      "attempt_uuid": "c80e269ffc684ea189fe2f1ba0b9793d",
+      "attempt_index": 1,
+      "evidence_id": "u2live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "17101b377f21131c403f67aaad7755cfc8213fc1e463e8231b8bafed8f1a20fd",
+      "known_usage": {
+        "input_tokens": 11472,
+        "cached_input_tokens": 0,
+        "output_tokens": 2577,
+        "scope1_v2_cost_units": 21780.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21780.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1c3a2928dab83544c77bacec9dc6b997e45692acd2af77926af0ebfe35c00cd2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_12__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce23dc0086c69241f9ce13f4ea7f6571b772656d90f9cc774bbe85bdf539b058",
+  "mode": "live",
+  "prompt_tokens": 11472,
+  "uncached_prompt_tokens": 11472,
+  "cached_tokens": 0,
+  "completion_tokens": 2577,
+  "total_tokens": 14049,
+  "proxy_v1_u_025c_1o": 14049,
+  "proxy_v2_u_010c_4o": 21780,
+  "scope1_v2_cost_units": 21780.0,
+  "wall_ms": 62246.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first observations have similar y/v_a ratios, consistent with a zero intercept, although the origin was not sampled. The response then flattens near 2.23 despite variation in v_b, making v_a the parsimonious driver. There are no active nodes, concepts, or donors. The ranked candidates test a reusable zero-intercept saturation, an affine baseline, and an alternative law with a distinct tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_odd_saturation(k_rate * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable normalized tanh response explains the approximately linear onset and the smooth approach to a plateau without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope as v_a decreases to zero.",
+          "regime": "New observations near v_a = 0"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near the observed tail level of 2.23, with the remaining gap decaying exponentially.",
+          "regime": "v_a beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing v_b produces no systematic change in the response.",
+          "regime": "Matched observations at fixed v_a and varied v_b"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_odd_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "tanh(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline tests whether the apparently zero intercept is an artifact of having no measurements at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted c0 rather than necessarily approaching zero.",
+          "regime": "New observations near v_a = 0"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 without an upward or downward drift.",
+          "regime": "Large v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * v_a - k_curve * v_a**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_curve"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ],
+        "k_curve": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating relaxation whose rate increases with v_a is an alternative explanation for the rapid flattening.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a finite initial slope A * k_rate and an intercept c0.",
+          "regime": "New observations near v_a = 0"
+        },
+        {
+          "expected_behavior": "If k_curve is positive, the log of the remaining gap to the plateau bends downward rather than tending to a straight line.",
+          "regime": "Precise measurements in the upper tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "17101b377f21131c403f67aaad7755cfc8213fc1e463e8231b8bafed8f1a20fd",
+  "started_at_utc": "2026-11-30T10:46:59.600275+00:00",
+  "ended_at_utc": "2026-11-30T10:48:01.847248+00:00"
+}

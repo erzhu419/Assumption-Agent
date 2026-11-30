@@ -1,0 +1,252 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "4226a49e9ec74021810c65951f78a3ae",
+  "run_id": "061be427a02681a5",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_16_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "01d583f9cf6df22623ac81cf239b50e8ef0643f5857312c9526dedfc864c4037",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_061be427a02681a5_c0005_4vs2f4dd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4226a49e9ec74021810c65951f78a3ae",
+      "attempt_uuid": "dee726352a7f46ec981b7f00486dfab7",
+      "attempt_index": 1,
+      "evidence_id": "u2live_16_obs_04",
+      "base_theory_sha256": "01d583f9cf6df22623ac81cf239b50e8ef0643f5857312c9526dedfc864c4037",
+      "request_sha256": "ef4decffd129f8d56c4274375c148c4e5c28297c749351d985a6c4e346ef9bc2",
+      "known_usage": {
+        "input_tokens": 15025,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4620,
+        "scope1_v2_cost_units": 26247.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26247.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1136d1f125d9edab413c1c7ea7710d7d1e7bd9d33c61e277aebe8e0c8c4d5336",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_16__Live_U2_Full/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a9353c22067a4b5347841e14262a241b750e2e9fb99054b1d294fa03483bc94e",
+  "mode": "live",
+  "prompt_tokens": 15025,
+  "uncached_prompt_tokens": 6961,
+  "cached_tokens": 8064,
+  "completion_tokens": 4620,
+  "total_tokens": 19645,
+  "proxy_v1_u_025c_1o": 13597,
+  "proxy_v2_u_010c_4o": 26247,
+  "scope1_v2_cost_units": 26247.4,
+  "wall_ms": 104419.84,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 response is consistent with a near-zero intercept and a positive initial slope. The new response peaks near p_0 = 1.4 and declines smoothly to about 1.10 at p_0 = 4.76. The upper tail is approximately log-linear, favoring exponential attenuation, but it does not establish a zero asymptote or rule out slower power-law decay. There is no clear systematic p_1 dependence. The dom_1 affine transfer should be reverified on its historical observations; those observations do not test the turnover. The validated two-input concept c_01 in dom_2 and dom_3 has distinct evidence and should not be revised on the basis of this conflict.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "01d583f9cf6df22623ac81cf239b50e8ef0643f5857312c9526dedfc864c4037",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0)) * exp(-d_rate * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          3.0
+        ],
+        "d_rate": [
+          0.08,
+          0.55
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains both the historical near-linear response and the new declining regime without an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with initial slope A * k_rate and no systematic dependence on p_1.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum between p_0 = 1.2 and p_0 = 1.6, followed by a decline whose logarithmic slope approaches -d_rate.",
+          "regime": "Across the observed turnover and into the high-p_0 tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "01d583f9cf6df22623ac81cf239b50e8ef0643f5857312c9526dedfc864c4037",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * p_0)) * exp(-d_rate * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          3.0
+        ],
+        "d_rate": [
+          0.08,
+          0.55
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine backup allows a constant measurement baseline shared by the low- and high-driver regimes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The zero-driver response and the far-tail limit approach the same fitted baseline c0.",
+          "regime": "Independent measurements near p_0 = 0 and well beyond the observed tail"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the logarithm of the positive tail becomes approximately linear in p_0.",
+          "regime": "High p_0 after the rise factor has saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "01d583f9cf6df22623ac81cf239b50e8ef0643f5857312c9526dedfc864c4037",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * p_0 / (1.0 + k_lin * abs(p_0) + k_tail * abs(p_0)**2.5) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_lin",
+        "k_tail"
+      ],
+      "parameter_constraints": {
+        "k_lin": [
+          0.0,
+          4.0
+        ],
+        "k_tail": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational turnover tests whether the observed decline is the beginning of a power-law tail rather than an exponential one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately c0 + A * p_0.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "The baseline-subtracted response approaches a p_0**(-1.5) decay, so its logarithmic slope with respect to p_0 flattens toward zero rather than remaining negative and constant.",
+          "regime": "p_0 well beyond 4.76"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "01d583f9cf6df22623ac81cf239b50e8ef0643f5857312c9526dedfc864c4037",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Separate the saturating rise and exponential attenuation into a reusable kernel whose amplitude can be fitted independently in each application.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing only amplitude preserves the peak position and the normalized tail shape. A domain that agrees only on the initial slope does not establish transfer of the kernel.",
+          "regime": "A prospective amplitude-only transfer measured both before and after the turnover"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1.0 - exp(-k_rate * __a0)) * exp(-d_rate * __a0)",
+        "parameter_names": [
+          "k_rate",
+          "d_rate"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "d_rate": [
+            0.08,
+            0.55
+          ],
+          "k_rate": [
+            0.5,
+            3.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ef4decffd129f8d56c4274375c148c4e5c28297c749351d985a6c4e346ef9bc2",
+  "started_at_utc": "2026-11-30T10:52:19.558229+00:00",
+  "ended_at_utc": "2026-11-30T10:54:03.978081+00:00"
+}

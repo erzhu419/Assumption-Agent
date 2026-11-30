@@ -1,0 +1,174 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c416b68cde6a41adb7f2bbd450f914fa",
+  "run_id": "75df0240836cbb82",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_10_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_75df0240836cbb82_c0001_ue_quauc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c416b68cde6a41adb7f2bbd450f914fa",
+      "attempt_uuid": "d633463ce8fa4ef9b434e579fc129d7c",
+      "attempt_index": 1,
+      "evidence_id": "u2live_10_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f44bdd8707bfd342683614dae218be82115d9c95d367829f2e64cf0bc95b685b",
+      "known_usage": {
+        "input_tokens": 11467,
+        "cached_input_tokens": 0,
+        "output_tokens": 2020,
+        "scope1_v2_cost_units": 19547.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19547.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "16f8a745ce32b597356a0603742b655bb4173948ad880cef7fe925fb64170cda",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_10__Live_Dynamic_Library/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e451a84c3c9aa25ad5919f013a2a9930cacc62963d2dabd834d381645a131cd7",
+  "mode": "live",
+  "prompt_tokens": 11467,
+  "uncached_prompt_tokens": 11467,
+  "cached_tokens": 0,
+  "completion_tokens": 2020,
+  "total_tokens": 13487,
+  "proxy_v1_u_025c_1o": 13487,
+  "proxy_v2_u_010c_4o": 19547,
+  "scope1_v2_cost_units": 19547.0,
+  "wall_ms": 50486.95,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The smallest-w_p observations are consistent with an approximately linear onset through the origin, and the upper tail levels off near 2.72. Variation in w_q does not visibly disrupt that trend. With no active node or donor, test a reusable zero-intercept saturation kernel first and retain an affine backup because the response at w_p = 0 was not measured directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_scaled_tanh_sat(w_p, k_rate)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A scaled hyperbolic tangent captures the near-linear onset and the plateau using only w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A * k_rate.",
+          "regime": "w_p approaches zero"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A decays exponentially at rate 2 * k_rate.",
+          "regime": "w_p extends beyond the sampled upper range"
+        },
+        {
+          "expected_behavior": "Changing w_q produces no systematic change in the response.",
+          "regime": "w_q varies while w_p is held fixed"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_scaled_tanh_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "tanh(__a0 * __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k_rate * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether the apparent zero intercept holds independently of the saturation amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Replicate measurements converge to c0; a reproducible nonzero value contradicts the zero-intercept candidate.",
+          "regime": "w_p is sampled at and near zero"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 without persistent drift.",
+          "regime": "w_p extends beyond the sampled upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f44bdd8707bfd342683614dae218be82115d9c95d367829f2e64cf0bc95b685b",
+  "started_at_utc": "2026-11-30T10:44:34.082339+00:00",
+  "ended_at_utc": "2026-11-30T10:45:24.569305+00:00"
+}

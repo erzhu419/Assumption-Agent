@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7f5fc604ce50436693687062dc81d66e",
+  "run_id": "2ce40f62bd6c079c",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_21_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "df6d93c388d8a784126dfea2e4a72b827537276d7f85bc6c9d19ef324d7cd71b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2ce40f62bd6c079c_c0003_rozx36ft",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7f5fc604ce50436693687062dc81d66e",
+      "attempt_uuid": "b7d8e0de84344fe983cc1aede4e7fe79",
+      "attempt_index": 1,
+      "evidence_id": "u2live_21_obs_02",
+      "base_theory_sha256": "df6d93c388d8a784126dfea2e4a72b827537276d7f85bc6c9d19ef324d7cd71b",
+      "request_sha256": "0b16e01aaf0d51082a059a323d26ca3af57a01cf9ee1a9d0467fd96211a0074b",
+      "known_usage": {
+        "input_tokens": 11713,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2908,
+        "scope1_v2_cost_units": 16087.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16087.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8beca0c33e57ce127d2ab191c1ef01bd18170568151c88f4d9750f1a704b83a3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_21__Live_U1_5_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "964ff66b86ce3a00b85c481bba7278a8b58b908e64c0f1c0c7bb1c36a8ed5d13",
+  "mode": "live",
+  "prompt_tokens": 11713,
+  "uncached_prompt_tokens": 3649,
+  "cached_tokens": 8064,
+  "completion_tokens": 2908,
+  "total_tokens": 14621,
+  "proxy_v1_u_025c_1o": 8573,
+  "proxy_v2_u_010c_4o": 16087,
+  "scope1_v2_cost_units": 16087.4,
+  "wall_ms": 69309.26,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor laws are linear in one feature, but dom_2 shows substantial response differences at nearly fixed s_0 as s_1 varies, and at nearly fixed s_1 as s_0 varies. The 28 observations support testing local two-feature laws. The ratio y/s_0 rises with s_1 and shows a weaker downward trend with s_0 after accounting for s_1, motivating a gain-modulation law followed by a curvature check. The smallest sampled s_0 is about 0.034, so a zero intercept is plausible but not established; the affine alternatives let the fit test a baseline offset. The upper observed range shows no plateau or oscillation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "df6d93c388d8a784126dfea2e4a72b827537276d7f85bc6c9d19ef324d7cd71b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * s_0 + B * s_0 * s_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to s_0, with a gain that depends linearly on s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_1, the response extrapolates to zero, and the slope in s_1 decreases in proportion to s_0.",
+          "regime": "Approach s_0 = 0 while independently varying s_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "df6d93c388d8a784126dfea2e4a72b827537276d7f85bc6c9d19ef324d7cd71b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * s_0 + B * s_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive affine law tests whether two independent feature effects and a baseline suffice without an interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same increment in s_1 gives the same response increment at both levels of s_0.",
+          "regime": "Repeat an s_1 sweep at two fixed levels of s_0 within the measured range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "df6d93c388d8a784126dfea2e4a72b827537276d7f85bc6c9d19ef324d7cd71b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * s_0 + B * s_0 * s_1 + C * s_0**2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction tests for diminishing slope in s_0 after accounting for gain modulation, without forcing a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has downward curvature of the same magnitude at each fixed s_1 if the quadratic coefficient is negative, as the data suggest.",
+          "regime": "Sweep s_0 over the observed interval at several fixed levels of s_1."
+        },
+        {
+          "expected_behavior": "The response approaches a common baseline across the different levels of s_1.",
+          "regime": "Approach s_0 = 0 at several fixed levels of s_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0b16e01aaf0d51082a059a323d26ca3af57a01cf9ee1a9d0467fd96211a0074b",
+  "started_at_utc": "2026-11-30T10:51:13.006506+00:00",
+  "ended_at_utc": "2026-11-30T10:52:22.315809+00:00"
+}

@@ -1,0 +1,124 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c2de7d87f7564d538eaef0623401a7ad",
+  "run_id": "6f69630edd454cc3",
+  "arm": "FullHegel",
+  "evidence_id": "u2live_04_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "060e9ec709cb0e33c29f0e8dabdacd7bce9252c1c6946442aac71ffc90f09ffb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6f69630edd454cc3_c0003_spwa1e9w",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c2de7d87f7564d538eaef0623401a7ad",
+      "attempt_uuid": "45dac62bd2ee4e1babece8ce6f84832c",
+      "attempt_index": 1,
+      "evidence_id": "u2live_04_obs_02",
+      "base_theory_sha256": "060e9ec709cb0e33c29f0e8dabdacd7bce9252c1c6946442aac71ffc90f09ffb",
+      "request_sha256": "9a7a6e06c9e70133720f49a7e22b7bd1d4d91a5379d344aff464e5b06ebd9b1e",
+      "known_usage": {
+        "input_tokens": 11504,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2125,
+        "scope1_v2_cost_units": 12746.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12746.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1eef7c20a04d87cd31c23e4e10c97a6304d6ac9dcf81d32b94017318160729c9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u2_3_live_32cli_concept_invention_20261130/raw_events/u2live_04__Live_U1_5_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f39eae9451f44334f6e29c503bf78c1b6edbc877d1a418c800e26f873bc268bc",
+  "mode": "live",
+  "prompt_tokens": 11504,
+  "uncached_prompt_tokens": 3440,
+  "cached_tokens": 8064,
+  "completion_tokens": 2125,
+  "total_tokens": 13629,
+  "proxy_v1_u_025c_1o": 7581,
+  "proxy_v2_u_010c_4o": 12746,
+  "scope1_v2_cost_units": 12746.4,
+  "wall_ms": 48612.98,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The four dom_2 observations rise and then fall in f_1, matching the pulse shape of both donors. The observations are consistent with rescaling that shape and adding a baseline near 0.30, although neither the origin nor the far tail is sampled. With fixed donor rates and amplitude-only calibration, the estimated RMSE is about 0.088, above the 0.05 tolerance. The ranked transfer tests distinguish reuse of the pulse shape from reuse of its zero-baseline calibration.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "060e9ec709cb0e33c29f0e8dabdacd7bce9252c1c6946442aac71ffc90f09ffb",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the original rise-and-decay mechanism to dom_2, with f_1 as the driver. Test whether the donor's pulse shape survives the change in response baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the donor rates transfer, the response peaks at f_1 near 1.17 and declines thereafter.",
+          "regime": "Denser sampling around the turnover"
+        },
+        {
+          "expected_behavior": "Changing f_0 at fixed f_1 does not systematically change the response.",
+          "regime": "Matched f_1 values with varied f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "060e9ec709cb0e33c29f0e8dabdacd7bce9252c1c6946442aac71ffc90f09ffb",
+      "operation": "Unify",
+      "target_node_ids": [
+        "unify_dom_1_6"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the already transferred dom_1 pulse can be reused in dom_2 through the same driver role. This tests a second donor route, not a distinct pulse shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for a constant baseline and normalizing amplitude, the dom_2 responses follow the dom_1 rise-and-decay curve when plotted against f_1.",
+          "regime": "Matched driver values across dom_1 and dom_2"
+        },
+        {
+          "expected_behavior": "If dom_2 differs by a constant baseline, responses close to f_1 = 0 and far beyond the peak approach the same nonzero level.",
+          "regime": "New measurements near f_1 = 0 and in the far tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9a7a6e06c9e70133720f49a7e22b7bd1d4d91a5379d344aff464e5b06ebd9b1e",
+  "started_at_utc": "2026-11-30T10:43:52.366121+00:00",
+  "ended_at_utc": "2026-11-30T10:44:40.979119+00:00"
+}
