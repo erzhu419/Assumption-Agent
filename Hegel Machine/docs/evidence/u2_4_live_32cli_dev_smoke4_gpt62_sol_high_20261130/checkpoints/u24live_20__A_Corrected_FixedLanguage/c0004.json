@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "a44b38e8e3414a3ca5a0a138523f8e18",
+  "run_id": "11e10703592678e9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_11e10703592678e9_c0004_5msy4prq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a44b38e8e3414a3ca5a0a138523f8e18",
+      "attempt_uuid": "3199a3ab1a73478da62c79cf571bd6ce",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_02",
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "request_sha256": "3a64967f4d7c54725fe19191f40abec510e91c04a190404622143a33293af730",
+      "known_usage": {
+        "input_tokens": 11565,
+        "cached_input_tokens": 7552,
+        "output_tokens": 5460,
+        "scope1_v2_cost_units": 26608.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26608.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d7319bb21c8558fe08befcdcb7a47bb39497f76709e0fb077cd58e73f81e3cf5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_20__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "13b14935d82e12e5e97485b5dbb6a925ac27e6c005860a11417e575b082e439e",
+  "mode": "live",
+  "prompt_tokens": 11565,
+  "uncached_prompt_tokens": 4013,
+  "cached_tokens": 7552,
+  "completion_tokens": 5460,
+  "total_tokens": 17025,
+  "proxy_v1_u_025c_1o": 11361,
+  "proxy_v2_u_010c_4o": 26608,
+  "scope1_v2_cost_units": 26608.2,
+  "wall_ms": 141637.12,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, response per unit f_0 rises strongly with f_1, so neither single-driver donor captures the observed modulation. The small-f_0 rows are consistent with a vanishing response rather than a separate offset, while rows with similar f_1 suggest a mild decline in gain as f_0 increases. The bilinear candidate tests whether curvature is needed; the smooth alternatives predict distinct behavior beyond the observed range. Each proposal leaves the validated historical domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0*(A+B*f_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, f_0 drives the response and f_1 linearly modulates its gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at fixed f_1.",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in f_1 produce equal response increments at fixed f_0, and the size of that increment scales directly with f_0.",
+          "regime": "Matched sweeps of f_1 at several positive f_0 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "log1p(k1*f_0)*(A+B*f_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic driver accounts for the mild decline in response per unit f_0 while preserving linear modulation by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, the response increases with a diminishing slope and has no finite plateau.",
+          "regime": "f_0 extended above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0*(A+B*f_1)*exp(-k1*f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common exponential attenuation factor reduces both the baseline gain and the f_1 modulation as f_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, equal increments in f_0 multiply response per unit f_0 by the same factor.",
+          "regime": "Equally spaced positive f_0 values"
+        },
+        {
+          "expected_behavior": "For positive fitted attenuation, the response eventually peaks and declines.",
+          "regime": "f_0 swept beyond the fitted inverse attenuation rate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0*(A+B*f_1)/(1+k1*f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation provides an alternative explanation for the declining gain without predicting a turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With a positive fitted saturation parameter, the response approaches a finite plateau whose height is affine in f_1.",
+          "regime": "f_0 swept far above the observed range at several fixed f_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3a64967f4d7c54725fe19191f40abec510e91c04a190404622143a33293af730",
+  "started_at_utc": "2026-11-30T15:41:04.312377+00:00",
+  "ended_at_utc": "2026-11-30T15:43:24.457784+00:00"
+}

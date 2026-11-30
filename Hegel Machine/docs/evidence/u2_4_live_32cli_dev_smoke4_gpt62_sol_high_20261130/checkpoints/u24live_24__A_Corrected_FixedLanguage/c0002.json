@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "de880f0966634681b5f528664e072243",
+  "run_id": "234b13cfdec6184c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_234b13cfdec6184c_c0002_ouma6nli",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "de880f0966634681b5f528664e072243",
+      "attempt_uuid": "7728d81d13e141f6b2f4f120f969d54e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "06d4924f007d66288291c8a25c82c2d96ef9bd63da9b0c221c77edf6742cd33e",
+      "known_usage": {
+        "input_tokens": 10037,
+        "cached_input_tokens": 0,
+        "output_tokens": 3823,
+        "scope1_v2_cost_units": 25329.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25329.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8bb1e9c4f7b8596bf2ec66c049d67ab2d37fdabb996a4779177b72674beb741b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_24__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 10037,
+  "uncached_prompt_tokens": 10037,
+  "cached_tokens": 0,
+  "completion_tokens": 3823,
+  "total_tokens": 13860,
+  "proxy_v1_u_025c_1o": 13860,
+  "proxy_v2_u_010c_4o": 25329,
+  "scope1_v2_cost_units": 25329.0,
+  "wall_ms": 103620.38,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no active node or donor. The response rises steeply at small w_p, peaks broadly around 1.3\u20131.5, and then declines smoothly through the largest sampled w_p. That pattern favors a single smooth law over a regime split. The small-w_p observations are consistent with a zero intercept, and no clear effect of w_q is visible, so the simplest candidate omits both. The alternatives test whether a baseline or a different tail shape is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*w_p))*exp(-k2*w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains the initial rise, the broad peak, and the declining tail with one law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with an approximately linear initial rise.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has a single maximum and then declines without rebounding. Far enough beyond the peak, log response is approximately linear in w_p.",
+          "regime": "w_p increases through and beyond the observed peak"
+        },
+        {
+          "expected_behavior": "Varying w_q does not systematically shift the response.",
+          "regime": "w_q varies at fixed w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*w_p))*exp(-k2*w_p)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise and decay may occur above a constant measurement baseline. The current batch does not require that baseline, but it does not directly sample zero or the far tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline in both limits.",
+          "regime": "w_p approaches zero or extends far beyond the observed range"
+        },
+        {
+          "expected_behavior": "Subtracting the baseline leaves a single-peaked response with an approximately exponential far tail.",
+          "regime": "w_p spans the peak and the declining tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1+k1*w_p+k2*w_p**2+k3*w_p**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ],
+        "k3": [
+          0.005,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A growing polynomial denominator can also produce the observed turnover, but predicts an algebraic rather than exponential tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of w_p to the response follows a cubic in w_p.",
+          "regime": "Positive w_p across the sampled range"
+        },
+        {
+          "expected_behavior": "The response eventually declines in proportion to the inverse square of w_p.",
+          "regime": "w_p is large enough for the cubic denominator term to dominate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "06d4924f007d66288291c8a25c82c2d96ef9bd63da9b0c221c77edf6742cd33e",
+  "started_at_utc": "2026-11-30T15:41:04.318459+00:00",
+  "ended_at_utc": "2026-11-30T15:42:46.447103+00:00"
+}
