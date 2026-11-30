@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "486653de424d4066a933f2fd9efe91cd",
+  "run_id": "a14232fe8aaa496a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "f53cfd727619ba5524366407e9f790dd4226f77fa81a06bc284617fb2e4431c5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a14232fe8aaa496a_c0005_tcka6a57",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "486653de424d4066a933f2fd9efe91cd",
+      "attempt_uuid": "2aa6cfe13256490c8fa2252f8abc0f09",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_04",
+      "base_theory_sha256": "f53cfd727619ba5524366407e9f790dd4226f77fa81a06bc284617fb2e4431c5",
+      "request_sha256": "19997ddda93d31f9be0f0f03ff1ced967976078d47dc1fe0689545bccaeec0a7",
+      "known_usage": {
+        "input_tokens": 13003,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1509,
+        "scope1_v2_cost_units": 12242.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12242.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "32d63a237580dcfa4d7fe00bfb2a6d61fd631939d5875ef12aa429616da25295",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_16__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f68f26943f6dcfeb2f6f87ad92042ca615aa2b0ffa9382552d0aa72f12b88a7c",
+  "mode": "live",
+  "prompt_tokens": 13003,
+  "uncached_prompt_tokens": 5451,
+  "cached_tokens": 7552,
+  "completion_tokens": 1509,
+  "total_tokens": 14512,
+  "proxy_v1_u_025c_1o": 8848,
+  "proxy_v2_u_010c_4o": 12242,
+  "scope1_v2_cost_units": 12242.2,
+  "wall_ms": 36530.25,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_2 batch held h_1 at zero, while the new batch varies h_1 over a largely overlapping h_0 range. Near-matched h_0 rows show systematic attenuation as h_1 increases. Across low and high h_0, the ratio of the historical baseline prediction to the new response is approximately affine in h_1 with an intercept near one. This favors a single smooth reciprocal law over a guarded exception. The no-offset form preserves the historical zero-input extrapolation; the offset variant tests it. Only the dom_2 node is targeted, leaving the explanations of dom_0 and dom_1 unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f53cfd727619ba5524366407e9f790dd4226f77fa81a06bc284617fb2e4431c5",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k*h_0))/(1+B*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.1,
+          5.0
+        ],
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, h_1 reduces the amplitude of the saturating response through a reciprocal factor. At h_1 = 0, the law recovers the transferred exponential form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive h_0, the reciprocal response is affine in h_1 with positive slope.",
+          "regime": "Matched h_0 across several nonnegative h_1 levels"
+        },
+        {
+          "expected_behavior": "The response approaches zero as h_0 approaches zero and saturates at A/(1 + B*h_1) as h_0 increases.",
+          "regime": "An h_0 sweep at fixed h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f53cfd727619ba5524366407e9f790dd4226f77fa81a06bc284617fb2e4431c5",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k*h_0))*exp(-B*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.1,
+          5.0
+        ],
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation is an equally parameterized alternative that also recovers the transferred form at h_1 = 0 but predicts faster decay at large h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The log response decreases linearly with h_1, and equal increments in h_1 give equal fractional reductions.",
+          "regime": "An h_1 sweep at fixed positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f53cfd727619ba5524366407e9f790dd4226f77fa81a06bc284617fb2e4431c5",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "c0+A*(1-exp(-k*h_0))/(1+B*h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.1,
+          5.0
+        ],
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation with an unattenuated offset tests whether the response must vanish at zero h_0, a limit not directly observed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For all fixed h_1 levels, the response approaches the same offset as h_0 approaches zero.",
+          "regime": "Near-zero h_0 at multiple h_1 levels"
+        },
+        {
+          "expected_behavior": "At fixed positive h_0, the reciprocal of the response after subtracting the offset is affine in h_1.",
+          "regime": "An h_1 sweep at fixed positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "19997ddda93d31f9be0f0f03ff1ced967976078d47dc1fe0689545bccaeec0a7",
+  "started_at_utc": "2026-11-30T17:32:10.644550+00:00",
+  "ended_at_utc": "2026-11-30T17:32:46.237493+00:00"
+}

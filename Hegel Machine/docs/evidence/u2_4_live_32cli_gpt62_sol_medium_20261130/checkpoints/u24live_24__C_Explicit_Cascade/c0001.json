@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7fec02cc656748d6a53f003ee267c7ed",
+  "run_id": "37cec5eb545c8840",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_37cec5eb545c8840_c0001_me5ejo9l",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7fec02cc656748d6a53f003ee267c7ed",
+      "attempt_uuid": "b41e67c0809d4db69593701d4b5bae6b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+      "known_usage": {
+        "input_tokens": 10709,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3305,
+        "scope1_v2_cost_units": 16441.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16441.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2635fa0c0f714186342f70d2ba020361db1f4e0ef37be7505bc5cc72b6f09167",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_24__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 10709,
+  "uncached_prompt_tokens": 2389,
+  "cached_tokens": 8320,
+  "completion_tokens": 3305,
+  "total_tokens": 14014,
+  "proxy_v1_u_025c_1o": 7774,
+  "proxy_v2_u_010c_4o": 16441,
+  "scope1_v2_cost_units": 16441.0,
+  "wall_ms": 85404.92,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed domain shows a steep initial rise, a broad maximum near w_p = 1.35, and a smooth decline through the largest sampled w_p. Fluctuations in w_q do not visibly track that shape. The candidates fit the entire rise and fall with one smooth law. The smallest-driver observations are consistent with a zero intercept but do not establish it; measurements closer to zero and farther into the declining tail would distinguish the baseline and tail predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * w_p)) * exp(-k2 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains the single peak without an offset or a contribution from w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly from above.",
+          "regime": "w_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum and then declines; sufficiently far beyond the peak, its logarithm is approximately linear in w_p.",
+          "regime": "From the observed peak near w_p = 1.35 to higher w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "p": [
+          1.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise suppressed by a power of an affine driver is an equally compact alternative with a slower tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes at zero and reaches a single maximum at 1 / (k1 * (p - 1)).",
+          "regime": "Nonnegative w_p"
+        },
+        {
+          "expected_behavior": "The response decays as w_p raised to the power 1 - p, rather than exponentially.",
+          "regime": "w_p well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * w_p)) * exp(-k2 * w_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether the rise-and-decay law needs a nonzero response outside the observed driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero equals the fitted baseline c0.",
+          "regime": "w_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The excess above c0 decays exponentially toward zero.",
+          "regime": "w_p well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+  "started_at_utc": "2026-11-30T17:34:59.629537+00:00",
+  "ended_at_utc": "2026-11-30T17:36:22.237938+00:00"
+}

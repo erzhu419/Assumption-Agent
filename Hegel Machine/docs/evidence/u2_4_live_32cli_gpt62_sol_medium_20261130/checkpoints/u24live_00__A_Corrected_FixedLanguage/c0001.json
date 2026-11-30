@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "cc841407675849d0a7d8081f060923b3",
+  "run_id": "3845dedc1925be3e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3845dedc1925be3e_c0001_86pov8hx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cc841407675849d0a7d8081f060923b3",
+      "attempt_uuid": "b55ed2f8d8cf43ffa6ab571053ad13ca",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a380174280a4fac52d6747603f5a770df0d286a962f054e1c9133bb086a91abf",
+      "known_usage": {
+        "input_tokens": 10157,
+        "cached_input_tokens": 0,
+        "output_tokens": 1662,
+        "scope1_v2_cost_units": 16805.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16805.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "54beba3f5f71f7f768bbbc8597491f9a381397a1c6f208031fcc72720ea4f3f3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_00__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "efff587c716dccae6690e1148d10a5b1a0261dc9c556d48e6b021bbcb745b516",
+  "mode": "live",
+  "prompt_tokens": 10157,
+  "uncached_prompt_tokens": 10157,
+  "cached_tokens": 0,
+  "completion_tokens": 1662,
+  "total_tokens": 11819,
+  "proxy_v1_u_025c_1o": 11819,
+  "proxy_v2_u_010c_4o": 16805,
+  "scope1_v2_cost_units": 16805.0,
+  "wall_ms": 48424.41,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 44 observations show a steep initial rise, one smooth maximum, and a gradual decline as m_0 increases. Nearby points with substantially different m_1 values still track the same curve. A saturating rise with exponential decay accounts for both limbs without a regime boundary. The low-end trend is consistent with a zero intercept, so the offset-free law comes first; the second candidate tests a baseline because no measurements reach zero or the far tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) * exp(-k2 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains the single peak near m_0 = 1.4 without using m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and initially rises linearly with slope A*k1.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to fall, and its logarithmic slope approaches -k2.",
+          "regime": "m_0 beyond the observed upper limit of 3.79"
+        },
+        {
+          "expected_behavior": "Changing m_1 does not systematically change the response.",
+          "regime": "Fixed m_0 with varying m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0)) * exp(-k2 * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay law may sit on a constant baseline, which cannot be measured directly from the observed interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to the same baseline c0 at both ends.",
+          "regime": "m_0 near zero and m_0 far above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a380174280a4fac52d6747603f5a770df0d286a962f054e1c9133bb086a91abf",
+  "started_at_utc": "2026-11-30T17:27:06.231802+00:00",
+  "ended_at_utc": "2026-11-30T17:27:53.807489+00:00"
+}

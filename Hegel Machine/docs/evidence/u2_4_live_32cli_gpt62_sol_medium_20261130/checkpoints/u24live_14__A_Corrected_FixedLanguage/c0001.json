@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c33c5521d32d4ba2b4d7e99c5838876a",
+  "run_id": "b85f1bf318b591a1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b85f1bf318b591a1_c0001_cxfap399",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c33c5521d32d4ba2b4d7e99c5838876a",
+      "attempt_uuid": "558382ab7d75406aa658b5ad079f6a45",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "1864f0cd7ab4edc5be7ab8e5d48d075033d67347d3d159b8c5c1ec641088b1bd",
+      "known_usage": {
+        "input_tokens": 10124,
+        "cached_input_tokens": 0,
+        "output_tokens": 1537,
+        "scope1_v2_cost_units": 16272.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16272.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "434a3aebeb953cd4568afe0c0c8d4d8f5c00c54bd02fb07246d8ce23049ad74f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_14__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c761a61960c61ef8cd9986078801ed702029c8615f1168a388f4c31b42374b5a",
+  "mode": "live",
+  "prompt_tokens": 10124,
+  "uncached_prompt_tokens": 10124,
+  "cached_tokens": 0,
+  "completion_tokens": 1537,
+  "total_tokens": 11661,
+  "proxy_v1_u_025c_1o": 11661,
+  "proxy_v2_u_010c_4o": 16272,
+  "scope1_v2_cost_units": 16272.0,
+  "wall_ms": 39440.23,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The squared ratio (k_a/y)**2 is approximately affine in k_a**2 across the batch, as predicted by the square-root saturation law. The smallest k_a values are consistent with a linear rise from zero, and the largest values flatten gradually. The batch shows no clear need for k_b. Since there is no earlier batch or compatible donor node, the zero-baseline law is the simplest candidate; the free-baseline variant tests the extrapolation to zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k1*k_a/sqrt(1+(k1*k_a)**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth saturation law in k_a explains the observed rise and flattening without requiring k_b or an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with slope A*k1.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, with a gap that shrinks in proportion to 1/k_a**2.",
+          "regime": "k_a extends well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*k1*k_a/sqrt(1+(k1*k_a)**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law with a free baseline tests whether forcing the response through zero creates a systematic residual.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being forced to zero.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response tends to c0+A with an inverse-square gap.",
+          "regime": "k_a extends well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1864f0cd7ab4edc5be7ab8e5d48d075033d67347d3d159b8c5c1ec641088b1bd",
+  "started_at_utc": "2026-11-30T17:29:17.139666+00:00",
+  "ended_at_utc": "2026-11-30T17:29:55.637400+00:00"
+}

@@ -1,0 +1,154 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "e2134d0364004813bcec9191bb6fa6ba",
+  "run_id": "ee6aea6c5d88f811",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "d6b31f77927892dca37f61db779c38aa47309474bd86294cc2e9e86f5255dc56",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ee6aea6c5d88f811_c0005_pc1j2aki",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e2134d0364004813bcec9191bb6fa6ba",
+      "attempt_uuid": "422b463889ad475499c79a6377ca16f0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_04",
+      "base_theory_sha256": "d6b31f77927892dca37f61db779c38aa47309474bd86294cc2e9e86f5255dc56",
+      "request_sha256": "746ed2df4376e405c95015dda057efd6be1626998d67658b02b9bcf259d99c17",
+      "known_usage": {
+        "input_tokens": 14020,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1758,
+        "scope1_v2_cost_units": 13564.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13564.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d0104c75941af81d6f0f5d93931069fa40e91dba0987b0971c38d58aac7e5da0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_09__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e2007118db0220cce8dfb81cc535f017cff773e36e464083578fdb017b6bd33",
+  "mode": "live",
+  "prompt_tokens": 14020,
+  "uncached_prompt_tokens": 5700,
+  "cached_tokens": 8320,
+  "completion_tokens": 1758,
+  "total_tokens": 15778,
+  "proxy_v1_u_025c_1o": 9538,
+  "proxy_v2_u_010c_4o": 13564,
+  "scope1_v2_cost_units": 13564.0,
+  "wall_ms": 43463.48,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse c_01 without changing its validated instances. The dom_4 observations support reciprocal attenuation, whereas the dom_2 preview supports affine amplification. Both hypotheses share the driver curve but retain distinct modifier laws; the dom_2 hypothesis must be checked against all 44 historical rows.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d6b31f77927892dca37f61db779c38aa47309474bd86294cc2e9e86f5255dc56",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(n_p) / (1 + k * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, n_p follows the validated rise-and-decay curve c_01, while n_q attenuates its amplitude through a reciprocal factor. The five observed ratios c_01(n_p)/y are nearly affine in n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive n_p, the response decreases as n_q increases.",
+          "regime": "Vary n_q independently at fixed n_p within the observed ranges."
+        },
+        {
+          "expected_behavior": "Changing n_q changes the height of the n_p response but not the location of its peak.",
+          "regime": "Sweep n_p across the rise and decline at two fixed n_q levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d6b31f77927892dca37f61db779c38aa47309474bd86294cc2e9e86f5255dc56",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In unresolved dom_2, the preview ratios y/c_01(s_0) are nearly affine in s_1, suggesting that s_1 amplifies the same driver curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response y/c_01(s_0) follows one increasing straight line in s_1, without a systematic trend in s_0.",
+          "regime": "Check the full historical batch at positive s_0, including rows beyond the preview."
+        },
+        {
+          "expected_behavior": "The response tends to zero rather than to an s_1-dependent baseline.",
+          "regime": "Hold s_1 fixed and approach zero from positive s_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "746ed2df4376e405c95015dda057efd6be1626998d67658b02b9bcf259d99c17",
+  "started_at_utc": "2026-11-30T17:32:05.238944+00:00",
+  "ended_at_utc": "2026-11-30T17:32:47.765125+00:00"
+}

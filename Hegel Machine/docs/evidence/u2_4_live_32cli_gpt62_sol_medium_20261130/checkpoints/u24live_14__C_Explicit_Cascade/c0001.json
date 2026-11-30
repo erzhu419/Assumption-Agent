@@ -1,0 +1,286 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1d00d2b5860342758da559302caa626e",
+  "run_id": "19d573547be07fcf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_19d573547be07fcf_c0001_nl6x9q07",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1d00d2b5860342758da559302caa626e",
+      "attempt_uuid": "1cbaf8a5d6e243a09b7450757c4c353e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8e3a7a1aad50a8e7931b18faa771a0089fc9f44538a4b134cc2f78d0676dc59a",
+      "known_usage": {
+        "input_tokens": 10711,
+        "cached_input_tokens": 0,
+        "output_tokens": 5204,
+        "scope1_v2_cost_units": 31527.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31527.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b55d29761fc07d8f659a72bf0244b0cad20e3d18efec77e4e0b219f73ffd24ed",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c761a61960c61ef8cd9986078801ed702029c8615f1168a388f4c31b42374b5a",
+  "mode": "live",
+  "prompt_tokens": 10711,
+  "uncached_prompt_tokens": 10711,
+  "cached_tokens": 0,
+  "completion_tokens": 5204,
+  "total_tokens": 15915,
+  "proxy_v1_u_025c_1o": 15915,
+  "proxy_v2_u_010c_4o": 31527,
+  "scope1_v2_cost_units": 31527.0,
+  "wall_ms": 113355.06,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This first batch shows a steep rise with k_a followed by a smooth bend and a diminishing but still positive slope at the upper end. There is no evident sharp boundary or systematic dependence on k_b at the stated tolerance. The candidates test a compact single saturation law, two alternatives for the slower rise, and an optional baseline. The near-zero data are consistent with a zero baseline but do not establish it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * k_a + log1p(k2 * k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturation law with a logarithmic correction can account for the steep initial rise and the gradual approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and is approximately linear in k_a.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response increases toward A with diminishing slope, independently of k_b.",
+          "regime": "k_a extends beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * k_a) + B * tanh(k2 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.85,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          0.85
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two additive saturation scales explain the early rise and the positive slope that persists at high k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A*k1 + B*k2.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A + B from below, with the slower component dominating the remaining gap.",
+          "regime": "k_a is large compared with both saturation scales"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * k_a) + B * (1 - exp(-k2 * k_a**2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fast saturation plus a delayed exponential contribution offers a distinct explanation for the gradual rise after the main bend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The first component sets the initial slope because the second component starts at order k_a squared.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The delayed contribution's own gap to saturation decays exponentially in k_a squared rather than in k_a.",
+          "regime": "The fast component is nearly saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * k_a) + B * tanh(k2 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.85,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          0.85
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two-scale law may require a constant baseline; the observed range does not include zero and therefore does not fix that baseline directly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being forced to zero.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response tends to c0 + A + B.",
+          "regime": "k_a is large compared with both saturation scales"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8e3a7a1aad50a8e7931b18faa771a0089fc9f44538a4b134cc2f78d0676dc59a",
+  "started_at_utc": "2026-11-30T17:29:22.579006+00:00",
+  "ended_at_utc": "2026-11-30T17:31:12.158331+00:00"
+}

@@ -1,0 +1,270 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "b6a702fbdfaf40aebd80e185754322ab",
+  "run_id": "cbc035b8c382a313",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "518e62fa6666f3739c01d4577419bc94dc691e45cbb8abbbb73583bef0efa0c3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cbc035b8c382a313_c0006_7ndpqn9t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b6a702fbdfaf40aebd80e185754322ab",
+      "attempt_uuid": "e7ec4c51f6544e3eb5f57af1069dc384",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_05",
+      "base_theory_sha256": "518e62fa6666f3739c01d4577419bc94dc691e45cbb8abbbb73583bef0efa0c3",
+      "request_sha256": "108aa3ee0ee790d7a9eedc0f0b138fff8d08ebec9878e75ec5117c12671a9da1",
+      "known_usage": {
+        "input_tokens": 13930,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1612,
+        "scope1_v2_cost_units": 12890.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12890.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b115ce87af6bc72e4e0aefccadc16f7d0a8432c312962abe91df8300ae20cbf5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e2209efd83b4ee2d1f96ae8b5edc6e3d4425b61a1937c080c3b0e2e4574cd9ee",
+  "mode": "live",
+  "prompt_tokens": 13930,
+  "uncached_prompt_tokens": 5610,
+  "cached_tokens": 8320,
+  "completion_tokens": 1612,
+  "total_tokens": 15542,
+  "proxy_v1_u_025c_1o": 9302,
+  "proxy_v2_u_010c_4o": 12890,
+  "scope1_v2_cost_units": 12890.0,
+  "wall_ms": 40219.77,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all five dom_3 rows, correcting the response using the dom_2 reciprocal attenuation coefficient makes it nearly proportional to c_01(b_v). This supports transfer of the two-input law from dom_2 rather than direct transfer of a one-input node. The zero-attenuation limit preserves the validated saturation mechanism in dom_0 and dom_1. The current rows do not require a baseline or a b_u term, but independent variation of b_u is needed to test its exclusion.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "518e62fa6666f3739c01d4577419bc94dc691e45cbb8abbbb73583bef0efa0c3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_29"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 saturation-and-attenuation law transfers to dom_3 with b_v as the driver and b_w as the attenuator, after rescaling the output. The law does not require b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is unchanged when b_u varies.",
+          "regime": "Hold b_v and b_w fixed."
+        },
+        {
+          "expected_behavior": "The reciprocal response increases linearly with b_w.",
+          "regime": "Hold b_v fixed at a positive value."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "518e62fa6666f3739c01d4577419bc94dc691e45cbb8abbbb73583bef0efa0c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(b_v) / (1 + K * b_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated c_01 saturation curve supplies the driver dependence; dom_3 needs only an output scale and a reciprocal attenuation coefficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero without an additive baseline.",
+          "regime": "Let b_v approach zero at fixed nonnegative b_w."
+        },
+        {
+          "expected_behavior": "The response increases toward a plateau, with the same saturation rate as c_01.",
+          "regime": "Increase b_v at fixed nonnegative b_w."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "518e62fa6666f3739c01d4577419bc94dc691e45cbb8abbbb73583bef0efa0c3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_attenuated_saturation(b_v, K * b_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation of c_01 is a reusable two-input mechanism. Domain-specific scales can adapt it to dom_2 and dom_3, and zero attenuation recovers c_01 exactly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The attenuated and unattenuated curves coincide up to domain output scaling.",
+          "regime": "Set the attenuation input to zero."
+        },
+        {
+          "expected_behavior": "After normalization by the unattenuated response, the curves coincide across domains when plotted against the scaled attenuation input.",
+          "regime": "Compare dom_2 and dom_3 at positive driver values."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "518e62fa6666f3739c01d4577419bc94dc691e45cbb8abbbb73583bef0efa0c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 - exp(-B * b_v)) / (1 + K * b_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.05,
+          8.0
+        ],
+        "K": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If a shared saturation rate fails on dom_3, the same functional form can be tested with a domain-specific rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After correcting for attenuation, the curve approaches a single plateau exponentially, although its rate need not match c_01.",
+          "regime": "Measure b_v over a wider range at several fixed b_w values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "108aa3ee0ee790d7a9eedc0f0b138fff8d08ebec9878e75ec5117c12671a9da1",
+  "started_at_utc": "2026-11-30T17:33:40.469439+00:00",
+  "ended_at_utc": "2026-11-30T17:34:19.747436+00:00"
+}

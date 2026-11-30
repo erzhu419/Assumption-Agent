@@ -1,0 +1,212 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "8256c9457ef24831b5b04bee519ffedf",
+  "run_id": "47688702a5a6b532",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4e5821b08e58323f9c27fefe4f58b5a0f19bfdb91b2075fd8eddd9cd1831efa2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_47688702a5a6b532_c0002_bwmiryha",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8256c9457ef24831b5b04bee519ffedf",
+      "attempt_uuid": "87f6ae195c65485686ec647f4664315c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_01",
+      "base_theory_sha256": "4e5821b08e58323f9c27fefe4f58b5a0f19bfdb91b2075fd8eddd9cd1831efa2",
+      "request_sha256": "7a10633d11c4072c9f05d50afb32f475dcec4e0afd001c23b2c2340d757d03a9",
+      "known_usage": {
+        "input_tokens": 12009,
+        "cached_input_tokens": 0,
+        "output_tokens": 1786,
+        "scope1_v2_cost_units": 19153.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19153.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fc5dc09c9b692927d9ffbc3e2a4d4496f1eabf85f8843e33a262979192659925",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_15__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a322fbbff473c197157895e42902cef2f3dc4d6927b0beae1176dc84a0848f67",
+  "mode": "live",
+  "prompt_tokens": 12009,
+  "uncached_prompt_tokens": 12009,
+  "cached_tokens": 0,
+  "completion_tokens": 1786,
+  "total_tokens": 13795,
+  "proxy_v1_u_025c_1o": 13795,
+  "proxy_v2_u_010c_4o": 19153,
+  "scope1_v2_cost_units": 19153.0,
+  "wall_ms": 45578.32,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise, a single peak at a driver value near 1.4\u20131.5, and a declining tail. The donor match on h_1 has reported RMSE 0.035035 against a tolerance of 0.042, making unification the first test, not a verified result. The low-driver rise and the continuing decline at the largest observed h_1 do not require an additive baseline; the zero limit remains an extrapolation to test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4e5821b08e58323f9c27fefe4f58b5a0f19bfdb91b2075fd8eddd9cd1831efa2",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing dom_0 law transfers to dom_1 with h_1 in the role of s_0 and affine recalibration. The reported match is within the new batch's RMSE tolerance, but the shared model still needs to pass both domains' checks.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After recalibration, the donor curve predicts both sides of the dom_1 peak within tolerance while retaining the historical dom_0 fit.",
+          "regime": "Joint verification of both batches"
+        },
+        {
+          "expected_behavior": "Changing h_0 does not systematically change the response.",
+          "regime": "Fixed h_1 in dom_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4e5821b08e58323f9c27fefe4f58b5a0f19bfdb91b2075fd8eddd9cd1831efa2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * h_1)) * exp(-k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If donor recalibration is too restrictive, retain the same rise-and-decay law but fit the amplitude and rates independently in dom_1, leaving dom_0 unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive initial slope.",
+          "regime": "h_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "After a single maximum, the response decays toward zero; the slope of log response approaches -k2.",
+          "regime": "h_1 beyond the observed peak and into the tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4e5821b08e58323f9c27fefe4f58b5a0f19bfdb91b2075fd8eddd9cd1831efa2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_attenuate(k1 * h_1, k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the common saturating rise and exponential attenuation into a reusable operator. Apply it to dom_1 now; the existing dom_0 expression is algebraically equivalent to a call with its own amplitude and input scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses divided by their fitted amplitudes agree when the two scaled inputs are matched.",
+          "regime": "Matched rise and attenuation inputs across domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuate",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7a10633d11c4072c9f05d50afb32f475dcec4e0afd001c23b2c2340d757d03a9",
+  "started_at_utc": "2026-11-30T17:30:12.765476+00:00",
+  "ended_at_utc": "2026-11-30T17:30:57.376851+00:00"
+}

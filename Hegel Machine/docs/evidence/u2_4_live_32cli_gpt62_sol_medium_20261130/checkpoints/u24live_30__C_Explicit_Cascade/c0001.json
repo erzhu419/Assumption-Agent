@@ -1,0 +1,111 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "bfcf91fd41df4fa4984e92f3c14c36d9",
+  "run_id": "8d6f22079fdd0827",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8d6f22079fdd0827_c0001_4cch16e9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bfcf91fd41df4fa4984e92f3c14c36d9",
+      "attempt_uuid": "3066472c5f7747f484197cb57c6f6d53",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "1165c976712dbdb1ea7937d7a0de8fc215da6a3c7350118e439fd011f48fe910",
+      "known_usage": {
+        "input_tokens": 10263,
+        "cached_input_tokens": 8320,
+        "output_tokens": 796,
+        "scope1_v2_cost_units": 5959.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5959.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "89d4efe8b82a1e423c4438e103794439bd5a2f85b738585c0e22cad30769ef62",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_30__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9261a570e968dcedbe6208db0364334a721aeb2839efa11978a35d449dd4f826",
+  "mode": "live",
+  "prompt_tokens": 10263,
+  "uncached_prompt_tokens": 1943,
+  "cached_tokens": 8320,
+  "completion_tokens": 796,
+  "total_tokens": 11059,
+  "proxy_v1_u_025c_1o": 4819,
+  "proxy_v2_u_010c_4o": 5959,
+  "scope1_v2_cost_units": 5959.0,
+  "wall_ms": 21153.06,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises at nearly constant slope across the observed f_0 range. The lowest and highest observations imply different slopes if the line is forced through zero, so retain a free intercept. There is no clear need for an f_1 term or curvature at the stated tolerance, and no active donor or prior batch to reconcile.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * f_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response to f_0 explains the first batch without requiring f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_0 produce equal changes in the mean response.",
+          "regime": "Within the observed f_0 range"
+        },
+        {
+          "expected_behavior": "Changing f_1 does not systematically change the mean response.",
+          "regime": "Matched f_0 values within the observed feature ranges"
+        },
+        {
+          "expected_behavior": "The mean response approaches the fitted intercept rather than zero.",
+          "regime": "As f_0 approaches zero from above, outside the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1165c976712dbdb1ea7937d7a0de8fc215da6a3c7350118e439fd011f48fe910",
+  "started_at_utc": "2026-11-30T17:36:59.643901+00:00",
+  "ended_at_utc": "2026-11-30T17:37:19.895223+00:00"
+}

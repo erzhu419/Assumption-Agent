@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "1e34d24ea6f744198920e71b15e40fbd",
+  "run_id": "5879181409f15b97",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "be44a8916a3f3239a146c857a8adbd9163d147418d954a35f69cd204a0f714f4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5879181409f15b97_c0005_w0uscwjs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1e34d24ea6f744198920e71b15e40fbd",
+      "attempt_uuid": "3d89f99af8564783980349b3139b64a1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_04",
+      "base_theory_sha256": "be44a8916a3f3239a146c857a8adbd9163d147418d954a35f69cd204a0f714f4",
+      "request_sha256": "f131419cd1974b127a22f30b4e22b441ef86608e934f44d3cf6ee6e20da6e5c2",
+      "known_usage": {
+        "input_tokens": 14018,
+        "cached_input_tokens": 0,
+        "output_tokens": 2685,
+        "scope1_v2_cost_units": 24758.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24758.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ee2cb8a2d2d9641a406df1b5dd9bab91c926ab7f1a72b6474d1cbf8957289b86",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_09__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e2007118db0220cce8dfb81cc535f017cff773e36e464083578fdb017b6bd33",
+  "mode": "live",
+  "prompt_tokens": 14018,
+  "uncached_prompt_tokens": 14018,
+  "cached_tokens": 0,
+  "completion_tokens": 2685,
+  "total_tokens": 16703,
+  "proxy_v1_u_025c_1o": 16703,
+  "proxy_v2_u_010c_4o": 24758,
+  "scope1_v2_cost_units": 24758.0,
+  "wall_ms": 61179.53,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, the ratio c_01(n_p)/y is approximately affine in n_q. In the dom_2 previews, y/c_01(s_0) is approximately affine in s_1. These patterns suggest a common driver shape with different gain laws, not a direct unification with an existing node. The proposals leave all validated domains unchanged; the dom_2 hypothesis still needs verification against its full batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "be44a8916a3f3239a146c857a8adbd9163d147418d954a35f69cd204a0f714f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(n_p) / (1 + k * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 retains the validated rise-and-decay response in n_p, with an inverse-affine gain in n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_p, the reciprocal response is affine and increasing in n_q.",
+          "regime": "Fixed positive n_p while varying n_q across the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches zero, with a smaller initial slope at larger n_q.",
+          "regime": "n_p approaches zero at fixed n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "be44a8916a3f3239a146c857a8adbd9163d147418d954a35f69cd204a0f714f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(s_0) * (A + B * s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 previews are consistent with the same rise-and-decay response, amplified by an affine gain in s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases linearly with s_1 at fixed s_0.",
+          "regime": "Fixed positive s_0 while varying s_1"
+        },
+        {
+          "expected_behavior": "The location of the response peak in s_0 does not shift with s_1.",
+          "regime": "Sweep s_0 at two or more fixed s_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "be44a8916a3f3239a146c857a8adbd9163d147418d954a35f69cd204a0f714f4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_gain_modulated(n_p, 1 / (1 + k * n_q))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable gain-modulated response separates the validated driver shape from domain-specific gain. This instance tests reciprocal suppression in dom_4; dom_2 is a candidate transfer with an increasing affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing n_q rescales the response without moving the n_p peak. The ratio of the two response curves is constant wherever both responses are nonzero.",
+          "regime": "Matched n_p sweeps at two fixed n_q levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_modulated",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f131419cd1974b127a22f30b4e22b441ef86608e934f44d3cf6ee6e20da6e5c2",
+  "started_at_utc": "2026-11-30T17:31:56.607461+00:00",
+  "ended_at_utc": "2026-11-30T17:32:55.891745+00:00"
+}

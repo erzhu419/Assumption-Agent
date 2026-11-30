@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3b2adc86ebac42a789cc05b266567bd3",
+  "run_id": "5879181409f15b97",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5879181409f15b97_c0003_c8u_assk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3b2adc86ebac42a789cc05b266567bd3",
+      "attempt_uuid": "5b81f0373b2b406d92a5b0165132b638",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_02",
+      "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+      "request_sha256": "b1fbb7c0f314672dfaf43f398d2b92e4e00fc2c385203d470eaa97a8193930b8",
+      "known_usage": {
+        "input_tokens": 13483,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1836,
+        "scope1_v2_cost_units": 13339.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13339.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9243d2431513a7e65f0be7a55c729b7e8f62957b90413b2fd3fdadf3fc524c03",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_09__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cad439af8d9128ac423fbeb0fda55c3444e756807347387c87161c27f73596e7",
+  "mode": "live",
+  "prompt_tokens": 13483,
+  "uncached_prompt_tokens": 5163,
+  "cached_tokens": 8320,
+  "completion_tokens": 1836,
+  "total_tokens": 15319,
+  "proxy_v1_u_025c_1o": 9079,
+  "proxy_v2_u_010c_4o": 13339,
+  "scope1_v2_cost_units": 13339.0,
+  "wall_ms": 43242.4,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across dom_2, dividing the observed response by c_01(s_0) gives a ratio that is approximately affine in s_1, even on opposite sides of the pulse peak. This favors amplitude modulation over a shift in the pulse or an unchanged single-driver transfer. The existing dom_0 and dom_1 fits remain intact. The zero-baseline model is the simplest candidate; the offset variant tests an extrapolation that the observed range cannot settle directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated pulse shape transfers to dom_2, but its amplitude depends affinely on s_1. Transferring a single-driver donor unchanged would miss that dependence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive s_0, equal increments in s_1 produce equal increases in y.",
+          "regime": "Vary s_1 within the observed range while holding s_0 fixed."
+        },
+        {
+          "expected_behavior": "The response peaks near s_0 = 1.7 at every tested s_1; only the peak height changes.",
+          "regime": "Sweep s_0 across its observed range at several fixed s_1 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "C + (A + B * s_1) * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline is a testable extension because dom_2 contains no observations at s_0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different s_1 values converge to the same fitted baseline, which may differ from zero.",
+          "regime": "Approach s_0 = 0 at several fixed s_1 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_pulse(s_0, k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable gain-modulated pulse contains the historical constant-gain cases as its neutral-input limit without changing their validated fits.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Zero modulation recovers the unmodulated pulse up to the domain's overall amplitude. Nonzero modulation changes amplitude but not peak location.",
+          "regime": "Compare a sweep at neutral modulation with sweeps at fixed positive modulation."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b1fbb7c0f314672dfaf43f398d2b92e4e00fc2c385203d470eaa97a8193930b8",
+  "started_at_utc": "2026-11-30T17:30:12.532413+00:00",
+  "ended_at_utc": "2026-11-30T17:30:54.807870+00:00"
+}

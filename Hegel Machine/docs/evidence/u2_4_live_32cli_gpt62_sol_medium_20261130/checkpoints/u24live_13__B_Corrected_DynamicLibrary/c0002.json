@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3438633eb2b3467aac1d78f8f7fb9918",
+  "run_id": "9890ec4ebb88fe5f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "fa13b7e316d55397ca7cd829cd4551b8ad8d7047e0add395ff78b6ac05712844",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9890ec4ebb88fe5f_c0002_06bt8si2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3438633eb2b3467aac1d78f8f7fb9918",
+      "attempt_uuid": "ca35f3ff3c12471a9b7e0aecae84813f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_01",
+      "base_theory_sha256": "fa13b7e316d55397ca7cd829cd4551b8ad8d7047e0add395ff78b6ac05712844",
+      "request_sha256": "8710bc9201925caa3565ce41e70b68524c7303900fd019d9c37a51af4fbbb756",
+      "known_usage": {
+        "input_tokens": 11755,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1189,
+        "scope1_v2_cost_units": 9023.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9023.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7dab8c2aca7777e9827ebaa6e86b3cda16f0006963ee3f801d43d1b634060a8f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_13__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4cd4109bb9ddf7a7e055106423d2c7b2d2518b45495004fc26bc2da0b8217fbc",
+  "mode": "live",
+  "prompt_tokens": 11755,
+  "uncached_prompt_tokens": 3435,
+  "cached_tokens": 8320,
+  "completion_tokens": 1189,
+  "total_tokens": 12944,
+  "proxy_v1_u_025c_1o": 6704,
+  "proxy_v2_u_010c_4o": 9023,
+  "scope1_v2_cost_units": 9023.0,
+  "wall_ms": 30426.53,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the response rises with w_q and levels off near 4.08 despite variation in w_p. The low-end rise and the plateau are consistent with the validated dom_0 saturation shape, but dom_0 plateaus near 2.87. Test reuse with separate output scales first; an independent fit preserves dom_0 if reuse cannot accommodate the scale difference. The low-end observations do not require an additive offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fa13b7e316d55397ca7cd829cd4551b8ad8d7047e0add395ff78b6ac05712844",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 saturation shape with w_q as the driver in dom_1. The two domains have different plateaus, so reuse requires domain-specific output scaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing each response by its own plateau, the curves should nearly coincide at matched driver values.",
+          "regime": "Overlapping u_x and w_q ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fa13b7e316d55397ca7cd829cd4551b8ad8d7047e0add395ff78b6ac05712844",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * w_q ** 2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An independent zero-baseline quadratic exponential saturation in w_q explains dom_1 without changing the validated dom_0 law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero quadratically.",
+          "regime": "w_q approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a constant plateau, with no systematic dependence on w_p at fixed w_q.",
+          "regime": "Large positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fa13b7e316d55397ca7cd829cd4551b8ad8d7047e0add395ff78b6ac05712844",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_quadratic_saturation(s * w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.2,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single dimensionless saturation operator can represent both laws using separate driver scales and response amplitudes. The dom_0 law already has this form with driver scale sqrt(k).",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response is 1 - exp(-1) when the scaled driver equals one, regardless of domain.",
+          "regime": "At unit scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quadratic_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0 ** 2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8710bc9201925caa3565ce41e70b68524c7303900fd019d9c37a51af4fbbb756",
+  "started_at_utc": "2026-11-30T17:29:34.750836+00:00",
+  "ended_at_utc": "2026-11-30T17:30:04.253653+00:00"
+}

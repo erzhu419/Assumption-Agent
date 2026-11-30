@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "fca2ac39462e426d858a624a2eab4a4f",
+  "run_id": "7c090f7c90372d5c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "43a81bf0028a764341f5cfa97246de7f7db878cc59eba161b1757862f87eef8d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7c090f7c90372d5c_c0004_qur7lquj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fca2ac39462e426d858a624a2eab4a4f",
+      "attempt_uuid": "e0b451d7bc524fbc8c5973284224671c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_03",
+      "base_theory_sha256": "43a81bf0028a764341f5cfa97246de7f7db878cc59eba161b1757862f87eef8d",
+      "request_sha256": "afd99ef1293900e3334c2fc64367da4ef52e938ffa8d9e7a78ced460ce753145",
+      "known_usage": {
+        "input_tokens": 13684,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2167,
+        "scope1_v2_cost_units": 14864.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14864.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b1ddff123d959e1f738e68884000bb5448ed89da4f5348b49bfc0a4e61db0b37",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b49b4213d8f68758384890252bbad999981c95547cabc7713b95ac15f3d2a20a",
+  "mode": "live",
+  "prompt_tokens": 13684,
+  "uncached_prompt_tokens": 5364,
+  "cached_tokens": 8320,
+  "completion_tokens": 2167,
+  "total_tokens": 15851,
+  "proxy_v1_u_025c_1o": 9611,
+  "proxy_v2_u_010c_4o": 14864,
+  "scope1_v2_cost_units": 14864.0,
+  "wall_ms": 55312.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five dom_3 responses by c_01(n_q) gives ratios that are nearly affine in n_r, consistent with the multiplicative modulation already fitted in dom_2. Test donor transfer first, then fit a domain-specific amplitude on the existing concept before allowing any change in shape. The five rows do not establish a separate effect of n_p or an additive offset. The specialization candidates leave all three historical explanations intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "43a81bf0028a764341f5cfa97246de7f7db878cc59eba161b1757862f87eef8d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_13"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 mechanism transfers under the role mapping h_0 to n_q and h_1 to n_r. The shape is compatible, but dom_3 appears to require a larger output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_r, the response rises from zero, reaches one peak, and then declines.",
+          "regime": "Sweep n_q at fixed n_r."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "43a81bf0028a764341f5cfa97246de7f7db878cc59eba161b1757862f87eef8d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * n_r) * c_01(n_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated c_01 curve describes the dependence on n_q, while an affine function of n_r changes its amplitude without moving its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_q approaches zero, and the peak occurs at the same n_q for all n_r levels.",
+          "regime": "Sweep n_q at several fixed positive n_r levels."
+        },
+        {
+          "expected_behavior": "The response is affine in n_r and does not change with n_p.",
+          "regime": "Vary n_r and n_p independently at fixed positive n_q."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "43a81bf0028a764341f5cfa97246de7f7db878cc59eba161b1757862f87eef8d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * n_r) * c_01(k1 * n_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the unscaled concept leaves systematic residuals, one input scale may account for a shifted peak while preserving the validated curve shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing each response by its fitted n_r multiplier, the sweeps follow the same horizontally rescaled c_01 curve.",
+          "regime": "Sweep n_q across the peak at multiple n_r levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "43a81bf0028a764341f5cfa97246de7f7db878cc59eba161b1757862f87eef8d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * n_r) * n_q / (1 + k1 * n_q) ** E",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "E"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          2.0
+        ],
+        "E": [
+          1.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_3 to have its own decay exponent only if rescaling c_01 cannot account for the observed shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_r, the large-n_q response decays as a power with exponent 1 - E, which can differ from the exponent of c_01.",
+          "regime": "Extend n_q well beyond the observed range at fixed n_r."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "afd99ef1293900e3334c2fc64367da4ef52e938ffa8d9e7a78ced460ce753145",
+  "started_at_utc": "2026-11-30T17:32:45.720233+00:00",
+  "ended_at_utc": "2026-11-30T17:33:39.151109+00:00"
+}

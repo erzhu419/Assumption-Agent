@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "d34987ffcb8a4e26add5084c9b7134ab",
+  "run_id": "82362777f96e3589",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "68561eb094a4fc5b477f3d6fcc51ec23b2386b0a996353db9b3d11908fb3d436",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_82362777f96e3589_c0005_g17rc5mo",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d34987ffcb8a4e26add5084c9b7134ab",
+      "attempt_uuid": "127cfe56c4eb441fa897148d9420d051",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "68561eb094a4fc5b477f3d6fcc51ec23b2386b0a996353db9b3d11908fb3d436",
+      "request_sha256": "d22f329be0abbd13ab27f623b0ec7c9b0882e5ed76f04e8f76a9190d75232606",
+      "known_usage": {
+        "input_tokens": 14843,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5105,
+        "scope1_v2_cost_units": 27775.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27775.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "97e2f02cde76e127aba67a4ba08e8b8f467f1e88b4b95e69c20d75607ed30161",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_22__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 14843,
+  "uncached_prompt_tokens": 6523,
+  "cached_tokens": 8320,
+  "completion_tokens": 5105,
+  "total_tokens": 19948,
+  "proxy_v1_u_025c_1o": 13708,
+  "proxy_v2_u_010c_4o": 27775,
+  "scope1_v2_cost_units": 27775.0,
+  "wall_ms": 124463.02,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 batch samples only small positive h_0, where a smooth turnover law looks nearly linear. The extended batch rises to a broad maximum near h_0 = 1.26 and then declines smoothly despite fluctuations in h_1. The low-input observations are consistent with a zero baseline, so the candidates omit an offset and test one law across both batches rather than splitting at the gap. The validated c_01 transfers remain unchanged: their observed driver ranges are narrow and do not establish a shared turnover law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "68561eb094a4fc5b477f3d6fcc51ec23b2386b0a996353db9b3d11908fb3d436",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + k * h_0)**5",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth turnover law can replace the narrow-range linear fit in dom_0. A fixed fifth power gives a two-parameter test of this explanation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as h_0 approaches zero and is independent of h_1.",
+          "regime": "Small positive h_0"
+        },
+        {
+          "expected_behavior": "The response peaks once at h_0 = 1/(4*k) and eventually decays as h_0 to the power -4.",
+          "regime": "Across and beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "68561eb094a4fc5b477f3d6fcc51ec23b2386b0a996353db9b3d11908fb3d436",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + k * h_0)**n",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "n"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          2.0
+        ],
+        "n": [
+          1.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted attenuation exponent tests whether a single turnover law explains both batches without requiring the fixed fifth power.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted amplitude gives the initial slope and the rising limb, without an additive baseline.",
+          "regime": "Historical low h_0 and the rise toward the peak"
+        },
+        {
+          "expected_behavior": "The peak occurs at h_0 = 1/(k*(n-1)), and the log-log slope approaches 1-n on the far tail.",
+          "regime": "Turnover and large positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "68561eb094a4fc5b477f3d6fcc51ec23b2386b0a996353db9b3d11908fb3d436",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 * exp(-b * h_0) / (1 + k * h_0)**n",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "n",
+        "b"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          2.0
+        ],
+        "n": [
+          1.1,
+          12.0
+        ],
+        "b": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential cutoff is a testable alternative if power attenuation alone leaves systematic residuals across the two dom_0 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response retains a zero baseline and an initially linear rise, with no residual dependence on h_1.",
+          "regime": "Near-zero h_0"
+        },
+        {
+          "expected_behavior": "For a positive fitted cutoff rate, the slope of log(y/h_0) against h_0 tends to -b rather than to zero.",
+          "regime": "h_0 well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "68561eb094a4fc5b477f3d6fcc51ec23b2386b0a996353db9b3d11908fb3d436",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_scaled_turnover(k * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fixed-power turnover can be factored into a reusable shape with domain-specific input and output scales. Transfer to dom_1 is a hypothesis, not a change to its current explanation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the input, the peak occurs at 1/4 and the curve follows the same normalized shape on both sides.",
+          "regime": "dom_0 across both batches"
+        },
+        {
+          "expected_behavior": "If the concept transfers, the current near-linear rise gives way to the same rescaled peak and decline; a persistent rise would reject transfer.",
+          "regime": "dom_1 under a wider n_q sweep"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_scaled_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d22f329be0abbd13ab27f623b0ec7c9b0882e5ed76f04e8f76a9190d75232606",
+  "started_at_utc": "2026-11-30T17:36:08.690657+00:00",
+  "ended_at_utc": "2026-11-30T17:38:09.194810+00:00"
+}

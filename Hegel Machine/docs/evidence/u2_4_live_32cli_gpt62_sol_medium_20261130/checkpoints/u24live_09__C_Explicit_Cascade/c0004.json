@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "92025fc9aaa0446da17a0542a96b7970",
+  "run_id": "ee6aea6c5d88f811",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "e93554e688db99a52ecc8feee81984150c12deee5402c38e5ce773d28014f682",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ee6aea6c5d88f811_c0004_0lx96cs_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "92025fc9aaa0446da17a0542a96b7970",
+      "attempt_uuid": "e5401bbe0102451b8ade9f4fe0e9a6e9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_03",
+      "base_theory_sha256": "e93554e688db99a52ecc8feee81984150c12deee5402c38e5ce773d28014f682",
+      "request_sha256": "16116ed5c7266b7281cac3bd780a74c32b90211d42ad993c7b6b26c2e75c7764",
+      "known_usage": {
+        "input_tokens": 13282,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1967,
+        "scope1_v2_cost_units": 13662.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13662.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9973573925066a94720e662e7fad6621a0682f6e94739663ff373081e88d7fc2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_09__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d065583320dffdc09fc8c8454d386258e2cc62fcd592931b3e19a741cf04083f",
+  "mode": "live",
+  "prompt_tokens": 13282,
+  "uncached_prompt_tokens": 4962,
+  "cached_tokens": 8320,
+  "completion_tokens": 1967,
+  "total_tokens": 15249,
+  "proxy_v1_u_025c_1o": 9009,
+  "proxy_v2_u_010c_4o": 13662,
+  "scope1_v2_cost_units": 13662.0,
+  "wall_ms": 49131.92,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_3 responses by c_01(h_1) gives an approximately affine trend in h_2. The dom_2 preview shows the same pattern after division by c_01(s_0), with s_1 as the modifier. This favors multiplicative gain over unmodified donor reuse or an additive offset. The gain preserves the profile's zero at zero driver and its peak location. The proposals leave the validated dom_0 and dom_1 mappings unchanged; transfer to dom_2 remains subject to verification on all 44 rows.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e93554e688db99a52ecc8feee81984150c12deee5402c38e5ce773d28014f682",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(h_1) + B * h_2 * c_01(h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, h_1 sets the rise-and-decay profile, h_2 scales that profile through an affine gain, and h_0 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive h_1, the response rises linearly with h_2 and does not change with h_0.",
+          "regime": "Vary h_2 and h_0 independently at fixed h_1."
+        },
+        {
+          "expected_behavior": "The response tends to zero for any fixed h_2.",
+          "regime": "Approach h_1 = 0 from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e93554e688db99a52ecc8feee81984150c12deee5402c38e5ce773d28014f682",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s_0) + B * s_1 * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 observations follow the same multiplicative form with their own gain coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Across the full batch, the response divided by c_01(s_0) follows one affine trend in s_1, with no systematic dependence on s_0.",
+          "regime": "Positive s_0 across its observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e93554e688db99a52ecc8feee81984150c12deee5402c38e5ce773d28014f682",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_affine_gain_profile(h_1, k1 * h_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the shared mechanism into a reusable concept, with domain-specific output amplitude and modifier scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing the modifier rescales peak height without shifting the peak along the profile driver.",
+          "regime": "Sweep the profile driver at several fixed modifier levels."
+        },
+        {
+          "expected_behavior": "Binding the profile driver to s_0 and the modifier to s_1 fits the full historical batch within tolerance after refitting only the amplitude and modifier scale.",
+          "regime": "Transfer to dom_2."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_affine_gain_profile",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "16116ed5c7266b7281cac3bd780a74c32b90211d42ad993c7b6b26c2e75c7764",
+  "started_at_utc": "2026-11-30T17:31:17.673304+00:00",
+  "ended_at_utc": "2026-11-30T17:32:04.892015+00:00"
+}

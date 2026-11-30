@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4879d6c1ef804e068f828e63495b8242",
+  "run_id": "55e5e4fd72a4a2ff",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_55e5e4fd72a4a2ff_c0001_50iv59iz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4879d6c1ef804e068f828e63495b8242",
+      "attempt_uuid": "47d6424db21a4dbfb90db204bd443fb7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f8cbf73bc17edb12b390f47186a8a28d3f252f532a7e062bc178df9eb4766cc1",
+      "known_usage": {
+        "input_tokens": 9477,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1664,
+        "scope1_v2_cost_units": 9336.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9336.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8dc99a6c4a8dc0c3089355b14049e481474d7ee745d8453504ecd49a9cf8b584",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_22__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "64cd40782fb86a4e7da48c5db40ef5c1dff8fbf5e944a2d2b114d25118a0afb3",
+  "mode": "live",
+  "prompt_tokens": 9477,
+  "uncached_prompt_tokens": 1925,
+  "cached_tokens": 7552,
+  "completion_tokens": 1664,
+  "total_tokens": 11141,
+  "proxy_v1_u_025c_1o": 5477,
+  "proxy_v2_u_010c_4o": 9336,
+  "scope1_v2_cost_units": 9336.2,
+  "wall_ms": 39514.28,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch in dom_0, with no active donor. The response rises smoothly with h_0 as h_1 varies in sign, with no clear evidence that h_1 is needed. The response-to-input ratio falls from about 5 near the low end to 4.4 at the high end. The narrow range and lack of a zero-input observation leave the baseline and long-range behavior uncertain, so the portfolio tests proportionality, an offset, local curvature, and smooth saturation in increasing order of structural complexity.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to h_0 is the simplest baseline. It assumes zero response at zero input, which was not measured.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_0, changing h_1 does not change the response.",
+          "regime": "Matched h_0 values with varying h_1"
+        },
+        {
+          "expected_behavior": "The ratio of response to h_0 stays constant rather than continuing to fall.",
+          "regime": "Positive h_0 beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response tests whether a nonzero baseline can explain the falling response-to-input ratio without curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted intercept rather than necessarily approaching zero.",
+          "regime": "h_0 approaching zero"
+        },
+        {
+          "expected_behavior": "Equal increases in h_0 produce equal increases in response.",
+          "regime": "Equally spaced h_0 values across and just above the observed interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0 - B*h_0**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction captures a response-to-input ratio that decreases approximately linearly with h_0 while retaining a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of response to h_0 decreases linearly with h_0, and response increments shrink by equal amounts for equal input steps.",
+          "regime": "Equally spaced positive h_0 values within and just above the observed interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0/(1 + k1*h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational saturation law gives an approximately proportional low-input response and diminishing gains without the eventual downturn of a concave quadratic.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive fitted k1, h_0 divided by the response increases linearly with h_0.",
+          "regime": "Positive h_0 with measurable response"
+        },
+        {
+          "expected_behavior": "For positive fitted A and k1, the response continues to rise with diminishing gains toward A/k1.",
+          "regime": "h_0 well above the observed interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f8cbf73bc17edb12b390f47186a8a28d3f252f532a7e062bc178df9eb4766cc1",
+  "started_at_utc": "2026-11-30T17:32:55.941073+00:00",
+  "ended_at_utc": "2026-11-30T17:33:34.511201+00:00"
+}

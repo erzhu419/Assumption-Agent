@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "65fe3cbec3bb4c32bbd8398677fc6743",
+  "run_id": "c2f8e6fb650f6514",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "00cb3c34d60ecf15d4eb5e1265a1b9c8f2cbdbb46b019666505eec4911f1d54f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c2f8e6fb650f6514_c0005_my0b2vxb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "65fe3cbec3bb4c32bbd8398677fc6743",
+      "attempt_uuid": "0cce15b4430b43f59204b7ecdaaca9ac",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "00cb3c34d60ecf15d4eb5e1265a1b9c8f2cbdbb46b019666505eec4911f1d54f",
+      "request_sha256": "d0ab57818d05fcc1f7f3654846b07cc23faafdbe6d63badbba8e35683260571b",
+      "known_usage": {
+        "input_tokens": 14323,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2504,
+        "scope1_v2_cost_units": 16851.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16851.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e9f025af140aceb46bc1d685cf944195a044a75299ee4260af2d62a07713c806",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_08__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14323,
+  "uncached_prompt_tokens": 6003,
+  "cached_tokens": 8320,
+  "completion_tokens": 2504,
+  "total_tokens": 16827,
+  "proxy_v1_u_025c_1o": 10587,
+  "proxy_v2_u_010c_4o": 16851,
+  "scope1_v2_cost_units": 16851.0,
+  "wall_ms": 60293.72,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, c_01(m_0) divided by the measured response is nearly affine and increasing in m_1. This supports divisive gain rather than a direct transfer of dom_3's increasing affine gain. In the dom_2 preview, dividing the response by c_01(k_a) * (1 + k_b) gives a nearly constant scale, making the existing affine-gain concept a parsimonious candidate for the unresolved batch. Both proposals leave the validated explanations for dom_0, dom_1, and dom_3 unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "00cb3c34d60ecf15d4eb5e1265a1b9c8f2cbdbb46b019666505eec4911f1d54f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 retains the validated saturation curve and modulates it by a reciprocal affine gain. No output offset is needed to explain the five observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive m_0, the response decreases with m_1, and its reciprocal is affine in m_1.",
+          "regime": "Vary m_1 at fixed m_0 > 0."
+        },
+        {
+          "expected_behavior": "The response approaches zero near m_0 = 0 and approaches a positive plateau as m_0 increases.",
+          "regime": "Vary m_0 at fixed nonnegative m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "00cb3c34d60ecf15d4eb5e1265a1b9c8f2cbdbb46b019666505eec4911f1d54f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_affine_gain(k_a, k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 preview is consistent with a single output rescaling of the existing affine-gain concept; the full historical batch can test whether this resolves the open explanation debt.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of the response to c_affine_gain(k_a, k_b) is constant within observational error across the full historical batch.",
+          "regime": "Historical dom_2 rows with k_a > 0."
+        },
+        {
+          "expected_behavior": "The response increases affinely with k_b, in contrast to the decreasing gain predicted for dom_4.",
+          "regime": "Vary k_b at fixed k_a > 0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "00cb3c34d60ecf15d4eb5e1265a1b9c8f2cbdbb46b019666505eec4911f1d54f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_divisive_gain(m_0, k * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the dom_4 law into a reusable divisive-gain operator without changing the validated saturation or affine-gain concepts.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling the denominator from 1 to 2 halves the response without changing the saturation curve's shape.",
+          "regime": "Compare m_1 = 0 with k * m_1 = 1 at the same positive m_0."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_divisive_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d0ab57818d05fcc1f7f3654846b07cc23faafdbe6d63badbba8e35683260571b",
+  "started_at_utc": "2026-11-30T17:30:45.708698+00:00",
+  "ended_at_utc": "2026-11-30T17:31:44.104607+00:00"
+}

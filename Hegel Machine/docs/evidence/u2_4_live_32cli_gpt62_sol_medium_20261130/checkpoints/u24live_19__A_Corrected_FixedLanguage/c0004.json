@@ -1,0 +1,124 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "1635b7a723f24e99a4a5812b23329845",
+  "run_id": "146b6e274c0d2de0",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_03",
+  "step_index": 3,
+  "domain": "dom_2",
+  "base_theory_sha256": "6a14c23ad8b8a57a14c737c8b8916299592ce137ebab6890b002ced1f7ba35dc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_146b6e274c0d2de0_c0004_fbiuxkzg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1635b7a723f24e99a4a5812b23329845",
+      "attempt_uuid": "c2b99edfe0e645eabf8658042b4e400b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_03",
+      "base_theory_sha256": "6a14c23ad8b8a57a14c737c8b8916299592ce137ebab6890b002ced1f7ba35dc",
+      "request_sha256": "4244a7b719d475fa4300a5613f3fe69ecf2baa7f7fa9fb8f0f67c370a3427174",
+      "known_usage": {
+        "input_tokens": 11811,
+        "cached_input_tokens": 0,
+        "output_tokens": 581,
+        "scope1_v2_cost_units": 14135.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14135.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bae1e568f6f21bc44a011fbd65bca45812df62a5ec5f92af69bc6ba66fdb9c50",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4645f81e69e5ca9e2014e7c23dd33eb6aa55b78361c9b0aadabd6c681b286e0d",
+  "mode": "live",
+  "prompt_tokens": 11811,
+  "uncached_prompt_tokens": 11811,
+  "cached_tokens": 0,
+  "completion_tokens": 581,
+  "total_tokens": 12392,
+  "proxy_v1_u_025c_1o": 12392,
+  "proxy_v2_u_010c_4o": 14135,
+  "scope1_v2_cost_units": 14135.0,
+  "wall_ms": 20462.24,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new dom_2 batch rises with progressively smaller increments across n_p, consistent with the exponential saturation already used in dom_0 and dom_1. Both donor matches are well within the current tolerance, and dom_1 ranks first because it has the lower reported transfer RMSE (0.00129 versus 0.005574). The existing validated link connects only the historical domains; neither transfer to dom_2 is yet validated. Because n_q is zero throughout the new batch, its effect cannot be identified.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6a14c23ad8b8a57a14c737c8b8916299592ce137ebab6890b002ced1f7ba35dc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "unify_dom_1_19"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the saturating response from dom_1 to dom_2, using n_p as the driver and refitting only the amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve increases with diminishing slope and fits the current batch within its 0.097 tolerance.",
+          "regime": "0.1 <= n_p <= 0.9, n_q = 0"
+        },
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "n_p approaches zero from above, n_q = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6a14c23ad8b8a57a14c737c8b8916299592ce137ebab6890b002ced1f7ba35dc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the original dom_0 saturation mechanism directly to dom_2 as an alternative to transfer through dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After amplitude refitting, the direct transfer fits the current batch within its 0.097 tolerance.",
+          "regime": "0.1 <= n_p <= 0.9, n_q = 0"
+        },
+        {
+          "expected_behavior": "The response continues to increase with diminishing slope toward a finite plateau.",
+          "regime": "n_p above 0.9, n_q = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4244a7b719d475fa4300a5613f3fe69ecf2baa7f7fa9fb8f0f67c370a3427174",
+  "started_at_utc": "2026-11-30T17:33:24.608859+00:00",
+  "ended_at_utc": "2026-11-30T17:33:44.133792+00:00"
+}

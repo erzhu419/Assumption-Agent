@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "66f7d5c496c6420a85df4cae19a506f2",
+  "run_id": "0a70570fd86561eb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "6763cd6e17662a5da3b9bb46ba4ca5a0af2ddc629d742e547c012d9d12e837d1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0a70570fd86561eb_c0005_7wspww3u",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "66f7d5c496c6420a85df4cae19a506f2",
+      "attempt_uuid": "5241bd55d8a14e01a3815e9f2e853ff9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "6763cd6e17662a5da3b9bb46ba4ca5a0af2ddc629d742e547c012d9d12e837d1",
+      "request_sha256": "1694181f339cc17198976255db3595756b3a2bf3633fd9d39d2f204e437c61d5",
+      "known_usage": {
+        "input_tokens": 18107,
+        "cached_input_tokens": 14720,
+        "output_tokens": 1432,
+        "scope1_v2_cost_units": 10587.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10587.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1e7d7e8d4229ca889dcb00c5c1774138c0365825cbb77731b7fab884b1f13dc7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_21__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 18107,
+  "uncached_prompt_tokens": 3387,
+  "cached_tokens": 14720,
+  "completion_tokens": 1432,
+  "total_tokens": 19539,
+  "proxy_v1_u_025c_1o": 8499,
+  "proxy_v2_u_010c_4o": 10587,
+  "scope1_v2_cost_units": 10587.0,
+  "wall_ms": 121845.12,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batch supports an approximately linear rise toward a near-zero intercept. The extended batch shows a smooth peak near d_m = 1.4 and a sustained decline, with no clear dependence on d_n. This favors a single smooth law over a guarded branch or a fitted offset. The candidates compare power-law and exponential tails; only the latter test reuse of the validated saturation concept. The narrow driver ranges in the other domains do not establish that they share the turnover, so their explanations are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6763cd6e17662a5da3b9bb46ba4ca5a0af2ddc629d742e547c012d9d12e837d1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k1 * d_m)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.1,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single fourth-power denominator captures the near-linear rise, broad peak, and decline in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with slope A.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at d_m = 1/(3*k1) and eventually decreases in proportion to d_m**(-3).",
+          "regime": "d_m increases through and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6763cd6e17662a5da3b9bb46ba4ca5a0af2ddc629d742e547c012d9d12e837d1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k1 * d_m)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.1,
+          0.6
+        ],
+        "p": [
+          2.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted exponent tests whether the rise and decline share a smooth power law without fixing the tail exponent in advance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately A*d_m and does not depend on d_n at fixed d_m.",
+          "regime": "Small positive d_m"
+        },
+        {
+          "expected_behavior": "There is one peak at d_m = 1/(k1*(p - 1)), followed eventually by a power-law tail with exponent 1 - p.",
+          "regime": "d_m near and well above the turning point"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6763cd6e17662a5da3b9bb46ba4ca5a0af2ddc629d742e547c012d9d12e837d1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(1, d_m) * exp(-k1 * d_m * tanh(k2 * d_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          2.0
+        ],
+        "k1": [
+          0.1,
+          0.6
+        ],
+        "k2": [
+          0.2,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "At a fixed first input, the validated saturation concept can supply the rising response; a smooth damping factor accounts for the decline specific to dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Relative to the scaled saturation response alone, the damping first changes the response at cubic order in d_m.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The slope of the log response approaches -k1, distinguishing this candidate from a power-law tail.",
+          "regime": "d_m extends substantially beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6763cd6e17662a5da3b9bb46ba4ca5a0af2ddc629d742e547c012d9d12e837d1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k0 * d_m) * exp(-k1 * d_m * tanh(k2 * d_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k0",
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k0": [
+          0.4,
+          2.0
+        ],
+        "k1": [
+          0.1,
+          0.6
+        ],
+        "k2": [
+          0.2,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allowing the saturation scale to vary in dom_0 tests whether the damping model fits without borrowing the scale calibrated in dom_2 and dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The leading slope is A and the second-order coefficient is -A*k0; neither depends on d_n.",
+          "regime": "Small positive d_m"
+        },
+        {
+          "expected_behavior": "The ratio to the fitted undamped saturation curve falls smoothly, and its log slope approaches -k1.",
+          "regime": "Large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1694181f339cc17198976255db3595756b3a2bf3633fd9d39d2f204e437c61d5",
+  "started_at_utc": "2026-11-30T17:34:28.831715+00:00",
+  "ended_at_utc": "2026-11-30T17:36:26.978739+00:00"
+}

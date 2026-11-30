@@ -1,0 +1,124 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7bbf00d6e38a49e3b80bc07d16224a43",
+  "run_id": "3b96925bd60c1ebc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "db1f747974029e3ef0191d7c8b4780582d6718e27f8fbe6ef3b86b57dfa7ba77",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3b96925bd60c1ebc_c0003_a9anl4ys",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7bbf00d6e38a49e3b80bc07d16224a43",
+      "attempt_uuid": "9843248467b647cdbeb6b2a2c194ed9e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_02",
+      "base_theory_sha256": "db1f747974029e3ef0191d7c8b4780582d6718e27f8fbe6ef3b86b57dfa7ba77",
+      "request_sha256": "53fcaf16f2efab4284d9dae8cef7051f80096c57169e320caaee38a0097b84d1",
+      "known_usage": {
+        "input_tokens": 11805,
+        "cached_input_tokens": 7552,
+        "output_tokens": 710,
+        "scope1_v2_cost_units": 7848.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7848.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "984778f99a95b22bb8449c0094ca8e0c4ad23aa95cd6a633b187e20c1fd30cfa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_25__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f0173511b9821de68ea2edf5db869f35341520970f27cf39a698584618aff6ec",
+  "mode": "live",
+  "prompt_tokens": 11805,
+  "uncached_prompt_tokens": 4253,
+  "cached_tokens": 7552,
+  "completion_tokens": 710,
+  "total_tokens": 12515,
+  "proxy_v1_u_025c_1o": 6851,
+  "proxy_v2_u_010c_4o": 7848,
+  "scope1_v2_cost_units": 7848.2,
+  "wall_ms": 19918.44,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both donor matches are below the current tolerance. The dom_0\u2013dom_1 link has been validated, but neither transfer to dom_2 has. The five dom_2 points are nearly linear in b_u over a narrow range, so reuse is worth testing without treating the quadratic onset or plateau as observed in dom_2. Measurements closer to zero and at larger b_u would distinguish the transferred law from a linear response.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "db1f747974029e3ef0191d7c8b4780582d6718e27f8fbe6ef3b86b57dfa7ba77",
+      "operation": "Unify",
+      "target_node_ids": [
+        "unify_dom_1_6"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the validated dom_1 saturation form to dom_2, mapping m_1 to b_u. This donor has the lower reported transfer RMSE, 0.018091, but the five observations do not establish saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law should pass the dom_2 tolerance check without changing either historical domain's predictions.",
+          "regime": "Observed b_u range from 0.0213 to 0.0796"
+        },
+        {
+          "expected_behavior": "The response should eventually flatten rather than maintain the nearly constant slope seen in the five observations.",
+          "regime": "Positive b_u extended well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "db1f747974029e3ef0191d7c8b4780582d6718e27f8fbe6ef3b86b57dfa7ba77",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct transfer from dom_0 as an alternative to transfer through dom_1. Its reported transfer RMSE of 0.021073 is also below the dom_2 tolerance of 0.06.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The direct transfer should pass the dom_2 tolerance check and preserve both historical fits.",
+          "regime": "Current dom_2 batch and both historical batches"
+        },
+        {
+          "expected_behavior": "At fixed b_u, varying b_v should not produce a systematic shift in the response.",
+          "regime": "Replicated dom_2 measurements with b_v varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "53fcaf16f2efab4284d9dae8cef7051f80096c57169e320caaee38a0097b84d1",
+  "started_at_utc": "2026-11-30T17:36:56.622375+00:00",
+  "ended_at_utc": "2026-11-30T17:37:16.540830+00:00"
+}

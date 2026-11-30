@@ -1,0 +1,160 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "77f68bf0914e42faac9d01c2a047316f",
+  "run_id": "ba15d51c24bc70d7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "a13f42bc2fe9d9695156832f8ef53747f1c1483c97b24003b2dd49a35f50fb7b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ba15d51c24bc70d7_c0002_5kqmo5fj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "77f68bf0914e42faac9d01c2a047316f",
+      "attempt_uuid": "f2621c43d4e645efb46d600b1863608f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_01",
+      "base_theory_sha256": "a13f42bc2fe9d9695156832f8ef53747f1c1483c97b24003b2dd49a35f50fb7b",
+      "request_sha256": "367fb79093d6697f3f09a00659c9adffb1163ce1ec82625147a3641adaee9e3c",
+      "known_usage": {
+        "input_tokens": 11904,
+        "cached_input_tokens": 0,
+        "output_tokens": 1632,
+        "scope1_v2_cost_units": 18432.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18432.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80ee1a1f043bf6ee5cc0e415a7daeba23f75d86a44aa4314fc86e8348a2764e3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_01__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ea5d12db037ecbf8093283c5ff0808e02807e6ac259a40e0ae57d5183c51251",
+  "mode": "live",
+  "prompt_tokens": 11904,
+  "uncached_prompt_tokens": 11904,
+  "cached_tokens": 0,
+  "completion_tokens": 1632,
+  "total_tokens": 13536,
+  "proxy_v1_u_025c_1o": 13536,
+  "proxy_v2_u_010c_4o": 18432,
+  "scope1_v2_cost_units": 18432.0,
+  "wall_ms": 45786.85,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 falls to a broad minimum near v_b = 1.6\u20131.8 and then recovers smoothly. Its low-driver values and upper-range recovery are consistent with a sign-reversed, vertically shifted version of the validated dom_0 peak. Test direct transfer first. The second candidate makes the shared kernel and the signed affine calibration explicit. The existing dom_0 expression can be written in the same kernel form as (A/k)*c_rational_peak(k*n_p,m), so testing the abstraction need not change its established predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a13f42bc2fe9d9695156832f8ef53747f1c1483c97b24003b2dd49a35f50fb7b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing dom_0 peak law is a plausible donor for dom_1 if its driver is mapped to v_b and its output can be rescaled with a negative gain and a nonzero offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve has a single minimum near the observed trough, and its residuals show no systematic dependence on v_a.",
+          "regime": "Across the observed v_b range"
+        },
+        {
+          "expected_behavior": "The shared shape with domain-specific calibration stays within both domains' tolerances without degrading the established dom_0 fit beyond its tolerance.",
+          "regime": "Joint verification against both batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a13f42bc2fe9d9695156832f8ef53747f1c1483c97b24003b2dd49a35f50fb7b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_rational_peak(k*v_b,m)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "m"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k": [
+          0.01,
+          2.0
+        ],
+        "m": [
+          1.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable rational peak kernel separates the common shape from domain-specific calibration. In dom_1, a negative gain turns the peak into a trough, and an offset avoids forcing the response to zero at zero driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As v_b approaches zero from above, the response tends to c0. It decreases to a unique minimum at 1/(k*(m-1)), then rises toward c0 from below.",
+          "regime": "Nonnegative v_b, with m greater than one and a strictly negative fitted gain"
+        },
+        {
+          "expected_behavior": "Changing v_a alone does not shift the predicted response; reproducible residual dependence on v_a would reject the one-driver model.",
+          "regime": "Matched v_b with varying v_a"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1+__a0)**__a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "367fb79093d6697f3f09a00659c9adffb1163ce1ec82625147a3641adaee9e3c",
+  "started_at_utc": "2026-11-30T17:28:12.729086+00:00",
+  "ended_at_utc": "2026-11-30T17:28:56.692466+00:00"
+}

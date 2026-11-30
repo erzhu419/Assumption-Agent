@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "62680b09f2c4405f8ca223909d926373",
+  "run_id": "40d0dbe403a73b4d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_40d0dbe403a73b4d_c0002_pn85nar_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "62680b09f2c4405f8ca223909d926373",
+      "attempt_uuid": "7651d2d5ae8f4c3c98465f9e4cd0e3e4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_01",
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "request_sha256": "65c7d6db9044f40618518afc80dd4b39518254c4eafb1d93bfc34425781d13c2",
+      "known_usage": {
+        "input_tokens": 10386,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1268,
+        "scope1_v2_cost_units": 7970.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7970.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5330abf78940a2d6065947aa1f6e4b54a528678de49b7ce325da406b5a20059a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_16__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d05df2b50840ef8d0d92a9dcb14f25c905ba2fb6093152f7282f3cc7208e505a",
+  "mode": "live",
+  "prompt_tokens": 10386,
+  "uncached_prompt_tokens": 2066,
+  "cached_tokens": 8320,
+  "completion_tokens": 1268,
+  "total_tokens": 11654,
+  "proxy_v1_u_025c_1o": 5414,
+  "proxy_v2_u_010c_4o": 7970,
+  "scope1_v2_cost_units": 7970.0,
+  "wall_ms": 34447.97,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The slope decreases within both batches, and the slope across the gap lies between the neighboring within-batch slopes. This supports fitting one smooth saturation law over c_0 from 0.05 to 0.92 rather than introducing a regime boundary. Successive gains at equally spaced inputs in the current batch shrink by approximately a constant factor, favoring exponential saturation. The low-input data support testing a zero baseline first, but there is no observation at zero to establish it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation law explains the near-linear low-input regime and the diminishing gains at higher input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k.",
+          "regime": "c_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "Over equal increments of c_0, successive response gains fall by a constant ratio.",
+          "regime": "Equally spaced positive c_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "B + A * (1 - exp(-k * c_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential saturation law with a free baseline tests whether the small-input response extrapolates to a nonzero value.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline B rather than being forced to zero.",
+          "regime": "c_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches B+A, with the remaining gap decaying exponentially.",
+          "regime": "c_0 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 / (1 + k * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation is a two-parameter alternative with the same near-origin linear behavior but a slower approach to its plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A.",
+          "regime": "c_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A/k decays inversely with c_0 rather than exponentially.",
+          "regime": "c_0 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "65c7d6db9044f40618518afc80dd4b39518254c4eafb1d93bfc34425781d13c2",
+  "started_at_utc": "2026-11-30T17:31:32.771357+00:00",
+  "ended_at_utc": "2026-11-30T17:32:06.261402+00:00"
+}

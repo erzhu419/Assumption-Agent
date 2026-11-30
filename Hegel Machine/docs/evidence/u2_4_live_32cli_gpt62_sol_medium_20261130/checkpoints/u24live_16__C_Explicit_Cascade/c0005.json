@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "d0055adae5fc48728708af30d3cdef70",
+  "run_id": "013516c0821a0ba5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "db6b2d8284d41441caed2fac69a79096c051072866875593088fcb1bb6cb917d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_013516c0821a0ba5_c0005_5d3n5nn3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d0055adae5fc48728708af30d3cdef70",
+      "attempt_uuid": "826377a50440474cac5cba37d14be32b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_04",
+      "base_theory_sha256": "db6b2d8284d41441caed2fac69a79096c051072866875593088fcb1bb6cb917d",
+      "request_sha256": "42568b04ed3fdfa6563cd2a1ec4b963b0e46bac45436bcd2c870efec8b9b9fdb",
+      "known_usage": {
+        "input_tokens": 13756,
+        "cached_input_tokens": 0,
+        "output_tokens": 887,
+        "scope1_v2_cost_units": 17304.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17304.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1abc4581aa05f0a3390592d2dd5724943de18baf60adde5cf4fdc55c6790c4d4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_16__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f68f26943f6dcfeb2f6f87ad92042ca615aa2b0ffa9382552d0aa72f12b88a7c",
+  "mode": "live",
+  "prompt_tokens": 13756,
+  "uncached_prompt_tokens": 13756,
+  "cached_tokens": 0,
+  "completion_tokens": 887,
+  "total_tokens": 14643,
+  "proxy_v1_u_025c_1o": 14643,
+  "proxy_v2_u_010c_4o": 17304,
+  "scope1_v2_cost_units": 17304.0,
+  "wall_ms": 23467.74,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_2 batch held h_1 at zero, so it could not reveal attenuation. In the current batch, the ratio of the scaled historical saturation curve to the observed response is approximately one plus a common multiple of h_1 across the sampled h_0 values. A reciprocal factor explains both batches without a regime boundary or an additive offset. Reusing c_01 is the simpler test and leaves its validated uses in the other domains unchanged; freeing the saturation rate tests whether dom_2 needs a local shape adjustment.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "db6b2d8284d41441caed2fac69a79096c051072866875593088fcb1bb6cb917d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(h_0) / (1 + k1 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the validated saturation curve and attenuate its output by a reciprocal factor that is exactly one at h_1 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response recovers the scaled c_01 curve used in the historical batch.",
+          "regime": "h_1 = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive h_0, the ratio of the baseline response to the attenuated response increases linearly with h_1, with intercept one and the same slope at every h_0.",
+          "regime": "h_1 > 0 at fixed h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "db6b2d8284d41441caed2fac69a79096c051072866875593088fcb1bb6cb917d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k2 * h_0)) / (1 + k1 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the same reciprocal attenuation with a domain-specific saturation rate rather than fixing the rate to the shared concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at every fixed observed h_1, with no additive offset.",
+          "regime": "h_0 approaches zero"
+        },
+        {
+          "expected_behavior": "All fixed-h_1 curves share one exponential saturation rate; only their plateau heights differ, in inverse proportion to 1 + k1 * h_1.",
+          "regime": "h_0 sweeps at multiple fixed nonnegative h_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "42568b04ed3fdfa6563cd2a1ec4b963b0e46bac45436bcd2c870efec8b9b9fdb",
+  "started_at_utc": "2026-11-30T17:33:04.520674+00:00",
+  "ended_at_utc": "2026-11-30T17:33:27.044270+00:00"
+}

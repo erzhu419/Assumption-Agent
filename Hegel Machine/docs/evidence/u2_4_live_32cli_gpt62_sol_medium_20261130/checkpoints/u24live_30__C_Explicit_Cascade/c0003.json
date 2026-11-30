@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b505fcd949a94039b6161df8ad2e6be0",
+  "run_id": "8d6f22079fdd0827",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8d6f22079fdd0827_c0003_fgvl93gu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b505fcd949a94039b6161df8ad2e6be0",
+      "attempt_uuid": "b0346bc9344448bb99c929550c72c5e3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_02",
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "request_sha256": "67847cc54983b58f7f0885ef512e29c18aac54a6d711968c71ad3c9ddd2b36f5",
+      "known_usage": {
+        "input_tokens": 12404,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3528,
+        "scope1_v2_cost_units": 19028.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19028.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b86f11d32323d067e35832ae9169d92398dcfe12d16cbf6c9c9704415a635d0a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_30__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3a854755da3d11f01b7eef7fb3ae7ee642be5b2fe8c85912240a0726265d072f",
+  "mode": "live",
+  "prompt_tokens": 12404,
+  "uncached_prompt_tokens": 4084,
+  "cached_tokens": 8320,
+  "completion_tokens": 3528,
+  "total_tokens": 15932,
+  "proxy_v1_u_025c_1o": 9692,
+  "proxy_v2_u_010c_4o": 19028,
+  "scope1_v2_cost_units": 19028.0,
+  "wall_ms": 83661.98,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the response rises quickly with p_1, levels off around p_1 = 1.4\u20131.6, and then declines smoothly. Rows with similar p_1 and very different p_0 have nearly equal responses. Neither affine donor captures the turnover, and dom_0's validated branches show a much sharper slope change, so these candidates leave both historical branches intact. The smallest positive p_1 values support a zero-baseline model but do not establish it; the final candidate tests a free baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * p_1 / (1 + K * p_1)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter attenuation law explains the rise and fall in dom_1 using p_1 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "p_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at p_1 = 1/(3*K) and then declines.",
+          "regime": "p_1 spans the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-K * p_1)) * exp(-B * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.1,
+          6.0
+        ],
+        "B": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smoothly saturating rise multiplied by exponential attenuation gives a single broad peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A*K, and changing p_0 at fixed p_1 does not change the prediction.",
+          "regime": "Small positive p_1"
+        },
+        {
+          "expected_behavior": "The logarithmic slope approaches -B as the rising factor saturates.",
+          "regime": "p_1 well above the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * p_1 * exp(-B * p_1) / (1 + K * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.02,
+          4.0
+        ],
+        "B": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Linear drive with rational saturation and exponential attenuation is an alternative smooth turnover law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with slope A.",
+          "regime": "p_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The local logarithmic slope is 1/(p_1*(1 + K*p_1)) - B, crossing zero only once.",
+          "regime": "Positive p_1 spanning the peak and the decline"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-K * p_1)) * exp(-B * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.1,
+          6.0
+        ],
+        "B": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline can be tested without changing the smooth turnover of the saturating-rise model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being forced to zero.",
+          "regime": "p_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline c0 from above.",
+          "regime": "p_1 far beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "67847cc54983b58f7f0885ef512e29c18aac54a6d711968c71ad3c9ddd2b36f5",
+  "started_at_utc": "2026-11-30T17:37:50.889480+00:00",
+  "ended_at_utc": "2026-11-30T17:39:11.745141+00:00"
+}

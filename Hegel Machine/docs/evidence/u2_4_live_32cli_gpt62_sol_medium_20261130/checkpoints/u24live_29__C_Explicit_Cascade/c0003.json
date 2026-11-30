@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "723e603c1e0040be851494a89f16ee14",
+  "run_id": "bffa5f2a1cfffee0",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bffa5f2a1cfffee0_c0003_31tw7tp1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "723e603c1e0040be851494a89f16ee14",
+      "attempt_uuid": "bfa3fab587324308a953c987e9a3c5f2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_02",
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "request_sha256": "3e7496845862f39af8c663706622020c96081074735cfb77ff3f2d7f94532e3b",
+      "known_usage": {
+        "input_tokens": 12384,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1724,
+        "scope1_v2_cost_units": 11792.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11792.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "300513cf9426ebcfd9954f47b34232364bd555ea627fae6b60c224746d0fc253",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_29__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30695c1f245ffbf3ce4507c416db510acf5b0df88bf1dd518579d651ef64bd41",
+  "mode": "live",
+  "prompt_tokens": 12384,
+  "uncached_prompt_tokens": 4064,
+  "cached_tokens": 8320,
+  "completion_tokens": 1724,
+  "total_tokens": 14108,
+  "proxy_v1_u_025c_1o": 7868,
+  "proxy_v2_u_010c_4o": 11792,
+  "scope1_v2_cost_units": 11792.0,
+  "wall_ms": 41284.42,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises nearly linearly at first and then flattens without turning down. Square-root saturation captures both limits, and its zero-baseline form already tracks the lowest and highest observed values. In contrast, dom_0 has a declining high-drive branch. Neither donor node explains the full dom_1 curve, so the candidates introduce a separate law and leave both historical dom_0 explanations intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * v_b / sqrt(1 + (k * v_b)**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_1 is nearly proportional to v_b at low drive and saturates smoothly at high drive. The observed curve needs neither an offset nor a v_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A.",
+          "regime": "v_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A/k from below, with the remaining gap decreasing in proportion to 1/v_b**2.",
+          "regime": "v_b extends above the observed range"
+        },
+        {
+          "expected_behavior": "Changing v_a does not systematically change the response.",
+          "regime": "v_b is held fixed while v_a varies within its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * v_b / sqrt(1 + (k * v_b)**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline may shift the same saturation curve; near-zero observations can distinguish this model from the zero-baseline law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, with initial slope A.",
+          "regime": "v_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A/k.",
+          "regime": "v_b extends above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3e7496845862f39af8c663706622020c96081074735cfb77ff3f2d7f94532e3b",
+  "started_at_utc": "2026-11-30T17:37:39.725771+00:00",
+  "ended_at_utc": "2026-11-30T17:38:20.073961+00:00"
+}

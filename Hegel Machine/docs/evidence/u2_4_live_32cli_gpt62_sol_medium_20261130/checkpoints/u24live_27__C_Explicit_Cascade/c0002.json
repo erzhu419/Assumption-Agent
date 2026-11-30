@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "71a6ddd140d948cf8a1862d5fc6341fd",
+  "run_id": "6434787a6726852d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "73e68fb7ab5a0029537a1843695f40d065aeae387584c65a91fc934e654f5b65",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6434787a6726852d_c0002_5em6rtuz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "71a6ddd140d948cf8a1862d5fc6341fd",
+      "attempt_uuid": "1e9b890712874b489bbdca8ad4d0da86",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_01",
+      "base_theory_sha256": "73e68fb7ab5a0029537a1843695f40d065aeae387584c65a91fc934e654f5b65",
+      "request_sha256": "6fe8fdf8700c4d82b1ce74f0ab47b2575172318f873ff13e809692a81133e298",
+      "known_usage": {
+        "input_tokens": 12029,
+        "cached_input_tokens": 0,
+        "output_tokens": 1818,
+        "scope1_v2_cost_units": 19301.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19301.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7fe92d8a3a8e6c738004801b321406348e24a941a623ba21f7e1498f7b3c58a7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_27__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1006345a7c1eb7c0d366778e1017ef189d8e8b24ecc6dc36d3aa089ec564b0b",
+  "mode": "live",
+  "prompt_tokens": 12029,
+  "uncached_prompt_tokens": 12029,
+  "cached_tokens": 0,
+  "completion_tokens": 1818,
+  "total_tokens": 13847,
+  "proxy_v1_u_025c_1o": 13847,
+  "proxy_v2_u_010c_4o": 19301,
+  "scope1_v2_cost_units": 19301.0,
+  "wall_ms": 45847.46,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise and fall over comparable driver ranges, and the donor match has a reported RMSE of 0.045536 against a dom_1 tolerance of 0.048. This warrants testing transfer first, but the small margin makes independent fits useful alternatives. The lowest-f_1 observations are consistent with a zero baseline, and the decline at the upper end favors a denominator of at least quadratic order in this family. A cubic term tests for increasing curvature in f_1/y without changing the low-input limit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "73e68fb7ab5a0029537a1843695f40d065aeae387584c65a91fc934e654f5b65",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response shape transfers to dom_1 with f_1 as the driver and domain-specific scaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law stays within both batch tolerances and reproduces the single peak in dom_1.",
+          "regime": "Joint verification over the observed ranges of both domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73e68fb7ab5a0029537a1843695f40d065aeae387584c65a91fc934e654f5b65",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * f_1 / (1 + B * f_1 + C * f_1**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ],
+        "C": [
+          0.001,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An independent quadratic-denominator law captures the dom_1 rise and decline without changing the dom_0 fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as f_1 approaches zero and has a single maximum in the observed range.",
+          "regime": "Low f_1 and the observed turnover"
+        },
+        {
+          "expected_behavior": "Beyond the peak the response decreases and eventually approaches an inverse-f_1 tail.",
+          "regime": "Positive f_1 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73e68fb7ab5a0029537a1843695f40d065aeae387584c65a91fc934e654f5b65",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * f_1 / (1 + B * f_1 + C * f_1**2 + D * f_1**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C",
+        "D"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ],
+        "C": [
+          0.001,
+          4.0
+        ],
+        "D": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A dom_1-specific cubic denominator tests whether the curvature of f_1/y increases with f_1, rather than remaining constant as in the quadratic model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the cubic term is supported, f_1/y curves upward increasingly with f_1, and the cubic fit reduces systematic residuals on the falling branch.",
+          "regime": "Across the observed positive f_1 range"
+        },
+        {
+          "expected_behavior": "If D is positive, the response eventually falls as the inverse square of f_1.",
+          "regime": "Positive f_1 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6fe8fdf8700c4d82b1ce74f0ab47b2575172318f873ff13e809692a81133e298",
+  "started_at_utc": "2026-11-30T17:37:15.374009+00:00",
+  "ended_at_utc": "2026-11-30T17:37:59.383493+00:00"
+}

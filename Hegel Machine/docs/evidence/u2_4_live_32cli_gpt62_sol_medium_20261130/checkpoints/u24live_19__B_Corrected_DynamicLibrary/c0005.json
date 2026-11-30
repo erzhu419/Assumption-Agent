@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "022117f71db6441e8b3d77d2a2a4ce07",
+  "run_id": "38dacd0dd08ec0f2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "d3724b9cd81b6f00d80267a54819d3ece2da8be2804ff99ae554adddff380535",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_38dacd0dd08ec0f2_c0005_ah5ec2ev",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "022117f71db6441e8b3d77d2a2a4ce07",
+      "attempt_uuid": "a5b4b1bc21ff4dc2b10c5fc08dc448ef",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_04",
+      "base_theory_sha256": "d3724b9cd81b6f00d80267a54819d3ece2da8be2804ff99ae554adddff380535",
+      "request_sha256": "b10c3e1e15c88273c1633093e950bbf8253508e4ba141a79e4bb83d380f33d03",
+      "known_usage": {
+        "input_tokens": 13658,
+        "cached_input_tokens": 8320,
+        "output_tokens": 985,
+        "scope1_v2_cost_units": 10110.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10110.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "40e2b88625ac03db39caf2f8c3b174ff0e2aa42d87e8836d4756bf977f98ed29",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_19__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1927006d11c6d6566d72a5740e153a727c7a01cf44844fd6a0dc1a3c99545aeb",
+  "mode": "live",
+  "prompt_tokens": 13658,
+  "uncached_prompt_tokens": 5338,
+  "cached_tokens": 8320,
+  "completion_tokens": 985,
+  "total_tokens": 14643,
+  "proxy_v1_u_025c_1o": 8403,
+  "proxy_v2_u_010c_4o": 10110,
+  "scope1_v2_cost_units": 10110.0,
+  "wall_ms": 26058.89,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch stays within the historical n_p range but extends n_q beyond zero. Dividing the historical saturation prediction by the observed response gives ratios that are approximately linear in n_q with intercept one. A reciprocal attenuation factor therefore explains the new regime and reduces to the validated mapping at n_q = 0, without changing the shared concept or its other domain instances. The second candidate tests whether a separate saturation rate is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d3724b9cd81b6f00d80267a54819d3ece2da8be2804ff99ae554adddff380535",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturation law still describes the response to n_p, but its amplitude is attenuated by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The attenuation factor is exactly one, recovering the historical scaled saturation curve.",
+          "regime": "n_q = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive n_p, the reciprocal response increases linearly with n_q. The fractional attenuation is the same at every n_p.",
+          "regime": "n_q varies over its observed nonnegative range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d3724b9cd81b6f00d80267a54819d3ece2da8be2804ff99ae554adddff380535",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) / (1 + k2 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the inherited saturation rate is too restrictive, dom_2 can fit its own rate while retaining the same reciprocal attenuation law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, without an additive offset.",
+          "regime": "n_p approaches zero at fixed nonnegative n_q"
+        },
+        {
+          "expected_behavior": "Multiplying each response by the fitted attenuation denominator collapses both batches onto a single exponential saturation curve.",
+          "regime": "Both the historical zero-n_q batch and the current positive-n_q batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b10c3e1e15c88273c1633093e950bbf8253508e4ba141a79e4bb83d380f33d03",
+  "started_at_utc": "2026-11-30T17:33:21.863272+00:00",
+  "ended_at_utc": "2026-11-30T17:33:46.984855+00:00"
+}

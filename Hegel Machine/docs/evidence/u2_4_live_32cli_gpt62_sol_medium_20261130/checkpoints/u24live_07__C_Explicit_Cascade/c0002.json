@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "81bea1e589b64d6595e12c1bbf3bdc0e",
+  "run_id": "43648575aeda4852",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "720b3507aaf78cf8b86d00ef7d6d7b2615dae3ccb567ea224741d5255d00fe06",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_43648575aeda4852_c0002_8sn5jb0x",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "81bea1e589b64d6595e12c1bbf3bdc0e",
+      "attempt_uuid": "a19bba6a27414c8d82f238dc7ad25733",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "720b3507aaf78cf8b86d00ef7d6d7b2615dae3ccb567ea224741d5255d00fe06",
+      "request_sha256": "89602e2f29ac74eda368ee8482b3b7c829da05f9d98700ba517ce17f64e87197",
+      "known_usage": {
+        "input_tokens": 11865,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1449,
+        "scope1_v2_cost_units": 10173.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10173.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0134215327400d6324d22dab5a26fad445445fa3df07d646c86672bfa0aa672f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_07__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11865,
+  "uncached_prompt_tokens": 3545,
+  "cached_tokens": 8320,
+  "completion_tokens": 1449,
+  "total_tokens": 13314,
+  "proxy_v1_u_025c_1o": 7074,
+  "proxy_v2_u_010c_4o": 10173,
+  "scope1_v2_cost_units": 10173.0,
+  "wall_ms": 35309.08,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the log of the gap to the observed plateau is approximately linear in k_b squared, with a decay rate close to the validated dom_0 rate. The response runs in the opposite direction, and extrapolating the gap back to zero driver suggests a nonzero baseline. Test transfer first; if transfer cannot represent the signed scale and offset, the standalone fit leaves the validated dom_0 explanation unchanged. The operator candidate captures the shared shape without requiring the domains to share fitted scales or baselines.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "720b3507aaf78cf8b86d00ef7d6d7b2615dae3ccb567ea224741d5255d00fe06",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 node transfers to dom_1 by mapping r_u to k_b and allowing a signed output scale and an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each domain's baseline and dividing by its signed baseline-to-plateau change, the responses follow the same squared-input saturation curve.",
+          "regime": "Across the overlapping driver ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "720b3507aaf78cf8b86d00ef7d6d7b2615dae3ccb567ea224741d5255d00fe06",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * k_b**2))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response decreases from a nonzero baseline toward a plateau, with the remaining gap decaying exponentially in k_b squared. No k_a term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 with a vanishing slope and a leading quadratic decrease.",
+          "regime": "k_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A from above, and changing k_a at fixed k_b does not change the predicted response.",
+          "regime": "Large positive k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "720b3507aaf78cf8b86d00ef7d6d7b2615dae3ccb567ea224741d5255d00fe06",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_squared_saturation(s1 * k_b)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "s1": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor out the normalized squared-input saturation already present in the dom_0 law so that dom_1 can use the same operator with its own input scale, signed amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After input scaling and signed output normalization, both domains rise quadratically near zero and tend to one.",
+          "regime": "Responses normalized by their fitted input and output scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_squared_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "89602e2f29ac74eda368ee8482b3b7c829da05f9d98700ba517ce17f64e87197",
+  "started_at_utc": "2026-11-30T17:27:38.428251+00:00",
+  "ended_at_utc": "2026-11-30T17:28:12.888596+00:00"
+}

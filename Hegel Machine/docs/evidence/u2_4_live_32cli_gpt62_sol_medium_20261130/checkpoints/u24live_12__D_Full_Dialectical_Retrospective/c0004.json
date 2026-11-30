@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "55d3a93568a54e67b97d92bcf12eb0fe",
+  "run_id": "e01877eb8e6a85bc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "f8e739dff747365c1197cc39034624249fd54c1ca97864aef7e05b63bd16ed65",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e01877eb8e6a85bc_c0004_6nrlewsg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "55d3a93568a54e67b97d92bcf12eb0fe",
+      "attempt_uuid": "25f5f036d8524d7d86a8e7796099973d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_03",
+      "base_theory_sha256": "f8e739dff747365c1197cc39034624249fd54c1ca97864aef7e05b63bd16ed65",
+      "request_sha256": "5bc7757d9feb237cc450779214d12bdcefe0b15a447cf39186c313e94fea6e1d",
+      "known_usage": {
+        "input_tokens": 13654,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2436,
+        "scope1_v2_cost_units": 15910.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15910.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "229615627c7b36da2d630efb8d69cfa1b9f290b908df6c65fac5dfd40d3671e3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__D_Full_Dialectical_Retrospective/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b49b4213d8f68758384890252bbad999981c95547cabc7713b95ac15f3d2a20a",
+  "mode": "live",
+  "prompt_tokens": 13654,
+  "uncached_prompt_tokens": 5334,
+  "cached_tokens": 8320,
+  "completion_tokens": 2436,
+  "total_tokens": 16090,
+  "proxy_v1_u_025c_1o": 9850,
+  "proxy_v2_u_010c_4o": 15910,
+  "scope1_v2_cost_units": 15910.0,
+  "wall_ms": 55598.15,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five dom_3 responses by the validated c_01 envelope evaluated at n_q gives an approximately affine relation with n_r. That is the same gain structure already fitted in dom_2, whose turnover scale and decay exponent are close to those of c_01. Test donor transfer first, then allow domain-specific gain without refitting the envelope. The five rows do not justify a separate n_p term, an additive offset, or a new decay exponent.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f8e739dff747365c1197cc39034624249fd54c1ca97864aef7e05b63bd16ed65",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_15"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 law transfers to dom_3 with n_q as the turnover driver and n_r as the gain modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, peaks within the observed driver range, and then falls.",
+          "regime": "Sweep n_q at fixed n_r."
+        },
+        {
+          "expected_behavior": "Changing n_r changes the height of the peak but not its location.",
+          "regime": "Compare driver sweeps at several n_r levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f8e739dff747365c1197cc39034624249fd54c1ca97864aef7e05b63bd16ed65",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * n_r) * c_01(n_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct donor transfer fails, retain the validated turnover envelope and fit only the dom_3 gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response divided by c_01(n_q) is affine in n_r, with no systematic dependence on n_q or n_p.",
+          "regime": "Vary all three features independently with n_q > 0."
+        },
+        {
+          "expected_behavior": "The response approaches zero without an additive offset.",
+          "regime": "Approach n_q = 0 at fixed n_r."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f8e739dff747365c1197cc39034624249fd54c1ca97864aef7e05b63bd16ed65",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_gain_envelope(n_q, A + B * n_r)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the shared response into a turnover envelope and a separate gain input. Constant gain recovers the dom_0 and dom_1 form; affine gain is a testable shared form for dom_2 and dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After division by independently fitted gains, both domains follow the same driver curve. Systematic differences in peak location or decay falsify the shared envelope.",
+          "regime": "Compare dom_2 and dom_3 across overlapping driver values at multiple gain levels."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_envelope",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5bc7757d9feb237cc450779214d12bdcefe0b15a447cf39186c313e94fea6e1d",
+  "started_at_utc": "2026-11-30T17:32:26.756086+00:00",
+  "ended_at_utc": "2026-11-30T17:33:20.472768+00:00"
+}

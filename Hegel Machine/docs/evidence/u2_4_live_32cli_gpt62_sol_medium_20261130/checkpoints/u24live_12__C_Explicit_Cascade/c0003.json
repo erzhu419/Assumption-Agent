@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "614a71931a0c49ad88c8216c5825c5ff",
+  "run_id": "7c090f7c90372d5c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "bc38893bd10785bd4a8ce06a7955ebfd99d39ea76187bd628a2bad79c491482b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7c090f7c90372d5c_c0003_ho17_kst",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "614a71931a0c49ad88c8216c5825c5ff",
+      "attempt_uuid": "26221b27d94d4cf4a75623d930c33974",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_02",
+      "base_theory_sha256": "bc38893bd10785bd4a8ce06a7955ebfd99d39ea76187bd628a2bad79c491482b",
+      "request_sha256": "5287d1396131a247a3704d8309b84461dd746d81e8b64dd1223e18e674a3f5c4",
+      "known_usage": {
+        "input_tokens": 13483,
+        "cached_input_tokens": 0,
+        "output_tokens": 3304,
+        "scope1_v2_cost_units": 26699.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26699.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5cd56522a44aa027cb7a3a99a5e58c4eb48ccb989c1eecc1581267e90c3d709f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ef530330355122d2756ec643e38d0ebd6afaaf0c4714c30635b09c14df4c11d",
+  "mode": "live",
+  "prompt_tokens": 13483,
+  "uncached_prompt_tokens": 13483,
+  "cached_tokens": 0,
+  "completion_tokens": 3304,
+  "total_tokens": 16787,
+  "proxy_v1_u_025c_1o": 16787,
+  "proxy_v2_u_010c_4o": 26699,
+  "scope1_v2_cost_units": 26699.0,
+  "wall_ms": 83397.4,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Nearby h_0 values can give markedly different responses as h_1 changes, so a direct one-input donor transfer would miss systematic variation. Dividing the response by c_01(h_0) gives a ratio that is approximately affine in h_1, supporting reuse of the validated curve with a varying amplitude. Test that simplest transfer first, then allow a horizontal rescaling or a domain-specific decay exponent if needed. All candidates leave the historical domain explanations intact. They predict a zero response at h_0 = 0, which is a testable extrapolation rather than an observed boundary condition.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bc38893bd10785bd4a8ce06a7955ebfd99d39ea76187bd628a2bad79c491482b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * c_01(h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated response curve transfers to dom_2 if its amplitude is allowed to increase affinely with h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive h_0, the response increases linearly with h_1.",
+          "regime": "Vary h_1 at fixed h_0."
+        },
+        {
+          "expected_behavior": "The response tends to zero at the origin and peaks near h_0 = 1.47 for every fixed h_1.",
+          "regime": "Sweep h_0 from near zero through the observed upper range at fixed h_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bc38893bd10785bd4a8ce06a7955ebfd99d39ea76187bd628a2bad79c491482b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * c_01(k1 * h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If amplitude modulation alone is insufficient, dom_2 may share the validated curve shape on a different horizontal scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near h_0 = 1.47 / k1 regardless of h_1; varying h_1 changes the height but not the peak location.",
+          "regime": "Sweep h_0 at several fixed h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bc38893bd10785bd4a8ce06a7955ebfd99d39ea76187bd628a2bad79c491482b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * h_0 / (1 + k1 * h_0) ** E",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "E"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          2.0
+        ],
+        "E": [
+          1.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If rescaling the validated curve still leaves systematic shape error, dom_2 may have its own decay exponent while retaining the same multiplicative modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is initially proportional to h_0, reaches one maximum, and eventually decays in proportion to h_0 raised to the power 1 - E.",
+          "regime": "Extend the h_0 sweep toward zero and beyond the observed range at fixed h_1."
+        },
+        {
+          "expected_behavior": "Dividing by the fitted factor A + B * h_1 collapses the measurements onto a single curve.",
+          "regime": "Compare h_0 sweeps at distinct fixed h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5287d1396131a247a3704d8309b84461dd746d81e8b64dd1223e18e674a3f5c4",
+  "started_at_utc": "2026-11-30T17:31:24.152426+00:00",
+  "ended_at_utc": "2026-11-30T17:32:44.699294+00:00"
+}

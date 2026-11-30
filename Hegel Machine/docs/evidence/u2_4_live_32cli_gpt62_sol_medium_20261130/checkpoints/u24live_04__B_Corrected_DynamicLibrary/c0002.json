@@ -1,0 +1,269 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "40cda4c4902b4462b5fd4f99354a49ed",
+  "run_id": "fde237c66b155de1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4c9b4469cbd32cc4b5b1f14076bed7d3f07ce636e433e00bce7e9a5f8b5e57c0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fde237c66b155de1_c0002_p473fy6d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "40cda4c4902b4462b5fd4f99354a49ed",
+      "attempt_uuid": "0fb96ec8faa74d1cbfd4ba76ef0a0730",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_01",
+      "base_theory_sha256": "4c9b4469cbd32cc4b5b1f14076bed7d3f07ce636e433e00bce7e9a5f8b5e57c0",
+      "request_sha256": "4a0422a75935a4ad44dcf84fc82ae76838dcd74af655bfc8006defe332772671",
+      "known_usage": {
+        "input_tokens": 12018,
+        "cached_input_tokens": 0,
+        "output_tokens": 2569,
+        "scope1_v2_cost_units": 22294.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22294.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7b907b2e505b3f5f355c82d75ccb4d71bbe205ebbe4e8413dfbfe9fe43eaf91e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_04__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d07c8419817fb444e1386d74a9bba4a05db3a0e8f5ba116be2f4e34679ed0e87",
+  "mode": "live",
+  "prompt_tokens": 12018,
+  "uncached_prompt_tokens": 12018,
+  "cached_tokens": 0,
+  "completion_tokens": 2569,
+  "total_tokens": 14587,
+  "proxy_v1_u_025c_1o": 14587,
+  "proxy_v2_u_010c_4o": 22294,
+  "scope1_v2_cost_units": 22294.0,
+  "wall_ms": 63306.9,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 trough near r_w = 1.3 mirrors the dom_0 peak, making the donor law a natural first test. The reported affine-transfer RMSE of 0.04913 exceeds the 0.045 tolerance, so transfer is not established. The fallback candidates preserve the validated dom_0 mechanism while testing whether independent rates or a small onset shift explain dom_1. The early measurements help distinguish a shifted from an unshifted onset; the observed tail is consistent with decay toward zero but does not establish the asymptote.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4c9b4469cbd32cc4b5b1f14076bed7d3f07ce636e433e00bce7e9a5f8b5e57c0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decay law transfers to dom_1 through the r_w driver and a sign-reversing output adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One donor adaptation reproduces both the steep descent and the slower recovery within 0.045 RMSE without invalidating the dom_0 fit.",
+          "regime": "Full observed r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4c9b4469cbd32cc4b5b1f14076bed7d3f07ce636e433e00bce7e9a5f8b5e57c0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * r_w)) * exp(-k2 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If donor transfer is too restrictive, fit the same mechanism in dom_1 with independent positive rise and decay rates and a negative amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, falls to a single minimum, and then recovers toward zero from below.",
+          "regime": "Nonnegative r_w"
+        },
+        {
+          "expected_behavior": "Changing r_u does not systematically change the response.",
+          "regime": "Fixed r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4c9b4469cbd32cc4b5b1f14076bed7d3f07ce636e433e00bce7e9a5f8b5e57c0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * (r_w - d))) * exp(-k2 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          1.0
+        ],
+        "d": [
+          -0.25,
+          0.14
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A small driver-origin shift can correct the early descent without adding a persistent offset to the recovering tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The zero crossing is at d rather than necessarily at zero; measurements below the present r_w range can distinguish the two predictions.",
+          "regime": "Near the fitted driver origin"
+        },
+        {
+          "expected_behavior": "The response still approaches zero exponentially from below.",
+          "regime": "Large r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4c9b4469cbd32cc4b5b1f14076bed7d3f07ce636e433e00bce7e9a5f8b5e57c0",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_saturating_pulse(k1 * (r_w - d), k2 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          1.0
+        ],
+        "d": [
+          -0.25,
+          0.14
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the shared saturating-onset and exponential-attenuation mechanism into a reusable operator. The existing dom_0 law is the unshifted positive-amplitude case; dom_1 can use a negative amplitude and a shifted onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Domain-specific affine inputs and amplitude reproduce the positive peak in dom_0 and the negative trough in dom_1 within their respective tolerances, without either secondary feature.",
+          "regime": "Observed driver ranges in both domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturating_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4a0422a75935a4ad44dcf84fc82ae76838dcd74af655bfc8006defe332772671",
+  "started_at_utc": "2026-11-30T17:28:10.419102+00:00",
+  "ended_at_utc": "2026-11-30T17:29:11.902535+00:00"
+}

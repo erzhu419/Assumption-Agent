@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e01f94cdd2604204a38009e91608f28b",
+  "run_id": "1623409899b406d5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "27ab2701d8bf596de2cce0c12f3e070f8d6732813337e4d7bae1eb5280ab6ac9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1623409899b406d5_c0002_f9si87js",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e01f94cdd2604204a38009e91608f28b",
+      "attempt_uuid": "6eb2f2b215664ee09eee5246f9756857",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_01",
+      "base_theory_sha256": "27ab2701d8bf596de2cce0c12f3e070f8d6732813337e4d7bae1eb5280ab6ac9",
+      "request_sha256": "b2696abb770cbea01c7935edc1380134d2390a8986be0f80a3444040f7de7384",
+      "known_usage": {
+        "input_tokens": 11761,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1050,
+        "scope1_v2_cost_units": 8473.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8473.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b7b22442c228dd5388f7b6dab0b85c88aac2eae821f3932387cef93b6fc7b7ec",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_25__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4829e6e59fa3c26d5cfbbb8e5a36453337447522c936daabb1cece544ad4b24d",
+  "mode": "live",
+  "prompt_tokens": 11761,
+  "uncached_prompt_tokens": 3441,
+  "cached_tokens": 8320,
+  "completion_tokens": 1050,
+  "total_tokens": 12811,
+  "proxy_v1_u_025c_1o": 6571,
+  "proxy_v2_u_010c_4o": 8473,
+  "scope1_v2_cost_units": 8473.0,
+  "wall_ms": 27498.9,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with m_1 from near zero to a higher plateau than dom_0, while the plateau-normalized rise is consistent with the donor's squared-driver exponential saturation. This supports sharing the law rather than its raw amplitude. The near-zero observations do not require an offset, and the data show no sharp boundary or clear effect of m_0. The reusable operator also represents the validated dom_0 law exactly by absorbing the square root of its rate into the input scale.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "27ab2701d8bf596de2cce0c12f3e070f8d6732813337e4d7bae1eb5280ab6ac9",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 response law in dom_1, aligning m_1 with d_m and allowing the response amplitude to differ by domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing each response by its fitted plateau, the two domains should follow nearly the same curve over their overlapping driver ranges.",
+          "regime": "Overlapping ranges of m_1 and d_m"
+        },
+        {
+          "expected_behavior": "At fixed m_1, changes in m_0 should produce no systematic change in the response.",
+          "regime": "Within the observed range of m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "27ab2701d8bf596de2cce0c12f3e070f8d6732813337e4d7bae1eb5280ab6ac9",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_quadratic_saturation(k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the shared saturation shape into a reusable operator with domain-specific input scale and plateau height.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and rises quadratically, with no constant offset.",
+          "regime": "m_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches the fitted plateau from below; the remaining gap decays exponentially in m_1 squared.",
+          "regime": "m_1 extends above the observed range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quadratic_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b2696abb770cbea01c7935edc1380134d2390a8986be0f80a3444040f7de7384",
+  "started_at_utc": "2026-11-30T17:36:25.809885+00:00",
+  "ended_at_utc": "2026-11-30T17:36:52.162962+00:00"
+}

@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "7278380ce8204342b2d67c4919e84eb0",
+  "run_id": "cbc035b8c382a313",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "8c831453a91c0ec2d3de6d18c75009c5ab20e242099a4c2115b185da59163dca",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cbc035b8c382a313_c0007_9ce7tk2w",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7278380ce8204342b2d67c4919e84eb0",
+      "attempt_uuid": "429dec5dd51d41508767f833923ab41d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_06",
+      "base_theory_sha256": "8c831453a91c0ec2d3de6d18c75009c5ab20e242099a4c2115b185da59163dca",
+      "request_sha256": "5de2c82b5ca2eb7c43ce9b49a71edf5f109c8594ca3290241994a659dacf5dce",
+      "known_usage": {
+        "input_tokens": 15430,
+        "cached_input_tokens": 0,
+        "output_tokens": 2897,
+        "scope1_v2_cost_units": 27018.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27018.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "15da064ba1a513df1918018364c9bb61e7b1a06bfc01fc69b1a30f001b33a6d2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d11ae7feec57098e41c42c5aef395b8a6d793cfa4b3a98ba65340e54b5f29a0f",
+  "mode": "live",
+  "prompt_tokens": 15430,
+  "uncached_prompt_tokens": 15430,
+  "cached_tokens": 0,
+  "completion_tokens": 2897,
+  "total_tokens": 18327,
+  "proxy_v1_u_025c_1o": 18327,
+  "proxy_v2_u_010c_4o": 27018,
+  "scope1_v2_cost_units": 27018.0,
+  "wall_ms": 98431.47,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 history verifies c_01 over k_a = 0.05\u20130.92, but the new 3.2\u20135.8 batch declines while c_01 continues rising toward its plateau. The gap between batches does not establish a sharp boundary, so all candidates use one smooth law across both ranges. They retain a zero response at zero driver without a fitted offset and leave the validated concept and other domains unchanged: none of the other domains has comparable high-driver coverage to establish that the turnover transfers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8c831453a91c0ec2d3de6d18c75009c5ab20e242099a4c2115b185da59163dca",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(k_a) / (1 + B * k_a**2)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          0.1
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single quadratic attenuation factor can extend the validated low-driver response across the observed turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response still approaches zero with the same leading slope as c_01; attenuation is second order relative to that response.",
+          "regime": "k_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response turns over smoothly between the historical and current batches, then declines toward zero with an inverse-square tail.",
+          "regime": "Intermediate and large positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8c831453a91c0ec2d3de6d18c75009c5ab20e242099a4c2115b185da59163dca",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(k_a) - B * (log1p(exp(4 * (k_a - H))) - log1p(exp(-4 * H))) / 4",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "H"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          1.0
+        ],
+        "H": [
+          0.9,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth additive loss accounts for the approximately linear shortfall from c_01 across the new high-driver batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The loss remains small in the historical range and grows smoothly through the unsampled interval, without a discontinuity.",
+          "regime": "From the historical range through the fitted onset H"
+        },
+        {
+          "expected_behavior": "Once c_01 has saturated, the measured response declines at an approximately constant absolute rate B.",
+          "regime": "k_a above H and near the current high-driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8c831453a91c0ec2d3de6d18c75009c5ab20e242099a4c2115b185da59163dca",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(k_a) * exp(-B * log1p(exp(4 * (k_a - H))) / 4)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [
+        "B",
+        "H"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          1.0
+        ],
+        "H": [
+          0.9,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smoothly activated fractional loss explains the turnover while keeping the response nonnegative for nonnegative driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is zero at zero driver and differs little from c_01 below the fitted onset.",
+          "regime": "Zero and low positive k_a"
+        },
+        {
+          "expected_behavior": "The logarithm of the response relative to c_01 becomes approximately linear in k_a, distinguishing exponential decay from a constant absolute decline or an inverse-square tail.",
+          "regime": "k_a well above H"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5de2c82b5ca2eb7c43ce9b49a71edf5f109c8594ca3290241994a659dacf5dce",
+  "started_at_utc": "2026-11-30T17:34:20.115325+00:00",
+  "ended_at_utc": "2026-11-30T17:35:55.823744+00:00"
+}

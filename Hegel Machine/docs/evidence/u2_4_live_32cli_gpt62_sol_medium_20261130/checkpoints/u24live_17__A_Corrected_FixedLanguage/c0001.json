@@ -1,0 +1,210 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "50cd9a7438704375a429ef09ea0fbf0d",
+  "run_id": "f9fa1cbb15f62560",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f9fa1cbb15f62560_c0001_kt1u3ji4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "50cd9a7438704375a429ef09ea0fbf0d",
+      "attempt_uuid": "d75084f1d2794b3a93cba65cef3a740b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ffbf7f3f48ff170c73aebca80c9e44ba2614e7efd262c2109bddb4a14074c0ad",
+      "known_usage": {
+        "input_tokens": 9033,
+        "cached_input_tokens": 0,
+        "output_tokens": 1267,
+        "scope1_v2_cost_units": 14101.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14101.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d36949c1d8180887a649f58f789bdf8eb2170fe2bc0694ca5c038ba33b3ae400",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_17__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 9033,
+  "uncached_prompt_tokens": 9033,
+  "cached_tokens": 0,
+  "completion_tokens": 1267,
+  "total_tokens": 10300,
+  "proxy_v1_u_025c_1o": 10300,
+  "proxy_v2_u_010c_4o": 14101,
+  "scope1_v2_cost_units": 14101.0,
+  "wall_ms": 31640.13,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no donor or earlier batch, so the candidates specialize the new domain. Straight-line fits are plausible at the stated tolerance, but the response increments on the equally spaced grid decrease from about 0.172 to 0.118, with each increment roughly 94% of the preceding one. That pattern motivates exponential saturation, although the observed range does not establish a plateau. Zero-baseline forms are compatible with the low-driver data, but no measurement at zero pins down the intercept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response is a one-parameter baseline for the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in u_x produce equal increases in the response, and the response tends to zero as u_x tends to zero.",
+          "regime": "Observed interval and near-zero extension"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*u_x",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response provides a two-parameter baseline that does not assume the response vanishes at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in u_x produce equal response increments; the response at zero equals the fitted intercept.",
+          "regime": "Observed interval and near-zero extension"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline exponential approach to a plateau explains the shrinking increments without a separate intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments shrink by a constant factor at fixed u_x spacing; the response approaches a finite plateau at larger u_x.",
+          "regime": "Equally spaced measurements extending above 0.32"
+        },
+        {
+          "expected_behavior": "The response tends to zero as u_x tends to zero.",
+          "regime": "Near-zero extension"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*u_x))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau can retain the observed curvature while allowing a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline at zero and to the baseline plus the fitted amplitude at large u_x.",
+          "regime": "Near-zero and high-driver extensions"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ffbf7f3f48ff170c73aebca80c9e44ba2614e7efd262c2109bddb4a14074c0ad",
+  "started_at_utc": "2026-11-30T17:31:24.986233+00:00",
+  "ended_at_utc": "2026-11-30T17:31:55.671090+00:00"
+}

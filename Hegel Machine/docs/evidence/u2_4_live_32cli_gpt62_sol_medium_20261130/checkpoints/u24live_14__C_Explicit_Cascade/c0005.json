@@ -1,0 +1,187 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "09c1589a4e0b422283099ff1a17d4758",
+  "run_id": "19d573547be07fcf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "47e36ca846f6b1cbcf10f797e48f1efb85ab22bcc8926a4de231e10c881bff67",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_19d573547be07fcf_c0005_ninuav7v",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "09c1589a4e0b422283099ff1a17d4758",
+      "attempt_uuid": "b583ef664fe344e691393ddd328898f7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_04",
+      "base_theory_sha256": "47e36ca846f6b1cbcf10f797e48f1efb85ab22bcc8926a4de231e10c881bff67",
+      "request_sha256": "cc26275ab3c9ef86565532c0ca4fc4ddc2c4ede171e55aac4d54b7431f7d8828",
+      "known_usage": {
+        "input_tokens": 14384,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2365,
+        "scope1_v2_cost_units": 16356.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16356.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fe5f9ce9570870f8dd1035b54133cc3def9dcadfc8dc4ec24aa33bd651224b26",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2efc6cc0a0aea29c05a23d6b26a0792edc97734f2c640f9469a568be59346e0e",
+  "mode": "live",
+  "prompt_tokens": 14384,
+  "uncached_prompt_tokens": 6064,
+  "cached_tokens": 8320,
+  "completion_tokens": 2365,
+  "total_tokens": 16749,
+  "proxy_v1_u_025c_1o": 10509,
+  "proxy_v2_u_010c_4o": 16356,
+  "scope1_v2_cost_units": 16356.0,
+  "wall_ms": 59712.9,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, c_01(q_m) divided by the measured response is nearly affine in q_n. Its slope relative to its intercept is close to that of the validated affine gain, motivating reciprocal reuse first and a fitted attenuation strength as a fallback. In the dom_2 preview, the opposite normalization holds: the response divided by c_01(m_0) rises nearly linearly with m_1. This supports direct affine-gain transfer from dom_3 to dom_2, but not direct unification of dom_4 with that donor. The proposals leave the validated historical mechanisms unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "47e36ca846f6b1cbcf10f797e48f1efb85ab22bcc8926a4de231e10c881bff67",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_3_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_2 is consistent with the validated affine-gain mechanism in dom_3 after binding m_0 to the saturating driver, binding m_1 to the gain input, and recalibrating the output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response divided by c_01(m_0) increases approximately linearly with m_1.",
+          "regime": "Across the historical dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "47e36ca846f6b1cbcf10f797e48f1efb85ab22bcc8926a4de231e10c881bff67",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / c_affine_gain(1, q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 uses the established saturating response, attenuated by the reciprocal of the established affine gain evaluated at a fixed reference driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive q_m, the reciprocal response increases linearly with q_n, with its slope-to-intercept ratio fixed by c_affine_gain.",
+          "regime": "Nonnegative q_n"
+        },
+        {
+          "expected_behavior": "The response approaches zero as q_m approaches zero and levels off at large q_m.",
+          "regime": "Fixed nonnegative q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "47e36ca846f6b1cbcf10f797e48f1efb85ab22bcc8926a4de231e10c881bff67",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / (1 + k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 retains the established saturating response but has its own attenuation strength.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio c_01(q_m) divided by the response is a single increasing affine function of q_n across driver levels.",
+          "regime": "Positive q_m and nonnegative q_n"
+        },
+        {
+          "expected_behavior": "The response tends to zero at low q_m without an additive baseline.",
+          "regime": "Fixed q_n as q_m approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cc26275ab3c9ef86565532c0ca4fc4ddc2c4ede171e55aac4d54b7431f7d8828",
+  "started_at_utc": "2026-11-30T17:33:58.321408+00:00",
+  "ended_at_utc": "2026-11-30T17:34:56.190958+00:00"
+}

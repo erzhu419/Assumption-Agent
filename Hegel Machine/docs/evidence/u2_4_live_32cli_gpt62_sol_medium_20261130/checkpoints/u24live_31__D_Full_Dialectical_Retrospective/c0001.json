@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "950f0f21d71647b08bc1e7691735015a",
+  "run_id": "0f8cd3e9f5e60b62",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_31_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0f8cd3e9f5e60b62_c0001_b560348w",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "950f0f21d71647b08bc1e7691735015a",
+      "attempt_uuid": "7eee7ae7791c47bfa0dc10dd1bddcf37",
+      "attempt_index": 1,
+      "evidence_id": "u24live_31_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b81cd7d695d6898f0e5d3b3f5ab52f2f0afad511778816e03d8c14a7f487a6ac",
+      "known_usage": {
+        "input_tokens": 10256,
+        "cached_input_tokens": 8320,
+        "output_tokens": 916,
+        "scope1_v2_cost_units": 6432.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6432.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "50ad5e9334305312c263de81ac7b3b44e604198da4205c7feb0e7c54f3607e7c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_31__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "08b0360f8b0e4a404e0446d33920139f7d4de9db9c47297d68a7426bce6b3e4d",
+  "mode": "live",
+  "prompt_tokens": 10256,
+  "uncached_prompt_tokens": 1936,
+  "cached_tokens": 8320,
+  "completion_tokens": 916,
+  "total_tokens": 11172,
+  "proxy_v1_u_025c_1o": 4932,
+  "proxy_v2_u_010c_4o": 6432,
+  "scope1_v2_cost_units": 6432.0,
+  "wall_ms": 24665.62,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only batch shows a nearly linear increase with b_u through the largest observed values and no clear residual trend with b_v. Test proportionality first and an affine response second: the low-end departures are small relative to tolerance, and no observation at zero establishes whether an offset is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * b_u",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to b_u is the simplest candidate; the small positive deviations at the low end are well below the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response approaches zero.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "Equal increments in b_u yield equal response increments, regardless of b_v.",
+          "regime": "Across the observed b_u range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * b_u + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant offset may explain the positive low-end residuals without introducing curvature or a b_v term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response approaches the fitted offset rather than being constrained to zero.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "Changing b_v alone does not shift the mean response.",
+          "regime": "Fixed b_u within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b81cd7d695d6898f0e5d3b3f5ab52f2f0afad511778816e03d8c14a7f487a6ac",
+  "started_at_utc": "2026-11-30T17:37:30.968066+00:00",
+  "ended_at_utc": "2026-11-30T17:37:54.697453+00:00"
+}

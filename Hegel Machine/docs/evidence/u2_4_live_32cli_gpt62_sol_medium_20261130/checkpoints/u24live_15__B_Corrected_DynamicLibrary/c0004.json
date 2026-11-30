@@ -1,0 +1,167 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "5909c146361c4679a0adc47e284247cd",
+  "run_id": "3a5606724c22ff87",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "2c2fe7e7f1f306ad68ed7da9be787432a5b03f052cc86465d20e57416f8d1266",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3a5606724c22ff87_c0004_heihkruq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5909c146361c4679a0adc47e284247cd",
+      "attempt_uuid": "8d236901f955446182ad652c4ddc55f8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_03",
+      "base_theory_sha256": "2c2fe7e7f1f306ad68ed7da9be787432a5b03f052cc86465d20e57416f8d1266",
+      "request_sha256": "bdef8b1acb328c23cc99469b926a4c4eed3f2b5ddbbe18552ce8619077512d8b",
+      "known_usage": {
+        "input_tokens": 13650,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1340,
+        "scope1_v2_cost_units": 11522.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11522.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "416f449dae7093feb85bf8c66421015a468786e480c2482eecf99a56418f653a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9db5f92293fd11171d3ea42285e5e41324d05f5dc3850b14b841c997df5dfe8b",
+  "mode": "live",
+  "prompt_tokens": 13650,
+  "uncached_prompt_tokens": 5330,
+  "cached_tokens": 8320,
+  "completion_tokens": 1340,
+  "total_tokens": 14990,
+  "proxy_v1_u_025c_1o": 8750,
+  "proxy_v2_u_010c_4o": 11522,
+  "scope1_v2_cost_units": 11522.0,
+  "wall_ms": 35540.16,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five dom_3 responses by the validated pulse evaluated at v_b gives amplitudes that are nearly affine in v_c. This matches the structure already fitted in dom_2, whose rates are close to those of c_01. Try donor transfer first, then direct reuse of c_01 without changing historical nodes. A local rate fit is a fallback: five rows do not establish whether the rates differ or whether v_a has an independent effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2c2fe7e7f1f306ad68ed7da9be787432a5b03f052cc86465d20e57416f8d1266",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_11"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_2 law by mapping n_p to v_b and n_q to v_c, with domain-specific amplitude coefficients. The five rows do not show a need for v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_c, the response starts at zero, rises to a single peak, and then decays. Changing v_c rescales the curve without moving the peak.",
+          "regime": "Sweep v_b from near zero through and beyond the sampled range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2c2fe7e7f1f306ad68ed7da9be787432a5b03f052cc86465d20e57416f8d1266",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * v_c) * c_01(v_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated c_01 pulse with an amplitude affine in v_c. No additive response offset is needed to explain the five rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive v_b, the response is affine in v_c and does not change systematically with v_a.",
+          "regime": "Vary v_c and v_a independently while holding v_b fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2c2fe7e7f1f306ad68ed7da9be787432a5b03f052cc86465d20e57416f8d1266",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * v_c) * (1 - exp(-k1 * v_b)) * exp(-k2 * v_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the shared rates fail on dom_3, retain the same rise-and-decay form and fit local rates without revising historical nodes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for amplitude, systematic differences from the shared pulse may appear near onset or in the decay tail, but curves at different v_c still share one peak location.",
+          "regime": "Measure near-zero and large v_b at multiple fixed v_c values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bdef8b1acb328c23cc99469b926a4c4eed3f2b5ddbbe18552ce8619077512d8b",
+  "started_at_utc": "2026-11-30T17:32:21.796844+00:00",
+  "ended_at_utc": "2026-11-30T17:32:56.399703+00:00"
+}

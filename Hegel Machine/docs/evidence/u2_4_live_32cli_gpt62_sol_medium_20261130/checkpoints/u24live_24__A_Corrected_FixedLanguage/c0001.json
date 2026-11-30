@@ -1,0 +1,203 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ae177ca1ce3f45dcabee9c9d977f3dd0",
+  "run_id": "c442be698eb32c40",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c442be698eb32c40_c0001_jwc5yjwu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ae177ca1ce3f45dcabee9c9d977f3dd0",
+      "attempt_uuid": "30b4e79c5b3346e8937e4077c3ca2e98",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "06d4924f007d66288291c8a25c82c2d96ef9bd63da9b0c221c77edf6742cd33e",
+      "known_usage": {
+        "input_tokens": 10033,
+        "cached_input_tokens": 7552,
+        "output_tokens": 3003,
+        "scope1_v2_cost_units": 15248.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15248.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e1c41a3ebc0c1e23f7c32739be8bb276fd4224b25b274a802584e9bfed5c5994",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_24__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 10033,
+  "uncached_prompt_tokens": 2481,
+  "cached_tokens": 7552,
+  "completion_tokens": 3003,
+  "total_tokens": 13036,
+  "proxy_v1_u_025c_1o": 7372,
+  "proxy_v2_u_010c_4o": 15248,
+  "scope1_v2_cost_units": 15248.2,
+  "wall_ms": 79251.57,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a steep rise with w_p, a broad maximum near 1.4, and a smooth decline through 3.77. A linear numerator and a power-law denominator model all three regimes without a split. The low-w_p observations are consistent with a zero baseline but do not reach zero, so the offset is tested separately. The batch shows no clear need for a w_q term.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1+k1*w_p)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise moderated by a fourth-power denominator is a two-parameter baseline for the observed rise, peak, and decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at w_p = 1/(3*k1) and then decreases, with no change at fixed w_p when w_q varies.",
+          "regime": "w_p spans the observed peak and declining branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1+k1*w_p)**p1",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          1.0
+        ],
+        "p1": [
+          1.5,
+          7.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted denominator exponent lets one smooth law adjust the shape of the declining branch while retaining a linear onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single maximum at w_p = 1/(k1*(p1-1)) and declines smoothly beyond it.",
+          "regime": "w_p is swept across the turnover"
+        },
+        {
+          "expected_behavior": "The response stays positive and falls toward zero with power-law exponent 1-p1.",
+          "regime": "w_p is extended well beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*w_p/(1+k1*w_p)**p1",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          1.0
+        ],
+        "p1": [
+          1.5,
+          7.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted baseline tests whether the same smooth turnover explains the batch without forcing the response to vanish at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0, with an initial slope of A.",
+          "regime": "New measurements approach w_p = 0"
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline c0 from above.",
+          "regime": "w_p is extended far beyond the declining branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "06d4924f007d66288291c8a25c82c2d96ef9bd63da9b0c221c77edf6742cd33e",
+  "started_at_utc": "2026-11-30T17:34:44.823884+00:00",
+  "ended_at_utc": "2026-11-30T17:36:02.253980+00:00"
+}

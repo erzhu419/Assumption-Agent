@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "9aefb69dd0a1456f87e3f04dba63bf07",
+  "run_id": "c39f7c9de3833cbd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "80575cd122d18fc1f5aaff6f8b26fc7f7d3c8b9bfdc3c1226ac016cbcde7a1b3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c39f7c9de3833cbd_c0004_vbbkh428",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9aefb69dd0a1456f87e3f04dba63bf07",
+      "attempt_uuid": "f42b467ee37b401fa8a58bbe53430024",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_03",
+      "base_theory_sha256": "80575cd122d18fc1f5aaff6f8b26fc7f7d3c8b9bfdc3c1226ac016cbcde7a1b3",
+      "request_sha256": "7884e9f5fe43f0990e60d14a48505173ea9681e4f419e3124198d5db3e2697bb",
+      "known_usage": {
+        "input_tokens": 13561,
+        "cached_input_tokens": 0,
+        "output_tokens": 2232,
+        "scope1_v2_cost_units": 22489.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22489.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "922102f108cfa869403f0a0aac61ce88e04d2b6d96e34ddab6b10927425b1def",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_10__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3bf7db07b628eca1c3981b644b0a5dc313997ea8551f286f4ec5715cef144c8a",
+  "mode": "live",
+  "prompt_tokens": 13561,
+  "uncached_prompt_tokens": 13561,
+  "cached_tokens": 0,
+  "completion_tokens": 2232,
+  "total_tokens": 15793,
+  "proxy_v1_u_025c_1o": 15793,
+  "proxy_v2_u_010c_4o": 22489,
+  "scope1_v2_cost_units": 22489.0,
+  "wall_ms": 51122.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_3 rows, dividing the response by the c_01 curve evaluated at g_b leaves a quantity that is nearly affine in g_c. This supports the same amplitude-modulated saturation form as dom_2, but not necessarily the same amplitude coefficients. The low-driver row is consistent with quadratic onset and does not require an additive offset. The five rows do not identify a separate g_a effect. Transferring the donor form or reusing c_01 avoids revising the already-validated historical explanations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "80575cd122d18fc1f5aaff6f8b26fc7f7d3c8b9bfdc3c1226ac016cbcde7a1b3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_10"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 mechanism is a transfer candidate: map its saturation driver to g_b and its amplitude modulator to g_c. The common functional form is better supported than identical coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically at fixed g_c.",
+          "regime": "g_b approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that varies linearly with g_c.",
+          "regime": "g_b is large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "80575cd122d18fc1f5aaff6f8b26fc7f7d3c8b9bfdc3c1226ac016cbcde7a1b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * g_c) * c_01(g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated c_01 saturation curve with a dom_3-specific amplitude that is affine in g_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of the response to c_01(g_b) is affine in g_c, with no remaining dependence on g_b or g_a.",
+          "regime": "g_b is positive and g_c varies"
+        },
+        {
+          "expected_behavior": "Varying g_a alone does not change the response.",
+          "regime": "g_b and g_c are held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "80575cd122d18fc1f5aaff6f8b26fc7f7d3c8b9bfdc3c1226ac016cbcde7a1b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * g_c) * (1 - exp(-k1 * g_b ** 2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the donor's quadratic-onset saturation form but allow dom_3 to have its own saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response divided by g_b squared tends to a finite value that is affine in g_c.",
+          "regime": "g_b approaches zero at fixed g_c"
+        },
+        {
+          "expected_behavior": "After dividing by their respective plateaus, curves at different g_c values reach half saturation at the same g_b.",
+          "regime": "Sweep g_b at several fixed g_c values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "80575cd122d18fc1f5aaff6f8b26fc7f7d3c8b9bfdc3c1226ac016cbcde7a1b3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_amplitude_saturation(g_b, 1) + B * c_amplitude_saturation(g_b, g_c)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor amplitude-modulated saturation into a reusable two-input operator built on c_01. Dom_2 is a candidate for later reuse with its own affine amplitude calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After domain-specific amplitude normalization, both response curves follow c_01 if the shared operator transfers.",
+          "regime": "Compare driver sweeps in dom_2 and dom_3 at fixed values of their respective modulators"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_amplitude_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7884e9f5fe43f0990e60d14a48505173ea9681e4f419e3124198d5db3e2697bb",
+  "started_at_utc": "2026-11-30T17:30:12.238913+00:00",
+  "ended_at_utc": "2026-11-30T17:31:01.452389+00:00"
+}

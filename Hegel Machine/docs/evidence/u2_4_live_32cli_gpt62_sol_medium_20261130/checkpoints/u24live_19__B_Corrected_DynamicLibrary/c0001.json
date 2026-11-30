@@ -1,0 +1,179 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2ed207a5249f47d0906cb39f6b77324d",
+  "run_id": "38dacd0dd08ec0f2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_38dacd0dd08ec0f2_c0001_7sdso8ld",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2ed207a5249f47d0906cb39f6b77324d",
+      "attempt_uuid": "dfba8446af8d407199e8e7a66c3676a2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d208c5c7cd4eb6eb9a03ea6c8d5c16af1edf54a64670ecdd41eadb166b00ec36",
+      "known_usage": {
+        "input_tokens": 9708,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1250,
+        "scope1_v2_cost_units": 7220.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7220.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2b2a2c0fb52d73aa6ce216ef2ced990605a1d2985b47a9e85555a5efca3fe206",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_19__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8776ef703955b90b159408dbadef8c4fe42200205bcd3b8efcd9c6370f5c3902",
+  "mode": "live",
+  "prompt_tokens": 9708,
+  "uncached_prompt_tokens": 1388,
+  "cached_tokens": 8320,
+  "completion_tokens": 1250,
+  "total_tokens": 10958,
+  "proxy_v1_u_025c_1o": 4718,
+  "proxy_v2_u_010c_4o": 7220,
+  "scope1_v2_cost_units": 7220.0,
+  "wall_ms": 32993.29,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no history or donor node. The response increases at every step, while successive increments fall from about 0.145 to 0.104. A through-origin line is adequate at tolerance 0.085. The affine candidate tests baseline flexibility, and the saturation candidate tests whether the declining increments persist. Measurements closer to zero and beyond 0.32 would distinguish these hypotheses.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * s_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law is sufficient at the stated tolerance; this batch does not establish that curvature is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero.",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increases in s_0 produce equal response increments.",
+          "regime": "Equally spaced nonnegative inputs"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * s_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law tests whether allowing a baseline improves the fit enough to justify a second coefficient, without introducing curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0.",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Response increments remain constant despite the baseline shift.",
+          "regime": "Equally spaced nonnegative inputs"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Smooth saturation provides a zero-baseline explanation for the consistently shrinking response increments.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and is approximately proportional to s_0.",
+          "regime": "s_0 close to zero"
+        },
+        {
+          "expected_behavior": "The response continues to increase, but equal input steps produce progressively smaller gains as it approaches a plateau.",
+          "regime": "Successively larger s_0 values beyond 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d208c5c7cd4eb6eb9a03ea6c8d5c16af1edf54a64670ecdd41eadb166b00ec36",
+  "started_at_utc": "2026-11-30T17:31:59.344513+00:00",
+  "ended_at_utc": "2026-11-30T17:32:31.379892+00:00"
+}

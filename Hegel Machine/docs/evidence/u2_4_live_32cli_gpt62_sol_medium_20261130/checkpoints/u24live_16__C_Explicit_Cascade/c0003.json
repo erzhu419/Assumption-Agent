@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "869f1549b80646dbb769ff0fe3f06e73",
+  "run_id": "013516c0821a0ba5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "9e860b7211b7b69d4db03837f67d460cc29901f27ceef0324babc9e09d2a2fd8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_013516c0821a0ba5_c0003__gcc125t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "869f1549b80646dbb769ff0fe3f06e73",
+      "attempt_uuid": "e20be328de49490aac7d95d55d335cbd",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_02",
+      "base_theory_sha256": "9e860b7211b7b69d4db03837f67d460cc29901f27ceef0324babc9e09d2a2fd8",
+      "request_sha256": "9bc7f12764809a0244b3290b4b15f9ea18ff3a58cb0140ce56a7e8a09ac4a292",
+      "known_usage": {
+        "input_tokens": 11247,
+        "cached_input_tokens": 8320,
+        "output_tokens": 876,
+        "scope1_v2_cost_units": 7263.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7263.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8458260a4fe479576bf841a557b251cc0867fba907b349266edf6383f288fa59",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_16__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b26be61a33f26b6c1a7920ff0c19cfb24490c6a72b9da2602063a98dbc56e6e",
+  "mode": "live",
+  "prompt_tokens": 11247,
+  "uncached_prompt_tokens": 2927,
+  "cached_tokens": 8320,
+  "completion_tokens": 876,
+  "total_tokens": 12123,
+  "proxy_v1_u_025c_1o": 5883,
+  "proxy_v2_u_010c_4o": 7263,
+  "scope1_v2_cost_units": 7263.0,
+  "wall_ms": 23275.57,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, equal steps in s_1 produce progressively smaller gains, consistent with the exponential law that explains both dom_0 batches. The reported cross-domain match has RMSE 0.007752 against a tolerance of 0.097, making direct unification the simplest test. The operator candidate expresses the same shared shape with separate scales. The smallest observed responses are consistent with a zero intercept, though neither domain was measured at zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9e860b7211b7b69d4db03837f67d460cc29901f27ceef0324babc9e09d2a2fd8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing exponential saturation law transfers from c_0 in dom_0 to s_1 in dom_1 after domain-specific rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with s_1, and successive gains at equal s_1 increments shrink by approximately a constant factor.",
+          "regime": "Equally spaced s_1 values within the observed range"
+        },
+        {
+          "expected_behavior": "Varying s_0 at fixed s_1 produces no systematic change in the response.",
+          "regime": "Matched observations at fixed s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9e860b7211b7b69d4db03837f67d460cc29901f27ceef0324babc9e09d2a2fd8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_saturation(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized exponential saturation operator can represent both domains, using A * c_exp_saturation(k1 * s_1) in dom_1 and the same form with c_0 and independently fitted scales in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as s_1 approaches zero from above.",
+          "regime": "New observations below the observed positive s_1 range"
+        },
+        {
+          "expected_behavior": "The response continues to rise with diminishing gains toward a finite, domain-specific ceiling.",
+          "regime": "New observations above the observed s_1 range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9bc7f12764809a0244b3290b4b15f9ea18ff3a58cb0140ce56a7e8a09ac4a292",
+  "started_at_utc": "2026-11-30T17:32:27.610172+00:00",
+  "ended_at_utc": "2026-11-30T17:32:49.948443+00:00"
+}

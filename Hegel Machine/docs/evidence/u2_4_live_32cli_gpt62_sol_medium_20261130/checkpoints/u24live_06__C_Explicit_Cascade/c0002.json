@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7900c181890c4397ace291bc7b43855d",
+  "run_id": "13e96f674dc6c8f8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "3a9144cc6932f6c06be1a28395a3b66c389d8de928e52a5ccfbf8ccec1f7174f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_13e96f674dc6c8f8_c0002_g3xkoozb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7900c181890c4397ace291bc7b43855d",
+      "attempt_uuid": "1720aa8dfc5f46d4828aeb8eef118b51",
+      "attempt_index": 1,
+      "evidence_id": "u24live_06_obs_01",
+      "base_theory_sha256": "3a9144cc6932f6c06be1a28395a3b66c389d8de928e52a5ccfbf8ccec1f7174f",
+      "request_sha256": "f45a721ba981b28198df73d3228e005ebbfca9e0ef360f819b979264a89a877c",
+      "known_usage": {
+        "input_tokens": 11905,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1631,
+        "scope1_v2_cost_units": 10941.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10941.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "93bdededbb67e4c7ea83be8212c63bdf95fb29e95ddbfcf50da8c877069af94d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_06__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5eb9c8b902251bbdd43822f6667a438d771a6c8c3206f06fbe47213a980df2cf",
+  "mode": "live",
+  "prompt_tokens": 11905,
+  "uncached_prompt_tokens": 3585,
+  "cached_tokens": 8320,
+  "completion_tokens": 1631,
+  "total_tokens": 13536,
+  "proxy_v1_u_025c_1o": 7296,
+  "proxy_v2_u_010c_4o": 10941,
+  "scope1_v2_cost_units": 10941.0,
+  "wall_ms": 42762.57,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test direct reuse first: the validated dom_0 law rises and flattens, and dom_1 shows the same pattern with the opposite sign along u_y. The reported transfer error is already below tolerance. Use the reusable operator with affine calibration as a second candidate, retaining the existing dom_0 explanation unchanged. The dom_1 samples do not reach zero, so they do not establish a zero baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3a9144cc6932f6c06be1a28395a3b66c389d8de928e52a5ccfbf8ccec1f7174f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 saturation law transfers to dom_1 with u_y as the driver and a sign reversal in the output scaling. The reported transfer RMSE is 0.033043, below the current tolerance of 0.045.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with u_y and flattens at its upper end; varying u_x at fixed u_y produces no systematic change.",
+          "regime": "Within the observed dom_1 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3a9144cc6932f6c06be1a28395a3b66c389d8de928e52a5ccfbf8ccec1f7174f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_normalized_saturation(k1 * u_y + k2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ],
+        "k2": [
+          -1.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains are consistent with the same normalized saturation operator. An affine calibration in dom_1 tests whether the remaining transfer residuals reflect differences in input scale, input origin, or output baseline rather than a different saturation law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted response approaches the finite plateau c0 + A, with the gap shrinking as the inverse square of the calibrated driver.",
+          "regime": "Large positive calibrated driver, k1 * u_y + k2"
+        },
+        {
+          "expected_behavior": "The fitted response crosses c0 with slope A * k1.",
+          "regime": "Near k1 * u_y + k2 = 0"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_normalized_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / sqrt(1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f45a721ba981b28198df73d3228e005ebbfca9e0ef360f819b979264a89a877c",
+  "started_at_utc": "2026-11-30T17:27:56.210370+00:00",
+  "ended_at_utc": "2026-11-30T17:28:38.160345+00:00"
+}

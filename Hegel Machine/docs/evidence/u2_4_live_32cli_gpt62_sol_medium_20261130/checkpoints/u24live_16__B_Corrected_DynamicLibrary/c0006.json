@@ -1,0 +1,154 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "1c3d33941a7748dc829dbb4a23896cf0",
+  "run_id": "40d0dbe403a73b4d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "f971e105a88a53f8ed0a932bc17ff031505b93fe44597d9c4d4bbb868741dac6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_40d0dbe403a73b4d_c0006_p888yzfe",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1c3d33941a7748dc829dbb4a23896cf0",
+      "attempt_uuid": "1b1784617f7d43f58c663db7df63055a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_05",
+      "base_theory_sha256": "f971e105a88a53f8ed0a932bc17ff031505b93fe44597d9c4d4bbb868741dac6",
+      "request_sha256": "99c01ab8fb9acaad2daf146ccc163423703300a85867fca1558ed85221cf11e1",
+      "known_usage": {
+        "input_tokens": 13994,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1624,
+        "scope1_v2_cost_units": 13002.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13002.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "812c81c1726ca2aecdee12e7971dde78149613947d3f3f7faa2f6b66ba6c33cb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_16__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f2b1f7f6fe941ba938ee1700a2e0551a1cf1a580448a47d4d54c1585416c386a",
+  "mode": "live",
+  "prompt_tokens": 13994,
+  "uncached_prompt_tokens": 5674,
+  "cached_tokens": 8320,
+  "completion_tokens": 1624,
+  "total_tokens": 15618,
+  "proxy_v1_u_025c_1o": 9378,
+  "proxy_v2_u_010c_4o": 13002,
+  "scope1_v2_cost_units": 13002.0,
+  "wall_ms": 41796.77,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Try the reported donor first because it already fits the five new rows within tolerance under a role permutation. As a complementary hypothesis, reciprocal attenuation preserves the validated saturation curve and accounts for the suppression seen in dom_2 when h_1 is nonzero. In dom_3, the ratio of the unattenuated curve to the observed response is approximately affine in n_r. The current rows do not distinguish n_r from a correlated proxy, so the proposed operator is a test, not a validated cross-domain link.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f971e105a88a53f8ed0a932bc17ff031505b93fe44597d9c4d4bbb868741dac6",
+      "operation": "Unify",
+      "target_node_ids": [
+        "revoked_local_dom_2_30"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the dom_2 donor under the reported role permutation. Its reported RMSE of 0.05646 is below the dom_3 tolerance of 0.113, making transfer a reasonable first test on five rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The role-permuted donor meets the dom_3 tolerance without requiring a separate n_r term or invalidating either dom_2 batch.",
+          "regime": "Observed dom_3 rows and both historical dom_2 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f971e105a88a53f8ed0a932bc17ff031505b93fe44597d9c4d4bbb868741dac6",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_attenuated_sat(n_q, k1 * n_r)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_3 follows the existing saturation curve in n_q, divided by a factor that grows linearly with n_r. The dom_2 previews suggest the same form with h_0 as the driver and h_1 as the attenuator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For a positive attenuation rate, the response decreases as n_r increases. Varying n_p alone has no effect.",
+          "regime": "Fixed positive n_q, with n_r and n_p varied independently"
+        },
+        {
+          "expected_behavior": "The response approaches zero as the driver approaches zero. With the attenuator set to zero, the law reduces to a scaled c_01 curve, as suggested by the first dom_2 batch.",
+          "regime": "Near-zero driver or zero attenuator"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "99c01ab8fb9acaad2daf146ccc163423703300a85867fca1558ed85221cf11e1",
+  "started_at_utc": "2026-11-30T17:33:07.279429+00:00",
+  "ended_at_utc": "2026-11-30T17:33:48.138898+00:00"
+}

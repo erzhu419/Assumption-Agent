@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "1e1e6a9714154e0ab131d6a5cb718ab4",
+  "run_id": "40d0dbe403a73b4d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "8f35343a5e16867e33373d91a8347b90f9fa4cfa627fbe97564f8e36fd55db6f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_40d0dbe403a73b4d_c0005_5a82jdjs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1e1e6a9714154e0ab131d6a5cb718ab4",
+      "attempt_uuid": "727c5cc35f064144a9730a809b2e8429",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_04",
+      "base_theory_sha256": "8f35343a5e16867e33373d91a8347b90f9fa4cfa627fbe97564f8e36fd55db6f",
+      "request_sha256": "e3daaf9492a4a5103106cd12d1ceaf7b7fd798f2c976c9e98277c3761448250a",
+      "known_usage": {
+        "input_tokens": 13673,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1052,
+        "scope1_v2_cost_units": 10393.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10393.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "edc5bdfcce9e2fb7ff71711770f5dcfbb8c261d2a9e6968298c43ff5fa133ef3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_16__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f68f26943f6dcfeb2f6f87ad92042ca615aa2b0ffa9382552d0aa72f12b88a7c",
+  "mode": "live",
+  "prompt_tokens": 13673,
+  "uncached_prompt_tokens": 5353,
+  "cached_tokens": 8320,
+  "completion_tokens": 1052,
+  "total_tokens": 14725,
+  "proxy_v1_u_025c_1o": 8485,
+  "proxy_v2_u_010c_4o": 10393,
+  "scope1_v2_cost_units": 10393.0,
+  "wall_ms": 26863.4,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new dom_2 batch extends h_1 beyond the earlier h_1 = 0 slice while staying within the earlier h_0 range. Relative to the validated baseline, the inverse response ratio is approximately affine in h_1 with intercept one across different h_0 values. That supports smooth multiplicative attenuation rather than a sharp regime boundary or an additive offset. Both candidates recover a saturating baseline at h_1 = 0 and leave the concept and its other domain instantiations unchanged. The first fixes the shared saturation rate; the second tests whether a domain-specific input scale is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8f35343a5e16867e33373d91a8347b90f9fa4cfa627fbe97564f8e36fd55db6f",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_28"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(h_0) / (1 + k1 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, h_1 attenuates the output of the existing saturation concept by a reciprocal factor. At h_1 = 0, the model reduces to the previously validated scaled concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows an output-scaled c_01(h_0) with no additive offset.",
+          "regime": "h_1 = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive h_0, the reciprocal of the response increases linearly with h_1. The ratio to the response at h_1 = 0 is independent of h_0.",
+          "regime": "Vary h_1 at several fixed positive values of h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8f35343a5e16867e33373d91a8347b90f9fa4cfa627fbe97564f8e36fd55db6f",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_28"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k2 * h_0) / (1 + k1 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain reciprocal attenuation but allow dom_2 to have its own input scale for the shared saturation concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises toward a plateau. Its saturation rate may differ from that of the unscaled concept.",
+          "regime": "At h_1 = 0, sweep h_0 from near zero through the saturation regime."
+        },
+        {
+          "expected_behavior": "Multiplying each measured response by the fitted factor 1 + k1 * h_1 collapses the curves onto a single saturating response in h_0.",
+          "regime": "Repeat the h_0 sweep at several fixed values of h_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e3daaf9492a4a5103106cd12d1ceaf7b7fd798f2c976c9e98277c3761448250a",
+  "started_at_utc": "2026-11-30T17:32:40.698011+00:00",
+  "ended_at_utc": "2026-11-30T17:33:07.561458+00:00"
+}

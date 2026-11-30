@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "51541793de5d41618fd94cc45f2e3cad",
+  "run_id": "50ae4fba133c05b7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_50ae4fba133c05b7_c0001_axo07op9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "51541793de5d41618fd94cc45f2e3cad",
+      "attempt_uuid": "17b0ad5fbf244c2f91c27b35f4f93956",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "52e3478884288b839d9abf3ce246836ab4b2c5e7be77365bcb2142ff2a0c76b1",
+      "known_usage": {
+        "input_tokens": 9469,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1624,
+        "scope1_v2_cost_units": 9168.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9168.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "175f769028720852ecbe04ce9a9df466ca2cd53b2812a5441db3bea567521feb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_21__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "07f829e5e6e283da6e72c2be298d1269e98673f9360e545023a9408540e5f1cc",
+  "mode": "live",
+  "prompt_tokens": 9469,
+  "uncached_prompt_tokens": 1917,
+  "cached_tokens": 7552,
+  "completion_tokens": 1624,
+  "total_tokens": 11093,
+  "proxy_v1_u_025c_1o": 5429,
+  "proxy_v2_u_010c_4o": 9168,
+  "scope1_v2_cost_units": 9168.2,
+  "wall_ms": 40337.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the only observed batch, y increases with d_m while d_n fluctuates in sign and magnitude, with no clear reason to include it initially. The ratio y/d_m falls from about 3.95 to 3.49, but the reported linear-fit error is already small relative to tolerance. The data do not reach zero or a plateau, so the candidates distinguish a proportional baseline, an offset, local curvature, and saturation without treating any extrapolation as established.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to d_m is the simplest candidate for the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y/d_m stays constant, and changing d_n at fixed d_m does not change the predicted response.",
+          "regime": "Positive d_m within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response tests whether a baseline offset can explain the decline in y/d_m without curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 as d_m approaches zero, while equal increments in d_m produce equal increments in y.",
+          "regime": "Near zero and across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m+B*d_m**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative quadratic correction captures the falling response per unit d_m without introducing a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y/d_m declines linearly with d_m, and y tends to zero at the origin.",
+          "regime": "Small positive d_m through the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*d_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau gives a near-linear response at small d_m and diminishing increments without a high-range turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains increasing, but equal increments in d_m yield progressively smaller increases in y as it approaches A.",
+          "regime": "Positive d_m extended beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "52e3478884288b839d9abf3ce246836ab4b2c5e7be77365bcb2142ff2a0c76b1",
+  "started_at_utc": "2026-11-30T17:32:30.230428+00:00",
+  "ended_at_utc": "2026-11-30T17:33:08.686807+00:00"
+}

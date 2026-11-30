@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "b21a0ec23b8b49eabc4e276f2c7cc345",
+  "run_id": "888c07fd57881d85",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "2b60eea02ecd271d851998f3d327e29c2f42de54946684a328f709a54290d1e6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_888c07fd57881d85_c0005_ieac7jas",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b21a0ec23b8b49eabc4e276f2c7cc345",
+      "attempt_uuid": "90951a52f1114947a810196b99b11e03",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_04",
+      "base_theory_sha256": "2b60eea02ecd271d851998f3d327e29c2f42de54946684a328f709a54290d1e6",
+      "request_sha256": "4c530e5de76dd2524019efa015bd4639e94d6527a0bd62479da808c060abf408",
+      "known_usage": {
+        "input_tokens": 14844,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4878,
+        "scope1_v2_cost_units": 26868.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26868.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1153c3eebdfe051cdbddbe437e0b5dcc6aa01489f0931f0f16adb6363d7cfdfa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_20__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7ae87874b07ab68613cf1ffcb0f86663087c267741e8a793ac9c948cba1dfc2",
+  "mode": "live",
+  "prompt_tokens": 14844,
+  "uncached_prompt_tokens": 6524,
+  "cached_tokens": 8320,
+  "completion_tokens": 4878,
+  "total_tokens": 19722,
+  "proxy_v1_u_025c_1o": 13482,
+  "proxy_v2_u_010c_4o": 26868,
+  "scope1_v2_cost_units": 26868.0,
+  "wall_ms": 125664.36,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 data support a near-origin response proportional to w_p, while the new data trace a smooth maximum near w_p = 1.6 and then decline. A smooth attenuation of the original linear law can account for both batches without a regime boundary, an intercept, or a w_q term. The other domains do not show a comparable turnover in their observed ranges, so their validated explanations are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b60eea02ecd271d851998f3d327e29c2f42de54946684a328f709a54290d1e6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + K * w_p)**P",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "P"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.02,
+          1.0
+        ],
+        "P": [
+          1.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single power-law attenuation explains the near-linear historical response and the broad peak followed by decline in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A, without a systematic dependence on w_q.",
+          "regime": "Positive w_p near zero"
+        },
+        {
+          "expected_behavior": "There is one smooth maximum at w_p = 1 / (K * (P - 1)), near the observed peak around 1.6, followed by a decline through w_p = 6.",
+          "regime": "Extended w_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b60eea02ecd271d851998f3d327e29c2f42de54946684a328f709a54290d1e6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p * exp(-B * w_p / (1 + D * w_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "D"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.1,
+          2.0
+        ],
+        "D": [
+          0.001,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential attenuation is an alternative explanation for the same smooth turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of response to w_p is nearly constant at small w_p and falls as w_p increases.",
+          "regime": "Historical range and its extension"
+        },
+        {
+          "expected_behavior": "The response falls from its peak through w_p = 6 while the decline in the response-to-driver ratio slows.",
+          "regime": "Observed descending branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b60eea02ecd271d851998f3d327e29c2f42de54946684a328f709a54290d1e6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p * exp(-B * w_p) / (1 + K * w_p)**P",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "P",
+        "B"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.02,
+          1.0
+        ],
+        "P": [
+          1.01,
+          12.0
+        ],
+        "B": [
+          -0.2,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If pure power-law attenuation leaves systematic residuals, a constant contribution to the logarithmic attenuation rate can adjust the descending branch without adding an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response still approaches zero linearly, with initial slope A.",
+          "regime": "Positive w_p near zero"
+        },
+        {
+          "expected_behavior": "The logarithmic slope of the response-to-driver ratio is -P * K / (1 + K * w_p) - B. If B fits near zero, the extra term is not supported.",
+          "regime": "Across the observed positive w_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4c530e5de76dd2524019efa015bd4639e94d6527a0bd62479da808c060abf408",
+  "started_at_utc": "2026-11-30T17:34:56.367393+00:00",
+  "ended_at_utc": "2026-11-30T17:36:58.089404+00:00"
+}

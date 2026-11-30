@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "b326447cfab04994b482b5d9981e9a7b",
+  "run_id": "b9b66738c4116e11",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "a8e65312cbe0fe9eab41ffe35d81a0b4aeac638b53b71f975a146fc0a2dfe584",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9b66738c4116e11_c0005_mp0l_xjt",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b326447cfab04994b482b5d9981e9a7b",
+      "attempt_uuid": "27e1a608229747a0894b7eb42586c782",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_04",
+      "base_theory_sha256": "a8e65312cbe0fe9eab41ffe35d81a0b4aeac638b53b71f975a146fc0a2dfe584",
+      "request_sha256": "a6a1e79ba4d19c63bdfe2efe02ee9438a41581d06c0282a5cc8ebad9f4396f93",
+      "known_usage": {
+        "input_tokens": 14008,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1416,
+        "scope1_v2_cost_units": 12875.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12875.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "374bc4147a708880fa799f4adaeddd7a86180dda6d1c555763068a836493bce0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_13__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ccb1493296c6806cb2a03b75308ae2e235fcd5c8e4c9817af47f1f4745e32561",
+  "mode": "live",
+  "prompt_tokens": 14008,
+  "uncached_prompt_tokens": 6456,
+  "cached_tokens": 7552,
+  "completion_tokens": 1416,
+  "total_tokens": 15424,
+  "proxy_v1_u_025c_1o": 9760,
+  "proxy_v2_u_010c_4o": 12875,
+  "scope1_v2_cost_units": 12875.2,
+  "wall_ms": 36663.09,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response drops between the last two dom_4 rows even though both features increase, contradicting direct reuse of the nondecreasing donor laws. Using the historical quadratic saturation shape as a diagnostic, dividing it by the dom_4 response yields values that are nearly affine in p_1. This supports reciprocal attenuation while retaining the shared saturation shape. The smallest-driver row is consistent with a zero baseline but does not establish it, so the offset-free law ranks first. Both candidates leave the four historical domain fits unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a8e65312cbe0fe9eab41ffe35d81a0b4aeac638b53b71f975a146fc0a2dfe584",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*p_0**2))/(1+k2*p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_0 drives quadratic exponential saturation, while p_1 reduces the plateau through a reciprocal factor without changing the saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response approaches zero quadratically as p_0 approaches zero.",
+          "regime": "Small p_0"
+        },
+        {
+          "expected_behavior": "Once p_0 is large enough for saturation, the reciprocal response is approximately affine and increasing in p_1.",
+          "regime": "Large p_0 with independently varied p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a8e65312cbe0fe9eab41ffe35d81a0b4aeac638b53b71f975a146fc0a2dfe584",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*(1-exp(-k1*p_0**2))/(1+k2*p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The reciprocal plateau model also allows a constant background if measurements closer to p_0 = 0 show that the response does not vanish.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the same baseline c0 for all p_1 values. A reproducibly nonzero limit distinguishes this model from the offset-free law.",
+          "regime": "p_0 near zero at several independently varied p_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a6a1e79ba4d19c63bdfe2efe02ee9438a41581d06c0282a5cc8ebad9f4396f93",
+  "started_at_utc": "2026-11-30T17:30:49.179090+00:00",
+  "ended_at_utc": "2026-11-30T17:31:24.899643+00:00"
+}

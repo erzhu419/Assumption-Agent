@@ -1,0 +1,178 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "5d8eaed0ca9e486fb639cab347ea07d6",
+  "run_id": "af94ddf8b15e1004",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "e1cbdaae4384c90fcc91318522603c26d7579988cade11739a4a10f8db576847",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_af94ddf8b15e1004_c0005_nqvnhzd_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5d8eaed0ca9e486fb639cab347ea07d6",
+      "attempt_uuid": "8f689a4b55364485aadd2bf2a2116189",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_04",
+      "base_theory_sha256": "e1cbdaae4384c90fcc91318522603c26d7579988cade11739a4a10f8db576847",
+      "request_sha256": "9891710d7466f8818f63810bf1a19b85bc44d0d0a0212d060b3023a8caeda55a",
+      "known_usage": {
+        "input_tokens": 14842,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1435,
+        "scope1_v2_cost_units": 13094.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13094.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "12e35c0069560bdc9f4584b11be5fcce2e27090b8344057134f8effcc010ec38",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "171831178da5b9dd6a19ddd2920ac3081ce16be260ac2b1507213a45d0e95f23",
+  "mode": "live",
+  "prompt_tokens": 14842,
+  "uncached_prompt_tokens": 6522,
+  "cached_tokens": 8320,
+  "completion_tokens": 1435,
+  "total_tokens": 16277,
+  "proxy_v1_u_025c_1o": 10037,
+  "proxy_v2_u_010c_4o": 13094,
+  "scope1_v2_cost_units": 13094.0,
+  "wall_ms": 35290.67,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 rows, c_01(v_a) divided by the observed response is nearly affine in v_b. This supports transferring the validated rise-and-decay kernel but not the affine gain used by c_02. The first candidate leaves all historical laws intact and fits only two new parameters. The second tests whether dom_4 needs different kernel rates. Both predict a zero response at v_a = 0, which remains untested.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e1cbdaae4384c90fcc91318522603c26d7579988cade11739a4a10f8db576847",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(v_a) / (1 + B * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 reuses the validated c_01 response along v_a, with reciprocal attenuation by v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as v_a approaches zero. Its peak occurs at the same v_a for every fixed v_b, although the peak height decreases as v_b increases.",
+          "regime": "Sweep v_a at several fixed nonnegative v_b values."
+        },
+        {
+          "expected_behavior": "For positive v_a, c_01(v_a) divided by the response rises linearly with v_b, with the same slope and intercept across v_a settings.",
+          "regime": "Sweep v_b at several fixed positive v_a values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e1cbdaae4384c90fcc91318522603c26d7579988cade11739a4a10f8db576847",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) * exp(-k2 * v_a) / (1 + B * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the validated kernel's rates do not transfer, dom_4 may still follow the same rise-and-decay form with its own rates and reciprocal attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, passes through one peak, and decays toward zero. The peak location is independent of v_b but need not match that of c_01.",
+          "regime": "Extend the v_a sweep beyond the observed range at fixed nonnegative v_b."
+        },
+        {
+          "expected_behavior": "The ratio of responses at any two fixed v_b settings is independent of positive v_a.",
+          "regime": "Compare matched v_a sweeps at two fixed v_b settings."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9891710d7466f8818f63810bf1a19b85bc44d0d0a0212d060b3023a8caeda55a",
+  "started_at_utc": "2026-11-30T17:31:51.552435+00:00",
+  "ended_at_utc": "2026-11-30T17:32:25.885173+00:00"
+}

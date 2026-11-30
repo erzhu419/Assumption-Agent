@@ -1,0 +1,272 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6fac2761754247e88d1e933bfa45a254",
+  "run_id": "9a365d6bf7b9e315",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "f0bd350134e64fc0885230b037e987bd7810b6965a386e4b06c0ca68c6547acd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9a365d6bf7b9e315_c0002_vbwy3yrq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6fac2761754247e88d1e933bfa45a254",
+      "attempt_uuid": "cf8283ffc715451581709dcdddedb81b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_01",
+      "base_theory_sha256": "f0bd350134e64fc0885230b037e987bd7810b6965a386e4b06c0ca68c6547acd",
+      "request_sha256": "96300455744488d81bab8b4887a4431ede8f59db861632ec337cef2b36afe7ce",
+      "known_usage": {
+        "input_tokens": 12021,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2796,
+        "scope1_v2_cost_units": 15717.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15717.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bae3599fbe6a979a58dd30470cf3a9ae96631bd7ba6b0ada4e31adadd459295e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_04__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d07c8419817fb444e1386d74a9bba4a05db3a0e8f5ba116be2f4e34679ed0e87",
+  "mode": "live",
+  "prompt_tokens": 12021,
+  "uncached_prompt_tokens": 3701,
+  "cached_tokens": 8320,
+  "completion_tokens": 2796,
+  "total_tokens": 14817,
+  "proxy_v1_u_025c_1o": 8577,
+  "proxy_v2_u_010c_4o": 15717,
+  "scope1_v2_cost_units": 15717.0,
+  "wall_ms": 70081.56,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated dom_0 law peaks in v_a, while dom_1 shows the inverted pattern in r_w: a steep descent, a single trough near 1.3, and slow recovery. Test direct transfer first, but the reported donor RMSE of 0.04913 exceeds the 0.045 tolerance. The fallbacks free the rates and amplitudes without changing the validated donor. Neither reported range reaches the origin or establishes a far-tail limit, so a zero baseline is tested rather than assumed. The reusable kernel shares the functional form without requiring identical rates across domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f0bd350134e64fc0885230b037e987bd7810b6965a386e4b06c0ca68c6547acd",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's rise-and-decay law transfers through the r_w driver with a sign-reversing affine adaptation. The reported match is close but does not yet meet tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The adapted donor predicts one trough followed by recovery, and the refitted transfer meets tolerance in both domains.",
+          "regime": "Current dom_1 batch and historical dom_0 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f0bd350134e64fc0885230b037e987bd7810b6965a386e4b06c0ca68c6547acd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "B * exp(-k2 * r_w) - A * exp(-k1 * r_w)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          0.8
+        ],
+        "k2": [
+          0.8,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A difference of exponentials with independently fitted rates and amplitudes allows the trough to shift without introducing a nonzero far-tail baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls to a single trough between 1.2 and 1.5, then rises toward zero from below.",
+          "regime": "Increasing r_w from the observed range into the far tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f0bd350134e64fc0885230b037e987bd7810b6965a386e4b06c0ca68c6547acd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + B * exp(-k2 * r_w) - A * exp(-k1 * r_w)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          0.8
+        ],
+        "k2": [
+          0.8,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a free far-tail baseline if forcing recovery toward zero leaves systematic residuals across the steep initial descent and the slower recovery.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Past the trough, the remaining gap to the fitted baseline eventually decays at the slower exponential rate.",
+          "regime": "r_w beyond the measured upper end"
+        },
+        {
+          "expected_behavior": "Changing r_u does not systematically change the response.",
+          "regime": "Matched r_w with independently varied r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f0bd350134e64fc0885230b037e987bd7810b6965a386e4b06c0ca68c6547acd",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_rise_attenuate(k1 * (r_w + s), k2 * (r_w + s))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ],
+        "s": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor out the common saturating rise multiplied by exponential attenuation. The donor is the unshifted, positive-gain case; dom_1 can use negative gain, a driver shift, and its own rates and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same kernel produces a peak with positive gain and a trough with negative gain, without using either domain's secondary feature.",
+          "regime": "Both domains under separate calibration"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuate",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "96300455744488d81bab8b4887a4431ede8f59db861632ec337cef2b36afe7ce",
+  "started_at_utc": "2026-11-30T17:27:57.121198+00:00",
+  "ended_at_utc": "2026-11-30T17:29:05.379294+00:00"
+}

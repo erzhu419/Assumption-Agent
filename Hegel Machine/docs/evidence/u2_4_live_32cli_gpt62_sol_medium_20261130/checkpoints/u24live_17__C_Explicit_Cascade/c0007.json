@@ -1,0 +1,261 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "1347584cd88445649b4156fc44a78c25",
+  "run_id": "3d4992cb085efb0f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "8062838d2bc804acd04887cd691162badba5bcc4ca15d8a46388416cac2d4a1d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3d4992cb085efb0f_c0007_xqcizh_m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1347584cd88445649b4156fc44a78c25",
+      "attempt_uuid": "e37b4d27e6604053ab26ee8a8f8ce060",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_06",
+      "base_theory_sha256": "8062838d2bc804acd04887cd691162badba5bcc4ca15d8a46388416cac2d4a1d",
+      "request_sha256": "7196c59e1b2e161cd259b5bbace4637e7ed1dde982e185d477540b17ab8309df",
+      "known_usage": {
+        "input_tokens": 15337,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5125,
+        "scope1_v2_cost_units": 28349.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28349.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "356ee49cc22eefc60470eb9632884afba470a3cb6483a29ed1ffe61b066e4574",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_17__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48a8122006a69568a37bd83c4dbb418c61ae5707eb8d8921e0ec03b1cb438cef",
+  "mode": "live",
+  "prompt_tokens": 15337,
+  "uncached_prompt_tokens": 7017,
+  "cached_tokens": 8320,
+  "completion_tokens": 5125,
+  "total_tokens": 20462,
+  "proxy_v1_u_025c_1o": 14222,
+  "proxy_v2_u_010c_4o": 28349,
+  "scope1_v2_cost_units": 28349.0,
+  "wall_ms": 110113.61,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 batches rise through u_x = 0.92, while the new batch declines across u_x = 3.2\u20135.8. Rescaling a monotone saturation law cannot reproduce both trends. The gap leaves the turnover unobserved, so there is no evidence for a sharp boundary. The candidates fit both branches with a single smooth law and omit a free offset because the historical small-input trend is consistent with a zero intercept. The other domains were validated over narrower driver ranges; their data do not establish that the large-input decline transfers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8062838d2bc804acd04887cd691162badba5bcc4ca15d8a46388416cac2d4a1d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * u_x)) - B * u_x",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "B": [
+          0.0,
+          1.0
+        ],
+        "k": [
+          0.2,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A weak linear loss overtakes the saturating rise at large u_x. This adds only one parameter to the earlier exponential law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A*k - B.",
+          "regime": "u_x approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum and then declines with a slope approaching -B as the exponential term saturates.",
+          "regime": "Between the historical rising branch and the current declining branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8062838d2bc804acd04887cd691162badba5bcc4ca15d8a46388416cac2d4a1d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * u_x)) / (1 + B * u_x**p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "B",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          6.0
+        ],
+        "B": [
+          0.0001,
+          0.5
+        ],
+        "p": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A power-law attenuation can produce the broad turnover without changing the leading small-input rise or requiring a negative large-input response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts linearly at zero, and attenuation is a higher-order correction.",
+          "regime": "u_x approaching zero from above"
+        },
+        {
+          "expected_behavior": "The declining response stays positive and eventually approaches zero rather than a positive plateau.",
+          "regime": "u_x well beyond the current range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8062838d2bc804acd04887cd691162badba5bcc4ca15d8a46388416cac2d4a1d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * u_x)) * (1 + C * u_x**2) / (1 + (B + C) * u_x**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          6.0
+        ],
+        "B": [
+          0.0001,
+          0.3
+        ],
+        "C": [
+          0.0001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic attenuation that itself saturates can account for the smooth decline and the slight flattening near the upper end of the new batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Attenuation first changes the unattenuated response at cubic order, preserving the leading near-zero behavior.",
+          "regime": "u_x approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches the positive plateau A*C/(B+C), with the declining slope tending to zero.",
+          "regime": "u_x well beyond the current range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8062838d2bc804acd04887cd691162badba5bcc4ca15d8a46388416cac2d4a1d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(u_x) - B * (log1p(exp(k * (u_x - T))) - log1p(exp(-k * T))) / k",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "T"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          3.0
+        ],
+        "B": [
+          0.0,
+          1.0
+        ],
+        "k": [
+          0.5,
+          12.0
+        ],
+        "T": [
+          0.9,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated saturation concept can remain unchanged if dom_0 has a separate loss that turns on smoothly beyond its earlier range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The correction vanishes at zero and remains weak well below its fitted onset.",
+          "regime": "Near zero and on the historical rising branch below the onset"
+        },
+        {
+          "expected_behavior": "Intermediate measurements show a smooth transition with no jump, followed by an approximately linear decline above the onset.",
+          "regime": "Through and above the fitted onset"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7196c59e1b2e161cd259b5bbace4637e7ed1dde982e185d477540b17ab8309df",
+  "started_at_utc": "2026-11-30T17:34:11.033928+00:00",
+  "ended_at_utc": "2026-11-30T17:35:58.424515+00:00"
+}

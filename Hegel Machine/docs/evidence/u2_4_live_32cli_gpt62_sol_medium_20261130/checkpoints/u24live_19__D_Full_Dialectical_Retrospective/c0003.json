@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "223bea2c2a65454bb629c08645664adb",
+  "run_id": "64b33199f651aa56",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "bf51a092d4dc4db8287bbca4e573699b8f9c0141288878534970fe76dd67c273",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_64b33199f651aa56_c0003_lra5zn3f",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "223bea2c2a65454bb629c08645664adb",
+      "attempt_uuid": "4acfb2a89db140c98a4c22b0765ef848",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_02",
+      "base_theory_sha256": "bf51a092d4dc4db8287bbca4e573699b8f9c0141288878534970fe76dd67c273",
+      "request_sha256": "c03bd13e27ebd951804622bd472bb7561c79e08c4991abe7adede785b01214f9",
+      "known_usage": {
+        "input_tokens": 11254,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1100,
+        "scope1_v2_cost_units": 8166.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8166.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c79a591ec1ee01296adb0e861f672af87207383597aff23badb0e12b68a54533",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_19__D_Full_Dialectical_Retrospective/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "17b8786a39e51b7ec071872975b0c7d1f6bc989458f96a987a6bd086c12fcae4",
+  "mode": "live",
+  "prompt_tokens": 11254,
+  "uncached_prompt_tokens": 2934,
+  "cached_tokens": 8320,
+  "completion_tokens": 1100,
+  "total_tokens": 12354,
+  "proxy_v1_u_025c_1o": 6114,
+  "proxy_v2_u_010c_4o": 8166,
+  "scope1_v2_cost_units": 8166.0,
+  "wall_ms": 31813.59,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Unify first: the dom_0 donor already explains both historical batches, and its reported transfer RMSE of 0.006918 is well below the dom_1 tolerance of 0.097. In dom_1, evenly spaced increases in h_1 yield steadily diminishing response increments. The successful zero-offset transfer gives no present reason to add a baseline or an h_0 term. The operator candidate makes the shared curve explicit without claiming that the historical nodes have already been migrated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bf51a092d4dc4db8287bbca4e573699b8f9c0141288878534970fe76dd67c273",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Unify dom_1 with the exponential saturation law already used for dom_0, mapping its driver to h_1 and allowing domain-specific input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal positive increments in h_1 produce progressively smaller positive increments in y.",
+          "regime": "Within the observed h_1 range"
+        },
+        {
+          "expected_behavior": "Changing h_0 at fixed h_1 does not systematically change y.",
+          "regime": "Matched h_1 with independently varied h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bf51a092d4dc4db8287bbca4e573699b8f9c0141288878534970fe76dd67c273",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_saturation(k * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the shared curve into a unit-asymptote operator. Fit the driver and response scales in dom_1; test reuse in dom_0 by substituting s_0 and fitting separate scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted curve approaches zero at zero input and approaches a finite plateau at large positive input.",
+          "regime": "Extrapolation toward zero and beyond the observed upper driver range"
+        },
+        {
+          "expected_behavior": "After separate positive input and output rescaling, the same operator fits both dom_0 batches within their historical tolerances.",
+          "regime": "Transfer to dom_0 using s_0"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c03bd13e27ebd951804622bd472bb7561c79e08c4991abe7adede785b01214f9",
+  "started_at_utc": "2026-11-30T17:33:25.230581+00:00",
+  "ended_at_utc": "2026-11-30T17:33:56.106860+00:00"
+}

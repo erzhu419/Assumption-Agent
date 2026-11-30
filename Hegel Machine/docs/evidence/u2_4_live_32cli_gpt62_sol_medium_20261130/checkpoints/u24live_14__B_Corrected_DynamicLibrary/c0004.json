@@ -1,0 +1,162 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "29339fdceca84f50906efa4cab6d340c",
+  "run_id": "4a845e6cc5d9ddc3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "0acf44e4d792c43927c1f350df83961dae593fbd6d110dbb2646f265599ae29f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a845e6cc5d9ddc3_c0004_pally7mn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "29339fdceca84f50906efa4cab6d340c",
+      "attempt_uuid": "60f269b89435421b9fff6210a73002f9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_03",
+      "base_theory_sha256": "0acf44e4d792c43927c1f350df83961dae593fbd6d110dbb2646f265599ae29f",
+      "request_sha256": "fd4da0d8fcc3c10e589e83789e8a48643b1a6feb0c437f3683d0f4159e68c218",
+      "known_usage": {
+        "input_tokens": 13234,
+        "cached_input_tokens": 0,
+        "output_tokens": 2618,
+        "scope1_v2_cost_units": 23706.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23706.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "81fbd090f922d1d56aeb827e09fe3add3cdc039ae9756d0e85ebdfc215c926bb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_14__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1787879f9a5bb0c7af4e7c88575e91200db637df31b514acd3eeabee1a032f07",
+  "mode": "live",
+  "prompt_tokens": 13234,
+  "uncached_prompt_tokens": 13234,
+  "cached_tokens": 0,
+  "completion_tokens": 2618,
+  "total_tokens": 15852,
+  "proxy_v1_u_025c_1o": 15852,
+  "proxy_v2_u_010c_4o": 23706,
+  "scope1_v2_cost_units": 23706.0,
+  "wall_ms": 60633.21,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_3 responses by c_01(b_v) gives an approximately straight line in b_w. The dom_2 preview shows the same pattern after division by c_01(m_0), with a similar slope-to-intercept ratio despite a different overall gain. A reusable multiplicative law therefore offers a test of the unresolved dom_2 batch without revising the validated dom_0 and dom_1 laws. The local fallback tests the same response shape without claiming to resolve the historical debt.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0acf44e4d792c43927c1f350df83961dae593fbd6d110dbb2646f265599ae29f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_affine_gain_sat(b_v, b_w)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both dom_3 and dom_2 appear to follow the validated saturation curve multiplied by a gain that rises linearly with a second input. Bind the roles to (b_v, b_w) in dom_3 and (m_0, m_1) in dom_2; test whether an output rescaling alone transfers the law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With the second input fixed, the response tends to zero as the primary input approaches zero and tends to a finite plateau as the primary input grows.",
+          "regime": "Primary-input sweep at fixed gain input"
+        },
+        {
+          "expected_behavior": "After division by the nonzero parent saturation response, both domains give straight lines in the second input with the same slope-to-intercept ratio.",
+          "regime": "Cross-domain comparison of normalized responses"
+        },
+        {
+          "expected_behavior": "Changing b_u at fixed b_v and b_w does not change the response.",
+          "regime": "Independent variation of b_u in dom_3"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_affine_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "A * c_01(__a0) * (1 + k1 * __a1)",
+        "parameter_names": [
+          "A",
+          "k1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "A": [
+            0.0,
+            10.0
+          ],
+          "k1": [
+            0.0,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0acf44e4d792c43927c1f350df83961dae593fbd6d110dbb2646f265599ae29f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(b_v) + B * c_01(b_v) * b_w",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the affine gain locally in dom_3 without assuming that its slope-to-intercept ratio transfers to dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive b_v, equal increments in b_w produce equal increments in the response. Those increments shrink to zero as b_v approaches zero.",
+          "regime": "Matched sweeps of b_w at different b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fd4da0d8fcc3c10e589e83789e8a48643b1a6feb0c437f3683d0f4159e68c218",
+  "started_at_utc": "2026-11-30T17:31:25.721300+00:00",
+  "ended_at_utc": "2026-11-30T17:32:24.441293+00:00"
+}

@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e5cfad0c6f3c479abc0cee31f48deaf4",
+  "run_id": "be2b6bcf050925f3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "aa3f96ece9e81a2d999ad8e4d4ae3f1fa03e1a69d7db390e721c00de45466421",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_be2b6bcf050925f3_c0003_vxvh5p3d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e5cfad0c6f3c479abc0cee31f48deaf4",
+      "attempt_uuid": "d47fa5e04ffd4133a5696defdb789046",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_02",
+      "base_theory_sha256": "aa3f96ece9e81a2d999ad8e4d4ae3f1fa03e1a69d7db390e721c00de45466421",
+      "request_sha256": "76c9b146f5ac10ee88fbdb014246cb4ccc18791131bbcabdcb869b183ac620ba",
+      "known_usage": {
+        "input_tokens": 11082,
+        "cached_input_tokens": 0,
+        "output_tokens": 2810,
+        "scope1_v2_cost_units": 22322.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22322.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "588b9fb56a81ccc0a2c3c497516e0ace96a82e9ccd468a60b4d7d3626e6c6d4d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_02__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "474710d82efaa5247cdc6385897ba865c96206679105a588032599884d620133",
+  "mode": "live",
+  "prompt_tokens": 11082,
+  "uncached_prompt_tokens": 11082,
+  "cached_tokens": 0,
+  "completion_tokens": 2810,
+  "total_tokens": 13892,
+  "proxy_v1_u_025c_1o": 13892,
+  "proxy_v2_u_010c_4o": 22322,
+  "scope1_v2_cost_units": 22322.0,
+  "wall_ms": 69001.4,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated dom_0 law and the visible dom_1 and dom_2 data are consistent with a common square-root saturation shape but different response scales and baselines. Test the cheaper offset-free transfer first because dom_2 has only four rows. The low-driver observations favor a positive baseline in dom_2 and a negative baseline in dom_1. Fit those offsets separately and verify the full dom_1 history before imposing any shared shape parameter.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aa3f96ece9e81a2d999ad8e4d4ae3f1fa03e1a69d7db390e721c00de45466421",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 square-root saturation law transfers to dom_2 under driver remapping and parameter recalibration alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After remapping the driver to c_2, the unchanged functional form must fit all four dom_2 rows within tolerance while preserving the validated dom_0 fit.",
+          "regime": "Observed dom_2 driver range and validated dom_0 history"
+        },
+        {
+          "expected_behavior": "The response approaches zero. A reproducible nonzero baseline would reject this offset-free transfer.",
+          "regime": "c_2 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "aa3f96ece9e81a2d999ad8e4d4ae3f1fa03e1a69d7db390e721c00de45466421",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A*c_2/sqrt(k1 + c_2**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_2",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, c_2 drives square-root saturation with a positive response baseline; c_0 and c_1 are not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One fitted curve accounts for both the low-driver response and the flattening at the two largest c_2 values within the batch tolerance.",
+          "regime": "Observed c_2 range"
+        },
+        {
+          "expected_behavior": "The response approaches the positive baseline c0 near zero and the plateau c0 + A at large c_2.",
+          "regime": "Near-zero and large positive c_2"
+        },
+        {
+          "expected_behavior": "Changing c_0 or c_1 does not systematically change the response.",
+          "regime": "Fixed c_2 with varied c_0 and c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "aa3f96ece9e81a2d999ad8e4d4ae3f1fa03e1a69d7db390e721c00de45466421",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A*p_1/sqrt(k1 + p_1**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_1 history follows the same saturation family with p_1 as the driver and a negative response baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One fitted curve explains the full historical batch within tolerance, with no systematic residual dependence on p_0.",
+          "regime": "Full historical p_1 range"
+        },
+        {
+          "expected_behavior": "The response extrapolates to a negative baseline near zero and levels off toward c0 + A at large p_1.",
+          "regime": "Near-zero and large positive p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "76c9b146f5ac10ee88fbdb014246cb4ccc18791131bbcabdcb869b183ac620ba",
+  "started_at_utc": "2026-11-30T17:28:03.104726+00:00",
+  "ended_at_utc": "2026-11-30T17:29:10.282663+00:00"
+}

@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6e75ecf4816d42418fc8afbf9006b1e0",
+  "run_id": "3b1f0b42462895e1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "529552c5956809b52fed78860e6d92ba3f0672c55584d45ff81dde7859969ece",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3b1f0b42462895e1_c0002_gdpusfve",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6e75ecf4816d42418fc8afbf9006b1e0",
+      "attempt_uuid": "4bb7c2c6190e4908bea5c5441b8856b5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_01",
+      "base_theory_sha256": "529552c5956809b52fed78860e6d92ba3f0672c55584d45ff81dde7859969ece",
+      "request_sha256": "6526cf27c34d9c638490af18930233592011cb98e0c54e4d556b4b3d76800e9c",
+      "known_usage": {
+        "input_tokens": 11342,
+        "cached_input_tokens": 0,
+        "output_tokens": 1231,
+        "scope1_v2_cost_units": 16266.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16266.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6b9c04a958626722d9decc3eeb1b3895b00c77d86a505eaa3c631f8c4f176036",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_04__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d07c8419817fb444e1386d74a9bba4a05db3a0e8f5ba116be2f4e34679ed0e87",
+  "mode": "live",
+  "prompt_tokens": 11342,
+  "uncached_prompt_tokens": 11342,
+  "cached_tokens": 0,
+  "completion_tokens": 1231,
+  "total_tokens": 12573,
+  "proxy_v1_u_025c_1o": 12573,
+  "proxy_v2_u_010c_4o": 16266,
+  "scope1_v2_cost_units": 16266.0,
+  "wall_ms": 34573.92,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 curve has the same single-turn shape as the dom_0 donor after reversing its sign, and r_w orders the response despite variation in r_u. Test the simpler transfer first, but the reported error exceeds tolerance. The unusually steep descent between the two smallest sampled r_w values, together with the gradual recovery at large r_w, motivates a fitted baseline rather than forcing the dom_1 response through zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "529552c5956809b52fed78860e6d92ba3f0672c55584d45ff81dde7859969ece",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a sign-reversing scale and a remapping of the donor's driver to r_w can explain dom_1 without changing the shared curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling, the donor curve predicts the minimum near r_w = 1.3 and the recovery at larger r_w with RMSE at or below 0.045. The reported match at 0.04913 does not yet pass.",
+          "regime": "Observed dom_1 range"
+        },
+        {
+          "expected_behavior": "The unified model preserves the historical fit within the 0.042 tolerance.",
+          "regime": "Historical dom_0 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "529552c5956809b52fed78860e6d92ba3f0672c55584d45ff81dde7859969ece",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * r_w)) * exp(-k2 * r_w)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "c0": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.5,
+          3.0
+        ],
+        "k2": [
+          0.08,
+          0.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A positive baseline plus a negative saturating-rise term damped by exponential decay explains the early descent, the minimum, and the recovery with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases to one minimum near r_w = 1.3, then increases through the upper end of the observed range. At fixed r_w, varying r_u does not change the prediction.",
+          "regime": "Observed dom_1 range"
+        },
+        {
+          "expected_behavior": "The response approaches the same fitted baseline as r_w tends to zero from above and as r_w becomes large.",
+          "regime": "Extrapolation outside the observed r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6526cf27c34d9c638490af18930233592011cb98e0c54e4d556b4b3d76800e9c",
+  "started_at_utc": "2026-11-30T17:27:52.697423+00:00",
+  "ended_at_utc": "2026-11-30T17:28:26.458750+00:00"
+}

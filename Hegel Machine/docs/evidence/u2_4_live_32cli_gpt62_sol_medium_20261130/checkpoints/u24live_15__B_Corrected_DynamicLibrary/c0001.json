@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "34441c1bbfe44d8ab7c4fd2d2483e40b",
+  "run_id": "3a5606724c22ff87",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3a5606724c22ff87_c0001_njoqqj3x",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "34441c1bbfe44d8ab7c4fd2d2483e40b",
+      "attempt_uuid": "f21c38a48a9a42be9b1854f139ad8713",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f0aec693cb0f41c97bc0987917b12099e18263d5c24339479b44fcde52c210cd",
+      "known_usage": {
+        "input_tokens": 10716,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4022,
+        "scope1_v2_cost_units": 19316.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19316.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ca6baeceb9ca11251da2fe87b4e497a6dd7de106da5e4eae3d8fa77a26f927d6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "776ca7f3e4746ea270b256c4b568867641307cc3ff035f8ecfb514e09878cf29",
+  "mode": "live",
+  "prompt_tokens": 10716,
+  "uncached_prompt_tokens": 2396,
+  "cached_tokens": 8320,
+  "completion_tokens": 4022,
+  "total_tokens": 14738,
+  "proxy_v1_u_025c_1o": 8498,
+  "proxy_v2_u_010c_4o": 19316,
+  "scope1_v2_cost_units": 19316.0,
+  "wall_ms": 99385.97,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch shows a steep rise in s_0, a broad maximum near 1.4\u20131.6, and a smooth decline. Large changes in s_1 between nearby s_0 values show no obvious corresponding jumps in the response, so the candidates omit s_1. With no active node or cross-domain donor, each candidate is a new-domain specialization over nonnegative s_0, not a split at the peak. The near-zero baseline and far-tail behavior remain unobserved.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response multiplied by exponential attenuation explains the rise, peak, and decline with one law in s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a positive, finite initial slope.",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has exactly one maximum, near the observed turnover, and then declines toward zero with an asymptotically constant fractional decay rate.",
+          "regime": "s_0 increases through and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise and decline may occur above a constant background; the observed range does not directly measure either limiting baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The low-input response and the far-tail response approach the same fitted background c0.",
+          "regime": "s_0 approaches zero or extends far beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k1 * s_0) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          0.9
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmically growing response under exponential attenuation is an alternative to a bounded rising factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts linearly at zero and has a single smooth peak.",
+          "regime": "s_0 increases from zero through the turnover"
+        },
+        {
+          "expected_behavior": "After dividing out the fitted exponential attenuation, the response continues to grow logarithmically rather than leveling off.",
+          "regime": "s_0 extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f0aec693cb0f41c97bc0987917b12099e18263d5c24339479b44fcde52c210cd",
+  "started_at_utc": "2026-11-30T17:29:34.826560+00:00",
+  "ended_at_utc": "2026-11-30T17:31:11.379310+00:00"
+}

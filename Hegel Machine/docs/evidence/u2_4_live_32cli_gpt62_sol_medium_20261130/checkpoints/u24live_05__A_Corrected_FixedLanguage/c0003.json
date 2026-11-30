@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e537018c1ac243c0b37ebcf76203420d",
+  "run_id": "358f2fdcda5eecc8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "c24ee59c4514c3dd64512bccf32c3a9b9db5d9be4441c97c3f8ca823e45056b4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_358f2fdcda5eecc8_c0003_jmg3rlaj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e537018c1ac243c0b37ebcf76203420d",
+      "attempt_uuid": "eec103a733b1413393a9cf0f34b1a434",
+      "attempt_index": 1,
+      "evidence_id": "u24live_05_obs_02",
+      "base_theory_sha256": "c24ee59c4514c3dd64512bccf32c3a9b9db5d9be4441c97c3f8ca823e45056b4",
+      "request_sha256": "3e8d273ad878eaf932b289b81f55257ede8de012ef2948367761967573daff93",
+      "known_usage": {
+        "input_tokens": 11726,
+        "cached_input_tokens": 0,
+        "output_tokens": 1994,
+        "scope1_v2_cost_units": 19702.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19702.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "043259861fc9eadacb36f6ea88f8c55a26dafa75de1bcc0c4bb8381af935f506",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_05__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a8845fac09a17a080c96ac00b4003324243d7a0a839710d04c82e6ec3b9231ab",
+  "mode": "live",
+  "prompt_tokens": 11726,
+  "uncached_prompt_tokens": 11726,
+  "cached_tokens": 0,
+  "completion_tokens": 1994,
+  "total_tokens": 13720,
+  "proxy_v1_u_025c_1o": 13720,
+  "proxy_v2_u_010c_4o": 19702,
+  "scope1_v2_cost_units": 19702.0,
+  "wall_ms": 52722.5,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test transfer first: dom_2 shows the same rise and turnover along s_2 as the two validated domains, with no evidence of a sharp boundary. The low-s_2 response may be too high for the zero-baseline donor to fit both the rise and the falling point within tolerance. A local offset tests that possibility without revising the historical domains. Four points do not establish a nonzero baseline or justify adding terms in s_0 or s_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c24ee59c4514c3dd64512bccf32c3a9b9db5d9be4441c97c3f8ca823e45056b4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The four dom_2 observations show a rise and turnover along s_2, making the validated rise\u2013decay mechanism a candidate for transfer with locally fitted parameters.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from above as s_2 approaches zero.",
+          "regime": "s_2 near zero"
+        },
+        {
+          "expected_behavior": "The response continues to decline beyond the fitted peak, with no systematic dependence on s_0 or s_1 at fixed s_2.",
+          "regime": "Measurements past the peak with independent variation in s_0 and s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c24ee59c4514c3dd64512bccf32c3a9b9db5d9be4441c97c3f8ca823e45056b4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0+A*(1-exp(-k1*s_2))*exp(-k2*s_2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_2",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the donor's zero-baseline constraint prevents a fit within tolerance, a dom_2-specific offset can accommodate the low-s_2 response without changing the mechanism for the rise and fall.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 rather than being forced to zero.",
+          "regime": "s_2 below the observed minimum"
+        },
+        {
+          "expected_behavior": "The response falls smoothly toward c0 from above, without a second peak.",
+          "regime": "s_2 well beyond the fitted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3e8d273ad878eaf932b289b81f55257ede8de012ef2948367761967573daff93",
+  "started_at_utc": "2026-11-30T17:28:19.180857+00:00",
+  "ended_at_utc": "2026-11-30T17:29:10.079923+00:00"
+}

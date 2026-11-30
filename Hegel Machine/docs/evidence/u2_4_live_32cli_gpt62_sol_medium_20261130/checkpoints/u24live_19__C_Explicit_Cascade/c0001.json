@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4346c0dc4f0444fa9d90839752d1e8e9",
+  "run_id": "6de5deac90991b25",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6de5deac90991b25_c0001_pnrva84i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4346c0dc4f0444fa9d90839752d1e8e9",
+      "attempt_uuid": "8d74c6df759244efb3c3aa21f3503deb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d208c5c7cd4eb6eb9a03ea6c8d5c16af1edf54a64670ecdd41eadb166b00ec36",
+      "known_usage": {
+        "input_tokens": 9704,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1627,
+        "scope1_v2_cost_units": 8724.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8724.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7257694546c134ec2fbcfa63785f927f9649b20aaabf45c6d4a5d79c95daef42",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_19__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8776ef703955b90b159408dbadef8c4fe42200205bcd3b8efcd9c6370f5c3902",
+  "mode": "live",
+  "prompt_tokens": 9704,
+  "uncached_prompt_tokens": 1384,
+  "cached_tokens": 8320,
+  "completion_tokens": 1627,
+  "total_tokens": 11331,
+  "proxy_v1_u_025c_1o": 5091,
+  "proxy_v2_u_010c_4o": 8724,
+  "scope1_v2_cost_units": 8724.0,
+  "wall_ms": 40049.61,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no donor node or earlier batch to preserve. The smallest-driver observations are consistent with a zero baseline, though no measurement at zero establishes it. Equal driver steps produce progressively smaller response increments, from about 0.145 to 0.104. The proportional baseline tests whether that curvature matters at the stated tolerance; the other candidates explain it without imposing a sharp boundary. The observed range does not establish a plateau or distinguish exponential from rational saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*s_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law is the simplest baseline. It may meet the current tolerance even though it does not capture the declining slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero in proportion to the driver.",
+          "regime": "s_0 near zero"
+        },
+        {
+          "expected_behavior": "Equal driver increments produce equal response increments, including above the observed range.",
+          "regime": "s_0 above 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*s_0-B*s_0**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative quadratic correction captures the decline in marginal response without assuming a saturation plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response increments fall by a constant amount from one equally spaced driver step to the next.",
+          "regime": "Equally spaced samples across the observed range and just beyond it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation explains the declining increments as a roughly fixed fractional loss in marginal response per unit increase in the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of successive response increments stays constant for a fixed driver step.",
+          "regime": "Equally spaced samples spanning and extending the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau from below, with an exponentially shrinking gap.",
+          "regime": "s_0 well above 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*s_0/(1+k*s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation is an alternative that also starts nearly linearly but predicts a slower approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains increasing, and its gap to the plateau eventually decreases in inverse proportion to the driver.",
+          "regime": "s_0 well above 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d208c5c7cd4eb6eb9a03ea6c8d5c16af1edf54a64670ecdd41eadb166b00ec36",
+  "started_at_utc": "2026-11-30T17:32:00.284240+00:00",
+  "ended_at_utc": "2026-11-30T17:32:38.438592+00:00"
+}

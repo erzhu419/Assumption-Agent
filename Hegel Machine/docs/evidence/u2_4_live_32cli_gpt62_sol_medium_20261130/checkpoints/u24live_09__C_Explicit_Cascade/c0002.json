@@ -1,0 +1,212 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "73ca4bf0c1f24b58b754f0ddc5915331",
+  "run_id": "ee6aea6c5d88f811",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2aea6548d5e5aa68707ffb503943a694f975b061cf9de7b66ea5222d19b54a4f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ee6aea6c5d88f811_c0002_rx5lk9bi",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "73ca4bf0c1f24b58b754f0ddc5915331",
+      "attempt_uuid": "6de0250339704976a4b39938df848add",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_01",
+      "base_theory_sha256": "2aea6548d5e5aa68707ffb503943a694f975b061cf9de7b66ea5222d19b54a4f",
+      "request_sha256": "0c6abcb69124edcc16b349e6b495821689de3d6f8e6026894a91b16bffb545b5",
+      "known_usage": {
+        "input_tokens": 11825,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1675,
+        "scope1_v2_cost_units": 11037.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11037.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "49e41f9f7eccefafec33b093a7d0eb243e0c94b7f687fd9ffa3bd57403495ee0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_09__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "eb84b3951ea8ef3e0500a8684df166104745bb1e815efa1c27ab6cd5efb6ae0c",
+  "mode": "live",
+  "prompt_tokens": 11825,
+  "uncached_prompt_tokens": 3505,
+  "cached_tokens": 8320,
+  "completion_tokens": 1675,
+  "total_tokens": 13500,
+  "proxy_v1_u_025c_1o": 7260,
+  "proxy_v2_u_010c_4o": 11037,
+  "scope1_v2_cost_units": 11037.0,
+  "wall_ms": 39923.56,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with c_1, peaks near the dom_0 peak, and declines at a similar relative rate. Across the onset, peak, and tail, its amplitude is roughly 1.36 times the dom_0 curve at matched driver values. Test amplitude-only transfer first, retain an independent fit as a fallback, and offer a reusable kernel for the shared form. The observed onset is consistent with a zero intercept; there is no clear evidence for an offset or a c_0 term.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2aea6548d5e5aa68707ffb503943a694f975b061cf9de7b66ea5222d19b54a4f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 rise-and-attenuation law transfers to dom_1 when c_1 replaces p_0 as the driver and the output amplitude is allowed to differ.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After amplitude normalization, the two curves agree over their overlapping driver range, with both maxima near 1.7.",
+          "regime": "Overlapping driver range in dom_0 and dom_1"
+        },
+        {
+          "expected_behavior": "Changing c_0 at fixed c_1 has no systematic effect on the response.",
+          "regime": "Matched c_1 with varying c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2aea6548d5e5aa68707ffb503943a694f975b061cf9de7b66ea5222d19b54a4f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * c_1)) * exp(-k2 * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer cannot accommodate the driver mapping or amplitude difference, dom_1 can use the same functional form with independently fitted parameters.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as c_1 approaches zero from above.",
+          "regime": "Small positive c_1"
+        },
+        {
+          "expected_behavior": "The response has a single maximum and then falls toward zero without crossing it.",
+          "regime": "A c_1 sweep through and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2aea6548d5e5aa68707ffb503943a694f975b061cf9de7b66ea5222d19b54a4f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_attenuation(k1 * c_1, k2 * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable kernel separates the common rise-and-attenuation shape from domain-specific gains and driver scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same kernel fits dom_1 using c_1 and reproduces the validated dom_0 law using p_0, without requiring either other observed feature.",
+          "regime": "Separate fits on both historical driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0c6abcb69124edcc16b349e6b495821689de3d6f8e6026894a91b16bffb545b5",
+  "started_at_utc": "2026-11-30T17:29:49.568786+00:00",
+  "ended_at_utc": "2026-11-30T17:30:28.568616+00:00"
+}

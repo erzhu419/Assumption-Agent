@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c8156e37663840e5abd8c4b08cba2de4",
+  "run_id": "e01877eb8e6a85bc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e01877eb8e6a85bc_c0001_gd2vp8_a",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c8156e37663840e5abd8c4b08cba2de4",
+      "attempt_uuid": "a9d4364a0746446c90b96461ccd0bc6c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+      "known_usage": {
+        "input_tokens": 10717,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3435,
+        "scope1_v2_cost_units": 16969.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16969.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "295411d0edca2e30480a79b81bbb4c7649e29205f6228dd1283bb20066b5ff0c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "523bfc6b9d004507192c05ae9019768b61e1d1859df066c747ffd4a9135e9477",
+  "mode": "live",
+  "prompt_tokens": 10717,
+  "uncached_prompt_tokens": 2397,
+  "cached_tokens": 8320,
+  "completion_tokens": 3435,
+  "total_tokens": 14152,
+  "proxy_v1_u_025c_1o": 7912,
+  "proxy_v2_u_010c_4o": 16969,
+  "scope1_v2_cost_units": 16969.0,
+  "wall_ms": 79618.34,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch shows a steep rise, a broad maximum near c_0 = 1.5, and a smooth decline despite changes in the sign of c_1. This favors one smooth law in c_0 over a regime split. The smallest observed c_0 is about 0.11, so a zero baseline is plausible but unverified. Test cubic attenuation first, then a free exponent and an optional baseline, fitting each candidate to the entire batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0/(1+k*c_0)**3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ],
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rise proportional to c_0 followed by cubic attenuation can explain the broad peak and decline without using c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has a single maximum at c_0 = 1/(2*k) and decreases thereafter.",
+          "regime": "c_0 passes through the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0/(1+k*c_0)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ],
+        "p": [
+          2.0,
+          6.0
+        ],
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted attenuation exponent can improve the joint fit of the rising and declining branches if cubic attenuation is too restrictive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted exponent predicts both branches, with one maximum at c_0 = 1/(k*(p-1)).",
+          "regime": "Across the observed rise, peak, and decline"
+        },
+        {
+          "expected_behavior": "The response declines approximately as c_0**(1-p).",
+          "regime": "Above the observed range, within the guard, where k*c_0 is large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0/(1+k*c_0)**p+B",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ],
+        "p": [
+          2.0,
+          6.0
+        ],
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether the observed curve hides a nonzero response at zero input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline B rather than being forced to zero.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response remains on a smooth declining branch beyond the peak; changing c_1 at fixed c_0 does not change the prediction.",
+          "regime": "High c_0 with independently varied c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+  "started_at_utc": "2026-11-30T17:29:04.994520+00:00",
+  "ended_at_utc": "2026-11-30T17:30:22.746615+00:00"
+}

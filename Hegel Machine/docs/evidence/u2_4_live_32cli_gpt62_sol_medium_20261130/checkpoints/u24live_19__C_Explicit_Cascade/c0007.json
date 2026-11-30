@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "a93933b5578c4d30ab41950f21b1c08f",
+  "run_id": "6de5deac90991b25",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7251f4d9d8caaf668b29cfdb81e5e6bf2daa4da3759c59e6d90d6b9343e5aa29",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6de5deac90991b25_c0007_kyzk1wd7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a93933b5578c4d30ab41950f21b1c08f",
+      "attempt_uuid": "5a660a440dce4dd68ee7a34e0ee46ade",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_06",
+      "base_theory_sha256": "7251f4d9d8caaf668b29cfdb81e5e6bf2daa4da3759c59e6d90d6b9343e5aa29",
+      "request_sha256": "b34a1ec2fde4eeef21cc23bbf3fb2582e5b28935637f54923f51cce8a00161b9",
+      "known_usage": {
+        "input_tokens": 15348,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4038,
+        "scope1_v2_cost_units": 24012.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24012.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "35a47be87082a7025b366fe80b2eb0299e0f11d241be9b91dcf3275b77a6dccc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_19__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81af993bc846f0377d2cdefd5af71dbb2fe28348eb348dd175f30006d56bdc0b",
+  "mode": "live",
+  "prompt_tokens": 15348,
+  "uncached_prompt_tokens": 7028,
+  "cached_tokens": 8320,
+  "completion_tokens": 4038,
+  "total_tokens": 19386,
+  "proxy_v1_u_025c_1o": 13146,
+  "proxy_v2_u_010c_4o": 24012,
+  "scope1_v2_cost_units": 24012.0,
+  "wall_ms": 89102.92,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batches rise from near zero through s_0 = 0.92, but every sample from 3.2 to 5.8 declines. Rescaling the existing monotone saturation cannot reverse its slope. Smooth attenuation can explain both ranges without placing an unsupported boundary in the unsampled gap. The candidates compare fixed quadratic attenuation, a fitted attenuation power, and an exponential tail. The shared-concept revision is a separate hypothesis: dom_1 supports the rising regime but has not been observed at the predicted turnover. The independently validated c_02 domains are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7251f4d9d8caaf668b29cfdb81e5e6bf2daa4da3759c59e6d90d6b9343e5aa29",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(s_0) / (1 + K * s_0**2)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep the validated rise in dom_0 and add one attenuation parameter to explain the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The attenuation factor approaches one, preserving the original initial slope and zero intercept.",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks between the sampled ranges and continues decreasing beyond s_0 = 5.8.",
+          "regime": "Measurements in the gap 0.92 < s_0 < 3.2 and just beyond the current range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7251f4d9d8caaf668b29cfdb81e5e6bf2daa4da3759c59e6d90d6b9343e5aa29",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(s_0) / (1 + K * s_0**P)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [
+        "K",
+        "P"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.0,
+          1.0
+        ],
+        "P": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted attenuation exponent tests whether quadratic attenuation is too restrictive while keeping the validated low-input response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The quantity c_01(s_0) / y - 1 follows a single power of s_0, with the same exponent in the gap and the observed declining regime.",
+          "regime": "Positive s_0 with measurable attenuation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7251f4d9d8caaf668b29cfdb81e5e6bf2daa4da3759c59e6d90d6b9343e5aa29",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-R * s_0)) * exp(-D * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "R",
+        "D"
+      ],
+      "parameter_constraints": {
+        "R": [
+          0.05,
+          10.0
+        ],
+        "D": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay fits both regimes with one smooth law and no offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises to a single smooth maximum and then falls, with no kink or jump.",
+          "regime": "The gap between the historical and current batches"
+        },
+        {
+          "expected_behavior": "Once the rise has saturated, equal increments in s_0 produce approximately equal fractional losses.",
+          "regime": "s_0 well beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7251f4d9d8caaf668b29cfdb81e5e6bf2daa4da3759c59e6d90d6b9343e5aa29",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(s_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a shared c_01 revision in which the validated saturating rise is the low-input limit of a response with weak exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The revised concept remains within historical tolerance under the validated output-scale mapping.",
+          "regime": "dom_1 at its observed h_1 range of 0.08 to 0.9"
+        },
+        {
+          "expected_behavior": "Under the same input-role mapping and output scaling, dom_1 shows a turnover at the same driver value as dom_0.",
+          "regime": "dom_1 extended through and beyond the predicted dom_0 turnover"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            0.05,
+            10.0
+          ],
+          "p2": [
+            0.0,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b34a1ec2fde4eeef21cc23bbf3fb2582e5b28935637f54923f51cce8a00161b9",
+  "started_at_utc": "2026-11-30T17:34:43.660751+00:00",
+  "ended_at_utc": "2026-11-30T17:36:10.942209+00:00"
+}

@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "0d8704db988749bdbe175d59f6e90003",
+  "run_id": "c442be698eb32c40",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_03",
+  "step_index": 3,
+  "domain": "dom_2",
+  "base_theory_sha256": "b9d0cd89770329113ebaa1031ddb3b0076031583d7660ee53d7b09da1f7fa6ce",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c442be698eb32c40_c0004_ssjy0p_g",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0d8704db988749bdbe175d59f6e90003",
+      "attempt_uuid": "8fe53bcce5b549f48d5dbc28b0896f0e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_03",
+      "base_theory_sha256": "b9d0cd89770329113ebaa1031ddb3b0076031583d7660ee53d7b09da1f7fa6ce",
+      "request_sha256": "6db684a832f1d38f09f2cecb43200fe1d88e085a7b7749558f6f34cbe180282a",
+      "known_usage": {
+        "input_tokens": 13139,
+        "cached_input_tokens": 7552,
+        "output_tokens": 904,
+        "scope1_v2_cost_units": 9958.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9958.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d08f4e6824da2f684044eb0aae42262f04a65add0615a5628b151e962cf71c9d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_24__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2d923417e53e5fe8df2447e42a527d00c4f6baeabffd1eeb40f8c49c32c38d4f",
+  "mode": "live",
+  "prompt_tokens": 13139,
+  "uncached_prompt_tokens": 5587,
+  "cached_tokens": 7552,
+  "completion_tokens": 904,
+  "total_tokens": 14043,
+  "proxy_v1_u_025c_1o": 8379,
+  "proxy_v2_u_010c_4o": 9958,
+  "scope1_v2_cost_units": 9958.2,
+  "wall_ms": 24295.69,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The expanded dom_2 batch shows nearly evenly spaced zero crossings and extrema of similar magnitude, favoring a smooth sinusoid over a sharp regime boundary. The crossing spacing implies a frequency near 2.17; the observed amplitude near 2.42 then implies an onset slope near 5.25, consistent with the earlier linear fit of 5.24. The historical near-zero rows and the symmetry of the expanded oscillation favor no offset, with a free baseline offered as a nested check. The validated dom_0\u2013dom_1 law has no repeated sign changes for positive drivers, so neither donor is merged into dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b9d0cd89770329113ebaa1031ddb3b0076031583d7660ee53d7b09da1f7fa6ce",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_8"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k1*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.05,
+          2.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One zero-offset sinusoid explains the earlier near-linear onset and the repeated sign changes in the expanded driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive slope as f_0 approaches zero.",
+          "regime": "Near-zero f_0"
+        },
+        {
+          "expected_behavior": "The response reverses sign near f_0 = 1.45, 2.90, and 4.35, with approximately equal spacing between crossings.",
+          "regime": "Expanded f_0 range"
+        },
+        {
+          "expected_behavior": "At fixed f_0, varying f_1 does not systematically change the response.",
+          "regime": "Independent variation in f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b9d0cd89770329113ebaa1031ddb3b0076031583d7660ee53d7b09da1f7fa6ce",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_8"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k1*f_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.05,
+          2.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline is the simplest extension if the zero-offset sinusoid leaves a systematic residual bias across both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero. If the baseline is real, the same fitted c0 should reduce bias in both batches.",
+          "regime": "Near-zero f_0 and held-out rows from the expanded range"
+        },
+        {
+          "expected_behavior": "Successive maxima and minima remain symmetric about c0 and have stable spacing.",
+          "regime": "Expanded f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6db684a832f1d38f09f2cecb43200fe1d88e085a7b7749558f6f34cbe180282a",
+  "started_at_utc": "2026-11-30T17:36:30.385361+00:00",
+  "ended_at_utc": "2026-11-30T17:36:53.535232+00:00"
+}
