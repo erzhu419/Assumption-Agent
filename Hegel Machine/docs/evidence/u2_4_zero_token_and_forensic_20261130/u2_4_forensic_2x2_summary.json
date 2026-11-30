@@ -1,0 +1,3062 @@
+{
+  "arms": [
+    "Live_U2_Full"
+  ],
+  "cells": {
+    "H00": {
+      "concept_proposal_mode": "deterministic_grammar",
+      "epistemic_scoring_mode": "corroboration_aware"
+    },
+    "H01": {
+      "concept_proposal_mode": "deterministic_grammar",
+      "epistemic_scoring_mode": "unified_nll_mdl"
+    },
+    "H10": {
+      "concept_proposal_mode": "open_dialectical",
+      "epistemic_scoring_mode": "corroboration_aware"
+    },
+    "H11": {
+      "concept_proposal_mode": "open_dialectical",
+      "epistemic_scoring_mode": "unified_nll_mdl"
+    }
+  },
+  "effects": {
+    "cell_means": {
+      "H00": 0.266666,
+      "H01": 0.733334,
+      "H10": 0.733334,
+      "H11": 0.733334
+    },
+    "interaction": -0.466667,
+    "scoring_main_effect": 0.233334,
+    "templates_main_effect": 0.233334
+  },
+  "generated_at_utc": "2026-11-30T14:21:06.163553+00:00",
+  "h00_reproduces_sealed_all": true,
+  "live_llm_calls": 0,
+  "per_episode": {
+    "u2live_02__Live_U2_Full": {
+      "H00": {
+        "all_proposals_base_sha_exact": true,
+        "arm": "Live_U2_Full",
+        "cell": "H00",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": {
+          "active_concept_count": {
+            "match": true,
+            "replayed": 1,
+            "sealed": 1
+          },
+          "historical_retention": {
+            "match": true,
+            "replayed": 1.0,
+            "sealed": 1.0
+          },
+          "normalized_probe_loss": {
+            "match": true,
+            "replayed": 1.341313,
+            "sealed": 1.341313
+          },
+          "novel_ood_pass_rate": {
+            "match": true,
+            "replayed": 0.0,
+            "sealed": 0.0
+          }
+        },
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 1.341313,
+          "novel_ood_pass_rate": 0.0,
+          "probe_pass": {
+            "u2live_02_pr_00": false,
+            "u2live_02_pr_01": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_02_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 2,
+            "evidence_id": "u2live_02_obs_01",
+            "n_replayed_patches": 4,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Specialize",
+              "Specialize",
+              "Specialize",
+              "InventOperator"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 3,
+            "evidence_id": "u2live_02_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.341313,
+          "novel_ood_pass_rate": 0.0
+        },
+        "sealed_stratum": "u2_a_wormhole_to_concept_roundtrip",
+        "steps": [
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 1.637461,
+              "Specialize": 1.87461
+            },
+            "chosen_action": "InventOperator",
+            "domain": "dom_0",
+            "final_rmse": 0.034397,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 2.774095,
+              "Specialize": 2.965006,
+              "Unify": 2.451542
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.022334,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "Unify": 2.506146
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.014981,
+            "initial_rmse": null,
+            "step_index": 2
+          }
+        ],
+        "world_id": "u2live_02"
+      },
+      "H01": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H01",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * exp(-p4 * __a0) - p1 * exp(-(p4 + p3) * __a0) + p2",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 0.037341,
+          "novel_ood_pass_rate": 1.0,
+          "probe_pass": {
+            "u2live_02_pr_00": true,
+            "u2live_02_pr_01": true
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_02_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_02_obs_01",
+            "n_replayed_patches": 4,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Specialize",
+              "Specialize",
+              "Specialize",
+              "InventOperator"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_02_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.341313,
+          "novel_ood_pass_rate": 0.0
+        },
+        "sealed_stratum": "u2_a_wormhole_to_concept_roundtrip",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "InventOperator": 491.846129,
+              "Specialize": 47.974512
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.003864,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * exp(-p4 * __a0) - p1 * exp(-(p4 + p3) * __a0) + p2"
+            ],
+            "candidate_scores": {
+              "InventOperator": 88.675342,
+              "Specialize": 84.357383,
+              "Unify": 64.120872
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.004625,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * exp(-p4 * __a0) - p1 * exp(-(p4 + p3) * __a0) + p2"
+            ],
+            "candidate_scores": {
+              "Specialize": 91.120872,
+              "Unify": 73.692938
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.002774,
+            "initial_rmse": null,
+            "step_index": 2
+          }
+        ],
+        "world_id": "u2live_02"
+      },
+      "H10": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H10",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * exp(-p4 * __a0) - p1 * exp(-(p4 + p3) * __a0) + p2",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 0.037341,
+          "novel_ood_pass_rate": 1.0,
+          "probe_pass": {
+            "u2live_02_pr_00": true,
+            "u2live_02_pr_01": true
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_02_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_02_obs_01",
+            "n_replayed_patches": 4,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Specialize",
+              "Specialize",
+              "Specialize",
+              "InventOperator"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_02_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.341313,
+          "novel_ood_pass_rate": 0.0
+        },
+        "sealed_stratum": "u2_a_wormhole_to_concept_roundtrip",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 1.87461
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.003864,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * exp(-p4 * __a0) - p1 * exp(-(p4 + p3) * __a0) + p2"
+            ],
+            "candidate_scores": {
+              "InventOperator": 2.808068,
+              "Specialize": 2.99898,
+              "Unify": 1.668165
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.004625,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * exp(-p4 * __a0) - p1 * exp(-(p4 + p3) * __a0) + p2"
+            ],
+            "candidate_scores": {
+              "Unify": 2.083275
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.002774,
+            "initial_rmse": null,
+            "step_index": 2
+          }
+        ],
+        "world_id": "u2live_02"
+      },
+      "H11": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H11",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * exp(-p4 * __a0) - p1 * exp(-(p4 + p3) * __a0) + p2",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 0.037341,
+          "novel_ood_pass_rate": 1.0,
+          "probe_pass": {
+            "u2live_02_pr_00": true,
+            "u2live_02_pr_01": true
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_02_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_02_obs_01",
+            "n_replayed_patches": 4,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Specialize",
+              "Specialize",
+              "Specialize",
+              "InventOperator"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_02_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.341313,
+          "novel_ood_pass_rate": 0.0
+        },
+        "sealed_stratum": "u2_a_wormhole_to_concept_roundtrip",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 47.974512
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.003864,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * exp(-p4 * __a0) - p1 * exp(-(p4 + p3) * __a0) + p2"
+            ],
+            "candidate_scores": {
+              "InventOperator": 88.675342,
+              "Specialize": 84.357383,
+              "Unify": 64.120872
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.004625,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * exp(-p4 * __a0) - p1 * exp(-(p4 + p3) * __a0) + p2"
+            ],
+            "candidate_scores": {
+              "Specialize": 91.120872,
+              "Unify": 73.692938
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.002774,
+            "initial_rmse": null,
+            "step_index": 2
+          }
+        ],
+        "world_id": "u2live_02"
+      }
+    },
+    "u2live_25__Live_U2_Full": {
+      "H00": {
+        "all_proposals_base_sha_exact": true,
+        "arm": "Live_U2_Full",
+        "cell": "H00",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": {
+          "active_concept_count": {
+            "match": true,
+            "replayed": 1,
+            "sealed": 1
+          },
+          "historical_retention": {
+            "match": true,
+            "replayed": 1.0,
+            "sealed": 1.0
+          },
+          "normalized_probe_loss": {
+            "match": true,
+            "replayed": 1.174296,
+            "sealed": 1.174296
+          },
+          "novel_ood_pass_rate": {
+            "match": true,
+            "replayed": 0.333333,
+            "sealed": 0.333333
+          }
+        },
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": true,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 1.174296,
+          "novel_ood_pass_rate": 0.333333,
+          "probe_pass": {
+            "u2live_25_pr_00": false,
+            "u2live_25_pr_01": false,
+            "u2live_25_pr_02": true
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_25_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 2,
+            "evidence_id": "u2live_25_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 3,
+            "evidence_id": "u2live_25_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 4,
+            "evidence_id": "u2live_25_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.174296,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 1.129454,
+              "Specialize": 1.164455
+            },
+            "chosen_action": "InventOperator",
+            "domain": "dom_0",
+            "final_rmse": 0.011172,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 2.001835,
+              "Unify": 1.492129
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.014619,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 1.610664,
+              "Unify": 1.428701
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.002687,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "Generalize": 1.849812,
+              "Specialize": 2.154797
+            },
+            "chosen_action": "Generalize",
+            "domain": "dom_2",
+            "final_rmse": 0.003126,
+            "initial_rmse": 3.34097,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_25"
+      },
+      "H01": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H01",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.343828,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_25_pr_00": true,
+            "u2live_25_pr_01": true,
+            "u2live_25_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_25_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_25_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_25_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_25_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.174296,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "InventOperator": 72.809776,
+              "Specialize": 29.54595
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.002469,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "InventOperator": 112.035367,
+              "Unify": 41.469416
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.002963,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 48.22904
+            },
+            "chosen_action": "LocalRefit",
+            "domain": "dom_2",
+            "final_rmse": 0.002318,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 13.828888,
+            "initial_rmse": 13.828888,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_25"
+      },
+      "H10": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H10",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.343828,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_25_pr_00": true,
+            "u2live_25_pr_01": true,
+            "u2live_25_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_25_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_25_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_25_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_25_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.174296,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 1.164455
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.002469,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "Unify": 1.160879
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.002963,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 1.497539,
+              "Unify": 1.308096
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.002014,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 3.522227,
+            "initial_rmse": 3.522227,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_25"
+      },
+      "H11": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H11",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.343828,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_25_pr_00": true,
+            "u2live_25_pr_01": true,
+            "u2live_25_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_25_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_25_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_25_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_25_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.174296,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 29.54595
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.002469,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "Unify": 41.469416
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.002963,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 48.22904
+            },
+            "chosen_action": "LocalRefit",
+            "domain": "dom_2",
+            "final_rmse": 0.002318,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 13.828888,
+            "initial_rmse": 13.828888,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_25"
+      }
+    },
+    "u2live_27__Live_U2_Full": {
+      "H00": {
+        "all_proposals_base_sha_exact": true,
+        "arm": "Live_U2_Full",
+        "cell": "H00",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": {
+          "active_concept_count": {
+            "match": true,
+            "replayed": 1,
+            "sealed": 1
+          },
+          "historical_retention": {
+            "match": true,
+            "replayed": 1.0,
+            "sealed": 1.0
+          },
+          "normalized_probe_loss": {
+            "match": true,
+            "replayed": 1.37478,
+            "sealed": 1.37478
+          },
+          "novel_ood_pass_rate": {
+            "match": true,
+            "replayed": 0.333333,
+            "sealed": 0.333333
+          }
+        },
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": true,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 1.37478,
+          "novel_ood_pass_rate": 0.333333,
+          "probe_pass": {
+            "u2live_27_pr_00": false,
+            "u2live_27_pr_01": false,
+            "u2live_27_pr_02": true
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_27_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 2,
+            "evidence_id": "u2live_27_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 3,
+            "evidence_id": "u2live_27_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 4,
+            "evidence_id": "u2live_27_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.37478,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 1.130254,
+              "Specialize": 1.151839
+            },
+            "chosen_action": "InventOperator",
+            "domain": "dom_0",
+            "final_rmse": 0.011039,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 2.027008,
+              "Unify": 1.513971
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.015809,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 1.598062,
+              "Unify": 1.457875
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.004008,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "Generalize": 1.851962,
+              "Specialize": 2.165201
+            },
+            "chosen_action": "Generalize",
+            "domain": "dom_2",
+            "final_rmse": 0.00334,
+            "initial_rmse": 3.157241,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_27"
+      },
+      "H01": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H01",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.343955,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_27_pr_00": true,
+            "u2live_27_pr_01": true,
+            "u2live_27_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_27_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_27_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_27_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_27_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.37478,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "InventOperator": 71.759301,
+              "Specialize": 29.159978
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.002238,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "InventOperator": 126.051848,
+              "Unify": 41.800703
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.003365,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 48.3328
+            },
+            "chosen_action": "LocalRefit",
+            "domain": "dom_2",
+            "final_rmse": 0.001132,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 12.539221,
+            "initial_rmse": 12.539221,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_27"
+      },
+      "H10": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H10",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.343955,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_27_pr_00": true,
+            "u2live_27_pr_01": true,
+            "u2live_27_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_27_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_27_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_27_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_27_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.37478,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 1.151839
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.002238,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "Unify": 1.156645
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.003365,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 1.468149,
+              "Unify": 1.323956
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.003317,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 3.305623,
+            "initial_rmse": 3.305623,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_27"
+      },
+      "H11": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H11",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.343955,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_27_pr_00": true,
+            "u2live_27_pr_01": true,
+            "u2live_27_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_27_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_27_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_27_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_27_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.37478,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 29.159978
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.002238,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "Unify": 41.800703
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.003365,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 48.3328
+            },
+            "chosen_action": "LocalRefit",
+            "domain": "dom_2",
+            "final_rmse": 0.001132,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 12.539221,
+            "initial_rmse": 12.539221,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_27"
+      }
+    },
+    "u2live_28__Live_U2_Full": {
+      "H00": {
+        "all_proposals_base_sha_exact": true,
+        "arm": "Live_U2_Full",
+        "cell": "H00",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": {
+          "active_concept_count": {
+            "match": true,
+            "replayed": 1,
+            "sealed": 1
+          },
+          "historical_retention": {
+            "match": true,
+            "replayed": 1.0,
+            "sealed": 1.0
+          },
+          "normalized_probe_loss": {
+            "match": true,
+            "replayed": 1.146125,
+            "sealed": 1.146125
+          },
+          "novel_ood_pass_rate": {
+            "match": true,
+            "replayed": 0.333333,
+            "sealed": 0.333333
+          }
+        },
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": true,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 1.146125,
+          "novel_ood_pass_rate": 0.333333,
+          "probe_pass": {
+            "u2live_28_pr_00": false,
+            "u2live_28_pr_01": false,
+            "u2live_28_pr_02": true
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_28_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 2,
+            "evidence_id": "u2live_28_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 3,
+            "evidence_id": "u2live_28_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 4,
+            "evidence_id": "u2live_28_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.146125,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 1.129281,
+              "Specialize": 1.169592
+            },
+            "chosen_action": "InventOperator",
+            "domain": "dom_0",
+            "final_rmse": 0.010995,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 1.958885,
+              "Unify": 1.446618
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.012443,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 1.578434,
+              "Unify": 1.435831
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.004143,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "Generalize": 1.854273,
+              "Specialize": 2.809186
+            },
+            "chosen_action": "Generalize",
+            "domain": "dom_2",
+            "final_rmse": 0.004284,
+            "initial_rmse": 4.259436,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_28"
+      },
+      "H01": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H01",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.338764,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_28_pr_00": true,
+            "u2live_28_pr_01": true,
+            "u2live_28_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_28_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_28_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_28_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_28_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.146125,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "InventOperator": 71.415805,
+              "Specialize": 30.556327
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.002869,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "InventOperator": 97.995574,
+              "Unify": 42.71796
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.003102,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 49.410115
+            },
+            "chosen_action": "LocalRefit",
+            "domain": "dom_2",
+            "final_rmse": 0.001637,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 16.104402,
+            "initial_rmse": 16.104402,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_28"
+      },
+      "H10": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H10",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.338764,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_28_pr_00": true,
+            "u2live_28_pr_01": true,
+            "u2live_28_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_28_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_28_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_28_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_28_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.146125,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 1.169592
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.002869,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "Unify": 1.16892
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.003102,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 1.488335,
+              "Unify": 1.322815
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.002993,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 4.453257,
+            "initial_rmse": 4.453257,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_28"
+      },
+      "H11": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H11",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.338764,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_28_pr_00": true,
+            "u2live_28_pr_01": true,
+            "u2live_28_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_28_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_28_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_28_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_28_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.146125,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 30.556327
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.002869,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "Unify": 42.71796
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.003102,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 49.410115
+            },
+            "chosen_action": "LocalRefit",
+            "domain": "dom_2",
+            "final_rmse": 0.001637,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 16.104402,
+            "initial_rmse": 16.104402,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_28"
+      }
+    },
+    "u2live_30__Live_U2_Full": {
+      "H00": {
+        "all_proposals_base_sha_exact": true,
+        "arm": "Live_U2_Full",
+        "cell": "H00",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": {
+          "active_concept_count": {
+            "match": true,
+            "replayed": 1,
+            "sealed": 1
+          },
+          "historical_retention": {
+            "match": true,
+            "replayed": 1.0,
+            "sealed": 1.0
+          },
+          "normalized_probe_loss": {
+            "match": true,
+            "replayed": 1.086729,
+            "sealed": 1.086729
+          },
+          "novel_ood_pass_rate": {
+            "match": true,
+            "replayed": 0.333333,
+            "sealed": 0.333333
+          }
+        },
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": true,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 1.086729,
+          "novel_ood_pass_rate": 0.333333,
+          "probe_pass": {
+            "u2live_30_pr_00": false,
+            "u2live_30_pr_01": false,
+            "u2live_30_pr_02": true
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_30_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 2,
+            "evidence_id": "u2live_30_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 3,
+            "evidence_id": "u2live_30_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 4,
+            "evidence_id": "u2live_30_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.086729,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 1.12675,
+              "Specialize": 1.175065
+            },
+            "chosen_action": "InventOperator",
+            "domain": "dom_0",
+            "final_rmse": 0.01105,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "InventOperator": 1.933639,
+              "Specialize": 2.918748,
+              "Unify": 1.438745
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.012187,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 1.580211,
+              "Unify": 1.40647
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.002955,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:(__a0 / (1.0 + p0 * __a0 + p1 * (__a0 ** 2)))"
+            ],
+            "candidate_scores": {
+              "Generalize": 1.83094,
+              "Specialize": 2.80458
+            },
+            "chosen_action": "Generalize",
+            "domain": "dom_2",
+            "final_rmse": 0.003516,
+            "initial_rmse": 3.561774,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_30"
+      },
+      "H01": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H01",
+        "cell_config": {
+          "concept_proposal_mode": "deterministic_grammar",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.33666,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_30_pr_00": true,
+            "u2live_30_pr_01": true,
+            "u2live_30_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_30_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_30_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_30_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_30_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.086729,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "InventOperator": 71.596535,
+              "Specialize": 31.090927
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.003284,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "InventOperator": 98.874567,
+              "Specialize": 701.230334,
+              "Unify": 42.98755
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.002947,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 49.722245
+            },
+            "chosen_action": "LocalRefit",
+            "domain": "dom_2",
+            "final_rmse": 0.002093,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 14.613601,
+            "initial_rmse": 14.613601,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_30"
+      },
+      "H10": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H10",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "corroboration_aware"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.33666,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_30_pr_00": true,
+            "u2live_30_pr_01": true,
+            "u2live_30_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_30_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_30_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_30_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_30_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.086729,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 1.175065
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.003284,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "Specialize": 2.911159,
+              "Unify": 1.167404
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.002947,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 1.491416,
+              "Unify": 1.485509
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_2",
+            "final_rmse": 0.000829,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 3.819941,
+            "initial_rmse": 3.819941,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_30"
+      },
+      "H11": {
+        "all_proposals_base_sha_exact": false,
+        "arm": "Live_U2_Full",
+        "cell": "H11",
+        "cell_config": {
+          "concept_proposal_mode": "open_dialectical",
+          "epistemic_scoring_mode": "unified_nll_mdl"
+        },
+        "h00_fidelity": null,
+        "metrics": {
+          "active_concept_count": 1,
+          "concept_bodies": [
+            {
+              "body_ir": "p0 * (1.0 - exp(-p2 * __a0)) + p1",
+              "concept_id": "c_01",
+              "deps": {},
+              "version": 1
+            }
+          ],
+          "donor_corrupted": false,
+          "historical_retention": 1.0,
+          "host_minted_concepts": 1,
+          "normalized_probe_loss": 3.33666,
+          "novel_ood_pass_rate": 0.666667,
+          "probe_pass": {
+            "u2live_30_pr_00": true,
+            "u2live_30_pr_01": true,
+            "u2live_30_pr_02": false
+          },
+          "proposer_named_concepts": 0,
+          "second_order_concept_count": 0,
+          "stale_dependency_count": 0
+        },
+        "replay_events": [
+          {
+            "base_sha_exact_match": true,
+            "call_seq": 1,
+            "evidence_id": "u2live_30_obs_00",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "InventOperator",
+              "Specialize"
+            ],
+            "step_index": 0
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 2,
+            "evidence_id": "u2live_30_obs_01",
+            "n_replayed_patches": 1,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify"
+            ],
+            "step_index": 1
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 3,
+            "evidence_id": "u2live_30_obs_02",
+            "n_replayed_patches": 2,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Unify",
+              "Unify"
+            ],
+            "step_index": 2
+          },
+          {
+            "base_sha_exact_match": false,
+            "call_seq": 4,
+            "evidence_id": "u2live_30_obs_03",
+            "n_replayed_patches": 3,
+            "recorded_call": true,
+            "recorded_status": "ok",
+            "replayed_operations": [
+              "Generalize",
+              "Generalize",
+              "Specialize"
+            ],
+            "step_index": 3
+          }
+        ],
+        "sealed_metrics": {
+          "active_concept_count": 1,
+          "historical_retention": 1.0,
+          "normalized_probe_loss": 1.086729,
+          "novel_ood_pass_rate": 0.333333
+        },
+        "sealed_stratum": "u2_d_false_commonality_control",
+        "steps": [
+          {
+            "active_concepts": [],
+            "candidate_scores": {
+              "Specialize": 31.090927
+            },
+            "chosen_action": "Specialize",
+            "domain": "dom_0",
+            "final_rmse": 0.003284,
+            "initial_rmse": null,
+            "step_index": 0
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "Specialize": 701.230334,
+              "Unify": 42.98755
+            },
+            "chosen_action": "Unify",
+            "domain": "dom_1",
+            "final_rmse": 0.002947,
+            "initial_rmse": null,
+            "step_index": 1
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {
+              "LocalRefit": 49.722245
+            },
+            "chosen_action": "LocalRefit",
+            "domain": "dom_2",
+            "final_rmse": 0.002093,
+            "initial_rmse": null,
+            "step_index": 2
+          },
+          {
+            "active_concepts": [
+              "c_01@v1:p0 * (1.0 - exp(-p2 * __a0)) + p1"
+            ],
+            "candidate_scores": {},
+            "chosen_action": "NoChange",
+            "domain": "dom_2",
+            "final_rmse": 14.613601,
+            "initial_rmse": 14.613601,
+            "step_index": 3
+          }
+        ],
+        "world_id": "u2live_30"
+      }
+    }
+  },
+  "schema_version": "u2_4_forensic_2x2_v1",
+  "sealed_dir_name": "u2_3_live_32cli_concept_invention_20261130",
+  "sealed_files_checked": 882,
+  "sealed_integrity_after_ok": true,
+  "sealed_integrity_before_ok": true,
+  "sealed_listing_unchanged": true,
+  "track_a_contract": {
+    "missing_kwargs": [],
+    "ready": true,
+    "unified_nll_mdl_accepted": true
+  },
+  "world_ids": [
+    "u2live_02",
+    "u2live_25",
+    "u2live_27",
+    "u2live_28",
+    "u2live_30"
+  ]
+}

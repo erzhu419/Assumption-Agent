@@ -36,6 +36,7 @@ from .m11_contracts import (
 from .m11_theory_state import (
     GlobalTheoryState,
     build_feature_env,
+    canonical_node_source_roles,
     canonicalize_basis_skeleton,
     evaluate_basis_matrix,
     evaluate_basis_term,
@@ -75,6 +76,7 @@ class ConflictDiagnosis:
     recommended_actions: list[str] = field(default_factory=list)
     candidate_causes: list[str] = field(default_factory=list)
     diagnostics: dict[str, Any] = field(default_factory=dict)
+    epistemic_debt: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _ols_fit_rmse_and_r2(design: np.ndarray, y: np.ndarray, ridge: float = 1e-8) -> tuple[np.ndarray, float, float]:
@@ -881,15 +883,27 @@ class DynamicRevisionBlanket:
                     b_verify_set.add(pid)
                     queue.append((pid, cur_eps))
 
-            # Inspect children (downward consequence tracing), wormhole peers, and active GeneralizedWormholes (`G5`)
+            # Inspect children (downward consequence tracing), wormhole peers, and active GeneralizedWormholes (`G5` / `U24-G5`)
             wh_linked_peers: list[str] = list(cur_nd.wormhole_peer_ids)
             for wh_edge in theory.wormholes.values():
-                if theory._effective_wormhole_status(wh_edge) == "revoked":
+                eff_wh_st = theory._effective_wormhole_status(wh_edge)
+                if eff_wh_st == "revoked":
                     continue
-                if wh_edge.source_node_id == cur_id and wh_edge.target_node_id not in wh_linked_peers:
-                    wh_linked_peers.append(wh_edge.target_node_id)
-                elif wh_edge.target_node_id == cur_id and wh_edge.source_node_id not in wh_linked_peers:
-                    wh_linked_peers.append(wh_edge.source_node_id)
+                tgt_nd_wh = theory.nodes.get(wh_edge.target_node_id)
+                is_exec_bound = (
+                    eff_wh_st == "validated"
+                    or (tgt_nd_wh is not None and tgt_nd_wh.metadata.get("bound_wormhole_id") == wh_edge.wormhole_id)
+                )
+                if wh_edge.source_node_id == cur_id:
+                    if wh_edge.target_node_id in theory.nodes:
+                        b_inspect_set.add(wh_edge.target_node_id)
+                    if is_exec_bound and wh_edge.target_node_id not in wh_linked_peers:
+                        wh_linked_peers.append(wh_edge.target_node_id)
+                elif wh_edge.target_node_id == cur_id:
+                    if wh_edge.source_node_id in theory.nodes:
+                        b_inspect_set.add(wh_edge.source_node_id)
+                    if is_exec_bound and wh_edge.source_node_id not in wh_linked_peers:
+                        wh_linked_peers.append(wh_edge.source_node_id)
             neighbors: list[tuple[str, bool]] = [(cid, False) for cid in cur_nd.child_node_ids] + [
                 (wid, True) for wid in wh_linked_peers
             ]
@@ -944,6 +958,26 @@ class DynamicRevisionBlanket:
 
         b_verify_set |= b_edit_set
         b_inspect_set |= b_verify_set | b_boundary_set | d_sep_stopped
+
+        # Broad epistemic inspection expansion (`U24-G5`): include role/arity-compatible active historical domains
+        # and executable concepts in `b_inspect_set` ONLY (never polluting `b_verify_set` or cert reuse!)
+        k_obs = len(obs.feature_names)
+        if 1 <= k_obs <= 8 and not obs.is_interventional:
+            for cand_nid, cand_nd in theory.nodes.items():
+                if cand_nd.epistemic_status != "active":
+                    continue
+                if cand_nd.layer_role == "concept":
+                    raw_cc = cand_nd.metadata.get("concept_contract") or {}
+                    k_cc = len(raw_cc.get("input_roles") or ())
+                    if 1 <= k_cc <= 4:
+                        b_inspect_set.add(cand_nid)
+                    continue
+                if cand_nd.domain == obs.domain or cand_nd.metadata.get("structural_equations"):
+                    continue
+                s_vars_c, _ = canonical_node_source_roles(cand_nd)
+                k_nd = len(s_vars_c)
+                if 1 <= k_nd <= 4:
+                    b_inspect_set.add(cand_nid)
 
         affected_domains: set[str] = {obs.domain}
         expanded_to_global = False
@@ -1112,7 +1146,11 @@ class DynamicRevisionBlanket:
                             children.setdefault(c_map[str(cid)], set()).add(node.node_id)
             for wh in state.wormholes.values():
                 if wh.epistemic_status != "revoked":
-                    wormhole_targets.setdefault(wh.source_node_id, set()).add(wh.target_node_id)
+                    tgt_nd_st = state.nodes.get(wh.target_node_id)
+                    if wh.epistemic_status == "validated" or (
+                        tgt_nd_st is not None and tgt_nd_st.metadata.get("bound_wormhole_id") == wh.wormhole_id
+                    ):
+                        wormhole_targets.setdefault(wh.source_node_id, set()).add(wh.target_node_id)
 
         old_wh_ids = set(theory.wormholes)
         new_wh_ids = set(candidate_theory.wormholes)
@@ -1138,14 +1176,24 @@ class DynamicRevisionBlanket:
                         wh_cascade_progress = True
 
         wormhole_affected_targets: set[str] = set()
+        candidate_only_inspect: set[str] = set()
         for wid in changed_wh_ids:
             for state in states:
                 wh_obj = state.wormholes.get(wid)
                 if wh_obj is not None:
-                    wormhole_affected_targets.add(wh_obj.target_node_id)
+                    tgt_nd_w = state.nodes.get(wh_obj.target_node_id)
+                    if wh_obj.epistemic_status == "validated" or (
+                        tgt_nd_w is not None and tgt_nd_w.metadata.get("bound_wormhole_id") == wid
+                    ):
+                        wormhole_affected_targets.add(wh_obj.target_node_id)
+                    else:
+                        if wh_obj.source_node_id in candidate_theory.nodes:
+                            candidate_only_inspect.add(wh_obj.source_node_id)
+                        if wh_obj.target_node_id in candidate_theory.nodes:
+                            candidate_only_inspect.add(wh_obj.target_node_id)
 
         b_verify_set = set(changed_ids) | wormhole_affected_targets
-        b_inspect_set = set(b_verify_set)
+        b_inspect_set = set(b_verify_set) | candidate_only_inspect
         d_sep_stopped: set[str] = set()
         queue: deque[str] = deque(sorted(b_verify_set))
         while queue:

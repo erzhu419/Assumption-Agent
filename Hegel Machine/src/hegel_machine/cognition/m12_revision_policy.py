@@ -52,10 +52,16 @@ from .m11_contracts import (
     EvaluationProbe,
     M11StepReport,
     RevisionBlanketResult,
+    UNIFIED_NLL_MDL_MODE,
     WorldObservation,
     canonical_json_hash,
 )
-from .m11_dialectical_engine import CandidateProposal, DialecticalRevisionEngine
+from .m11_dialectical_engine import (
+    CandidateProposal,
+    DialecticalRevisionEngine,
+    eligible_revision_families,
+    has_structural_competition_signal,
+)
 from .m11_revision_blanket import (
     ConflictDiagnosis,
     ContradictionEngine,
@@ -467,6 +473,7 @@ def generate_proposals_for_family(
     obs: WorldObservation,
     diagnosis: ConflictDiagnosis,
     initial_rmse: float,
+    pre_blanket: RevisionBlanketResult | None = None,
 ) -> list[CandidateProposal]:
     """Invoke ONLY the proposal generator for `family` on `engine` (zero wasted fitting on other families)."""
     if family == "LocalRefit":
@@ -481,13 +488,42 @@ def generate_proposals_for_family(
         out = list(engine._propose_generalize(theory, obs, initial_rmse))
         if getattr(engine, "concept_evolution_enabled", False) and "InventOperator" in engine.allowed_actions:
             out.extend(_invoke_invent_operator_if_available(engine, theory, obs, diagnosis, initial_rmse))
+        if (
+            getattr(engine, "concept_evolution_enabled", False)
+            and getattr(engine, "retrospective_relifting_enabled", False)
+            and hasattr(engine, "_propose_retrospective_relifting")
+        ):
+            b_use = pre_blanket or DynamicRevisionBlanket.discover_blanket(
+                theory, obs, explanation_path=diagnosis.explanation_path, diagnosis=diagnosis
+            )
+            out.extend(engine._propose_retrospective_relifting(theory, obs, b_use, out, initial_rmse))
         return out
     if family == "InventOperator":
-        return _invoke_invent_operator_if_available(engine, theory, obs, diagnosis, initial_rmse)
+        out = _invoke_invent_operator_if_available(engine, theory, obs, diagnosis, initial_rmse)
+        if (
+            getattr(engine, "concept_evolution_enabled", False)
+            and getattr(engine, "retrospective_relifting_enabled", False)
+            and hasattr(engine, "_propose_retrospective_relifting")
+        ):
+            b_use = pre_blanket or DynamicRevisionBlanket.discover_blanket(
+                theory, obs, explanation_path=diagnosis.explanation_path, diagnosis=diagnosis
+            )
+            out.extend(engine._propose_retrospective_relifting(theory, obs, b_use, out, initial_rmse))
+        return out
     if family == "Reground":
         return engine._propose_reground(theory, obs, initial_rmse)
     if family == "Unify":
-        return engine._propose_unify(theory, obs, initial_rmse)
+        out = list(engine._propose_unify(theory, obs, initial_rmse))
+        if (
+            getattr(engine, "concept_evolution_enabled", False)
+            and getattr(engine, "retrospective_relifting_enabled", False)
+            and hasattr(engine, "_propose_retrospective_relifting")
+        ):
+            b_use = pre_blanket or DynamicRevisionBlanket.discover_blanket(
+                theory, obs, explanation_path=diagnosis.explanation_path, diagnosis=diagnosis
+            )
+            out.extend(engine._propose_retrospective_relifting(theory, obs, b_use, out, initial_rmse))
+        return out
     if family == "Collapse":
         return engine._propose_collapse(theory, obs, initial_rmse)
     if family == "Merge":
@@ -2152,13 +2188,21 @@ class PolicyGuidedRevisionEngine:
             proposals: list[CandidateProposal] = []
 
             t_f0 = time.process_time()
+            eligible_fams = eligible_revision_families(self.engine, theory, obs, diagnosis, initial_rmse)
+            eligible_set = set(eligible_fams)
+            u24_guard_active = (
+                getattr(self.engine, "epistemic_scoring_mode", "") == UNIFIED_NLL_MDL_MODE
+                or bool(getattr(self.engine, "retrospective_relifting_enabled", False))
+                or bool(getattr(self.engine, "concept_evolution_enabled", False))
+            )
+
             proposals.extend(self.engine._propose_reuse_or_nochange(theory, obs, diagnosis, initial_rmse))
-            if not self.selective_stop_loss and "Collapse" in self.engine.allowed_actions:
+            if not self.selective_stop_loss and "Collapse" in eligible_set:
                 proposals.extend(self.engine._propose_collapse(theory, obs, initial_rmse))
 
-            # Match `DialecticalRevisionEngine._collect_all_proposals` sparse `Unify` eligibility (`m11_dialectical_engine.py:3084-3090`)
+            # Match `DialecticalRevisionEngine._collect_all_proposals` via shared `eligible_revision_families` (`U24-G8`)
             if initial_rmse <= obs.tolerance and diagnosis.explanation_path:
-                if self.selective_stop_loss and "Collapse" in self.engine.allowed_actions:
+                if self.selective_stop_loss and "Collapse" in eligible_set:
                     proposals.extend(self.engine._propose_collapse(theory, obs, initial_rmse))
                 if self.engine.arm in {"WormholeDAG", "FullHegel"} and len(obs.x_rows) <= len(obs.feature_names) + 2:
                     sym_only = (
@@ -2172,6 +2216,15 @@ class PolicyGuidedRevisionEngine:
                             initial_rmse,
                             symbolic_only=sym_only,
                         )
+                    )
+                elif (
+                    getattr(self.engine, "concept_evolution_enabled", False)
+                    and getattr(self.engine, "retrospective_relifting_enabled", False)
+                    and ("Unify" in eligible_set or "Generalize" in eligible_set)
+                ):
+                    proposals.extend(self.engine._propose_concept_lift(theory, obs, initial_rmse, from_unify=True))
+                    proposals.extend(
+                        self.engine._propose_retrospective_relifting(theory, obs, pre_blanket, proposals, initial_rmse)
                     )
                 self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
                 return proposals
@@ -2191,12 +2244,13 @@ class PolicyGuidedRevisionEngine:
                     feature_names=U1_POLICY_FEATURE_NAMES,
                 )
             ]
-            ranked_families, fam_components = self._rank_and_components_for_step(
+            raw_ranked_families, fam_components = self._rank_and_components_for_step(
                 theory,
                 obs,
                 diagnosis,
                 pre_blanket,
             )
+            ranked_families = [f for f in raw_ranked_families if f in eligible_set]
             non_empty_evaluated = 0
             step_cand_evals = 0
             any_gate_passed = False
@@ -2220,6 +2274,7 @@ class PolicyGuidedRevisionEngine:
                     obs,
                     diagnosis,
                     initial_rmse,
+                    pre_blanket=pre_blanket,
                 )
                 self.fit_eval_cpu_ms_total += (time.process_time() - t_gen0) * 1000.0
                 if not fam_props:
@@ -2291,10 +2346,22 @@ class PolicyGuidedRevisionEngine:
                     if fam_best_passed is not None
                     else float("inf")
                 )
-                allow_cross_family_stop = not (
-                    can_check_underdetermination
-                    and len(proposals) < 2
-                    and non_empty_evaluated < min(2, self.guided_family_budget)
+                struct_comp_pending = u24_guard_active and has_structural_competition_signal(
+                    self.engine,
+                    theory,
+                    obs,
+                    diagnosis,
+                    blanket=pre_blanket,
+                    evaluated_proposals=proposals,
+                    visited_families=visited_families,
+                )
+                allow_cross_family_stop = (
+                    not struct_comp_pending
+                    and not (
+                        can_check_underdetermination
+                        and len(proposals) < 2
+                        and non_empty_evaluated < min(2, self.guided_family_budget)
+                    )
                 )
 
                 if self.selective_stop_loss:
@@ -2344,13 +2411,40 @@ class PolicyGuidedRevisionEngine:
                 ):
                     break
 
-                if non_empty_evaluated >= self.guided_family_budget:
+                if non_empty_evaluated >= self.guided_family_budget and not struct_comp_pending:
                     if any_gate_passed:
                         break
                     fallback_triggered = True
 
-            proposals.extend(
-                self.engine._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse)
+            ext_raw = self.engine._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse)
+            if u24_guard_active:
+                if (
+                    getattr(self.engine, "concept_evolution_enabled", False)
+                    and getattr(self.engine, "retrospective_relifting_enabled", False)
+                    and ext_raw
+                    and hasattr(self.engine, "_propose_retrospective_relifting")
+                ):
+                    ext_raw = [
+                        *ext_raw,
+                        *self.engine._propose_retrospective_relifting(theory, obs, pre_blanket, ext_raw, initial_rmse),
+                    ]
+                for ext_p in ext_raw:
+                    if step_cand_evals >= self.max_candidate_evals_per_step:
+                        hard_eval_cap_hit = True
+                        break
+                    t_ev_ext = time.process_time()
+                    ev_ext = orig_eval(theory, obs, ext_p, diagnosis=diagnosis)
+                    self.fit_eval_cpu_ms_total += (time.process_time() - t_ev_ext) * 1000.0
+                    step_cand_evals += 1
+                    memo_evaluated[id(ev_ext)] = ev_ext
+                    proposals.append(ev_ext)
+            else:
+                proposals.extend(ext_raw)
+
+            unvisited_struct = (
+                sorted(({"Generalize", "Unify"} & eligible_set) - set(visited_families))
+                if (u24_guard_active and hard_eval_cap_hit)
+                else []
             )
             self.telemetry_log.append(
                 {
@@ -2365,6 +2459,7 @@ class PolicyGuidedRevisionEngine:
                     "selective_stop_triggered": selective_stop_triggered,
                     "fallback_triggered": fallback_triggered,
                     "hard_eval_cap_hit": hard_eval_cap_hit,
+                    "unvisited_structural_families": unvisited_struct,
                     "decision_state_features_u1": online_u1_features,
                 }
             )

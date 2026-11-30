@@ -68,7 +68,9 @@ FITTER_SOLVER_VERSION: str = "bounded_lsq_multistart_v2"
 
 # Stage U1 (`U1.2`–`U1.5`) default execution parameters:
 DEFAULT_EPISTEMIC_SCORING_MODE: str = "legacy_mdl"
-VALID_EPISTEMIC_SCORING_MODES: frozenset[str] = frozenset({"legacy_mdl", "corroboration_aware"})
+VALID_EPISTEMIC_SCORING_MODES: frozenset[str] = frozenset(
+    {"legacy_mdl", "corroboration_aware", "unified_nll_mdl"}
+)
 DEFAULT_DOF_PENALTY_GAMMA: float = 0.25
 DEFAULT_ACTIVE_DISAMBIGUATION_MODE: str = "score_tie"
 VALID_ACTIVE_DISAMBIGUATION_MODES: frozenset[str] = frozenset({"score_tie", "predictive_underdetermination"})
@@ -85,6 +87,20 @@ VALID_POLICY_WRAPPER_MODES: frozenset[str] = frozenset(
 )
 DEFAULT_CONCEPT_EVOLUTION_ENABLED: bool = False
 DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED: bool = True
+DEFAULT_CONCEPT_PROPOSAL_MODE: str = "deterministic_grammar"
+VALID_CONCEPT_PROPOSAL_MODES: frozenset[str] = frozenset(
+    {"deterministic_grammar", "open_dialectical", "auto"}
+)
+DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED: bool = False
+DEFAULT_PUBLIC_NOISE_SCALE_RATIO: float = 0.20
+
+U2_4_V4_OPTIONAL_KEYS: frozenset[str] = frozenset(
+    {
+        "concept_proposal_mode",
+        "retrospective_relifting_enabled",
+        "public_noise_scale_ratio",
+    }
+)
 
 REQUIRED_V3_CONFIG_KEYS: frozenset[str] = frozenset(
     {
@@ -127,7 +143,7 @@ U1_V4_EXTENSION_KEYS: frozenset[str] = frozenset(
 
 REQUIRED_V4_CONFIG_KEYS: frozenset[str] = REQUIRED_V3_CONFIG_KEYS | U1_V4_EXTENSION_KEYS
 
-ALLOWED_INPUT_CONFIG_KEYS: frozenset[str] = REQUIRED_V4_CONFIG_KEYS | frozenset(
+ALLOWED_INPUT_CONFIG_KEYS: frozenset[str] = REQUIRED_V4_CONFIG_KEYS | U2_4_V4_OPTIONAL_KEYS | frozenset(
     {
         "unsupported_config_reason",
         "schema_version",
@@ -934,6 +950,14 @@ def is_complete_v4_replay_config(cfg: Any) -> bool:
         return False
     if not isinstance(cfg.get("concept_refutation_cascade_enabled"), bool):
         return False
+    if "concept_proposal_mode" in cfg and cfg.get("concept_proposal_mode") not in {"deterministic_grammar", "open_dialectical"}:
+        return False
+    if "retrospective_relifting_enabled" in cfg and not isinstance(cfg.get("retrospective_relifting_enabled"), bool):
+        return False
+    if "public_noise_scale_ratio" in cfg:
+        ns = cfg.get("public_noise_scale_ratio")
+        if not isinstance(ns, (int, float)) or isinstance(ns, bool) or not math.isfinite(float(ns)) or float(ns) <= 0.0:
+            return False
     pg_ok, _, _, _ = _canonicalize_policy_guided_config(
         cfg.get("policy_guided_enabled"),
         cfg.get("policy_guided_config"),
@@ -960,6 +984,9 @@ def _has_nondefault_u1_values(
     policy_guided_enabled: bool = False,
     concept_evolution_enabled: bool = DEFAULT_CONCEPT_EVOLUTION_ENABLED,
     concept_refutation_cascade_enabled: bool = DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED,
+    concept_proposal_mode: str = DEFAULT_CONCEPT_PROPOSAL_MODE,
+    retrospective_relifting_enabled: bool = DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED,
+    public_noise_scale_ratio: float = DEFAULT_PUBLIC_NOISE_SCALE_RATIO,
 ) -> bool:
     return (
         epistemic_scoring_mode != DEFAULT_EPISTEMIC_SCORING_MODE
@@ -974,6 +1001,9 @@ def _has_nondefault_u1_values(
         or bool(policy_guided_enabled)
         or bool(concept_evolution_enabled) != DEFAULT_CONCEPT_EVOLUTION_ENABLED
         or bool(concept_refutation_cascade_enabled) != DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED
+        or str(concept_proposal_mode) != DEFAULT_CONCEPT_PROPOSAL_MODE
+        or bool(retrospective_relifting_enabled) != DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED
+        or abs(float(public_noise_scale_ratio) - DEFAULT_PUBLIC_NOISE_SCALE_RATIO) > 1e-12
     )
 
 
@@ -1207,6 +1237,51 @@ def extract_engine_replay_config(
     else:
         crc_en_val = bool(raw_crc_en)
 
+    raw_cpm = eng_exported.get(
+        "concept_proposal_mode",
+        getattr(
+            engine,
+            "resolved_concept_proposal_mode",
+            getattr(engine, "concept_proposal_mode", DEFAULT_CONCEPT_PROPOSAL_MODE),
+        ),
+    )
+    if not isinstance(raw_cpm, str) or raw_cpm not in VALID_CONCEPT_PROPOSAL_MODES:
+        reasons.append(f"invalid_concept_proposal_mode:{raw_cpm!r}")
+        cpm_val = str(raw_cpm)
+        u1_invalid = True
+    elif raw_cpm == "auto":
+        has_ext_p = bool(getattr(engine, "external_proposer", None) is not None)
+        cpm_val = "open_dialectical" if (has_ext_p and scoring_val == "unified_nll_mdl") else "deterministic_grammar"
+    else:
+        cpm_val = raw_cpm
+
+    raw_retro = eng_exported.get(
+        "retrospective_relifting_enabled",
+        getattr(engine, "retrospective_relifting_enabled", DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED),
+    )
+    if not isinstance(raw_retro, bool):
+        reasons.append("invalid_retrospective_relifting_enabled")
+        retro_val = DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED
+        u1_invalid = True
+    else:
+        retro_val = bool(raw_retro)
+
+    raw_ns = eng_exported.get(
+        "public_noise_scale_ratio",
+        getattr(engine, "public_noise_scale_ratio", DEFAULT_PUBLIC_NOISE_SCALE_RATIO),
+    )
+    if (
+        not isinstance(raw_ns, (int, float))
+        or isinstance(raw_ns, bool)
+        or not math.isfinite(float(raw_ns))
+        or float(raw_ns) <= 0.0
+    ):
+        reasons.append("invalid_public_noise_scale_ratio")
+        ns_val = DEFAULT_PUBLIC_NOISE_SCALE_RATIO
+        u1_invalid = True
+    else:
+        ns_val = round(float(raw_ns), 12)
+
     # Check whether `_propose_local_expressions` was monkeypatched outside `configure_single_action_engine`
     m12_disabled = bool(getattr(engine, "_m12_local_expressions_disabled", False))
     if "_propose_local_expressions" in getattr(engine, "__dict__", {}) and not m12_disabled:
@@ -1286,14 +1361,23 @@ def extract_engine_replay_config(
         "restore_decision_context",
         "concept_evolution_enabled",
         "concept_refutation_cascade_enabled",
+        "concept_proposal_mode",
+        "retrospective_relifting_enabled",
+        "public_noise_scale_ratio",
         "_propose_invent_operator",
         "_propose_concept_lift",
         "_propose_concept_instantiate",
+        "_propose_retrospective_relifting",
     }
     unexpected_attrs = sorted(set(getattr(engine, "__dict__", {}).keys()) - known_engine_attrs)
     if unexpected_attrs:
         reasons.append(f"unsupported_engine_instance_attributes:{','.join(unexpected_attrs)}")
 
+    has_u24_nondefault = (
+        cpm_val != DEFAULT_CONCEPT_PROPOSAL_MODE
+        or retro_val != DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED
+        or abs(float(ns_val) - DEFAULT_PUBLIC_NOISE_SCALE_RATIO) > 1e-12
+    )
     use_v4 = u1_invalid or _has_nondefault_u1_values(
         epistemic_scoring_mode=scoring_val,
         dof_penalty_gamma=gamma_val,
@@ -1307,6 +1391,9 @@ def extract_engine_replay_config(
         policy_guided_enabled=pg_enabled,
         concept_evolution_enabled=ce_en_val,
         concept_refutation_cascade_enabled=crc_en_val,
+        concept_proposal_mode=cpm_val,
+        retrospective_relifting_enabled=retro_val,
+        public_noise_scale_ratio=ns_val,
     )
 
     dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
@@ -1348,6 +1435,14 @@ def extract_engine_replay_config(
                 "concept_refutation_cascade_enabled": bool(crc_en_val),
             }
         )
+        if has_u24_nondefault or u1_invalid:
+            base_cfg.update(
+                {
+                    "concept_proposal_mode": cpm_val,
+                    "retrospective_relifting_enabled": bool(retro_val),
+                    "public_noise_scale_ratio": ns_val,
+                }
+            )
     return base_cfg
 
 
@@ -1377,6 +1472,9 @@ def build_single_action_replay_config(
     policy_guided_config: dict[str, Any] | None = None,
     concept_evolution_enabled: bool = DEFAULT_CONCEPT_EVOLUTION_ENABLED,
     concept_refutation_cascade_enabled: bool = DEFAULT_CONCEPT_REFUTATION_CASCADE_ENABLED,
+    concept_proposal_mode: str = DEFAULT_CONCEPT_PROPOSAL_MODE,
+    retrospective_relifting_enabled: bool = DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED,
+    public_noise_scale_ratio: float = DEFAULT_PUBLIC_NOISE_SCALE_RATIO,
     extra_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build canonical `m12_replay_config_v3` or `m12_replay_config_v4` dict for single-action execution."""
@@ -1386,11 +1484,27 @@ def build_single_action_replay_config(
         if active_query_oracle_identity is not None
         else (BUILTIN_WORLD_ORACLE_ID if has_active_query_oracle else None)
     )
+    resolved_cpm_single = (
+        ("open_dialectical" if (has_external_proposer and epistemic_scoring_mode == "unified_nll_mdl") else "deterministic_grammar")
+        if concept_proposal_mode == "auto"
+        else concept_proposal_mode
+    )
+    has_u24_single = (
+        resolved_cpm_single != DEFAULT_CONCEPT_PROPOSAL_MODE
+        or bool(retrospective_relifting_enabled) != DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED
+        or (
+            isinstance(public_noise_scale_ratio, (int, float))
+            and not isinstance(public_noise_scale_ratio, bool)
+            and math.isfinite(float(public_noise_scale_ratio))
+            and abs(float(public_noise_scale_ratio) - DEFAULT_PUBLIC_NOISE_SCALE_RATIO) > 1e-12
+        )
+    )
     use_v4 = (
         epistemic_scoring_mode not in VALID_EPISTEMIC_SCORING_MODES
         or active_disambiguation_mode not in VALID_ACTIVE_DISAMBIGUATION_MODES
         or active_query_selection_strategy not in VALID_ACTIVE_QUERY_SELECTION_STRATEGIES
         or policy_objective_mode not in VALID_POLICY_OBJECTIVE_MODES
+        or concept_proposal_mode not in VALID_CONCEPT_PROPOSAL_MODES
         or not isinstance(dof_penalty_gamma, (int, float))
         or isinstance(dof_penalty_gamma, bool)
         or not math.isfinite(float(dof_penalty_gamma))
@@ -1409,8 +1523,14 @@ def build_single_action_replay_config(
         or float(disagreement_tol_multiplier) <= 0.0
         or not isinstance(concept_evolution_enabled, bool)
         or not isinstance(concept_refutation_cascade_enabled, bool)
+        or not isinstance(retrospective_relifting_enabled, bool)
+        or not isinstance(public_noise_scale_ratio, (int, float))
+        or isinstance(public_noise_scale_ratio, bool)
+        or not math.isfinite(float(public_noise_scale_ratio))
+        or float(public_noise_scale_ratio) <= 0.0
         or bool(policy_guided_enabled)
         or policy_guided_config is not None
+        or has_u24_single
         or _has_nondefault_u1_values(
             epistemic_scoring_mode=epistemic_scoring_mode,
             dof_penalty_gamma=float(dof_penalty_gamma),
@@ -1424,6 +1544,9 @@ def build_single_action_replay_config(
             policy_guided_enabled=bool(policy_guided_enabled),
             concept_evolution_enabled=bool(concept_evolution_enabled),
             concept_refutation_cascade_enabled=bool(concept_refutation_cascade_enabled),
+            concept_proposal_mode=str(resolved_cpm_single),
+            retrospective_relifting_enabled=bool(retrospective_relifting_enabled),
+            public_noise_scale_ratio=float(public_noise_scale_ratio),
         )
     )
     raw: dict[str, Any] = {
@@ -1461,6 +1584,14 @@ def build_single_action_replay_config(
                 "concept_refutation_cascade_enabled": concept_refutation_cascade_enabled,
             }
         )
+        if has_u24_single or concept_proposal_mode not in VALID_CONCEPT_PROPOSAL_MODES or not isinstance(retrospective_relifting_enabled, bool) or not isinstance(public_noise_scale_ratio, (int, float)) or isinstance(public_noise_scale_ratio, bool) or not math.isfinite(float(public_noise_scale_ratio)) or float(public_noise_scale_ratio) <= 0.0:
+            raw.update(
+                {
+                    "concept_proposal_mode": resolved_cpm_single,
+                    "retrospective_relifting_enabled": retrospective_relifting_enabled,
+                    "public_noise_scale_ratio": public_noise_scale_ratio,
+                }
+            )
     return normalize_replay_execution_config(raw, default_verifier_version=verifier_version)
 
 
@@ -1502,7 +1633,7 @@ def normalize_replay_execution_config(
         reasons.append(f"unknown_execution_config_keys:{','.join(unknown_keys)}")
 
     explicit_schema = raw_config.get("config_schema_version", raw_config.get("schema_version"))
-    has_any_u1_keys = bool(set(raw_config.keys()) & U1_V4_EXTENSION_KEYS)
+    has_any_u1_keys = bool(set(raw_config.keys()) & (U1_V4_EXTENSION_KEYS | U2_4_V4_OPTIONAL_KEYS))
     target_v4 = (explicit_schema == REPLAY_CONFIG_SCHEMA_VERSION_V4) or (
         explicit_schema is None and has_any_u1_keys
     )
@@ -1676,6 +1807,40 @@ def normalize_replay_execution_config(
         else:
             crc_val = bool(crc_raw)
 
+        cpm_raw = raw_config.get("concept_proposal_mode", DEFAULT_CONCEPT_PROPOSAL_MODE)
+        if not isinstance(cpm_raw, str) or cpm_raw not in VALID_CONCEPT_PROPOSAL_MODES:
+            reasons.append(f"invalid_concept_proposal_mode:{cpm_raw!r}")
+            cpm_norm = str(cpm_raw)
+        elif cpm_raw == "auto":
+            cpm_norm = "open_dialectical" if (has_proposer and sc == "unified_nll_mdl") else "deterministic_grammar"
+        else:
+            cpm_norm = cpm_raw
+
+        retro_raw = raw_config.get("retrospective_relifting_enabled", DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED)
+        if not isinstance(retro_raw, bool):
+            reasons.append("invalid_retrospective_relifting_enabled")
+            retro_norm = DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED
+        else:
+            retro_norm = bool(retro_raw)
+
+        ns_raw = raw_config.get("public_noise_scale_ratio", DEFAULT_PUBLIC_NOISE_SCALE_RATIO)
+        if (
+            not isinstance(ns_raw, (int, float))
+            or isinstance(ns_raw, bool)
+            or not math.isfinite(float(ns_raw))
+            or float(ns_raw) <= 0.0
+        ):
+            reasons.append("invalid_public_noise_scale_ratio")
+            ns_norm = DEFAULT_PUBLIC_NOISE_SCALE_RATIO
+        else:
+            ns_norm = round(float(ns_raw), 12)
+
+        u24_nondefault = (
+            cpm_norm != DEFAULT_CONCEPT_PROPOSAL_MODE
+            or retro_norm != DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED
+            or abs(float(ns_norm) - DEFAULT_PUBLIC_NOISE_SCALE_RATIO) > 1e-12
+        )
+
         # If caller supplied unversioned dict whose U1/U2 keys are ALL default, canonicalize cleanly to v3 unless v4 was explicit!
         if (
             explicit_schema is None
@@ -1693,6 +1858,9 @@ def normalize_replay_execution_config(
                 policy_guided_enabled=pg_en_val,
                 concept_evolution_enabled=ce_val,
                 concept_refutation_cascade_enabled=crc_val,
+                concept_proposal_mode=cpm_norm,
+                retrospective_relifting_enabled=retro_norm,
+                public_noise_scale_ratio=ns_norm,
             )
         ):
             target_v4 = False
@@ -1712,6 +1880,14 @@ def normalize_replay_execution_config(
                 "concept_evolution_enabled": bool(ce_val),
                 "concept_refutation_cascade_enabled": bool(crc_val),
             }
+            if u24_nondefault:
+                u1_dict.update(
+                    {
+                        "concept_proposal_mode": cpm_norm,
+                        "retrospective_relifting_enabled": bool(retro_norm),
+                        "public_noise_scale_ratio": ns_norm,
+                    }
+                )
 
     dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
     supported = len(dedup_reasons) == 0
@@ -1853,6 +2029,10 @@ def compute_replay_config_digest(
         k: norm[k]
         for k in sorted(key_set)
     }
+    if norm.get("config_schema_version") == REPLAY_CONFIG_SCHEMA_VERSION_V4:
+        for opt_k in sorted(U2_4_V4_OPTIONAL_KEYS):
+            if opt_k in norm:
+                hash_payload[opt_k] = norm[opt_k]
     if not norm["config_supported_for_exact_replay"]:
         hash_payload["unsupported_config_reason"] = norm.get("unsupported_config_reason", "")
     return canonical_json_hash(hash_payload, length=64)
@@ -1884,6 +2064,8 @@ def _canonical_step_outcome_projection(step_report: dict[str, Any]) -> dict[str,
         for k, v in step_report.items()
         if k not in {"wall_clock_ms", "elapsed_ms"}
     }
+    if "epistemic_debt" in proj and not proj["epistemic_debt"]:
+        proj.pop("epistemic_debt", None)
     for float_key in (
         "initial_rmse",
         "final_rmse",

@@ -498,8 +498,14 @@ def build_public_proposer_context(
     allowed_operations: tuple[str, ...],
     max_patches: int = 4,
     allow_concept_invention: bool = False,
+    dialectical_context: bool = False,
 ) -> dict[str, Any]:
-    """Serialize strictly prefix-causal, zero-leakage public scientific context for the sandbox."""
+    """Serialize strictly prefix-causal, zero-leakage public scientific context for the sandbox.
+
+    `dialectical_context=True` (Stage U2.4, opt-in) emits schema `u2_4_public_context_v4`, adding the
+    host-derived `historical_domain_summary`, `epistemic_debt`, `inspection_scope`, and explicit
+    `validated` vs `candidate` wormhole status. Default `False` keeps the legacy schemas byte-identical.
+    """
     if obs.noise_std_hint is not None:
         raise ValueError(f"Zero-leakage violation: obs.noise_std_hint is not None ({obs.evidence_id})")
 
@@ -653,7 +659,221 @@ def build_public_proposer_context(
             f"{c['concept_id']}({', '.join(c['input_roles'])})" for c in active_concepts_list
         ]
 
+    if dialectical_context:
+        payload.update(
+            _build_u2_4_dialectical_sections(
+                public_state=public_state,
+                obs=obs,
+                diagnosis=diagnosis,
+                blanket=blanket,
+                allow_concept_invention=allow_concept_invention,
+            )
+        )
+        # Engine-authored diagnosis / blanket payloads are deep-scrubbed of oracle-only keys (defence in depth).
+        payload["conflict_diagnosis"] = _scrub_oracle_keys(payload["conflict_diagnosis"])
+        payload["revision_blanket"] = _scrub_oracle_keys(payload["revision_blanket"])
+        payload["schema_version"] = "u2_4_public_context_v4"
+
     return payload
+
+
+_ORACLE_ONLY_KEYS: frozenset[str] = frozenset({"oracle_audit_metadata", "heldout_probes", "noise_std_hint"})
+
+
+def _scrub_oracle_keys(value: Any) -> Any:
+    """Recursively drop `FORBIDDEN_OBSERVATION_KEYS` and oracle-only keys from a JSON-like structure."""
+    forbidden = {str(k) for k in FORBIDDEN_OBSERVATION_KEYS} | _ORACLE_ONLY_KEYS
+    if isinstance(value, dict):
+        return {k: _scrub_oracle_keys(v) for k, v in value.items() if str(k) not in forbidden}
+    if isinstance(value, list):
+        return [_scrub_oracle_keys(v) for v in value]
+    return value
+
+
+_PUBLIC_DEBT_SCALAR_TYPES = (str, int, float, bool, type(None))
+
+
+def _sanitize_public_debt_item(item: Any) -> dict[str, Any] | None:
+    """Keep only JSON-primitive, non-oracle fields of an engine-reported epistemic-debt record."""
+    if not isinstance(item, dict):
+        return None
+    forbidden = {str(k) for k in FORBIDDEN_OBSERVATION_KEYS} | _ORACLE_ONLY_KEYS
+    clean: dict[str, Any] = {}
+    for key, val in sorted(item.items(), key=lambda kv: str(kv[0])):
+        k = str(key)
+        if k in forbidden:
+            continue
+        if isinstance(val, float):
+            clean[k] = round(val, 6) if math.isfinite(val) else None
+        elif isinstance(val, _PUBLIC_DEBT_SCALAR_TYPES):
+            clean[k] = val
+        elif isinstance(val, (list, tuple)) and all(isinstance(v, _PUBLIC_DEBT_SCALAR_TYPES) for v in val):
+            clean[k] = [round(v, 6) if isinstance(v, float) and math.isfinite(v) else v for v in val]
+    return clean or None
+
+
+def _effective_public_wormhole_status(public_state: Any, wh_obj: Any) -> str:
+    eff = getattr(public_state, "_effective_wormhole_status", None)
+    if callable(eff):
+        try:
+            return str(eff(wh_obj))
+        except (KeyError, TypeError, ValueError):
+            pass
+    return str(getattr(wh_obj, "epistemic_status", "") or "")
+
+
+def _node_called_concept_ids(node: Any, concept_ids: set[str]) -> list[str]:
+    if not concept_ids:
+        return []
+    texts = [str(t) for t in (getattr(node, "basis_terms", None) or [])]
+    sym = (getattr(node, "metadata", None) or {}).get("symbolic_mechanism")
+    if isinstance(sym, dict) and sym.get("expression"):
+        texts.append(str(sym["expression"]))
+    blob = " ".join(texts)
+    return sorted(cid for cid in concept_ids if f"{cid}(" in blob)
+
+
+def _build_u2_4_dialectical_sections(
+    *,
+    public_state: Any,
+    obs: WorldObservation,
+    diagnosis: ConflictDiagnosis,
+    blanket: RevisionBlanketResult | None,
+    allow_concept_invention: bool,
+) -> dict[str, Any]:
+    """Host-derived, prefix-causal U2.4 context: domain coverage, debt, inspection scope, wormhole status."""
+    concept_map = public_state.active_concept_index() if hasattr(public_state, "active_concept_index") else {}
+    concept_ids = {str(c) for c in (concept_map or {})}
+
+    # 1. Per-domain public coverage summary (pure statistics of public prefix obligations + current batch).
+    dom_rows: dict[str, dict[str, Any]] = {}
+    hist_obs = [
+        obl.observation
+        for obl in (public_state.obligations or {}).values()
+        if int(obl.observation.step_index) <= int(obs.step_index) and obl.observation.evidence_id != obs.evidence_id
+    ]
+    status_by_eid = {str(eid): str(obl.epistemic_status) for eid, obl in (public_state.obligations or {}).items()}
+    for h_obs in [*hist_obs, obs]:
+        entry = dom_rows.setdefault(
+            h_obs.domain,
+            {"domain": h_obs.domain, "feature_names": list(h_obs.feature_names), "x_cols": {}, "y": [], "batches": []},
+        )
+        x_arr = np.asarray(h_obs.x_rows, dtype=float).reshape(len(h_obs.x_rows), len(h_obs.feature_names))
+        for j, fname in enumerate(h_obs.feature_names):
+            entry["x_cols"].setdefault(fname, []).extend(x_arr[:, j].tolist())
+        entry["y"].extend(float(v) for v in h_obs.y_values)
+        entry["batches"].append(
+            {
+                "evidence_id": h_obs.evidence_id,
+                "step_index": int(h_obs.step_index),
+                "n_rows": len(h_obs.x_rows),
+                "is_current": h_obs.evidence_id == obs.evidence_id,
+                "epistemic_status": "current" if h_obs.evidence_id == obs.evidence_id else status_by_eid.get(h_obs.evidence_id, ""),
+            }
+        )
+    active_by_domain: dict[str, list[Any]] = {}
+    for nd in public_state.active_nodes():
+        if nd.layer_role == "concept":
+            continue
+        active_by_domain.setdefault(str(nd.domain), []).append(nd)
+    historical_domain_summary: list[dict[str, Any]] = []
+    for dom in sorted(dom_rows):
+        entry = dom_rows[dom]
+        ys = np.asarray(entry["y"], dtype=float)
+        nodes = active_by_domain.get(dom, [])
+        historical_domain_summary.append(
+            {
+                "domain": dom,
+                "feature_names": entry["feature_names"],
+                "n_batches": len(entry["batches"]),
+                "n_rows": int(ys.size),
+                "feature_ranges": {
+                    f: [round(float(np.min(v)), 6), round(float(np.max(v)), 6)] for f, v in sorted(entry["x_cols"].items())
+                },
+                "y_range": [round(float(np.min(ys)), 6), round(float(np.max(ys)), 6)] if ys.size else None,
+                "batches": sorted(entry["batches"], key=lambda b: (b["step_index"], b["evidence_id"])),
+                "active_node_ids": sorted(str(nd.node_id) for nd in nodes),
+                "called_concepts": sorted({cid for nd in nodes for cid in _node_called_concept_ids(nd, concept_ids)}),
+            }
+        )
+
+    # 2. Wormholes with explicit validated vs candidate status (`Rebind != Revalidate`).
+    wormholes_v4: list[dict[str, Any]] = []
+    validated_ids: list[str] = []
+    candidate_ids: list[str] = []
+    for wid, wh_obj in sorted((getattr(public_state, "wormholes", None) or {}).items()):
+        status = _effective_public_wormhole_status(public_state, wh_obj)
+        if status == "revoked":
+            continue
+        wh_dict = wh_obj.to_dict() if hasattr(wh_obj, "to_dict") else dict(wh_obj)
+        verification_state = "validated" if status == "validated" else "candidate"
+        (validated_ids if verification_state == "validated" else candidate_ids).append(str(wid))
+        wormholes_v4.append(
+            {
+                "wormhole_id": str(wid),
+                "source_node_id": str(wh_dict.get("source_node_id", "")),
+                "target_node_id": str(wh_dict.get("target_node_id", "")),
+                "morphism_kind": str(wh_dict.get("morphism_kind", "")),
+                "input_mapping": deepcopy(wh_dict.get("input_mapping") or {}),
+                "output_mapping": deepcopy(wh_dict.get("output_mapping") or {}),
+                "epistemic_status": status,
+                "verification_state": verification_state,
+            }
+        )
+
+    # 3. Epistemic debt: host-public debt derived from the prefix ledger + sanitized engine-reported debt.
+    debt: list[dict[str, Any]] = []
+    for eid, obl in sorted((public_state.obligations or {}).items()):
+        if int(obl.observation.step_index) > int(obs.step_index) or str(eid) == obs.evidence_id:
+            continue
+        if str(obl.epistemic_status) in {"unresolved", "refuted"}:
+            debt.append(
+                {
+                    "kind": "explanation",
+                    "evidence_id": str(eid),
+                    "domain": str(obl.domain),
+                    "status": str(obl.epistemic_status),
+                }
+            )
+    for wid in candidate_ids:
+        debt.append({"kind": "identification", "wormhole_id": wid, "status": "candidate_unverified"})
+    engine_debt_sources: list[Any] = []
+    for src in (
+        getattr(diagnosis, "epistemic_debt", None),
+        (getattr(diagnosis, "diagnostics", None) or {}).get("epistemic_debt") if isinstance(getattr(diagnosis, "diagnostics", None), dict) else None,
+        getattr(public_state, "epistemic_debt", None),
+    ):
+        if isinstance(src, (list, tuple)):
+            engine_debt_sources.extend(src)
+    seen_debt = {json.dumps(d, sort_keys=True) for d in debt}
+    for item in engine_debt_sources:
+        clean = _sanitize_public_debt_item(item)
+        if clean is None:
+            continue
+        key = json.dumps(clean, sort_keys=True)
+        if key not in seen_debt:
+            seen_debt.add(key)
+            debt.append({"source": "host_engine", **clean})
+
+    # 4. Inspection (broad epistemic scope) vs verification (strict executed-dependency closure) split.
+    def _blanket_list(attr: str) -> list[str]:
+        if blanket is None:
+            return []
+        return sorted(str(x) for x in (getattr(blanket, attr, None) or []))
+
+    sections: dict[str, Any] = {
+        "historical_domain_summary": historical_domain_summary,
+        "active_wormholes": wormholes_v4,
+        "wormhole_status_summary": {"validated": validated_ids, "candidate": candidate_ids},
+        "epistemic_debt": debt,
+        "inspection_scope": {
+            "b_inspect_nodes": _blanket_list("b_inspect_nodes"),
+            "b_verify_nodes": _blanket_list("b_verify_nodes"),
+        },
+    }
+    if not allow_concept_invention:
+        sections["active_concepts"] = []
+    return sections
 
 
 def verify_sandbox_isolation(
@@ -733,6 +953,11 @@ def verify_sandbox_isolation(
         "routing_hints",
         "conflict_diagnosis",
         "revision_blanket",
+        # U2.4 (`dialectical_context=True`) slices echo node / concept / wormhole IDs the proposer authored.
+        "historical_domain_summary",
+        "wormhole_status_summary",
+        "epistemic_debt",
+        "inspection_scope",
     }
     host_pub_slice: dict[str, Any] = {}
     for k, v in pub.items():
@@ -758,7 +983,81 @@ def verify_sandbox_isolation(
             )
 
 
-def _build_proposer_system_instructions(max_patches: int, *, allow_concept_invention: bool = False) -> str:
+def _build_u2_4_dialectical_instructions(max_patches: int, *, allow_concept_invention: bool) -> str:
+    """Neutral Stage U2.4 proposer prompt: no task-family, mechanism, or functional-form hints of any kind."""
+    txt = (
+        "You are an isolated scientific hypothesis proposer for the Hegel Machine.\n"
+        "You operate in a strict zero-tool, read-only sandbox containing ONLY `public_context.json`,\n"
+        "`patch_schema.json`, and these instructions. Return JSON matching `patch_schema.json` exactly.\n\n"
+        "A. WHAT THE HOST DOES WITH YOUR OUTPUT:\n"
+        "   - The host fits every numeric parameter itself (bounded least squares), re-verifies EVERY historical\n"
+        "     observation in `historical_prefix_summary` plus `current_observation` against its own `tolerance`,\n"
+        "     rejects any candidate that breaks even one of them, and ranks survivors by a single description-length\n"
+        "     score (theory size in bits + residual code length in bits). Simpler theories that explain everything win.\n"
+        f"   - Emit a ranked portfolio of 1 to {max_patches} complementary candidates, simplest first. Never hardcode\n"
+        "     fitted floating-point weights.\n\n"
+        "B. EXPLAIN THE WHOLE HISTORY, NOT ONLY THE CURRENT BATCH:\n"
+        "   - Inspect `historical_domain_summary`: it lists, per domain, the feature ranges and batches observed so far\n"
+        "     and which active nodes / concepts currently explain them.\n"
+        "   - If `current_observation` extends a driver feature beyond the range previously seen in its domain and the\n"
+        "     current explanation fails there, first look for ONE law that explains the new regime AND every earlier\n"
+        "     batch of that domain within tolerance. Earlier simple fits may be limiting cases of that law over a\n"
+        "     narrow range. Propose it as `Generalize` (existing domain). Use a guarded `Specialize` only if the public\n"
+        "     data show a genuine sharp boundary that no single smooth law can explain.\n"
+        "   - Other domains whose observed driver range was narrow may obey the same law; their present simple fits can\n"
+        "     also be limiting cases. Never merge domains whose public data contradict a shared form; the host rejects\n"
+        "     any merge that breaks a historical tolerance.\n"
+        "   - On zero-mean scatter around an already accurate explanation over the SAME driver range, prefer `NoChange`\n"
+        "     (`patches: []`) over adding terms.\n\n"
+        "C. ROUTING:\n"
+        "   - Brand-new domain (`routing_hints.current_domain_active_node_ids` is empty): if `Unify` is allowed and a node\n"
+        "     in `routing_hints.cross_domain_donor_node_ids` is qualitatively compatible (especially with few rows), emit\n"
+        "     `Unify` with `target_node_ids: [\"<donor_node_id>\"]` and ALL structure fields empty/null. Otherwise emit a\n"
+        "     `Specialize` with `target_node_ids: []`, a wide `proposed_guard` on the driver feature, and a symbolic law.\n"
+        "   - Existing domain: `Generalize` candidates use `target_node_ids: <current_domain_active_node_ids>`,\n"
+        "     `proposed_guard: null`, `basis_terms: []`. A shared node with `domain == \"*\"` covering this domain can be\n"
+        "     recalibrated with `AncestorReweight` (structure fields empty). With `is_interventional: true`, prefer\n"
+        "     `Reground` with expressions that exclude `intervened_var`.\n\n"
+        "D. SYMBOLIC DISCIPLINE:\n"
+        "   - Use only operators and functions listed in `allowed_expression_grammar`. Parameter names must never shadow\n"
+        "     a feature name; use neutral names such as `A`, `B`, `c0`, `k1`, `k2`.\n"
+        "   - Every parameter in `linear_parameters` / `nonlinear_parameters` must appear in `proposed_expression`;\n"
+        "     linear parameters enter strictly affinely; give finite `[low, high]` bounds for every nonlinear parameter.\n"
+        "   - Check behaviour as the driver approaches zero and at its largest observed values before omitting an offset\n"
+        "     `+ c0`; list the parsimonious form first and the more general form second.\n"
+        "   - `basis_terms` must be `[]` whenever `proposed_expression` is non-null. ALWAYS set\n"
+        "     `requested_dependencies: []` and `feature_role_map: []` unless referencing real active node IDs / aliases.\n\n"
+        "E. WORMHOLES AND OPEN DEBT:\n"
+        "   - In `active_wormholes`, `verification_state: \"validated\"` links were re-verified by the host;\n"
+        "     `\"candidate\"` links are unverified hypotheses and must not be treated as established.\n"
+        "   - `epistemic_debt` lists open explanation / identification gaps the host has detected; resolving them with a\n"
+        "     single coherent theory is preferred over patching each one separately.\n"
+    )
+    if allow_concept_invention:
+        txt += (
+            "\nF. REUSABLE CONCEPTS (`InventOperator`):\n"
+            "   - When one law plausibly governs several domains, express it ONCE as a reusable concept and call it from\n"
+            "     each domain with per-domain affine input/output adaptation (e.g. `A * c_new(k1 * x) + c0`). Emit an\n"
+            "     `InventOperator` patch with a non-null `concept_spec`: `concept_id` (valid identifier, not a builtin or\n"
+            "     grammar function), canonical ordered `input_roles` (`[\"__a0\"]`, `[\"__a0\", \"__a1\"]`, ...),\n"
+            "     `output_role: \"y\"`, and `body_ir` over `input_roles`, `parameter_names`, grammar functions, and active\n"
+            "     concepts from `active_concepts` (list each called concept in `dependency_concept_versions`).\n"
+            "   - To revise an active concept that new data contradicts, re-emit the SAME `concept_id` with an upgraded\n"
+            "     `body_ir`; the host re-verifies every dependent concept and domain before accepting it.\n"
+            "   - Leave provenance to the host: it records which observations support each concept. Set\n"
+            "     `concept_spec: null` on ordinary patches.\n"
+        )
+    return txt + "\nReturn valid JSON matching the output schema."
+
+
+def _build_proposer_system_instructions(
+    max_patches: int,
+    *,
+    allow_concept_invention: bool = False,
+    dialectical_context: bool = False,
+) -> str:
+    if dialectical_context:
+        return _build_u2_4_dialectical_instructions(max_patches, allow_concept_invention=allow_concept_invention)
     base_txt = (
         "You are an isolated mathematical physics hypothesis proposer for the Hegel Machine.\n"
         "You operate in a strict zero-tool, read-only sandbox containing ONLY `public_context.json`.\n\n"
@@ -853,9 +1152,59 @@ def _build_proposer_system_instructions(max_patches: int, *, allow_concept_inven
     return base_txt + u2_txt + "Return valid JSON matching the output schema."
 
 
+#: Provenance / authority fields that ONLY the host verifier may populate (`U24-G6`). Any proposer-declared
+#: values are discarded before a `TheoryPatch` is built, so trusted provenance can only come from
+#: host-verified execution receipts inside `DialecticalRevisionEngine`.
+HOST_OWNED_CONCEPT_SPEC_KEYS: tuple[str, ...] = (
+    "source_evidence_ids",
+    "source_wormhole_ids",
+    "verification_receipt_ids",
+    "epistemic_status",
+)
+HOST_OWNED_WORMHOLE_SPEC_KEYS: tuple[str, ...] = (
+    "source_evidence_ids",
+    "verification_receipt_ids",
+    "epistemic_status",
+    "permission_tier",
+)
+
+
+def strip_host_owned_provenance(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Return `(payload_copy, stripped_field_paths)` with proposer-declared provenance/authority removed."""
+    out = dict(payload)
+    stripped: list[str] = []
+    raw_cs = out.get("concept_spec")
+    if isinstance(raw_cs, dict):
+        cs_clean = dict(raw_cs)
+        for key in HOST_OWNED_CONCEPT_SPEC_KEYS:
+            if key in cs_clean:
+                cs_clean.pop(key)
+                stripped.append(f"concept_spec.{key}")
+        out["concept_spec"] = cs_clean
+    raw_whs = out.get("wormhole_specs")
+    if isinstance(raw_whs, (list, tuple)):
+        clean_whs: list[Any] = []
+        for idx, wh_spec in enumerate(raw_whs):
+            if isinstance(wh_spec, dict):
+                wh_clean = dict(wh_spec)
+                for key in HOST_OWNED_WORMHOLE_SPEC_KEYS:
+                    if key in wh_clean:
+                        wh_clean.pop(key)
+                        stripped.append(f"wormhole_specs[{idx}].{key}")
+                clean_whs.append(wh_clean)
+            else:
+                clean_whs.append(wh_spec)
+        out["wormhole_specs"] = clean_whs
+    return out, stripped
+
+
 def _normalize_raw_patch_dict(raw: dict[str, Any], base_theory_sha256: str, default_domain: str) -> TheoryPatch:
-    """Convert structured-output JSON patch item into a validated `TheoryPatch` dataclass."""
-    payload = dict(raw)
+    """Convert structured-output JSON patch item into a validated `TheoryPatch` dataclass.
+
+    Proposer-declared provenance (`source_evidence_ids`, `verification_receipt_ids`, ...) is ALWAYS stripped:
+    the host owns provenance (`U24-G6`).
+    """
+    payload, _ = strip_host_owned_provenance(dict(raw))
     payload.setdefault("base_theory_sha256", base_theory_sha256)
     if not payload.get("domain"):
         payload["domain"] = default_domain
@@ -935,12 +1284,14 @@ class IsolatedGPTTheoryProposer:
         raw_events_dir: str | Path | None = None,
         prior_call_receipts: Sequence[ProposerCallReceipt | dict[str, Any]] = (),
         allow_concept_invention: bool = False,
+        dialectical_context: bool = False,
     ) -> None:
         self.mode = "mock" if mode is _DEFAULT_MODE and mock_response_fn is not None else str(mode)
         if self.mode not in {"live", "mock"} or (self.mode == "mock") != (mock_response_fn is not None):
             raise ValueError("Select live mode without a mock or mock mode with mock_response_fn")
         self.arm = str(arm)
         self.allow_concept_invention = bool(allow_concept_invention)
+        self.dialectical_context = bool(dialectical_context)
         default_ops = allowed_operations_for_engine_arm(self.arm)
         if self.allow_concept_invention and self.arm == "FullHegel" and "InventOperator" not in default_ops:
             default_ops = (*default_ops, "InventOperator")
@@ -986,6 +1337,8 @@ class IsolatedGPTTheoryProposer:
         self.replay_callback_id = (
             f"isolated_gpt_proposer:{self.mode}:{self.arm}:u2={int(self.allow_concept_invention)}:{self.model}:{self.reasoning_effort}"
         )
+        if self.dialectical_context:
+            self.replay_callback_id += ":u24_dialectical_context=1"
         self.replay_identity = self.replay_callback_id
 
     @staticmethod
@@ -1090,6 +1443,7 @@ class IsolatedGPTTheoryProposer:
                 allowed_operations=self.allowed_operations,
                 max_patches=self.max_patches,
                 allow_concept_invention=self.allow_concept_invention,
+                dialectical_context=self.dialectical_context,
             )
             output_schema = build_patch_output_json_schema(
                 self.allowed_operations,
@@ -1098,6 +1452,7 @@ class IsolatedGPTTheoryProposer:
             instructions_txt = _build_proposer_system_instructions(
                 self.max_patches,
                 allow_concept_invention=self.allow_concept_invention,
+                dialectical_context=self.dialectical_context,
             )
 
             ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
@@ -2455,6 +2810,8 @@ def _build_d6_negative_control_noise_and_false_commonality(seed: int) -> HiddenW
 
 __all__ = [
     "COST_POLICY_VERSION",
+    "HOST_OWNED_CONCEPT_SPEC_KEYS",
+    "HOST_OWNED_WORMHOLE_SPEC_KEYS",
     "InfraExecutionPausedError",
     "IsolatedGPTTheoryProposer",
     "M11_3_DEV_ARMS",
@@ -2467,5 +2824,6 @@ __all__ = [
     "build_public_proposer_context",
     "compute_scope1_v2_cost_units",
     "resolve_m11_3_arm_spec",
+    "strip_host_owned_provenance",
     "verify_sandbox_isolation",
 ]

@@ -67,6 +67,15 @@ CONCEPT_EPISTEMIC_STATUSES: tuple[str, ...] = (
     "refuted",
 )
 
+CONCEPT_PARAMETER_SCOPES: frozenset[str] = frozenset({"shared", "domain", "instance"})
+
+CONCEPT_PROPOSAL_MODES: frozenset[str] = frozenset(
+    {"deterministic_grammar", "open_dialectical", "auto"}
+)
+
+UNIFIED_NLL_MDL_MODE: str = "unified_nll_mdl"
+DEFAULT_PUBLIC_NOISE_SCALE_RATIO: float = 0.20
+
 _ALLOWED_CONCEPT_PRIMITIVES: frozenset[str] = frozenset(
     {
         "abs",
@@ -620,6 +629,7 @@ class ConceptContract:
     parameter_names: tuple[str, ...] = ()
     parameter_values: dict[str, float] = field(default_factory=dict)
     parameter_constraints: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)
+    parameter_scopes: dict[str, str] = field(default_factory=dict)
     dependency_concept_versions: dict[str, int] = field(default_factory=dict)
     applicability_guard: tuple[dict[str, Any], ...] = ()
     preservation_contract: dict[str, Any] = field(default_factory=dict)
@@ -669,6 +679,17 @@ class ConceptContract:
                 if (lo is not None and fv < lo - 1e-12) or (hi is not None and fv > hi + 1e-12):
                     raise ValueError(f"Parameter {pname!r}={fv} violates bounds {(lo, hi)!r} on {cid!r}")
                 p_vals[pname] = fv
+
+        if not isinstance(self.parameter_scopes, dict) or not set(self.parameter_scopes.keys()) <= set(p_names):
+            raise ValueError(f"ConceptContract {cid!r} parameter_scopes keys must be a subset of parameter_names")
+        p_scopes: dict[str, str] = {}
+        for pname in p_names:
+            sc_raw = str(self.parameter_scopes.get(pname, "shared")).strip()
+            if sc_raw not in CONCEPT_PARAMETER_SCOPES:
+                raise ValueError(
+                    f"Invalid parameter_scope {sc_raw!r} for {pname!r} on {cid!r}; expected one of {sorted(CONCEPT_PARAMETER_SCOPES)}"
+                )
+            p_scopes[pname] = sc_raw
 
         if not isinstance(self.dependency_concept_versions, dict):
             raise ValueError("dependency_concept_versions must be a dict[str, int]")
@@ -728,6 +749,7 @@ class ConceptContract:
         object.__setattr__(self, "parameter_names", p_names)
         object.__setattr__(self, "parameter_values", p_vals)
         object.__setattr__(self, "parameter_constraints", p_constraints)
+        object.__setattr__(self, "parameter_scopes", p_scopes)
         object.__setattr__(self, "dependency_concept_versions", dep_versions)
         object.__setattr__(self, "applicability_guard", guards)
         object.__setattr__(self, "preservation_contract", deepcopy(self.preservation_contract))
@@ -738,6 +760,20 @@ class ConceptContract:
     @property
     def is_executable(self) -> bool:
         return self.epistemic_status in {"semantically_verified", "transfer_validated", "active"}
+
+    def validate_call_arity_and_values(
+        self,
+        args: list[Any] | tuple[Any, ...],
+        *,
+        check_finite: bool = True,
+        term_src: str = "",
+    ) -> None:
+        validate_concept_call_arity_and_values(
+            self,
+            args,
+            check_finite=check_finite,
+            term_src=term_src,
+        )
 
     def mdl_bits(self) -> float:
         if self.epistemic_status in {"deprecated", "refuted"}:
@@ -761,7 +797,7 @@ class ConceptContract:
         return canonical_json_hash(self.to_dict(), length=64)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "concept_id": self.concept_id,
             "version": int(self.version),
             "input_roles": list(self.input_roles),
@@ -780,6 +816,9 @@ class ConceptContract:
             "verification_receipt_ids": list(self.verification_receipt_ids),
             "epistemic_status": self.epistemic_status,
         }
+        if any(v != "shared" for v in self.parameter_scopes.values()):
+            out["parameter_scopes"] = dict(sorted(self.parameter_scopes.items(), key=lambda kv: kv[0]))
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ConceptContract":
@@ -800,6 +839,7 @@ class ConceptContract:
                 )
                 for k, v in (data.get("parameter_constraints") or {}).items()
             },
+            parameter_scopes={str(k): str(v) for k, v in (data.get("parameter_scopes") or {}).items()},
             dependency_concept_versions={
                 str(k): int(v) for k, v in (data.get("dependency_concept_versions") or {}).items()
             },
@@ -810,6 +850,36 @@ class ConceptContract:
             verification_receipt_ids=tuple(str(x) for x in (data.get("verification_receipt_ids") or ())),
             epistemic_status=str(data.get("epistemic_status", "candidate")),
         )
+
+
+def validate_concept_call_arity_and_values(
+    contract: ConceptContract,
+    args: list[Any] | tuple[Any, ...],
+    *,
+    check_finite: bool = True,
+    term_src: str = "",
+) -> None:
+    """Validate runtime/static call arity and finite numeric argument values for `contract` (`U24-G7`)."""
+    if not isinstance(args, (list, tuple)):
+        raise ValueError(f"Concept {contract.concept_id!r} call arguments must be a list or tuple")
+    expected = len(contract.input_roles)
+    if len(args) != expected:
+        ctx = f" in {term_src!r}" if term_src else ""
+        raise ValueError(
+            f"Concept {contract.concept_id!r} expects {expected} argument(s), got {len(args)}{ctx}"
+        )
+    if not check_finite:
+        return
+    for idx, arg_val in enumerate(args):
+        if isinstance(arg_val, (bool, str, bytes, dict)) or arg_val is None:
+            raise ValueError(
+                f"Concept {contract.concept_id!r} argument {idx} ({contract.input_roles[idx]!r}) must be numeric"
+            )
+        arr = np.asarray(arg_val, dtype=float)
+        if arr.size == 0 or not np.all(np.isfinite(arr)):
+            raise ValueError(
+                f"Concept {contract.concept_id!r} argument {idx} ({contract.input_roles[idx]!r}) contains non-finite values"
+            )
 
 
 @dataclass(frozen=True)
@@ -1537,6 +1607,7 @@ class M11StepReport:
     pre_disagreement: float = 0.0
     post_disagreement: float = 0.0
     incumbent_confirmed_alternative_refuted: bool = False
+    epistemic_debt: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

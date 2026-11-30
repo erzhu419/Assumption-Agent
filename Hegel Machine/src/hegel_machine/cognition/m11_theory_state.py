@@ -28,6 +28,7 @@ from .checkpoint_storage import read_json_checkpoint, write_json_checkpoint
 from .m11_contracts import (
     ConceptContract,
     ConservativeExtensionCert,
+    DEFAULT_PUBLIC_NOISE_SCALE_RATIO,
     EXECUTION_ERROR,
     EXTRAPOLATED_UNVERIFIED,
     ExplanationObligation,
@@ -39,10 +40,15 @@ from .m11_contracts import (
     SymbolicMechanism,
     TheoryNode,
     UNEXPLAINED,
+    UNIFIED_NLL_MDL_MODE,
     VALID_IN_SCOPE,
     VerificationReceiptStore,
     WorldObservation,
+    _data_description_bits,
+    _expression_description_bits,
+    _numeric_description_bits,
     canonical_json_hash,
+    validate_concept_call_arity_and_values,
 )
 from .wormhole_forest import (
     ClaimContract,
@@ -58,6 +64,20 @@ from .wormhole_forest import (
 _DENOM_EPS: float = 1e-9
 _STRICT_DENOM_EPS: float = 1e-12
 _VALUE_CLIP: float = 1e12
+
+
+def compute_observation_noise_scale(
+    obs: WorldObservation,
+    *,
+    noise_scale_ratio: float = DEFAULT_PUBLIC_NOISE_SCALE_RATIO,
+) -> float:
+    """Compute pre-registered public scale `sigma_o = max(public_noise_scale_o, ratio * tol_o)` (`U24-G1`, zero oracle leakage)."""
+    pub_sigma = 0.0
+    raw_pub = getattr(obs, "public_noise_scale", None)
+    if isinstance(raw_pub, (int, float)) and not isinstance(raw_pub, bool) and math.isfinite(float(raw_pub)) and float(raw_pub) > 0.0:
+        pub_sigma = float(raw_pub)
+    ratio = max(1e-4, float(noise_scale_ratio))
+    return max(pub_sigma, ratio * max(float(obs.tolerance), 1e-6), 1e-6)
 _INACTIVE_NODE_STATUSES = frozenset({"collapsed", "limiting_case", "regrounded", "deprecated"})
 
 _ALLOWED_AST_CALLS: frozenset[str] = frozenset(
@@ -361,10 +381,12 @@ def _eval_ast_expression(
             raise ValueError(f"Concept call cycle or max depth ({_MAX_CONCEPT_CALL_DEPTH}) exceeded: {(*_call_stack, fn)!r}")
         if contract.epistemic_status in {"refuted", "deprecated"} or (strict and not contract.is_executable):
             raise ValueError(f"Concept {fn!r} (status={contract.epistemic_status!r}) is not executable")
-        if len(args) != len(contract.input_roles):
-            raise ValueError(
-                f"Concept {fn!r} expects {len(contract.input_roles)} argument(s), got {len(args)} in {term_src!r}"
-            )
+        validate_concept_call_arity_and_values(
+            contract,
+            args,
+            check_finite=strict,
+            term_src=term_src,
+        )
         for dep_cid, req_ver in contract.dependency_concept_versions.items():
             if dep_cid not in concept_registry:
                 raise ValueError(f"Concept {fn!r} missing required sub-concept {dep_cid!r}")
@@ -1639,28 +1661,60 @@ class GlobalTheoryState:
         if not auto_upgrade_dependents or not c_next.is_executable:
             return stored_root
 
+        # Compute complete affected executable concept closure and upgrade in exact topological DAG order (`U24-G7`)
+        live_contracts = self.all_concept_contracts()
+        nid_map = self.concept_node_id_map()
+        direct_deps: dict[str, set[str]] = {}
+        rev_dependents: dict[str, set[str]] = {}
+        for cid, c_obj in live_contracts.items():
+            if cid == concept_id or not c_obj.is_executable:
+                continue
+            c_nd = self.nodes.get(nid_map.get(cid, ""))
+            if c_nd is None or c_nd.epistemic_status != "active":
+                continue
+            deps = {
+                str(d_id)
+                for d_id in (*c_obj.dependency_concept_versions.keys(), *extract_called_concepts([c_obj.body_ir]))
+                if str(d_id) in live_contracts
+            }
+            direct_deps[cid] = deps
+            for d_id in deps:
+                rev_dependents.setdefault(d_id, set()).add(cid)
+
+        affected_cids: set[str] = set()
+        bfs_q: list[str] = sorted(rev_dependents.get(concept_id, ()))
+        while bfs_q:
+            cur_c = bfs_q.pop(0)
+            if cur_c in affected_cids:
+                continue
+            affected_cids.add(cur_c)
+            for nxt_c in sorted(rev_dependents.get(cur_c, ())):
+                if nxt_c not in affected_cids:
+                    bfs_q.append(nxt_c)
+
+        topo = TopologicalSorter()
+        for cid in sorted(affected_cids):
+            topo.add(cid, *sorted(direct_deps.get(cid, set()) & affected_cids))
+        try:
+            topo.prepare()
+        except CycleError as exc:
+            raise ValueError(f"Concept dependency cycle detected during upgrade: {exc.args[1]}") from exc
+
         upgraded_cids: set[str] = {concept_id}
-        changed = True
-        while changed:
-            changed = False
-            live_contracts = self.all_concept_contracts()
-            nid_map = self.concept_node_id_map()
-            for cid, c_obj in sorted(live_contracts.items()):
-                if cid in upgraded_cids or not c_obj.is_executable:
-                    continue
-                c_nd = self.nodes.get(nid_map[cid])
-                if c_nd is None or c_nd.epistemic_status != "active":
-                    continue
-                if set(c_obj.dependency_concept_versions.keys()) & upgraded_cids:
-                    new_deps = {
-                        dep_id: live_contracts[dep_id].version
-                        for dep_id in c_obj.dependency_concept_versions.keys()
-                        if dep_id in live_contracts
-                    }
-                    c_up = replace(c_obj, version=c_obj.version + 1, dependency_concept_versions=new_deps)
-                    self.register_concept_node(c_up, node_id=nid_map[cid], sync_forest=sync_forest)
-                    upgraded_cids.add(cid)
-                    changed = True
+        while topo.is_active():
+            ready_batch = sorted(topo.get_ready())
+            for cid in ready_batch:
+                cur_contracts = self.all_concept_contracts()
+                c_obj = cur_contracts[cid]
+                new_deps = {
+                    dep_id: cur_contracts[dep_id].version
+                    for dep_id in c_obj.dependency_concept_versions.keys()
+                    if dep_id in cur_contracts
+                }
+                c_up = replace(c_obj, version=c_obj.version + 1, dependency_concept_versions=new_deps)
+                self.register_concept_node(c_up, node_id=nid_map[cid], sync_forest=sync_forest)
+                upgraded_cids.add(cid)
+                topo.done(cid)
 
         live_contracts = self.all_concept_contracts()
         for nid in sorted(self.nodes.keys()):
@@ -1681,11 +1735,20 @@ class GlobalTheoryState:
                 self.upsert_node(replace(nd, version=nd.version + 1, metadata=new_meta), sync_forest=sync_forest)
         return self.nodes[stored_root.node_id]
 
-    def refresh_reverified_wormholes(self) -> None:
-        """Promote `stale_requires_reverify` wormholes whose endpoints remain active back to `validated` after blanket pass."""
-        for wid in sorted(self.wormholes.keys()):
+    def refresh_reverified_wormholes(
+        self,
+        *,
+        verified: bool = False,
+        verified_wormhole_ids: set[str] | None = None,
+    ) -> None:
+        """Rebind stale wormholes (`U24-G7` `Rebind != Revalidate`): unverified rebinds stay `candidate` without stale guarantees."""
+        ordered_wids = sorted(
+            self.wormholes.keys(),
+            key=lambda wid: (1 if self.wormholes[wid].composed_from_ids else 0, wid),
+        )
+        for wid in ordered_wids:
             wh = self.wormholes[wid]
-            if wh.epistemic_status != "stale_requires_reverify":
+            if wh.epistemic_status not in {"stale_requires_reverify", "candidate"}:
                 continue
             src = self.nodes.get(wh.source_node_id)
             tgt = self.nodes.get(wh.target_node_id)
@@ -1695,16 +1758,56 @@ class GlobalTheoryState:
                 raw_c = src.metadata.get("concept_contract")
                 if not isinstance(raw_c, dict) or not ConceptContract.from_dict(raw_c).is_executable:
                     continue
-            if any(self._effective_wormhole_status(self.wormholes[cid]) != "validated" for cid in wh.composed_from_ids if cid in self.wormholes):
-                continue
-            if bool((wh.structure_mapping or {}).get("unresolved_upstream_guard", False)):
-                continue
-            self.wormholes[wid] = replace(
-                wh,
-                source_node_version=src.version,
-                target_node_version=tgt.version,
-                epistemic_status="validated",
+            is_ver = bool(verified) or (verified_wormhole_ids is not None and wid in verified_wormhole_ids)
+            comps_validated = all(
+                self._effective_wormhole_status(self.wormholes[cid]) == "validated"
+                for cid in wh.composed_from_ids
+                if cid in self.wormholes
             )
+            unresolved_guard = bool((wh.structure_mapping or {}).get("unresolved_upstream_guard", False))
+
+            if is_ver and comps_validated and not unresolved_guard:
+                clean_smap = {
+                    k: v
+                    for k, v in deepcopy(wh.structure_mapping or {}).items()
+                    if k != "stale_rebound_unverified"
+                }
+                clean_pres = {
+                    **deepcopy(wh.preservation_contract),
+                    "guarantees_valid": True,
+                }
+                self.wormholes[wid] = replace(
+                    wh,
+                    source_node_version=src.version,
+                    target_node_version=tgt.version,
+                    structure_mapping=clean_smap,
+                    preservation_contract=clean_pres,
+                    epistemic_status="validated",
+                )
+            elif (
+                wh.epistemic_status == "stale_requires_reverify"
+                or wh.source_node_version != src.version
+                or wh.target_node_version != tgt.version
+            ):
+                rebound_smap = {
+                    **deepcopy(wh.structure_mapping or {}),
+                    "stale_rebound_unverified": True,
+                }
+                rebound_pres = {
+                    **deepcopy(wh.preservation_contract),
+                    "guarantees_valid": False,
+                    "hop_error_budget": max(float(wh.preservation_contract.get("hop_error_budget", 0.05)), 1.0),
+                    "commutativity_error_bound": max(float(wh.preservation_contract.get("commutativity_error_bound", 0.05)), 1.0),
+                }
+                self.wormholes[wid] = replace(
+                    wh,
+                    source_node_version=src.version,
+                    target_node_version=tgt.version,
+                    structure_mapping=rebound_smap,
+                    preservation_contract=rebound_pres,
+                    permission_tier="bounded_trial",
+                    epistemic_status="candidate",
+                )
         self._cascade_wormhole_dependencies()
 
     # ------------------------------------------------------------------
@@ -2532,6 +2635,207 @@ class GlobalTheoryState:
             else:
                 total += nd.mdl_bits()
         return float(total)
+
+    def canonical_graph_mdl_bits(self) -> float:
+        """Representation-fair canonical complexity `L_M(H)` in bits (`U24-G3`: zero wrapper/constant MDL arbitrage)."""
+        def _is_canonical_fixed_constant(val: float, bounds: tuple[float | None, float | None] | None) -> bool:
+            if bounds is None or bounds[0] is None or bounds[1] is None or bounds[0] != bounds[1]:
+                return False
+            return any(math.isclose(float(val), c_ref, rel_tol=0.0, abs_tol=1e-12) for c_ref in (0.0, 1.0, -1.0))
+
+        total = 0.0
+        all_c = self.all_concept_contracts()
+        nid_map = self.concept_node_id_map()
+        referenced_cids: set[str] = set()
+        for nd in self.nodes.values():
+            if nd.layer_role != "concept" and nd.epistemic_status == "active":
+                for cid in self._transitive_called_concepts(extract_node_called_concepts(nd)):
+                    referenced_cids.add(cid)
+
+        # 1. Shared ConceptContract definitions (`L_definitions` — paid once per active/referenced concept)
+        for cid in sorted(all_c.keys()):
+            c_obj = all_c[cid]
+            c_nd = self.nodes.get(nid_map.get(cid, ""))
+            if (
+                (c_nd is None or c_nd.epistemic_status != "active" or c_obj.epistemic_status in {"deprecated", "refuted"})
+                and cid not in referenced_cids
+            ):
+                total += 0.25
+                continue
+            c_bits = 1.5 + _expression_description_bits(c_obj.body_ir) + 0.5 * len(c_obj.input_roles)
+            for pname in c_obj.parameter_names:
+                pval = c_obj.parameter_values.get(pname)
+                bounds = c_obj.parameter_constraints.get(pname)
+                if pval is not None and _is_canonical_fixed_constant(float(pval), bounds):
+                    continue
+                c_bits += 1.0
+                if pval is not None:
+                    c_bits += _numeric_description_bits(float(pval))
+            for rule in c_obj.applicability_guard:
+                c_bits += 1.0 + _expression_description_bits(str(rule.get("field", "")))
+                c_bits += _data_description_bits(rule.get("value"))
+            c_bits += 0.5 * len(c_obj.dependency_concept_versions)
+            total += c_bits
+
+        # 2. Domain Predictor Nodes (`L_calls + L_bindings + L_guards + L_parameters + L_routing`)
+        for nid in sorted(self.nodes.keys()):
+            nd = self.nodes[nid]
+            if nd.layer_role == "concept":
+                continue
+            if nd.epistemic_status != "active":
+                total += 0.35
+                continue
+
+            # Identical base predictor header & routing cost across inline and concept-calling nodes
+            n_bits = 2.0 + 0.35 * float(len(nd.feature_role_map))
+            n_bits += sum(0.5 + len(mapping) for mapping in (nd.metadata.get("domain_role_maps") or {}).values())
+            for rule in nd.scope_guard:
+                n_bits += 1.0 + _expression_description_bits(str(rule.get("field", "")))
+                n_bits += _data_description_bits(rule.get("value"))
+            for equation in (nd.metadata.get("structural_equations") or {}).values():
+                n_bits += 1.0
+                if isinstance(equation, str):
+                    n_bits += _expression_description_bits(equation)
+                elif isinstance(equation, dict):
+                    terms = equation.get("basis_terms") or ()
+                    weights = equation.get("weights") or ()
+                    n_bits += sum(_expression_description_bits(term) for term in terms)
+                    n_bits += sum(1.0 + _numeric_description_bits(float(w)) for w in weights)
+            if nd.executable_code:
+                n_bits += _expression_description_bits(nd.executable_code, mode="exec")
+
+            b_wid = nd.metadata.get("bound_wormhole_id")
+            wh = self.wormholes.get(str(b_wid)) if b_wid is not None else None
+            has_valid_wh = (
+                wh is not None
+                and wh.target_node_id == nd.node_id
+                and self._effective_wormhole_status(wh) != "revoked"
+                and wh.source_node_id in self.nodes
+                and self.nodes[wh.source_node_id].epistemic_status == "active"
+            )
+            if has_valid_wh and wh is not None:
+                is_concept_src = self.nodes[wh.source_node_id].layer_role == "concept"
+                # Canonical ConceptContract calls pay a compact symbol-call header (`0.75` bits),
+                # whereas ad-hoc domain-to-domain predictor wormholes pay donor-projection overhead (`6.0` bits).
+                n_bits += 0.75 if is_concept_src else 6.0
+                for sc in (wh.input_mapping.get("scales") or {}).values():
+                    if abs(float(sc) - 1.0) > 1e-9:
+                        n_bits += 1.0 + _numeric_description_bits(float(sc))
+                for sh in (wh.input_mapping.get("shifts") or {}).values():
+                    if abs(float(sh)) > 1e-9:
+                        n_bits += 1.0 + _numeric_description_bits(float(sh))
+                sc_y = float(wh.output_mapping.get("scale", 1.0))
+                sh_y = float(wh.output_mapping.get("shift", 0.0))
+                if abs(sc_y - 1.0) > 1e-9:
+                    n_bits += 1.0 + _numeric_description_bits(sc_y)
+                if abs(sh_y) > 1e-9:
+                    n_bits += 1.0 + _numeric_description_bits(sh_y)
+                if not nd.metadata.get("wormhole_sync_donor"):
+                    sym = nd.metadata.get("symbolic_mechanism")
+                    if isinstance(sym, SymbolicMechanism):
+                        sym = sym.to_dict()
+                    if isinstance(sym, dict) and sym.get("expression"):
+                        mech = SymbolicMechanism.from_dict(sym)
+                        for pname in (*mech.linear_parameters, *mech.nonlinear_parameters):
+                            pval = mech.parameter_values.get(pname)
+                            if pval is not None and not _is_canonical_fixed_constant(float(pval), mech.parameter_constraints.get(pname)):
+                                n_bits += 1.0 + _numeric_description_bits(float(pval))
+                    else:
+                        n_bits += sum(1.0 + _numeric_description_bits(float(w)) for w in nd.weights)
+            else:
+                sym = nd.metadata.get("symbolic_mechanism")
+                if isinstance(sym, SymbolicMechanism):
+                    sym = sym.to_dict()
+                if isinstance(sym, dict) and sym.get("expression"):
+                    mech = SymbolicMechanism.from_dict(sym)
+                    n_bits += _expression_description_bits(mech.expression)
+                    for pname in (*mech.linear_parameters, *mech.nonlinear_parameters):
+                        pval = mech.parameter_values.get(pname)
+                        if pval is not None and not _is_canonical_fixed_constant(float(pval), mech.parameter_constraints.get(pname)):
+                            n_bits += 1.0 + _numeric_description_bits(float(pval))
+                else:
+                    n_bits += sum(_expression_description_bits(term) for term in nd.basis_terms)
+                    n_bits += sum(1.0 + _numeric_description_bits(float(w)) for w in nd.weights)
+            total += n_bits
+        return float(total)
+
+    def unique_evidence_nll_bits(
+        self,
+        obligations_or_observations: dict[str, ExplanationObligation] | list[ExplanationObligation] | list[WorldObservation] | None = None,
+        *,
+        noise_scale_ratio: float = DEFAULT_PUBLIC_NOISE_SCALE_RATIO,
+        precomputed_results: dict[str, ExplanationObligation] | None = None,
+    ) -> float:
+        """Unique-observation deduplicated Fixed-Scale Evidence Coding `L_D(H)` in pure bits (`U24-G1`)."""
+        if obligations_or_observations is None:
+            raw_items: list[Any] = list(self.obligations.values())
+        elif isinstance(obligations_or_observations, dict):
+            raw_items = list(obligations_or_observations.values())
+        else:
+            raw_items = list(obligations_or_observations)
+
+        seen_eids: set[str] = set()
+        seen_obs_digests: set[str] = set()
+        seen_rows: set[tuple[str, int]] = set()
+        inv_two_ln2 = 0.5 / math.log(2.0)
+        total_sq_std = 0.0
+
+        for item in raw_items:
+            if isinstance(item, ExplanationObligation):
+                obl_ref: ExplanationObligation | None = item
+                obs = item.observation
+            elif isinstance(item, WorldObservation):
+                obl_ref = self.obligations.get(item.evidence_id)
+                obs = item
+            else:
+                continue
+
+            if not obs.x_rows:
+                continue
+            eid = str(obs.evidence_id)
+            obs_dig = obs.observation_digest()
+            if eid in seen_eids or obs_dig in seen_obs_digests:
+                continue
+            seen_eids.add(eid)
+            seen_obs_digests.add(obs_dig)
+
+            sigma_o = compute_observation_noise_scale(obs, noise_scale_ratio=noise_scale_ratio)
+            y_true = np.asarray(obs.y_values, dtype=float)
+            n_rows = y_true.shape[0]
+
+            pred_res: PredictionResult | None = None
+            if precomputed_results is not None and eid in precomputed_results:
+                cand_obl = precomputed_results[eid]
+                if cand_obl.prediction_result is not None:
+                    pred_res = cand_obl.prediction_result
+            if pred_res is None:
+                pred_res = self.predict_observation_detailed(obs)
+
+            if (
+                pred_res.execution_status != VALID_IN_SCOPE
+                or not pred_res.explanation_path
+                or len(pred_res.values) != n_rows
+            ):
+                if obl_ref is not None and not obl_ref.ever_validated and obl_ref.epistemic_status in {"unresolved", "refuted"}:
+                    # Unvalidated historical anomaly still unresolved: penalize consistently without NaN
+                    cap_ratio = 4.0 / max(float(noise_scale_ratio), 1e-3)
+                    total_sq_std += float(n_rows) * (cap_ratio ** 2)
+                    continue
+                return float("inf")
+
+            y_hat = np.asarray(pred_res.values, dtype=float)
+            if not np.all(np.isfinite(y_hat)):
+                return float("inf")
+
+            for r_idx in range(n_rows):
+                row_key = (eid, r_idx)
+                if row_key in seen_rows:
+                    continue
+                seen_rows.add(row_key)
+                diff = float(y_true[r_idx] - y_hat[r_idx])
+                total_sq_std += (diff / sigma_o) ** 2
+
+        return float(inv_two_ln2 * total_sq_std)
 
     def routing_candidates_for_domain(self, domain: str) -> list[TheoryNode]:
         """Return active nodes eligible to route/predict in `domain` (local domain + mapped global principles)."""
