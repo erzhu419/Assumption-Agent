@@ -1272,7 +1272,7 @@ class IsolatedGPTTheoryProposer:
         model: str = "gpt-6.2-sol",
         reasoning_effort: str = "high",
         executable: str | None = None,
-        timeout_seconds: float = 300.0,
+        timeout_seconds: float = 600.0,
         max_retries: int = 1,
         max_patches: int = 4,
         run_id: str | None = None,
