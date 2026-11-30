@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5cf1a67b790847c8a1e55617cf2b16ea",
+  "run_id": "00104d1fb66571fa",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c916085cc2d39ad798409fb30958cfed6f3e923e23dd42b913b3d2a723713c7d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_00104d1fb66571fa_c0002_8fjpes37",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5cf1a67b790847c8a1e55617cf2b16ea",
+      "attempt_uuid": "75c8f81c00824758a562f6629d9594db",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_01",
+      "base_theory_sha256": "c916085cc2d39ad798409fb30958cfed6f3e923e23dd42b913b3d2a723713c7d",
+      "request_sha256": "b22b72661cdf65a60b2b586652d0debd0a220eeeaa5c4fd65bfa807bdc09b3cc",
+      "known_usage": {
+        "input_tokens": 11727,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1341,
+        "scope1_v2_cost_units": 9948.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9948.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d61d2b6b539680fcf02440938fbd82c05dbc299ff238bed204bfcfb94c24bed9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_04__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d07c8419817fb444e1386d74a9bba4a05db3a0e8f5ba116be2f4e34679ed0e87",
+  "mode": "live",
+  "prompt_tokens": 11727,
+  "uncached_prompt_tokens": 3791,
+  "cached_tokens": 7936,
+  "completion_tokens": 1341,
+  "total_tokens": 13068,
+  "proxy_v1_u_025c_1o": 7116,
+  "proxy_v2_u_010c_4o": 9948,
+  "scope1_v2_cost_units": 9948.6,
+  "wall_ms": 37217.92,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains exhibit compatible single-extremum shapes, motivating donor unification first. However, the reported cross-domain RMSE exceeds tolerance, so sharing remains unverified. Independent calibration and then an additive baseline provide complementary fallbacks while preserving the historical dom_0 explanation. No sharp regime boundary or dependence on r_u is evident.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c916085cc2d39ad798409fb30958cfed6f3e923e23dd42b913b3d2a723713c7d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor mechanism explains dom_1 through affine adaptation with r_w as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one minimum and is independent of r_u at fixed r_w.",
+          "regime": "Observed positive r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c916085cc2d39ad798409fb30958cfed6f3e923e23dd42b913b3d2a723713c7d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * r_w)) * exp(-k2 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ],
+        "k2": [
+          0.0001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test an independently calibrated, sign-reversed activation\u2013attenuation law without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "r_w approaches zero from above"
+        },
+        {
+          "expected_behavior": "After one minimum, the response approaches zero from below.",
+          "regime": "Large positive r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c916085cc2d39ad798409fb30958cfed6f3e923e23dd42b913b3d2a723713c7d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * r_w)) * exp(-k2 * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ],
+        "k2": [
+          0.0001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline offset may be required alongside sign-reversed activation and attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 at both limits.",
+          "regime": "r_w approaches zero or grows without bound"
+        },
+        {
+          "expected_behavior": "The response has one minimum and no dependence on r_u.",
+          "regime": "Positive r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b22b72661cdf65a60b2b586652d0debd0a220eeeaa5c4fd65bfa807bdc09b3cc",
+  "started_at_utc": "2026-11-30T17:40:54.023037+00:00",
+  "ended_at_utc": "2026-11-30T17:41:30.227447+00:00"
+}

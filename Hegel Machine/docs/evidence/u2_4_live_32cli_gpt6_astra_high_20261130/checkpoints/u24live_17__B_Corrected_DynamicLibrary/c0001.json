@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a2ea85c2e51945fab95fa858a6efb5c8",
+  "run_id": "8b2204dc1e83de40",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b2204dc1e83de40_c0001_xi24eap2",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a2ea85c2e51945fab95fa858a6efb5c8",
+      "attempt_uuid": "7351096b10474641b8681b4ed3565f63",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+      "known_usage": {
+        "input_tokens": 9422,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1069,
+        "scope1_v2_cost_units": 6555.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6555.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3fed85ec66b20aaf891e70755767cd6ca90d6100f49eee2f33589ceec927b4f9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 9422,
+  "uncached_prompt_tokens": 1486,
+  "cached_tokens": 7936,
+  "completion_tokens": 1069,
+  "total_tokens": 10491,
+  "proxy_v1_u_025c_1o": 4539,
+  "proxy_v2_u_010c_4o": 6555,
+  "scope1_v2_cost_units": 6555.6,
+  "wall_ms": 33962.24,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This new domain has no donor nodes or historical constraints. Prioritize simple linear explanations at the stated tolerance; retain smooth saturation as a complementary hypothesis motivated by consistently declining slopes. No sharp boundary or reusable cross-domain concept is yet supported.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law may explain the observed narrow range within tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero with constant slope.",
+          "regime": "u_x approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law accommodates a baseline and already has reported error below tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response maintains constant slope without saturation.",
+          "regime": "u_x exceeds the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Smooth exponential saturation could explain the declining incremental slope while retaining a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is approximately A * k1 * u_x.",
+          "regime": "k1 * u_x is small"
+        },
+        {
+          "expected_behavior": "Response approaches A with decreasing positive slope.",
+          "regime": "k1 * u_x is large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+  "started_at_utc": "2026-11-30T17:44:52.160777+00:00",
+  "ended_at_utc": "2026-11-30T17:45:25.085407+00:00"
+}

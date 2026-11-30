@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "91b2d54000414906beb3bb988cbf7ace",
+  "run_id": "20d133fd0ab808ca",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_20d133fd0ab808ca_c0001_wi0jdml3",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "91b2d54000414906beb3bb988cbf7ace",
+      "attempt_uuid": "6319e57180c94d3e952ccfa2420fb5bc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dbee869d32255965a1790b580969e76a9e8282e1714b65391f90f03e94a4c83e",
+      "known_usage": {
+        "input_tokens": 10537,
+        "cached_input_tokens": 0,
+        "output_tokens": 3105,
+        "scope1_v2_cost_units": 22957.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22957.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3b7534cac008c8fd4904dcfb5ad50944324250c676841bd4d33de0665e3b48f2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_01__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a0419403e93635ffc171d1cf9cd5344fc9e815bde497c348603b49124bec30c8",
+  "mode": "live",
+  "prompt_tokens": 10537,
+  "uncached_prompt_tokens": 10537,
+  "cached_tokens": 0,
+  "completion_tokens": 3105,
+  "total_tokens": 13642,
+  "proxy_v1_u_025c_1o": 13642,
+  "proxy_v2_u_010c_4o": 22957,
+  "scope1_v2_cost_units": 22957.0,
+  "wall_ms": 107950.74,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain shows a smooth maximum near n_p = 1.7 and no evident dependence on n_q. Activation followed by attenuation provides a compact explanation across the full observed range. The baseline variant tests the unobserved zero-input limit; the rational alternative distinguishes algebraic from exponential decay. No sharp boundary or reusable cross-domain concept is supported yet.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response multiplied by exponential attenuation explains the smooth rise and decline without dependence on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum and subsequently decays toward zero.",
+          "regime": "Increasing positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same activation-and-attenuation law may require a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 at zero and asymptotically at large positive input.",
+          "regime": "n_p approaches zero or becomes large"
+        },
+        {
+          "expected_behavior": "Changing n_q at fixed n_p leaves the response unchanged.",
+          "regime": "Observed n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p + k2 * n_p ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response with quadratic inhibition is an alternative single-peaked law with an algebraic tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at n_p = 1 / sqrt(k2), then eventually declines proportionally to 1 / n_p rather than exponentially.",
+          "regime": "Increasing positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dbee869d32255965a1790b580969e76a9e8282e1714b65391f90f03e94a4c83e",
+  "started_at_utc": "2026-11-30T17:39:29.598509+00:00",
+  "ended_at_utc": "2026-11-30T17:41:14.666908+00:00"
+}

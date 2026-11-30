@@ -1,0 +1,292 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "80c43c2dde544af6abe3eb41f2c1ebbf",
+  "run_id": "1c96d818fbfe3be3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "1a05082c6ec63e7207c2121fd742ab7d190ecb6e871fa192c39fc057ae0e1215",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1c96d818fbfe3be3_c0007_j7evefg1",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "80c43c2dde544af6abe3eb41f2c1ebbf",
+      "attempt_uuid": "09f1495902f3453191a9198dbf36a7f5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_06",
+      "base_theory_sha256": "1a05082c6ec63e7207c2121fd742ab7d190ecb6e871fa192c39fc057ae0e1215",
+      "request_sha256": "fcfe6eb549ea43283287d48cd539d652449e5378979aad8a9e7519ce978a1ae4",
+      "known_usage": {
+        "input_tokens": 14663,
+        "cached_input_tokens": 7936,
+        "output_tokens": 3871,
+        "scope1_v2_cost_units": 23004.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23004.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ff3ba642fb5a347f1d1bf07cb11d8d82e4309bf2b668f056fcbf4d19f4b1fb55",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_19__D_Full_Dialectical_Retrospective/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81af993bc846f0377d2cdefd5af71dbb2fe28348eb348dd175f30006d56bdc0b",
+  "mode": "live",
+  "prompt_tokens": 14663,
+  "uncached_prompt_tokens": 6727,
+  "cached_tokens": 7936,
+  "completion_tokens": 3871,
+  "total_tokens": 18534,
+  "proxy_v1_u_025c_1o": 12582,
+  "proxy_v2_u_010c_4o": 23004,
+  "scope1_v2_cost_units": 23004.6,
+  "wall_ms": 116117.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended dom_0 range reveals smooth turnover, not scatter or a sharp boundary. Rational and exponential attenuation preserve the approximately zero-intercept initial rise while explaining the decline. Revising c_01 tests whether this correction transfers to its narrow-range dependents. Separately, dom_2 residuals track n_q and support a reusable inhibition mechanism; neither the concept revision alone nor the local dom_0 candidates resolve that debt.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1a05082c6ec63e7207c2121fd742ab7d190ecb6e871fa192c39fc057ae0e1215",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * s_0) / (1 + k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating production with smooth driver-dependent inhibition explains both the initial rise and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "s_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response reaches a smooth maximum and subsequently declines without a regime boundary.",
+          "regime": "s_0 extends beyond the historical low-driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1a05082c6ec63e7207c2121fd742ab7d190ecb6e871fa192c39fc057ae0e1215",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * s_0) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation is an alternative smooth mechanism for the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, preserving the low-driver limiting behavior.",
+          "regime": "s_0 approaches zero"
+        },
+        {
+          "expected_behavior": "After saturation of production, the response decays exponentially rather than inversely with the driver.",
+          "regime": "s_0 substantially exceeds 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1a05082c6ec63e7207c2121fd742ab7d190ecb6e871fa192c39fc057ae0e1215",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(s_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared saturation concept may itself be the low-driver limit of a self-inhibited response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Existing affine transfers remain accurate after jointly fitting and reverifying the revised concept.",
+          "regime": "Historical dom_0 and dom_1 observations and dom_2 observations with n_q equal to zero"
+        },
+        {
+          "expected_behavior": "Domains sharing this concept eventually show turnover when their driver range is sufficiently extended.",
+          "regime": "Larger h_1 or n_p with other influences held fixed"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) / (1 + p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            20.0
+          ],
+          "p1": [
+            0.01,
+            10.0
+          ],
+          "p2": [
+            0.0,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1a05082c6ec63e7207c2121fd742ab7d190ecb6e871fa192c39fc057ae0e1215",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "inst_dom_2_28"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_inhibited(n_p, n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 observations indicate inhibition by n_q, not failure of the saturation response to n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The law reduces exactly to an output-scaled saturation concept.",
+          "regime": "n_q equals zero"
+        },
+        {
+          "expected_behavior": "At fixed n_p, reciprocal response increases linearly with n_q.",
+          "regime": "Positive n_q"
+        },
+        {
+          "expected_behavior": "The same inhibited-response concept should explain dom_3 using v_b as the driver and v_c as the inhibitor, subject to independent verification.",
+          "regime": "Cross-domain transfer to dom_3"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_inhibited",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + p2 * __a1)",
+        "parameter_names": [
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p2": [
+            0.0,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fcfe6eb549ea43283287d48cd539d652449e5378979aad8a9e7519ce978a1ae4",
+  "started_at_utc": "2026-11-30T17:49:28.557888+00:00",
+  "ended_at_utc": "2026-11-30T17:51:21.008802+00:00"
+}

@@ -1,0 +1,271 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "aaaa8363bad540d2ab273e699398a470",
+  "run_id": "15cfe74c99b976d2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_15cfe74c99b976d2_c0001_prcfoxlu",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "aaaa8363bad540d2ab273e699398a470",
+      "attempt_uuid": "3e5107f80d374604bd6f2b7e0b820fe8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+      "known_usage": {
+        "input_tokens": 9945,
+        "cached_input_tokens": 0,
+        "output_tokens": 2748,
+        "scope1_v2_cost_units": 20937.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20937.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aa63afb20f749098c1d4b22478714b4fd34113f7bc143dac5171778bf23a130f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_01__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a0419403e93635ffc171d1cf9cd5344fc9e815bde497c348603b49124bec30c8",
+  "mode": "live",
+  "prompt_tokens": 9945,
+  "uncached_prompt_tokens": 9945,
+  "cached_tokens": 0,
+  "completion_tokens": 2748,
+  "total_tokens": 12693,
+  "proxy_v1_u_025c_1o": 12693,
+  "proxy_v2_u_010c_4o": 20937,
+  "scope1_v2_cost_units": 20937.0,
+  "wall_ms": 98374.49,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth rise, a broad maximum near n_p=1.7, and subsequent decline, with no evident dependence on n_q or sharp boundary. These candidates explain the entire available batch using single smooth laws. Zero-baseline forms are prioritized; an offset remains testable because no observation reaches zero. Exponential and algebraic tails provide contrasting extrapolation predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the smooth peak without dependence on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum and subsequently decays toward zero.",
+          "regime": "Increasing positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k1*n_p+k2*n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational turnover law provides a complementary three-parameter explanation with an algebraic tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A*n_p.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at n_p=1/sqrt(k2) and eventually decreases inversely with n_p.",
+          "regime": "Positive n_p extending beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p*exp(-k2*n_p)/(1+k1*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation followed by exponential attenuation is an alternative smooth turnover mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes linearly, independently of n_q.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response eventually decays exponentially rather than algebraically.",
+          "regime": "Large positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline-adjusted saturating exponential turnover allows a nonzero response at zero driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "After the peak, the response approaches the same baseline c0.",
+          "regime": "Large positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+  "started_at_utc": "2026-11-30T17:39:29.597131+00:00",
+  "ended_at_utc": "2026-11-30T17:41:05.089289+00:00"
+}

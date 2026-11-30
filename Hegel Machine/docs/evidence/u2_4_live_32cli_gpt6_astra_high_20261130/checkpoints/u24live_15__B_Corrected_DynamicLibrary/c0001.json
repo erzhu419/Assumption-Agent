@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "885a3366da924ea180eb6830f7f0a68e",
+  "run_id": "e6702c65ffdad020",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e6702c65ffdad020_c0001_9mdbwf7o",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "885a3366da924ea180eb6830f7f0a68e",
+      "attempt_uuid": "78153df85991471193737e7ad081859c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f0aec693cb0f41c97bc0987917b12099e18263d5c24339479b44fcde52c210cd",
+      "known_usage": {
+        "input_tokens": 10429,
+        "cached_input_tokens": 7936,
+        "output_tokens": 3102,
+        "scope1_v2_cost_units": 15694.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15694.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e2f7eaf9f4b131b9d6a920e701310d51cb4e636c7e1d583cc386157f6249af02",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "776ca7f3e4746ea270b256c4b568867641307cc3ff035f8ecfb514e09878cf29",
+  "mode": "live",
+  "prompt_tokens": 10429,
+  "uncached_prompt_tokens": 2493,
+  "cached_tokens": 7936,
+  "completion_tokens": 3102,
+  "total_tokens": 13531,
+  "proxy_v1_u_025c_1o": 7579,
+  "proxy_v2_u_010c_4o": 15694,
+  "scope1_v2_cost_units": 15694.6,
+  "wall_ms": 103276.04,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth maximum near s_0 = 1.4 followed by gradual decline, without an evident s_1 effect or sharp boundary. These candidates test simple globally smooth laws, distinguish exponential from algebraic tails, and explicitly test the uncertain zero-driver baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response multiplied by exponential attenuation explains the smooth rise and decline without dependence on s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum and eventually decays exponentially.",
+          "regime": "Increasing positive s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * s_0 / (1 + k1 * s_0 + k2 * s_0 ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic-denominator response provides a comparably parsimonious alternative with algebraic attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at s_0 = 1/sqrt(k2) and subsequently approaches an inverse-driver tail.",
+          "regime": "Positive s_0 extending beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An independently fitted baseline tests whether the attenuated saturation law requires a nonzero offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at both endpoints, with one intervening maximum.",
+          "regime": "s_0 approaches zero or becomes large"
+        },
+        {
+          "expected_behavior": "Changing s_1 at fixed s_0 does not change the predicted response.",
+          "regime": "Observed feature range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f0aec693cb0f41c97bc0987917b12099e18263d5c24339479b44fcde52c210cd",
+  "started_at_utc": "2026-11-30T17:42:09.180965+00:00",
+  "ended_at_utc": "2026-11-30T17:43:49.315536+00:00"
+}

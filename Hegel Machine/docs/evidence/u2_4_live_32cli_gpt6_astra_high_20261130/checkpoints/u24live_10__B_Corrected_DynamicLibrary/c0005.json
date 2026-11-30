@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "80fdaa8d3d7e46eab4492887881fd381",
+  "run_id": "b3c35440fa3ef2eb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "d9092e9123db43c0266d883c393b846ee3974b59ca1354a3ac9487130ca9c958",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b3c35440fa3ef2eb_c0005_jgh063em",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "80fdaa8d3d7e46eab4492887881fd381",
+      "attempt_uuid": "00a7c15e97b34124b276b63fc8db4c1b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "d9092e9123db43c0266d883c393b846ee3974b59ca1354a3ac9487130ca9c958",
+      "request_sha256": "bba682af7bbf0b5f9be3cfbd4a37bff80fcefe8adcc4a8abafc552ef34c08a59",
+      "known_usage": {
+        "input_tokens": 13714,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2675,
+        "scope1_v2_cost_units": 17271.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17271.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b6ee3b64ee5928505b079f29b970dc58fdde90e5c4b9613a82a4cbafc01fefc4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_10__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 13714,
+  "uncached_prompt_tokens": 5778,
+  "cached_tokens": 7936,
+  "completion_tokens": 2675,
+  "total_tokens": 16389,
+  "proxy_v1_u_025c_1o": 10437,
+  "proxy_v2_u_010c_4o": 17271,
+  "scope1_v2_cost_units": 17271.6,
+  "wall_ms": 121205.82,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The supplied values suggest affine gain modulation of c_01 in dom_2 and dom_3, but reciprocal-affine attenuation in dom_4. Reusing the validated saturation concept preserves dom_0 and dom_1 while addressing unresolved history and replacing a five-point interpolation. The small response near zero supports trying the zero-baseline law first; the offset alternative tests that assumption. These extensions require host verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d9092e9123db43c0266d883c393b846ee3974b59ca1354a3ac9487130ca9c958",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturating response is attenuated by an affine denominator in f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response vanishes quadratically as f_0 approaches zero.",
+          "regime": "Fixed f_1 >= 0"
+        },
+        {
+          "expected_behavior": "Response decreases with f_1 and saturates with increasing f_0.",
+          "regime": "Positive fitted amplitude and attenuation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d9092e9123db43c0266d883c393b846ee3974b59ca1354a3ac9487130ca9c958",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * c_01(w_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response follows the validated saturation concept with affine gain controlled by w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is affine in w_q at fixed w_p.",
+          "regime": "Nonnegative inputs"
+        },
+        {
+          "expected_behavior": "Response vanishes quadratically near w_p = 0 and approaches a w_q-dependent plateau at large w_p.",
+          "regime": "Fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d9092e9123db43c0266d883c393b846ee3974b59ca1354a3ac9487130ca9c958",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "expr_dom_3_9"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * g_c) * c_01(g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A gain-modulated saturation law can replace the five-term dom_3 interpolation without dependence on g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing g_a alone leaves the response unchanged.",
+          "regime": "Fixed g_b and g_c"
+        },
+        {
+          "expected_behavior": "Response is affine in g_c and saturates with increasing g_b.",
+          "regime": "Nonnegative g_b and g_c"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d9092e9123db43c0266d883c393b846ee3974b59ca1354a3ac9487130ca9c958",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative attenuation law allows a nonzero baseline in dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0 as f_0 approaches zero.",
+          "regime": "Fixed f_1 >= 0"
+        },
+        {
+          "expected_behavior": "The response above baseline decreases reciprocally with an affine function of f_1.",
+          "regime": "Fixed positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bba682af7bbf0b5f9be3cfbd4a37bff80fcefe8adcc4a8abafc552ef34c08a59",
+  "started_at_utc": "2026-11-30T17:43:50.594268+00:00",
+  "ended_at_utc": "2026-11-30T17:45:47.660869+00:00"
+}

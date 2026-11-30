@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a9ab8420dc084534bd00faa95254319d",
+  "run_id": "8199a8b25395c917",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "aa90bb3107369cd28b3aabed80a34ca0d201447fffe38635db2636f1836bad70",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8199a8b25395c917_c0002_0udn7bqt",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a9ab8420dc084534bd00faa95254319d",
+      "attempt_uuid": "69da00a72f204c2d880b97d4e37793de",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_01",
+      "base_theory_sha256": "aa90bb3107369cd28b3aabed80a34ca0d201447fffe38635db2636f1836bad70",
+      "request_sha256": "f9a8fb6acb2e39dcbee96ae711e207af06de66a9a5964e11575d0ea069882209",
+      "known_usage": {
+        "input_tokens": 10860,
+        "cached_input_tokens": 7424,
+        "output_tokens": 784,
+        "scope1_v2_cost_units": 7314.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7314.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b1e0442a0b2305fb16d4cbb336be05e795eddc5528e42ad619e0395d247d8656",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_25__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4829e6e59fa3c26d5cfbbb8e5a36453337447522c936daabb1cece544ad4b24d",
+  "mode": "live",
+  "prompt_tokens": 10860,
+  "uncached_prompt_tokens": 3436,
+  "cached_tokens": 7424,
+  "completion_tokens": 784,
+  "total_tokens": 11644,
+  "proxy_v1_u_025c_1o": 6076,
+  "proxy_v2_u_010c_4o": 7314,
+  "scope1_v2_cost_units": 7314.4,
+  "wall_ms": 27861.94,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains exhibit smooth quadratic onset and saturation. Their different plateau heights motivate shared structure rather than assumed identical coefficients. The near-zero observations support omitting an offset; no sharp boundary or nuisance-feature dependence is evident. The independent fallback preserves the existing historical explanation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aa90bb3107369cd28b3aabed80a34ca0d201447fffe38635db2636f1836bad70",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the donor's quadratic-onset saturation structure to dom_1, allowing domain-specific fitted parameters.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has quadratic onset, approaches a finite plateau, and has no systematic dependence on m_0.",
+          "regime": "Increasing m_1 across its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "aa90bb3107369cd28b3aabed80a34ca0d201447fffe38635db2636f1836bad70",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*m_1**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If cross-domain unification fails historical verification, retain an independent quadratic-onset saturation law for dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically.",
+          "regime": "m_1 approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A with diminishing slope, independently of m_0.",
+          "regime": "Large positive m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f9a8fb6acb2e39dcbee96ae711e207af06de66a9a5964e11575d0ea069882209",
+  "started_at_utc": "2026-11-30T17:49:17.291563+00:00",
+  "ended_at_utc": "2026-11-30T17:49:44.097243+00:00"
+}

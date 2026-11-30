@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "400a14fb4cf24beca5f037f41f801e33",
+  "run_id": "2e17be2cf50723f3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "baa4bf02d382562d257fd37843dadae4e861cfa734a07cb36bafd492c7356f74",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2e17be2cf50723f3_c0005_14d_cgq9",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "400a14fb4cf24beca5f037f41f801e33",
+      "attempt_uuid": "bd6f2d8a56c04cfc8219874925dc9915",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_04",
+      "base_theory_sha256": "baa4bf02d382562d257fd37843dadae4e861cfa734a07cb36bafd492c7356f74",
+      "request_sha256": "ed8914bfb73b146dfa2938a0e68a09aa5333b62e9b5621342f9864c6e6c14391",
+      "known_usage": {
+        "input_tokens": 13743,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2940,
+        "scope1_v2_cost_units": 18360.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18360.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "64ff9978242b9571a9dcf864ec2ba09dc93f17c0cbff4f2b38ed8a9f72ee0511",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ccb1493296c6806cb2a03b75308ae2e235fcd5c8e4c9817af47f1f4745e32561",
+  "mode": "live",
+  "prompt_tokens": 13743,
+  "uncached_prompt_tokens": 5807,
+  "cached_tokens": 7936,
+  "completion_tokens": 2940,
+  "total_tokens": 16683,
+  "proxy_v1_u_025c_1o": 10731,
+  "proxy_v2_u_010c_4o": 18360,
+  "scope1_v2_cost_units": 18360.6,
+  "wall_ms": 89170.03,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Preserve the validated c_01 concept and its existing dependents. The dom_4 observations suggest reciprocal gain modulation, which the donor nodes do not directly express. Historical previews suggest affine gain modulation explains unresolved dom_2 and compresses dom_3's five-term interpolation. These hypotheses require full-history verification; the offset-free current-domain law is preferred before its baseline-augmented alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "baa4bf02d382562d257fd37843dadae4e861cfa734a07cb36bafd492c7356f74",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / (1 + k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturating response is attenuated by an affine denominator in p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response vanishes quadratically as p_0 approaches zero.",
+          "regime": "Fixed nonnegative p_1, small p_0"
+        },
+        {
+          "expected_behavior": "Response saturates with p_0 and decreases with p_1.",
+          "regime": "Large p_0, varying nonnegative p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "baa4bf02d382562d257fd37843dadae4e861cfa734a07cb36bafd492c7356f74",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * g_b) * c_01(g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response follows the established saturation law with affine gain modulation by g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response divided by c_01(g_a) is affine in g_b.",
+          "regime": "Positive g_a across the historical range"
+        },
+        {
+          "expected_behavior": "Response approaches zero quadratically, without an additive baseline.",
+          "regime": "g_a approaching zero at fixed g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "baa4bf02d382562d257fd37843dadae4e861cfa734a07cb36bafd492c7356f74",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "expr_dom_3_9"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * f_2) * c_01(f_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_3 interpolation can be replaced by affine gain modulation of the established saturation law, without dependence on f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing f_0 alone leaves the response unchanged, including through zero.",
+          "regime": "Fixed f_1 and f_2"
+        },
+        {
+          "expected_behavior": "Response saturates with f_1 and is affine in f_2.",
+          "regime": "Nonnegative f_1 and f_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "baa4bf02d382562d257fd37843dadae4e861cfa734a07cb36bafd492c7356f74",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / (1 + k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset-augmented attenuation law tests whether dom_4 requires a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0 as p_0 approaches zero.",
+          "regime": "Fixed nonnegative p_1"
+        },
+        {
+          "expected_behavior": "The baseline-subtracted response decreases reciprocally with an affine function of p_1.",
+          "regime": "Fixed positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ed8914bfb73b146dfa2938a0e68a09aa5333b62e9b5621342f9864c6e6c14391",
+  "started_at_utc": "2026-11-30T17:44:50.518355+00:00",
+  "ended_at_utc": "2026-11-30T17:46:16.590033+00:00"
+}

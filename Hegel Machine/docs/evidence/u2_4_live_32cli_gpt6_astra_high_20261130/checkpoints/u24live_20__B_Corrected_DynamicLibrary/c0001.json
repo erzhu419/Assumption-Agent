@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5f7cac58e4ae428bab9c117620dcc5e6",
+  "run_id": "60623c100c7c760b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_60623c100c7c760b_c0001_nagpaiuv",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5f7cac58e4ae428bab9c117620dcc5e6",
+      "attempt_uuid": "e080f4a3c9f348ea9e2469b6e4b51de4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+      "known_usage": {
+        "input_tokens": 9852,
+        "cached_input_tokens": 7936,
+        "output_tokens": 601,
+        "scope1_v2_cost_units": 5113.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5113.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2ab6624b595b501c3fc35bf1198f8552ad25452d4385c42159c089672e627e46",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_20__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "93333fd3791365d17ce9c520f741ff72fa0ead6e256c5aff51bf6422080045d4",
+  "mode": "live",
+  "prompt_tokens": 9852,
+  "uncached_prompt_tokens": 1916,
+  "cached_tokens": 7936,
+  "completion_tokens": 601,
+  "total_tokens": 10453,
+  "proxy_v1_u_025c_1o": 4501,
+  "proxy_v2_u_010c_4o": 5113,
+  "scope1_v2_cost_units": 5113.6,
+  "wall_ms": 21464.71,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This new domain has no donors or historical constraints. The response is approximately proportional to w_p; its mild curvature is small relative to tolerance. Test the zero-baseline law first, then an affine alternative, without adding unsupported w_q dependence or nonlinear structure.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to w_p explains the observed range within tolerance without dependence on w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "Changing w_q does not systematically change the response.",
+          "regime": "Fixed w_p within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response allows a nonzero baseline if its residual improvement justifies the additional parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in w_p produce equal response increments, independently of w_q.",
+          "regime": "Within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+  "started_at_utc": "2026-11-30T17:46:13.345367+00:00",
+  "ended_at_utc": "2026-11-30T17:46:33.774706+00:00"
+}

@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7e5b203279944873a08b74ac1281e18a",
+  "run_id": "20606c9d8c40cf51",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_20606c9d8c40cf51_c0003_5z079bqy",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7e5b203279944873a08b74ac1281e18a",
+      "attempt_uuid": "97d12c21979f4033a176773b05ca94e3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_02",
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "request_sha256": "c0b4ec5b7a547fabc5518d24f1b223b2dda3c3e79a20c2186c8168be8dcb75f2",
+      "known_usage": {
+        "input_tokens": 11979,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2647,
+        "scope1_v2_cost_units": 15424.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15424.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f25b4b5760e1bbd8ab47bf7da3ea9c7c14939a13202aa477e9782f39251cf5aa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_23__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9eba5b62d042e7bde58c4bbe0daa10fdcd228327ddfce8ae422d654f02212f1",
+  "mode": "live",
+  "prompt_tokens": 11979,
+  "uncached_prompt_tokens": 4043,
+  "cached_tokens": 7936,
+  "completion_tokens": 2647,
+  "total_tokens": 14626,
+  "proxy_v1_u_025c_1o": 8674,
+  "proxy_v2_u_010c_4o": 15424,
+  "scope1_v2_cost_units": 15424.6,
+  "wall_ms": 87697.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain shows substantial p_1 modulation, unlike the existing univariate donors, so direct unification is not supported. Response divided by p_0*(1+p_1) generally declines toward larger combined inputs, motivating saturation alternatives after simpler interaction laws. No zero-input measurements establish the baseline, so offset alternatives are included. Existing historical mechanisms remain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*p_0*(1+p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately proportional to a multiplicatively modulated driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero as p_0 approaches zero and increases with p_1 at fixed positive p_0.",
+          "regime": "Nonnegative inputs"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*p_0+B*p_0*p_1+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Independent baseline and modulation gains, with an offset, generalize the proportional interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is affine in either input when the other is fixed; sensitivity to p_1 is proportional to p_0.",
+          "regime": "Observed input range"
+        },
+        {
+          "expected_behavior": "Response approaches c0 independently of p_1.",
+          "regime": "p_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*p_0*(1+p_1)/(1+k1*p_0*(1+p_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to the combined driver explains the declining effective gain at larger inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal values of p_0*(1+p_1) produce equal responses.",
+          "regime": "Nonnegative inputs"
+        },
+        {
+          "expected_behavior": "For positive A and k1, response increases with diminishing slope and approaches A/k1.",
+          "regime": "Large combined driver"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*p_0*(1+p_1)/(1+k1*p_0*(1+p_1))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating combined-driver law may include a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0 as p_0 approaches zero.",
+          "regime": "Small p_0"
+        },
+        {
+          "expected_behavior": "For positive k1, response approaches c0+A/k1.",
+          "regime": "Large combined driver"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c0b4ec5b7a547fabc5518d24f1b223b2dda3c3e79a20c2186c8168be8dcb75f2",
+  "started_at_utc": "2026-11-30T17:48:10.225973+00:00",
+  "ended_at_utc": "2026-11-30T17:49:35.207321+00:00"
+}

@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "fc42af92b2ee4859bb724ab596e1698b",
+  "run_id": "85e42a8e10d278a1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "78afdbcab47029bdd461a7031a40f443324a742dc7db9e83c9f6e010e6d42c6c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_85e42a8e10d278a1_c0003_hgma8pjc",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fc42af92b2ee4859bb724ab596e1698b",
+      "attempt_uuid": "85061626005149198821ff0f755aea6e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_02",
+      "base_theory_sha256": "78afdbcab47029bdd461a7031a40f443324a742dc7db9e83c9f6e010e6d42c6c",
+      "request_sha256": "43f82b75283778a0627123915405f3495de213354dddb78ed760d32695ec7851",
+      "known_usage": {
+        "input_tokens": 12456,
+        "cached_input_tokens": 0,
+        "output_tokens": 1017,
+        "scope1_v2_cost_units": 16524.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16524.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d28201a6d1faaaed76fcb2d3363be75015f537500f0816dfd934ecd187bf7c5e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_08__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe3c138db9ad31e9a3cfab23cdafd82fc8a321938e6dd4388116fd9911daf0e6",
+  "mode": "live",
+  "prompt_tokens": 12456,
+  "uncached_prompt_tokens": 12456,
+  "cached_tokens": 0,
+  "completion_tokens": 1017,
+  "total_tokens": 13473,
+  "proxy_v1_u_025c_1o": 13473,
+  "proxy_v2_u_010c_4o": 16524,
+  "scope1_v2_cost_units": 16524.0,
+  "wall_ms": 33633.37,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain shows strong k_b dependence incompatible with direct reuse of either single-driver donor. An affine amplitude multiplying square-root saturation explains the apparent increase of k_b sensitivity with k_a. The zero-offset form is preferred; the second candidate tests an unidentified baseline because no zero-driver observations are supplied. Both leave the validated historical domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "78afdbcab47029bdd461a7031a40f443324a742dc7db9e83c9f6e010e6d42c6c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B*k_b)*k_a/sqrt(k1 + k_a**2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1e-06,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates smoothly in k_a, with saturation amplitude affine in k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at fixed k_b.",
+          "regime": "k_a approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A + B*k_b.",
+          "regime": "k_a becomes large"
+        },
+        {
+          "expected_behavior": "The response is affine in k_b, with slope B*k_a/sqrt(k1 + k_a**2).",
+          "regime": "Fixed positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "78afdbcab47029bdd461a7031a40f443324a742dc7db9e83c9f6e010e6d42c6c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B*k_b)*k_a/sqrt(k1 + k_a**2) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1e-06,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude-modulated saturation law may require a constant response offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of k_b.",
+          "regime": "k_a approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A + B*k_b + c0.",
+          "regime": "k_a becomes large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "43f82b75283778a0627123915405f3495de213354dddb78ed760d32695ec7851",
+  "started_at_utc": "2026-11-30T17:41:34.099369+00:00",
+  "ended_at_utc": "2026-11-30T17:42:06.669948+00:00"
+}

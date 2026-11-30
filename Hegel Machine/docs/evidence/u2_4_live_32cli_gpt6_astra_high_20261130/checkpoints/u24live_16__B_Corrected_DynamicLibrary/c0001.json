@@ -1,0 +1,179 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "901b290f86d14df48a0becfda9fa7144",
+  "run_id": "99f748ca47dab316",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_99f748ca47dab316_c0001_z0y9dvg2",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "901b290f86d14df48a0becfda9fa7144",
+      "attempt_uuid": "892afdd22a014eb18e138c61a0e41d5c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+      "known_usage": {
+        "input_tokens": 9421,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1010,
+        "scope1_v2_cost_units": 6318.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6318.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "daff698258df8e9338ab08ce6f3a84b96eb5108312759d0bd0a29505306c6aa0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_16__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "36214ddfdf389dec6c9c1c19a66f8176617f98d23325c139b830d2a830ae8918",
+  "mode": "live",
+  "prompt_tokens": 9421,
+  "uncached_prompt_tokens": 1485,
+  "cached_tokens": 7936,
+  "completion_tokens": 1010,
+  "total_tokens": 10431,
+  "proxy_v1_u_025c_1o": 4479,
+  "proxy_v2_u_010c_4o": 6318,
+  "scope1_v2_cost_units": 6318.6,
+  "wall_ms": 28104.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor nodes. Test proportional and affine laws first because the observed range is narrow and tolerance is generous. The decreasing response-to-input ratio also motivates a saturating alternative, distinguishable through measurements near zero and beyond the current range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response may explain the observed narrow range within tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero with constant slope.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Response continues growing proportionally without saturation.",
+          "regime": "c_0 exceeds 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response provides a more accurate local approximation while allowing a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches the fitted baseline c0.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Slope remains constant.",
+          "regime": "c_0 exceeds 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 / (1 + k1 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth saturating response may explain the declining response-to-input ratio without a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero with initial slope A.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "For positive A and k1, slope decreases and response approaches A/k1.",
+          "regime": "k1 * c_0 becomes large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+  "started_at_utc": "2026-11-30T17:43:25.615378+00:00",
+  "ended_at_utc": "2026-11-30T17:43:52.721526+00:00"
+}

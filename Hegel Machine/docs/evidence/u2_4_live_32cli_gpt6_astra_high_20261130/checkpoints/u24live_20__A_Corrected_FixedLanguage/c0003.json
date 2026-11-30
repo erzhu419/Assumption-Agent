@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d572a64e874341e8963865d7b630dcd1",
+  "run_id": "e92122ad6ad99c61",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e92122ad6ad99c61_c0003_87e89z1b",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d572a64e874341e8963865d7b630dcd1",
+      "attempt_uuid": "fe42b3e2c5754a4f98e1c5cf796b56a5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_02",
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "request_sha256": "050a4978fa35a47931149266b083cafd4a173f8bd2e1e881795cb1833346c620",
+      "known_usage": {
+        "input_tokens": 11358,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1799,
+        "scope1_v2_cost_units": 11872.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11872.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9c75ad9a0de8dd81fc825fed0d7778075d9c574cf75b9db916513068748dd5e8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_20__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "13b14935d82e12e5e97485b5dbb6a925ac27e6c005860a11417e575b082e439e",
+  "mode": "live",
+  "prompt_tokens": 11358,
+  "uncached_prompt_tokens": 3934,
+  "cached_tokens": 7424,
+  "completion_tokens": 1799,
+  "total_tokens": 13157,
+  "proxy_v1_u_025c_1o": 7589,
+  "proxy_v2_u_010c_4o": 11872,
+  "scope1_v2_cost_units": 11872.4,
+  "wall_ms": 58308.84,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Nearby f_0 values show substantial response changes with f_1, supporting an interaction absent from either donor's single-feature law. Specializing dom_2 preserves both historical explanations. Candidates test proportional modulation first, then a baseline, then smooth saturation; the current positive driver range does not establish the zero-driver limit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*f_0 + B*f_0*f_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to f_0, with gain modulated linearly by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "f_0 approaches zero at fixed f_1"
+        },
+        {
+          "expected_behavior": "The slope with respect to f_1 is proportional to f_0.",
+          "regime": "Vary f_1 at several fixed positive f_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*f_0 + B*f_0*f_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline may supplement the multiplicatively modulated response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the common baseline c0 independently of f_1.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response remains affine in f_1, with slope proportional to f_0.",
+          "regime": "Fixed positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A*f_0 + B*f_0*f_1)/(1 + k1*f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The modulated response may exhibit smooth saturation as f_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and reduces locally to f_0*(A+B*f_1).",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "For positive k1, the response approaches (A+B*f_1)/k1 rather than growing indefinitely.",
+          "regime": "Large positive f_0 at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "050a4978fa35a47931149266b083cafd4a173f8bd2e1e881795cb1833346c620",
+  "started_at_utc": "2026-11-30T17:46:45.627940+00:00",
+  "ended_at_utc": "2026-11-30T17:47:41.748424+00:00"
+}

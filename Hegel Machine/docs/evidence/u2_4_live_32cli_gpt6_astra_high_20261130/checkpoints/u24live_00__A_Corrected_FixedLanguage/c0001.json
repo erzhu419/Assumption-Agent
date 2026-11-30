@@ -1,0 +1,257 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f755428e1c674b0c8d5d4d1da48d2c8c",
+  "run_id": "d4a7073634c6a80b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d4a7073634c6a80b_c0001_dri3f69p",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f755428e1c674b0c8d5d4d1da48d2c8c",
+      "attempt_uuid": "a44b466ff7f24ea88cb9724da2efb8aa",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a380174280a4fac52d6747603f5a770df0d286a962f054e1c9133bb086a91abf",
+      "known_usage": {
+        "input_tokens": 9956,
+        "cached_input_tokens": 0,
+        "output_tokens": 3789,
+        "scope1_v2_cost_units": 25112.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25112.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1fa80c7ea1e0ed8347e148616c38b1cf44ac6c7e311cbdd76c04f1d7f4c8290e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_00__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "efff587c716dccae6690e1148d10a5b1a0261dc9c556d48e6b021bbcb745b516",
+  "mode": "live",
+  "prompt_tokens": 9956,
+  "uncached_prompt_tokens": 9956,
+  "cached_tokens": 0,
+  "completion_tokens": 3789,
+  "total_tokens": 13745,
+  "proxy_v1_u_025c_1o": 13745,
+  "proxy_v2_u_010c_4o": 25112,
+  "scope1_v2_cost_units": 25112.0,
+  "wall_ms": 147077.54,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth rise, a maximum near m_0=1.4, and gradual decline, with no evident m_1 dependence or sharp boundary. Positive rational denominators provide nonsingular whole-range candidates. Simpler forms precede additional curvature and an optional baseline; no observations establish the response exactly at zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0/(1+k1*m_0+k2*m_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational rise-and-decay law explains the smooth maximum without dependence on m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response declines smoothly after a single maximum.",
+          "regime": "Beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0/(1+k1*m_0)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "p": [
+          1.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized rational power permits independently adjustable peak location and decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one maximum and an algebraically decaying tail.",
+          "regime": "Positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0/(1+k1*m_0+k2*m_0**2+k3*m_0**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ],
+        "k3": [
+          1e-06,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic denominator captures additional smooth curvature across the entire observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts linearly, peaks once, and eventually decays proportionally to inverse m_0 squared.",
+          "regime": "Positive m_0 extending beyond the observations"
+        },
+        {
+          "expected_behavior": "Changing m_1 at fixed m_0 does not change the response.",
+          "regime": "The observed m_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*m_0/(1+k1*m_0+k2*m_0**2+k3*m_0**3)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ],
+        "k3": [
+          1e-06,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The cubic rational law may include a nonzero baseline not identified by the available positive-driver observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero and returns toward c0 at sufficiently large m_0.",
+          "regime": "Driver values outside the observed interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a380174280a4fac52d6747603f5a770df0d286a962f054e1c9133bb086a91abf",
+  "started_at_utc": "2026-11-30T17:39:29.598459+00:00",
+  "ended_at_utc": "2026-11-30T17:41:52.718043+00:00"
+}

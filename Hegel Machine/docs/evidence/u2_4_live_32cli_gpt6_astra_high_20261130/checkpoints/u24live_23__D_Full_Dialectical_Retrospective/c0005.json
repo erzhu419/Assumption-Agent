@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "bc7b3087b6904ef88a107fd0b79810ce",
+  "run_id": "e375613f9783be4f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "b5f5a51bf47e368549899393312723da0fc9abc3fde38ec1774aea5d74b26b66",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e375613f9783be4f_c0005_wm3u_54x",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bc7b3087b6904ef88a107fd0b79810ce",
+      "attempt_uuid": "8718329b20914052a616fe457ecdd8c4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_04",
+      "base_theory_sha256": "b5f5a51bf47e368549899393312723da0fc9abc3fde38ec1774aea5d74b26b66",
+      "request_sha256": "a25df810b8acd4fd1fc624fe7f1fb9768804f848840e09b1aabceaa53912a9ff",
+      "known_usage": {
+        "input_tokens": 15325,
+        "cached_input_tokens": 7936,
+        "output_tokens": 3624,
+        "scope1_v2_cost_units": 22678.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22678.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e564c039a7ba540cd92bdceafe15690b14b65a68ab2507c0485b424d36317a8b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_23__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff8c7516b9926e82dd5d82b4646d5188cf80a9472fc01d947393355b3128489b",
+  "mode": "live",
+  "prompt_tokens": 15325,
+  "uncached_prompt_tokens": 7389,
+  "cached_tokens": 7936,
+  "completion_tokens": 3624,
+  "total_tokens": 18949,
+  "proxy_v1_u_025c_1o": 12997,
+  "proxy_v2_u_010c_4o": 22678,
+  "scope1_v2_cost_units": 22678.6,
+  "wall_ms": 130248.81,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended driver range reveals a smooth peak followed by approximately exponential decline, not evidence of a sharp boundary. Activation multiplied by decay has the required low-driver linear limit and high-driver turnover. The zero-baseline form is preferred; an offset is a fallback. Other domains remain unchanged because their narrow driver ranges do not establish a shared turnover law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b5f5a51bf47e368549899393312723da0fc9abc3fde38ec1774aea5d74b26b66",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ],
+        "k2": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth activation-times-decay law explains both the earlier nearly linear response and the newly observed turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero linearly, with initial slope A*k1.",
+          "regime": "g_a approaches zero"
+        },
+        {
+          "expected_behavior": "Response has one maximum at log(1+k1/k2)/k1, then decays toward zero.",
+          "regime": "Positive g_a spanning and exceeding the observed peak"
+        },
+        {
+          "expected_behavior": "Changing g_b at fixed g_a does not change the predicted response.",
+          "regime": "Observed g_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b5f5a51bf47e368549899393312723da0fc9abc3fde38ec1774aea5d74b26b66",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ],
+        "k2": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same smooth turnover mechanism may include a constant baseline if historical near-zero measurements require one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0 with initial slope A*k1.",
+          "regime": "g_a approaches zero"
+        },
+        {
+          "expected_behavior": "Response has a single maximum and subsequently approaches c0 from above.",
+          "regime": "Large positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a25df810b8acd4fd1fc624fe7f1fb9768804f848840e09b1aabceaa53912a9ff",
+  "started_at_utc": "2026-11-30T17:49:23.784896+00:00",
+  "ended_at_utc": "2026-11-30T17:51:29.233188+00:00"
+}

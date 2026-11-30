@@ -1,0 +1,210 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7f4762fa1f1c404591cf2315036a60df",
+  "run_id": "d8b53c72d9e24808",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d8b53c72d9e24808_c0001_t6srudb4",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7f4762fa1f1c404591cf2315036a60df",
+      "attempt_uuid": "4e6457c2fe4a45daa026737635ff03ef",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3151b9269a58377451fe376ddde41c2355755af5eb8ea6d57005d4b549fcc7ab",
+      "known_usage": {
+        "input_tokens": 10429,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1936,
+        "scope1_v2_cost_units": 11030.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11030.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6f28f296bd842be312385901cb722ed7d61c9ddb3dafe90092e5c837d9f9076c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_25__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2b5e75b044882224df26de34e96177a7c80b3f0d3804e5bb391f3789e4612e1f",
+  "mode": "live",
+  "prompt_tokens": 10429,
+  "uncached_prompt_tokens": 2493,
+  "cached_tokens": 7936,
+  "completion_tokens": 1936,
+  "total_tokens": 12365,
+  "proxy_v1_u_025c_1o": 6413,
+  "proxy_v2_u_010c_4o": 11030,
+  "scope1_v2_cost_units": 11030.6,
+  "wall_ms": 59259.72,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show approximately quadratic growth near zero and smooth saturation at large d_m, without an evident d_n effect. Ranked alternatives test the simplest saturation law first, then a baseline correction and a flexible onset exponent. No historical batches or donor nodes require reconciliation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * d_m**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows quadratic-onset exponential saturation driven by d_m alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically.",
+          "regime": "d_m approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A, independently of d_n.",
+          "regime": "Large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * d_m**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic-onset saturation may include a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with a quadratic leading correction.",
+          "regime": "d_m approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0.",
+          "regime": "Large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * d_m**p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0001,
+          10.0
+        ],
+        "p": [
+          0.5,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted onset exponent may explain deviations from quadratic exponential saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The leading response scales as A * k * d_m**p.",
+          "regime": "Small positive d_m"
+        },
+        {
+          "expected_behavior": "The remaining gap to A decays as exp(-k * d_m**p), with no dependence on d_n.",
+          "regime": "Large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3151b9269a58377451fe376ddde41c2355755af5eb8ea6d57005d4b549fcc7ab",
+  "started_at_utc": "2026-11-30T17:48:39.004963+00:00",
+  "ended_at_utc": "2026-11-30T17:49:36.718930+00:00"
+}

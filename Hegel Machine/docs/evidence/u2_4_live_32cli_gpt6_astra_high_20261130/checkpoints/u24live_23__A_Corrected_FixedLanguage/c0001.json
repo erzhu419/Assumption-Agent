@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1f5f9224691646fba203f16a05e9e0fe",
+  "run_id": "7175c3f1e543ed5b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7175c3f1e543ed5b_c0001_h7x4enj3",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1f5f9224691646fba203f16a05e9e0fe",
+      "attempt_uuid": "6b175d8a4deb4d8db7057e2b88991040",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9cdc60b20d4ea71653f19777743fe86dba8fdd235faefdf3436fdacc13130f6a",
+      "known_usage": {
+        "input_tokens": 9277,
+        "cached_input_tokens": 0,
+        "output_tokens": 695,
+        "scope1_v2_cost_units": 12057.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12057.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9f1019abdddc7e8272e9c68112878e659691117afbee8202df58d574cf78b612",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_23__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5f53d6143c0d272e64e55ba8d51c17f508721cdd0afa9e37f7af8c92c3ee2434",
+  "mode": "live",
+  "prompt_tokens": 9277,
+  "uncached_prompt_tokens": 9277,
+  "cached_tokens": 0,
+  "completion_tokens": 695,
+  "total_tokens": 9972,
+  "proxy_v1_u_025c_1o": 9972,
+  "proxy_v2_u_010c_4o": 12057,
+  "scope1_v2_cost_units": 12057.0,
+  "wall_ms": 23268.99,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain without donors. Across the narrow observed range, g_a explains the response with only mild curvature; the reported affine RMSE is well below tolerance. A proportional law is the simplest candidate, followed by an offset alternative because zero was not observed. Neither nonlinear structure nor dependence on g_b is presently warranted. The wide guard is provisional, not evidence of verified extrapolation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*g_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to g_a is sufficient at the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to g_a and independent of g_b.",
+          "regime": "Observed g_a range"
+        },
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "g_a approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*g_a+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response allows a baseline if the zero-intercept approximation is insufficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in g_a produce approximately equal response increments, independently of g_b.",
+          "regime": "Observed g_a range"
+        },
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0.",
+          "regime": "g_a approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9cdc60b20d4ea71653f19777743fe86dba8fdd235faefdf3436fdacc13130f6a",
+  "started_at_utc": "2026-11-30T17:47:18.838707+00:00",
+  "ended_at_utc": "2026-11-30T17:47:42.107706+00:00"
+}

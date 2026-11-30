@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9c5e0c7e15de4ed68df98011e92e722f",
+  "run_id": "f202c6b6ac1d0efa",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c5af193f4f96c54e39750fd5a727f99fd5b6fc32994e331693b008337326af7d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f202c6b6ac1d0efa_c0002_di6lzzn0",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9c5e0c7e15de4ed68df98011e92e722f",
+      "attempt_uuid": "ec8a29be24d24143b754f259e5e4f6b1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "c5af193f4f96c54e39750fd5a727f99fd5b6fc32994e331693b008337326af7d",
+      "request_sha256": "07204a36dfd0af137155dede5b7859b2d868cdbb9cefd35783deedf6a6396878",
+      "known_usage": {
+        "input_tokens": 11596,
+        "cached_input_tokens": 0,
+        "output_tokens": 1338,
+        "scope1_v2_cost_units": 16948.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16948.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5b06540db0e077950fb426c65c1fd8d8c3a40edb129ee109c73a549196114162",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_03__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11596,
+  "uncached_prompt_tokens": 11596,
+  "cached_tokens": 0,
+  "completion_tokens": 1338,
+  "total_tokens": 12934,
+  "proxy_v1_u_025c_1o": 12934,
+  "proxy_v2_u_010c_4o": 16948,
+  "scope1_v2_cost_units": 16948.0,
+  "wall_ms": 40558.06,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains exhibit quadratic-onset saturation. Test donor transfer first; dom_1's negative low-driver responses motivate an affine baseline absent from the donor expression. The explicit and reusable alternatives preserve dom_0's validated explanation and predict no nuisance-feature dependence.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c5af193f4f96c54e39750fd5a727f99fd5b6fc32994e331693b008337326af7d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the donor's quadratic-onset saturation law to dom_1.",
+      "falsifiable_predictions": [],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c5af193f4f96c54e39750fd5a727f99fd5b6fc32994e331693b008337326af7d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * q_n**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates smoothly with squared q_n and requires an output offset, without dependence on q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with quadratic leading variation.",
+          "regime": "q_n approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 independently of q_m.",
+          "regime": "Large positive q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c5af193f4f96c54e39750fd5a727f99fd5b6fc32994e331693b008337326af7d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_quad_sat(k1 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic-onset saturation is a reusable mechanism, with domain-specific input scale, amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline, amplitude, and input-scale normalization, both domains follow 1 - exp(-z**2).",
+          "regime": "Across the observed driver ranges in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quad_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "07204a36dfd0af137155dede5b7859b2d868cdbb9cefd35783deedf6a6396878",
+  "started_at_utc": "2026-11-30T17:40:01.121832+00:00",
+  "ended_at_utc": "2026-11-30T17:40:40.742832+00:00"
+}

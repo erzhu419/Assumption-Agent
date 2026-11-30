@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8f2ac0cad5b24815b30bbb8205406315",
+  "run_id": "78b319a040e79a43",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "72c42f669b641de22c1fd0eb5878a7032b05062ca51349778cefd5f2150d4053",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_78b319a040e79a43_c0003_mf3p2i8q",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8f2ac0cad5b24815b30bbb8205406315",
+      "attempt_uuid": "ed4b7c60a0f144539fb0114676b505c1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_02",
+      "base_theory_sha256": "72c42f669b641de22c1fd0eb5878a7032b05062ca51349778cefd5f2150d4053",
+      "request_sha256": "977ff563eb10b60bc2da9b9dc4ff2000f65d79cb2b4e109b81ab8bc40780a9fc",
+      "known_usage": {
+        "input_tokens": 13211,
+        "cached_input_tokens": 7936,
+        "output_tokens": 940,
+        "scope1_v2_cost_units": 9828.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9828.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "211712a59ab7ee7f2fee87ecdd66b5aa8302913609a9fffab3ef789403368a29",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_09__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cad439af8d9128ac423fbeb0fda55c3444e756807347387c87161c27f73596e7",
+  "mode": "live",
+  "prompt_tokens": 13211,
+  "uncached_prompt_tokens": 5275,
+  "cached_tokens": 7936,
+  "completion_tokens": 940,
+  "total_tokens": 14151,
+  "proxy_v1_u_025c_1o": 8199,
+  "proxy_v2_u_010c_4o": 9828,
+  "scope1_v2_cost_units": 9828.6,
+  "wall_ms": 31177.23,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The ratio y/c_01(s_0) appears affine in s_1 across the observed range. This additional driver makes direct donor unification inappropriate. Reusing c_01 without revising it preserves both historical domains; the zero-baseline candidate is preferred for simplicity.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "72c42f669b641de22c1fd0eb5878a7032b05062ca51349778cefd5f2150d4053",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established response law is multiplied by an affine gain controlled by s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response varies affinely with s_1.",
+          "regime": "Fixed s_0"
+        },
+        {
+          "expected_behavior": "Response approaches zero.",
+          "regime": "s_0 approaches zero with bounded s_1"
+        },
+        {
+          "expected_behavior": "The peak location is independent of s_1 for positive gain.",
+          "regime": "Varying s_0 at fixed s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "72c42f669b641de22c1fd0eb5878a7032b05062ca51349778cefd5f2150d4053",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * c_01(s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine modulation of the established response may additionally require a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0 independently of s_1.",
+          "regime": "s_0 approaches zero with bounded s_1"
+        },
+        {
+          "expected_behavior": "Sensitivity to s_1 is proportional to c_01(s_0), decreasing on its descending branch.",
+          "regime": "Larger s_0 within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "977ff563eb10b60bc2da9b9dc4ff2000f65d79cb2b4e109b81ab8bc40780a9fc",
+  "started_at_utc": "2026-11-30T17:43:06.577952+00:00",
+  "ended_at_utc": "2026-11-30T17:43:37.755196+00:00"
+}

@@ -1,0 +1,146 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3678b8f47e9b41d4bc72427e0e6983c8",
+  "run_id": "afd5f08db2e77777",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "3814cd8ea3e4da6d9cc104d738c56ae7815735ec49936479c5fb1719bbb80081",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_afd5f08db2e77777_c0002_k3wov3vy",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3678b8f47e9b41d4bc72427e0e6983c8",
+      "attempt_uuid": "86996492405a47e78a4c9b73f42797d2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_01",
+      "base_theory_sha256": "3814cd8ea3e4da6d9cc104d738c56ae7815735ec49936479c5fb1719bbb80081",
+      "request_sha256": "c70add2c38fa7d63289ea92f89bfb499c79218a93dec10860efd54a1c2c379a4",
+      "known_usage": {
+        "input_tokens": 10928,
+        "cached_input_tokens": 0,
+        "output_tokens": 975,
+        "scope1_v2_cost_units": 14828.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14828.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f3ccf5b6cbded000e56c39500867e84fa0aa45fe9843024aac1d08d649fc1288",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_09__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "eb84b3951ea8ef3e0500a8684df166104745bb1e815efa1c27ab6cd5efb6ae0c",
+  "mode": "live",
+  "prompt_tokens": 10928,
+  "uncached_prompt_tokens": 10928,
+  "cached_tokens": 0,
+  "completion_tokens": 975,
+  "total_tokens": 11903,
+  "proxy_v1_u_025c_1o": 11903,
+  "proxy_v2_u_010c_4o": 14828,
+  "scope1_v2_cost_units": 14828.0,
+  "wall_ms": 34822.94,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains exhibit smooth activation followed by attenuation over comparable driver ranges. Their similar turnover supports testing structural unification first despite differing amplitudes. The smallest-driver observations are compatible with a zero-intercept law, and the largest-driver observations show decay; neither an offset nor a sharp boundary is presently warranted. The fallback preserves the verified historical domain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3814cd8ea3e4da6d9cc104d738c56ae7815735ec49936479c5fb1719bbb80081",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain is compatible with the donor's saturating-activation and exponential-attenuation mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response rises, peaks near the observed turnover, and then declines smoothly with c_1.",
+          "regime": "Increasing positive c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3814cd8ea3e4da6d9cc104d738c56ae7815735ec49936479c5fb1719bbb80081",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*c_1))*exp(-k2*c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ],
+        "k2": [
+          0.0001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If shared-node unification fails verification, retain the same smooth mechanism with independently fitted parameters for dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero with leading behavior A*k1*c_1.",
+          "regime": "c_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Response eventually decays toward zero without additional turning points.",
+          "regime": "c_1 exceeds the observed maximum"
+        },
+        {
+          "expected_behavior": "Response is unchanged.",
+          "regime": "Vary c_0 while holding c_1 fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c70add2c38fa7d63289ea92f89bfb499c79218a93dec10860efd54a1c2c379a4",
+  "started_at_utc": "2026-11-30T17:42:32.393607+00:00",
+  "ended_at_utc": "2026-11-30T17:43:06.025541+00:00"
+}

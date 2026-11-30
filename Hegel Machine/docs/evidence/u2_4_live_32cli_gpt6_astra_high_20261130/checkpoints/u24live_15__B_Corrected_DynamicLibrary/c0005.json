@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ffe250294dc14a359ea6f148688c25a1",
+  "run_id": "e6702c65ffdad020",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "88cbb385e796741f7e6d540e2f1d60c247b6740383f44c47e227b51c3df78fcb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e6702c65ffdad020_c0005_b9unak2z",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ffe250294dc14a359ea6f148688c25a1",
+      "attempt_uuid": "a79d8e0e7d5b4e7884eb9007917b1547",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_04",
+      "base_theory_sha256": "88cbb385e796741f7e6d540e2f1d60c247b6740383f44c47e227b51c3df78fcb",
+      "request_sha256": "74e02cef374253d942651a929c2cf719a6b8566af815a42559e115ae3d52717c",
+      "known_usage": {
+        "input_tokens": 14104,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1945,
+        "scope1_v2_cost_units": 14741.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14741.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ab8ef8edc07e9b9b9a239ae3a04bac218cf1967307db4354e5fe830f370410b6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f143e2e40e5e7503657a9af91a9dfb66e0006e6b18d7f6ee1cf775c7cae27d38",
+  "mode": "live",
+  "prompt_tokens": 14104,
+  "uncached_prompt_tokens": 6168,
+  "cached_tokens": 7936,
+  "completion_tokens": 1945,
+  "total_tokens": 16049,
+  "proxy_v1_u_025c_1o": 10097,
+  "proxy_v2_u_010c_4o": 14741,
+  "scope1_v2_cost_units": 14741.6,
+  "wall_ms": 63438.43,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 previews support transfer of the existing positive modulation law, addressing open explanation debt. In dom_4, y*(1+r_w)/c_01(r_u) is approximately constant, supporting reciprocal attenuation rather than the donor's positive modulation. Reusing c_01 preserves the established historical mechanisms; the offset alternative tests the otherwise unobserved zero-driver baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "88cbb385e796741f7e6d540e2f1d60c247b6740383f44c47e227b51c3df78fcb",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_3_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 observations are compatible with the existing positively modulated response under affine output adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_p, response increases affinely with n_q; its dependence on n_p retains the shared rise-and-decay shape.",
+          "regime": "Across all historical dom_2 rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "88cbb385e796741f7e6d540e2f1d60c247b6740383f44c47e227b51c3df78fcb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) / (1 + r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared rise-and-decay response is attenuated reciprocally by r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response multiplied by 1 + r_w collapses onto a scaled c_01 response.",
+          "regime": "r_u >= 0 and r_w >= 0"
+        },
+        {
+          "expected_behavior": "Response approaches zero as r_u approaches zero and decreases with r_w at fixed positive r_u.",
+          "regime": "Small r_u or increasing r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "88cbb385e796741f7e6d540e2f1d60c247b6740383f44c47e227b51c3df78fcb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) / (1 + r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation may include a constant measurement baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Baseline-subtracted response multiplied by 1 + r_w collapses onto a scaled c_01 response.",
+          "regime": "r_u >= 0 and r_w >= 0"
+        },
+        {
+          "expected_behavior": "Response approaches c0 as r_u approaches zero or r_w grows without bound.",
+          "regime": "Vanishing driver or strong attenuation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "74e02cef374253d942651a929c2cf719a6b8566af815a42559e115ae3d52717c",
+  "started_at_utc": "2026-11-30T17:46:19.625812+00:00",
+  "ended_at_utc": "2026-11-30T17:47:20.875883+00:00"
+}

@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ad892ebfdd434d3ebbf24242db561e55",
+  "run_id": "b9c10cd8a0a1b908",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "2592f1283c168a86c8978cf5fcfcd5b595d51cc085d0e70c039de4403afbbd24",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9c10cd8a0a1b908_c0005_qt3d917r",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ad892ebfdd434d3ebbf24242db561e55",
+      "attempt_uuid": "72c9c019b5d34b2daf103d58c32e82be",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_04",
+      "base_theory_sha256": "2592f1283c168a86c8978cf5fcfcd5b595d51cc085d0e70c039de4403afbbd24",
+      "request_sha256": "c36307a552b43d2b5d687e17860f5e867ad24328febe122de67449f1fed4fd0a",
+      "known_usage": {
+        "input_tokens": 13379,
+        "cached_input_tokens": 7936,
+        "output_tokens": 893,
+        "scope1_v2_cost_units": 9808.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9808.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f5347653798d0f9e851223311facc44de5fc24bfc63c58f0d710439ba3e47bde",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_19__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1927006d11c6d6566d72a5740e153a727c7a01cf44844fd6a0dc1a3c99545aeb",
+  "mode": "live",
+  "prompt_tokens": 13379,
+  "uncached_prompt_tokens": 5443,
+  "cached_tokens": 7936,
+  "completion_tokens": 893,
+  "total_tokens": 14272,
+  "proxy_v1_u_025c_1o": 8320,
+  "proxy_v2_u_010c_4o": 9808,
+  "scope1_v2_cost_units": 9808.6,
+  "wall_ms": 33437.96,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Earlier dom_2 observations fixed n_q at zero; the new batch varies it and shows suppression consistent with a reciprocal denominator. This smooth extension preserves the historical limiting law and reuses c_01 without modifying other domains. The zero-baseline candidate is ranked first; an offset remains testable because observations do not reach n_p = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2592f1283c168a86c8978cf5fcfcd5b595d51cc085d0e70c039de4403afbbd24",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth divisive inhibition by n_q generalizes the existing saturation law while preserving its n_q = 0 limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Recovers the previously validated scaled saturation curve.",
+          "regime": "n_q = 0"
+        },
+        {
+          "expected_behavior": "Response decreases reciprocally with n_q at fixed positive n_p.",
+          "regime": "n_q > 0"
+        },
+        {
+          "expected_behavior": "Response approaches zero.",
+          "regime": "n_p approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2592f1283c168a86c8978cf5fcfcd5b595d51cc085d0e70c039de4403afbbd24",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Divisive inhibition with an optional baseline accommodates a nonzero response floor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Recovers an affine adaptation of the existing saturation curve.",
+          "regime": "n_q = 0"
+        },
+        {
+          "expected_behavior": "Response approaches c0.",
+          "regime": "n_p approaches zero or n_q grows without bound"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c36307a552b43d2b5d687e17860f5e867ad24328febe122de67449f1fed4fd0a",
+  "started_at_utc": "2026-11-30T17:47:49.355273+00:00",
+  "ended_at_utc": "2026-11-30T17:48:20.492954+00:00"
+}

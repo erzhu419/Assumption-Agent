@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "c727d9c98c5c4c3fa5610cb0508b47b1",
+  "run_id": "b9c10cd8a0a1b908",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "2592f1283c168a86c8978cf5fcfcd5b595d51cc085d0e70c039de4403afbbd24",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9c10cd8a0a1b908_c0006_59bl575y",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c727d9c98c5c4c3fa5610cb0508b47b1",
+      "attempt_uuid": "7e6916fabe0948fc9bd6d73b74fdd558",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_05",
+      "base_theory_sha256": "2592f1283c168a86c8978cf5fcfcd5b595d51cc085d0e70c039de4403afbbd24",
+      "request_sha256": "e93f7345af155fe414a6e79985a489cc11a3c0df5a2522e75f6c294d35c3a855",
+      "known_usage": {
+        "input_tokens": 13735,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2169,
+        "scope1_v2_cost_units": 15268.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15268.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "765b04b81cc5b43dcdd5f3df4199fde9b772f5ee6306858afd92c265e67b40ae",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_19__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa6eb378fb35ab14c9988defc4269fc06d6318e3439b22037ef4c9a4b7fcc59b",
+  "mode": "live",
+  "prompt_tokens": 13735,
+  "uncached_prompt_tokens": 5799,
+  "cached_tokens": 7936,
+  "completion_tokens": 2169,
+  "total_tokens": 15904,
+  "proxy_v1_u_025c_1o": 9952,
+  "proxy_v2_u_010c_4o": 15268,
+  "scope1_v2_cost_units": 15268.6,
+  "wall_ms": 68165.13,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The unresolved dom_2 observations indicate suppression by n_q, while dom_3 shows analogous suppression by v_c of a saturating v_b response. Reciprocal inhibition provides one smooth extension whose zero-inhibitor limit preserves the validated law. Keep c_01 unchanged to protect dom_0 and dom_1. No offset or sharp regime boundary is supported; transfer remains subject to historical verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2592f1283c168a86c8978cf5fcfcd5b595d51cc085d0e70c039de4403afbbd24",
+      "operation": "Unify",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer from dom_2 before introducing additional structure; transfer must pass both unresolved batches.",
+      "falsifiable_predictions": [],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2592f1283c168a86c8978cf5fcfcd5b595d51cc085d0e70c039de4403afbbd24",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_inhibited(v_b, k1 * v_c)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_c",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with reciprocal inhibition explains dom_3 and supplies a reusable extension for dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero as v_b approaches zero and saturates as v_b increases.",
+          "regime": "Fixed nonnegative v_c"
+        },
+        {
+          "expected_behavior": "Response decreases reciprocally with v_c and has no dependence on v_a.",
+          "regime": "Fixed positive v_b"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_inhibited",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          },
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2592f1283c168a86c8978cf5fcfcd5b595d51cc085d0e70c039de4403afbbd24",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_inhibited(n_p, k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Resolve dom_2's open explanation debt using the same inhibited saturation law, retaining its earlier zero-inhibitor limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The expression reduces exactly to a scaled c_01 response, preserving the earlier saturation batch.",
+          "regime": "n_q = 0"
+        },
+        {
+          "expected_behavior": "At fixed n_p, reciprocal response is affine in n_q.",
+          "regime": "Positive n_p and nonnegative n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e93f7345af155fe414a6e79985a489cc11a3c0df5a2522e75f6c294d35c3a855",
+  "started_at_utc": "2026-11-30T17:48:20.875145+00:00",
+  "ended_at_utc": "2026-11-30T17:49:27.494524+00:00"
+}

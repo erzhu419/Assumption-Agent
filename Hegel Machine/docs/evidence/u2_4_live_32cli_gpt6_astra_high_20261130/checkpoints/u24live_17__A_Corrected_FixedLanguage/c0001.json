@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "81d819d451674edebcc70a95942e67b2",
+  "run_id": "9426de0b2794bd16",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9426de0b2794bd16_c0001_0m_shb_r",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "81d819d451674edebcc70a95942e67b2",
+      "attempt_uuid": "d564d8c5eda840158a01e3ea9efdf8e8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ffbf7f3f48ff170c73aebca80c9e44ba2614e7efd262c2109bddb4a14074c0ad",
+      "known_usage": {
+        "input_tokens": 8828,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1035,
+        "scope1_v2_cost_units": 6286.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6286.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4c76c8fb9b3a2ff45a7ea3c96813f097d3a79b2396d60864d0601c607aa13962",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_17__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 8828,
+  "uncached_prompt_tokens": 1404,
+  "cached_tokens": 7424,
+  "completion_tokens": 1035,
+  "total_tokens": 9863,
+  "proxy_v1_u_025c_1o": 4295,
+  "proxy_v2_u_010c_4o": 6286,
+  "scope1_v2_cost_units": 6286.4,
+  "wall_ms": 31949.29,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain without donors or historical obligations. Prefer tolerance-sufficient linear descriptions first; the reported affine RMSE is below tolerance. Decreasing response increments motivate saturation as a complementary hypothesis, not an established extrapolation. Near-zero observations permit testing a zero-intercept law but do not establish its boundary value.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law may suffice within the observed tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero linearly.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "The response has constant slope.",
+          "regime": "Across the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*u_x+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine approximation explains the narrow observed range without requiring curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches the fitted intercept c0.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "Equal driver increments produce equal response increments.",
+          "regime": "Across and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*u_x/(1+k1*u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The diminishing increments may reflect smooth rational saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero with initial slope A.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "For positive k1, slope decreases and response approaches A/k1.",
+          "regime": "u_x substantially exceeds the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ffbf7f3f48ff170c73aebca80c9e44ba2614e7efd262c2109bddb4a14074c0ad",
+  "started_at_utc": "2026-11-30T17:44:49.257890+00:00",
+  "ended_at_utc": "2026-11-30T17:45:20.169560+00:00"
+}

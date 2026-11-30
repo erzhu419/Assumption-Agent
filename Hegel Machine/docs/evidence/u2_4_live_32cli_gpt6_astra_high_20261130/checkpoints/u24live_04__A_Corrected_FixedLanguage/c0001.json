@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e257548079b84a5daa322ee9462b939e",
+  "run_id": "bd8bc694b282ca79",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bd8bc694b282ca79_c0001_a3vh2_8s",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e257548079b84a5daa322ee9462b939e",
+      "attempt_uuid": "1e7a5e92678e4964aedd19ae5f54d966",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "56605d94903ec829321607fdcb4945bd4fa300104a406289153df2fc07fbc45a",
+      "known_usage": {
+        "input_tokens": 9946,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2258,
+        "scope1_v2_cost_units": 12296.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12296.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9954348a75db1220778228063f8a2fe3ed2d18f12d1ee9e6b1fb0b1b15a6c32b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_04__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "87ee8958eee51956c5f83cae99e2b5cd082aac479120e5a5baf119d98fd72055",
+  "mode": "live",
+  "prompt_tokens": 9946,
+  "uncached_prompt_tokens": 2522,
+  "cached_tokens": 7424,
+  "completion_tokens": 2258,
+  "total_tokens": 12204,
+  "proxy_v1_u_025c_1o": 6636,
+  "proxy_v2_u_010c_4o": 12296,
+  "scope1_v2_cost_units": 12296.4,
+  "wall_ms": 92846.7,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All 44 observations trace a smooth rise, maximum near v_a=1.3, and gradual decline despite irregular variation in v_b. Saturating activation with exponential attenuation explains this shape parsimoniously without a regime boundary. The zero-baseline candidate comes first; the offset alternative tests the unobserved endpoint behavior.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*v_a))*exp(-k2*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows saturating activation multiplied by exponential attenuation, with no detectable dependence on v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "A single smooth maximum is followed by an approximately exponential decline.",
+          "regime": "Increasing positive v_a"
+        },
+        {
+          "expected_behavior": "Changing v_b does not systematically change the response.",
+          "regime": "Fixed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*v_a))*exp(-k2*v_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same activation\u2013attenuation law may include a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0.",
+          "regime": "v_a approaches zero or becomes very large"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum and is independent of v_b.",
+          "regime": "Positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "56605d94903ec829321607fdcb4945bd4fa300104a406289153df2fc07fbc45a",
+  "started_at_utc": "2026-11-30T17:39:29.693680+00:00",
+  "ended_at_utc": "2026-11-30T17:41:00.671562+00:00"
+}

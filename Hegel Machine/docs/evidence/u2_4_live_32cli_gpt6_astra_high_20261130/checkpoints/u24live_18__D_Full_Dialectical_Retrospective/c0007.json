@@ -1,0 +1,291 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "0ed6d24140e442b0b98f93ed3ecdf7f5",
+  "run_id": "e3e5fa9017ee40c6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "56974c53a18a8831be80bbdc2426b68858cc3611fee206e692a8e8e9d8c8d11d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e3e5fa9017ee40c6_c0007_bgxczuyl",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0ed6d24140e442b0b98f93ed3ecdf7f5",
+      "attempt_uuid": "45d451ab04254b8fae06be8327afbb32",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_06",
+      "base_theory_sha256": "56974c53a18a8831be80bbdc2426b68858cc3611fee206e692a8e8e9d8c8d11d",
+      "request_sha256": "f046441bec6b5b285fcbbbb6ecc54b223af806d13238591745c1b77263ecd23a",
+      "known_usage": {
+        "input_tokens": 14656,
+        "cached_input_tokens": 0,
+        "output_tokens": 3333,
+        "scope1_v2_cost_units": 27988.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27988.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b1a85347bc4d0bd354bb8c5a5b3d249f15ab3ef7fda32054e0c042ce36470c4b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_18__D_Full_Dialectical_Retrospective/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d11ae7feec57098e41c42c5aef395b8a6d793cfa4b3a98ba65340e54b5f29a0f",
+  "mode": "live",
+  "prompt_tokens": 14656,
+  "uncached_prompt_tokens": 14656,
+  "cached_tokens": 0,
+  "completion_tokens": 3333,
+  "total_tokens": 17989,
+  "proxy_v1_u_025c_1o": 17989,
+  "proxy_v2_u_010c_4o": 27988,
+  "scope1_v2_cost_units": 27988.0,
+  "wall_ms": 97256.57,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The driver extends from 0.92 to 5.8, revealing a smooth decline incompatible with monotone saturation. Each candidate must fit both earlier dom_0 batches and the new observations. Near-zero measurements support testing a zero baseline first. Reciprocal inhibition also plausibly explains the unresolved m_1 dependence in dom_2 and the b_w dependence in dom_3; the reusable candidate makes this a testable transfer hypothesis, not an established result.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "56974c53a18a8831be80bbdc2426b68858cc3611fee206e692a8e8e9d8c8d11d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) / (1 + k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating activation with smooth self-inhibition explains both the initial rise and the extended-range decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "k_a approaches zero"
+        },
+        {
+          "expected_behavior": "The response passes through a smooth maximum and eventually decays inversely with k_a when k2 is positive.",
+          "regime": "Large positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "56974c53a18a8831be80bbdc2426b68858cc3611fee206e692a8e8e9d8c8d11d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) / (1 + k2 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset permits a nonzero baseline without introducing a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "k_a approaches zero"
+        },
+        {
+          "expected_behavior": "For positive k2, the activated contribution eventually decays toward the baseline.",
+          "regime": "Large positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "56974c53a18a8831be80bbdc2426b68858cc3611fee206e692a8e8e9d8c8d11d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation is a competing smooth explanation for the decline after activation saturates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "k_a approaches zero"
+        },
+        {
+          "expected_behavior": "For positive k2, the response eventually decays exponentially rather than inversely.",
+          "regime": "Beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "56974c53a18a8831be80bbdc2426b68858cc3611fee206e692a8e8e9d8c8d11d",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_inhibited_activation(k1 * k_a, k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable inhibition operator extends the validated activation concept without changing its existing dependents.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The operator exactly recovers c_01 on its activation input.",
+          "regime": "Zero inhibition input"
+        },
+        {
+          "expected_behavior": "Increasing the inhibition input decreases the response through a reciprocal denominator.",
+          "regime": "Fixed positive activation input"
+        },
+        {
+          "expected_behavior": "An instantiation using m_0 for activation and a positive multiple of m_1 for inhibition should explain both dom_2 batches with one law.",
+          "regime": "Cross-domain transfer to dom_2"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_inhibited_activation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          },
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f046441bec6b5b285fcbbbb6ecc54b223af806d13238591745c1b77263ecd23a",
+  "started_at_utc": "2026-11-30T17:49:15.541951+00:00",
+  "ended_at_utc": "2026-11-30T17:50:50.684971+00:00"
+}

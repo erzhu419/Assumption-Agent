@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e2df5524a20640918ce986f0fd20e9c4",
+  "run_id": "60623c100c7c760b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_60623c100c7c760b_c0003__k000vzu",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e2df5524a20640918ce986f0fd20e9c4",
+      "attempt_uuid": "41e2075eb71b449db23891c06e61e8f2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_02",
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "request_sha256": "35539a2cef96841cc9c2dfdebb7b548dc0698a8ed4e3a4fa5dbd4fe57c368771",
+      "known_usage": {
+        "input_tokens": 11948,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1777,
+        "scope1_v2_cost_units": 11913.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11913.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d80e5831cfc862d9c931aa819fe09954f26036bf891e79195fd4b65dc8ff5977",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_20__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "13b14935d82e12e5e97485b5dbb6a925ac27e6c005860a11417e575b082e439e",
+  "mode": "live",
+  "prompt_tokens": 11948,
+  "uncached_prompt_tokens": 4012,
+  "cached_tokens": 7936,
+  "completion_tokens": 1777,
+  "total_tokens": 13725,
+  "proxy_v1_u_025c_1o": 7773,
+  "proxy_v2_u_010c_4o": 11913,
+  "scope1_v2_cost_units": 11913.6,
+  "wall_ms": 56327.95,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain exhibits substantial f_1-dependent gain, unlike the available single-driver donor laws, so direct unification is not supported. The simplest candidate captures this interaction; alternatives test a baseline and smooth driver saturation. All candidates leave historical domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*f_0 + B*f_0*f_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to f_0, with gain modulated linearly by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero at fixed f_1.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The slope with respect to f_1 is proportional to f_0.",
+          "regime": "Vary f_1 at several fixed f_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*f_0 + B*f_0*f_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The modulated proportional response may include a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches a common baseline c0 independent of f_1.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Response remains affine in f_1.",
+          "regime": "Fixed f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0*(A+B*f_1)/(1+k1*f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth saturating driver response may explain the decrease in normalized gain at larger f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches f_0*(A+B*f_1).",
+          "regime": "k1*f_0 much smaller than one"
+        },
+        {
+          "expected_behavior": "For positive k1, response approaches (A+B*f_1)/k1 rather than growing indefinitely.",
+          "regime": "Large positive f_0 at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "35539a2cef96841cc9c2dfdebb7b548dc0698a8ed4e3a4fa5dbd4fe57c368771",
+  "started_at_utc": "2026-11-30T17:46:48.455040+00:00",
+  "ended_at_utc": "2026-11-30T17:47:43.668255+00:00"
+}

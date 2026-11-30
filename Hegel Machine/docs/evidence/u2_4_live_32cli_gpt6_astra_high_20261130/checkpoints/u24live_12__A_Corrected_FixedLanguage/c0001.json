@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3403d762d9a34201944dac48cbfb717f",
+  "run_id": "c18be0ecb9a5fe26",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c18be0ecb9a5fe26_c0001_fm2bo1c6",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3403d762d9a34201944dac48cbfb717f",
+      "attempt_uuid": "9397fec552ad45a3acaa4362287d61e1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "094bfd346e2ec1a9da5c75e017c88cad3d4e49c31ab0adb8be19ecd7d2d02e23",
+      "known_usage": {
+        "input_tokens": 9846,
+        "cached_input_tokens": 0,
+        "output_tokens": 2786,
+        "scope1_v2_cost_units": 20990.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20990.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d2f8bb1722a7b440e3c7f3176df82eb9a45227924d825e59f83f63f863d16136",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "523bfc6b9d004507192c05ae9019768b61e1d1859df066c747ffd4a9135e9477",
+  "mode": "live",
+  "prompt_tokens": 9846,
+  "uncached_prompt_tokens": 9846,
+  "cached_tokens": 0,
+  "completion_tokens": 2786,
+  "total_tokens": 12632,
+  "proxy_v1_u_025c_1o": 12632,
+  "proxy_v2_u_010c_4o": 20990,
+  "scope1_v2_cost_units": 20990.0,
+  "wall_ms": 96602.58,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only batch shows a smooth rise, a maximum near c_0=1.5, and subsequent decline without an evident c_1 effect or sharp boundary. Activation followed by attenuation plausibly explains the full range. The baseline extension tests endpoint uncertainty; the rational alternative distinguishes an algebraic tail from exponential decay.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))*exp(-k2*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines saturating activation with exponential attenuation; c_1 is unnecessary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum and then decays toward zero.",
+          "regime": "Increasing positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*c_0))*exp(-k2*c_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same activation\u2013attenuation law may require a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline at zero and at sufficiently large c_0.",
+          "regime": "Endpoints of the positive driver range"
+        },
+        {
+          "expected_behavior": "Changing c_1 at fixed c_0 does not change the predicted response.",
+          "regime": "Independent variation of c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0/(1+k1*c_0+k2*c_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational inhibition law is an alternative explanation of the smooth turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The declining tail eventually scales inversely with c_0 rather than exponentially.",
+          "regime": "c_0 substantially exceeds the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "094bfd346e2ec1a9da5c75e017c88cad3d4e49c31ab0adb8be19ecd7d2d02e23",
+  "started_at_utc": "2026-11-30T17:41:34.258307+00:00",
+  "ended_at_utc": "2026-11-30T17:43:07.654881+00:00"
+}

@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "cbcf57d002804fc4922a1262d2fc2cf4",
+  "run_id": "7e740b315147875d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "1cf856e37c3a68b0d0e5b04f5041d295382f5073589389d77cc033a9fb35deb7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7e740b315147875d_c0004_pwgdxzcl",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cbcf57d002804fc4922a1262d2fc2cf4",
+      "attempt_uuid": "db6efcba9d8d461f85fe52351b289434",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_03",
+      "base_theory_sha256": "1cf856e37c3a68b0d0e5b04f5041d295382f5073589389d77cc033a9fb35deb7",
+      "request_sha256": "f72012768225e9d1a91cd1740e104bad40b1b0d0ad1019b3b1d4a03e5d9178d5",
+      "known_usage": {
+        "input_tokens": 12988,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2465,
+        "scope1_v2_cost_units": 15705.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15705.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "797acb7a541b0f53dcea03bfbce3a990185766efaaa3b94ef670a9993879c319",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_12__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b49b4213d8f68758384890252bbad999981c95547cabc7713b95ac15f3d2a20a",
+  "mode": "live",
+  "prompt_tokens": 12988,
+  "uncached_prompt_tokens": 5052,
+  "cached_tokens": 7936,
+  "completion_tokens": 2465,
+  "total_tokens": 15453,
+  "proxy_v1_u_025c_1o": 9501,
+  "proxy_v2_u_010c_4o": 15705,
+  "scope1_v2_cost_units": 15705.6,
+  "wall_ms": 80683.19,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The supplied dom_2 and dom_3 responses divided by c_01 of their respective drivers are approximately affine in the second positive feature. A shared gain-modulation concept therefore addresses both the historical explanation debt and the current observations while leaving validated domains unchanged. Univariate donor transfer alone would omit this modulation. The zero-baseline form is proposed first; full-history verification must establish its adequacy.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1cf856e37c3a68b0d0e5b04f5041d295382f5073589389d77cc033a9fb35deb7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain(h_0, k1 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response follows the validated activation-decay law with affine gain modulation by h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is affine in h_1, with slope proportional to c_01(h_0).",
+          "regime": "Fixed h_0 and varying h_1"
+        },
+        {
+          "expected_behavior": "Response approaches zero as h_0 approaches zero and eventually decays at large h_0.",
+          "regime": "Fixed finite h_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1cf856e37c3a68b0d0e5b04f5041d295382f5073589389d77cc033a9fb35deb7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_gain(n_q, k1 * n_r)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_3 shares the gain-modulated activation-decay mechanism, with n_q driving activation and n_r modulating gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is independent of n_p.",
+          "regime": "Fixed n_q and n_r"
+        },
+        {
+          "expected_behavior": "Response varies affinely with n_r; dividing by c_01(n_q) removes dependence on n_q.",
+          "regime": "Positive n_q"
+        },
+        {
+          "expected_behavior": "Response approaches zero without an additive baseline.",
+          "regime": "n_q approaches zero with finite n_r"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f72012768225e9d1a91cd1740e104bad40b1b0d0ad1019b3b1d4a03e5d9178d5",
+  "started_at_utc": "2026-11-30T17:44:13.888314+00:00",
+  "ended_at_utc": "2026-11-30T17:45:32.488635+00:00"
+}

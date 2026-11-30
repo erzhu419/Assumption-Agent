@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f1ccefa901d14e09849fa00846b0ee92",
+  "run_id": "2622e6f3a6fe29b4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2622e6f3a6fe29b4_c0002_ryl91bd5",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f1ccefa901d14e09849fa00846b0ee92",
+      "attempt_uuid": "032650e70a86436c8cb5d8b303dc283a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_01",
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+      "known_usage": {
+        "input_tokens": 10928,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1198,
+        "scope1_v2_cost_units": 8577.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8577.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "58f0e358a10a8541122d2183dcf2a028acef960642eae18e268c7700f5cf15e6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_30__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ef22518e45ed0cabf494a1bb604b2d1479d97f49a7a76c4cbbeb43cc1ebf0b6d",
+  "mode": "live",
+  "prompt_tokens": 10928,
+  "uncached_prompt_tokens": 2992,
+  "cached_tokens": 7936,
+  "completion_tokens": 1198,
+  "total_tokens": 12126,
+  "proxy_v1_u_025c_1o": 6174,
+  "proxy_v2_u_010c_4o": 8577,
+  "scope1_v2_cost_units": 8577.6,
+  "wall_ms": 39955.88,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical response is nearly affine and increasing, whereas the extended driver range reveals a nearly affine decrease. A unified turnover law preserves both branches; the simpler hinge is ranked first, with a smooth alternative because the transition itself is not resolved. An offset is retained because the historical branch does not extrapolate through zero. Neither batch suggests a necessary f_1 dependence.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*f_0 + B*abs(f_0-k1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.95,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous two-slope law explains both the historical increase and the newly observed decrease.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows the historical increasing affine branch.",
+          "regime": "Below the fitted turnover"
+        },
+        {
+          "expected_behavior": "The response remains approximately affine with negative slope, independently of f_1.",
+          "regime": "Above the fitted turnover"
+        },
+        {
+          "expected_behavior": "The response is continuous but its slope changes abruptly.",
+          "regime": "Near the fitted turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*f_0 + B*sqrt((f_0-k1)**2+k2**2)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.95,
+          1.6
+        ],
+        "k2": [
+          0.0001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth rounded turnover may connect the two approximately affine regimes without a sharp boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The historical increasing and current decreasing branches are recovered to tolerance.",
+          "regime": "Away from the turnover"
+        },
+        {
+          "expected_behavior": "The slope changes continuously over a width controlled by k2.",
+          "regime": "Near the fitted turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+  "started_at_utc": "2026-11-30T17:50:51.661829+00:00",
+  "ended_at_utc": "2026-11-30T17:51:28.930757+00:00"
+}

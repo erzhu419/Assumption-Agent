@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "719318316c2246eab12265661941ef30",
+  "run_id": "56c3b51e38c33208",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_56c3b51e38c33208_c0002_fc6nsoge",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "719318316c2246eab12265661941ef30",
+      "attempt_uuid": "fcebb4eff76c453498758e295e2fef13",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_01",
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+      "known_usage": {
+        "input_tokens": 10919,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1433,
+        "scope1_v2_cost_units": 9508.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9508.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0fae917bf935259d7cac7a8fe6d7501b31c66dc9fe665c622f0300f1c0e72fc0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_28__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a68e411ed94ca387f0eec07db88902e592e0fe3afd7a72ab8df5b72bfc6c95c5",
+  "mode": "live",
+  "prompt_tokens": 10919,
+  "uncached_prompt_tokens": 2983,
+  "cached_tokens": 7936,
+  "completion_tokens": 1433,
+  "total_tokens": 12352,
+  "proxy_v1_u_025c_1o": 6400,
+  "proxy_v2_u_010c_4o": 9508,
+  "scope1_v2_cost_units": 9508.6,
+  "wall_ms": 47890.69,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical response rises nearly linearly, whereas the extended driver range shows a nearly linear decline. A single turnover law can preserve both regimes without separate domain patches. The offset candidate accommodates the historical nonzero intercept; the smooth candidate tests whether an apparent kink is merely an unresolved transition. No dependence on m_1 is supported by the supplied pattern.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0 + B*(m_0-k1+abs(m_0-k1))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.1,
+          1.76
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous broken-slope law explains the rising historical regime and declining current regime without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly before a turnover and declines approximately linearly afterward.",
+          "regime": "Across the historical and current m_0 ranges"
+        },
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "m_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*m_0 + B*(m_0-k1+abs(m_0-k1))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.1,
+          1.76
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset continuous broken-slope law retains the historical intercept while explaining the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both observed regimes remain approximately affine, joined continuously at an inferred turnover.",
+          "regime": "Full observed m_0 range"
+        },
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily zero.",
+          "regime": "m_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*m_0 + B*(m_0-k1+sqrt((m_0-k1)**2+k2**2))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.1,
+          1.76
+        ],
+        "k2": [
+          0.0001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth rounded turnover can explain both nearly linear regimes without asserting a sharp boundary in the unsampled transition.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope changes continuously through a rounded maximum rather than jumping at a cusp.",
+          "regime": "Near m_0 = k1"
+        },
+        {
+          "expected_behavior": "The response approaches approximately affine rising and declining branches away from the turnover.",
+          "regime": "Distances from k1 large relative to k2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+  "started_at_utc": "2026-11-30T17:50:24.685867+00:00",
+  "ended_at_utc": "2026-11-30T17:51:11.023256+00:00"
+}

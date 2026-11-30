@@ -1,0 +1,280 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "8b0066ead84a41f584544eb4e15baa84",
+  "run_id": "8b2204dc1e83de40",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "9ca397a2349f110ff899ccf71b49f3a771c7fadf9f8f530c90fcb386e42eda2a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b2204dc1e83de40_c0007_y6ub2z82",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8b0066ead84a41f584544eb4e15baa84",
+      "attempt_uuid": "7d7d5dd43f41499ca3449fd10b57b4d3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_06",
+      "base_theory_sha256": "9ca397a2349f110ff899ccf71b49f3a771c7fadf9f8f530c90fcb386e42eda2a",
+      "request_sha256": "ff81422045212c8779cded3ad4d7b4bdeb15b20026b6e53d1ad63cf6ebaf9fa1",
+      "known_usage": {
+        "input_tokens": 14669,
+        "cached_input_tokens": 7936,
+        "output_tokens": 3985,
+        "scope1_v2_cost_units": 23466.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23466.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a941ee379601db2f4db38de59e657631cd361716d5bd3186af5a7e0dfe5fb848",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48a8122006a69568a37bd83c4dbb418c61ae5707eb8d8921e0ec03b1cb438cef",
+  "mode": "live",
+  "prompt_tokens": 14669,
+  "uncached_prompt_tokens": 6733,
+  "cached_tokens": 7936,
+  "completion_tokens": 3985,
+  "total_tokens": 18654,
+  "proxy_v1_u_025c_1o": 12702,
+  "proxy_v2_u_010c_4o": 23466,
+  "scope1_v2_cost_units": 23466.6,
+  "wall_ms": 139441.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended dom_0 range reveals a smooth turnover, supporting rational attenuation rather than a sharp regime boundary. Its near-zero behavior supports an offset-free law. The same operator offers a coherent explanation of dom_2's previously unresolved suppression by g_b and a testable compression of sparse dom_3 data. The first patch is the standalone dom_0 candidate; the operator and subsequent instantiations provide the shared-law extension. All require historical re-verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9ca397a2349f110ff899ccf71b49f3a771c7fadf9f8f530c90fcb386e42eda2a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x)) / (1 + k2 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Smooth saturation with weak rational attenuation explains both the earlier rise and the newly observed decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "The response declines smoothly after a maximum rather than approaching a positive plateau.",
+          "regime": "u_x beyond the observed rising regime"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9ca397a2349f110ff899ccf71b49f3a771c7fadf9f8f530c90fcb386e42eda2a",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_quenched(k1 * u_x, k2 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable saturation-and-inhibition operator can represent self-attenuation and attenuation by a separate observed driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With inhibition held fixed, activation produces a saturating rise; with activation held fixed, inhibition reduces output reciprocally.",
+          "regime": "Nonnegative activation and inhibition"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quenched",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          },
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9ca397a2349f110ff899ccf71b49f3a771c7fadf9f8f530c90fcb386e42eda2a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_quenched(k1 * g_a, k2 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch reflects inhibition by g_b rather than a failure of saturation in g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The earlier saturation curve is recovered.",
+          "regime": "g_b equals zero"
+        },
+        {
+          "expected_behavior": "At fixed positive g_a, reciprocal output increases linearly with g_b.",
+          "regime": "Increasing nonnegative g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9ca397a2349f110ff899ccf71b49f3a771c7fadf9f8f530c90fcb386e42eda2a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "expr_dom_3_29"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_quenched(k1 * f_1, k2 * f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 observations may share saturation in f_1 and rational inhibition by f_2, without dependence on f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output rises toward saturation with f_1 and decreases with f_2.",
+          "regime": "Independent variation of positive f_1 and f_2"
+        },
+        {
+          "expected_behavior": "Changing f_0 has no effect when f_1 and f_2 are held fixed.",
+          "regime": "Controlled variation of f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff81422045212c8779cded3ad4d7b4bdeb15b20026b6e53d1ad63cf6ebaf9fa1",
+  "started_at_utc": "2026-11-30T17:48:10.149678+00:00",
+  "ended_at_utc": "2026-11-30T17:50:24.761643+00:00"
+}

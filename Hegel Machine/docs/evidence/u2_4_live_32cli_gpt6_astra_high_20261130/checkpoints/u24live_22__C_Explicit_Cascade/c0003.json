@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "441a94ad931a4503a0c7b03663740313",
+  "run_id": "b6a86e5ee73aa6c9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "d67d131ef95a77ee23c7dc2d8d081f0df0f8d0f1b9276276cccb1740fc127b18",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b6a86e5ee73aa6c9_c0003_mb68o9u0",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "441a94ad931a4503a0c7b03663740313",
+      "attempt_uuid": "28884c49a9bd476e98a78c02f969eda3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_02",
+      "base_theory_sha256": "d67d131ef95a77ee23c7dc2d8d081f0df0f8d0f1b9276276cccb1740fc127b18",
+      "request_sha256": "ed5d41afe5b91cc6bfed5009c6ab88d225f47f0c7f42b975f95e7043ec33eca3",
+      "known_usage": {
+        "input_tokens": 11987,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2464,
+        "scope1_v2_cost_units": 14700.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14700.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "370fa1d0687c52d68abec18bd22bd61d7ecf0817775d03d16b78c69b2c66cad4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_22__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "faa2ce46d03aed0ec4c7880f93978a2d6c3d927be1b285e1c2e1dc70b5ef9e9b",
+  "mode": "live",
+  "prompt_tokens": 11987,
+  "uncached_prompt_tokens": 4051,
+  "cached_tokens": 7936,
+  "completion_tokens": 2464,
+  "total_tokens": 14451,
+  "proxy_v1_u_025c_1o": 8499,
+  "proxy_v2_u_010c_4o": 14700,
+  "scope1_v2_cost_units": 14700.6,
+  "wall_ms": 84791.32,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain shows substantial v_b-dependent gain, unlike the existing one-driver donor structures, so direct unification is not supported. Candidates progress from a bilinear approximation to smooth saturation, with baseline and saturation-shape alternatives. Existing domains remain unchanged, preserving their historical explanations. No observations at zero or beyond the narrow driver range establish the baseline or asymptotic form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d67d131ef95a77ee23c7dc2d8d081f0df0f8d0f1b9276276cccb1740fc127b18",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*v_a + B*v_a*v_b",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain has a driver response whose gain depends linearly on v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero as v_a approaches zero; sensitivity to v_b grows proportionally to v_a.",
+          "regime": "Nonnegative v_a at fixed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d67d131ef95a77ee23c7dc2d8d081f0df0f8d0f1b9276276cccb1740fc127b18",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "v_a*(A+B*v_b)/(1+k1*v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating driver response with v_b-dependent gain explains the apparent decline in response per unit v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is approximately bilinear near zero and approaches a finite plateau if k1 is positive.",
+          "regime": "Increasing nonnegative v_a at fixed v_b"
+        },
+        {
+          "expected_behavior": "Response remains affine in v_b.",
+          "regime": "Fixed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d67d131ef95a77ee23c7dc2d8d081f0df0f8d0f1b9276276cccb1740fc127b18",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "v_a*(A+B*v_b)/(1+k1*v_a)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating interaction may include a nonzero baseline not identified by the observed positive driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0 independently of v_b.",
+          "regime": "v_a approaching zero"
+        },
+        {
+          "expected_behavior": "For positive k1, the departure from the plateau decays inversely with v_a.",
+          "regime": "Large v_a at fixed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d67d131ef95a77ee23c7dc2d8d081f0df0f8d0f1b9276276cccb1740fc127b18",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A+B*v_b)*(1-exp(-k1*v_a))/k1+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation is an alternative to rational saturation, with the same affine modulation by v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0 near zero and approaches its large-driver plateau exponentially rather than algebraically.",
+          "regime": "Nonnegative v_a at fixed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ed5d41afe5b91cc6bfed5009c6ab88d225f47f0c7f42b975f95e7043ec33eca3",
+  "started_at_utc": "2026-11-30T17:47:36.303510+00:00",
+  "ended_at_utc": "2026-11-30T17:48:58.794547+00:00"
+}

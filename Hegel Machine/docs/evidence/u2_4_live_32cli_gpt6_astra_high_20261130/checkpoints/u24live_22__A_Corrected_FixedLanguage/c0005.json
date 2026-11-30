@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "c92f796b344a4dbcb1968a8cd7cf5233",
+  "run_id": "518b9afe49be36d3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "bae3f1a2f7101afa6e5561affacb6ed879cd38f236f88946f802e21dd2bb2d27",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_518b9afe49be36d3_c0005_rgb5frzk",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c92f796b344a4dbcb1968a8cd7cf5233",
+      "attempt_uuid": "ba10630ca67c4047aec2e6971828df63",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "bae3f1a2f7101afa6e5561affacb6ed879cd38f236f88946f802e21dd2bb2d27",
+      "request_sha256": "ff47418fc272e3c77be109d372cbd7b2e8532511f37563f28663f48b367f565e",
+      "known_usage": {
+        "input_tokens": 13869,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2681,
+        "scope1_v2_cost_units": 17911.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17911.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a1eaceb248934bff3bd883eee57b5cdc30e089c444f3b33953ea8b7eb52a318e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_22__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 13869,
+  "uncached_prompt_tokens": 6445,
+  "cached_tokens": 7424,
+  "completion_tokens": 2681,
+  "total_tokens": 16550,
+  "proxy_v1_u_025c_1o": 10982,
+  "proxy_v2_u_010c_4o": 17911,
+  "scope1_v2_cost_units": 17911.4,
+  "wall_ms": 86132.63,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended driver range reveals a smooth maximum near h_0=1.2 followed by sustained decline, not a sharp boundary. Both proposed families recover approximately linear behavior over the historical small-driver range. Near-zero observations favor a zero baseline; offset variants are fallbacks. Other domains remain unchanged because their narrow ranges do not establish the same attenuation law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bae3f1a2f7101afa6e5561affacb6ed879cd38f236f88946f802e21dd2bb2d27",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*exp(-k1*h_0)*(1-exp(-k2*h_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains both the initial near-linear response and the newly observed peak and decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero linearly with slope A*k2.",
+          "regime": "h_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Response peaks at log(1+k2/k1)/k2 and then decays toward zero.",
+          "regime": "Positive h_0 spanning and exceeding the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bae3f1a2f7101afa6e5561affacb6ed879cd38f236f88946f802e21dd2bb2d27",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0*exp(-k1*h_0)/(1+k2*h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation combined with exponential attenuation provides an alternative smooth explanation across the entire driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero with initial slope A.",
+          "regime": "h_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Response declines toward zero after a single positive-driver maximum, independently of h_1.",
+          "regime": "Large positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bae3f1a2f7101afa6e5561affacb6ed879cd38f236f88946f802e21dd2bb2d27",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*exp(-k1*h_0)*(1-exp(-k2*h_0))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating-rise and attenuation mechanism may include a constant background if required by historical verification.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches the same background c0 at zero and asymptotically at large positive driver values.",
+          "regime": "h_0 approaches zero or becomes large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bae3f1a2f7101afa6e5561affacb6ed879cd38f236f88946f802e21dd2bb2d27",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*h_0*exp(-k1*h_0)/(1+k2*h_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation and attenuation may require a constant background rather than an exactly zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0 at both driver extremes and retains a single intervening maximum.",
+          "regime": "Nonnegative h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff47418fc272e3c77be109d372cbd7b2e8532511f37563f28663f48b367f565e",
+  "started_at_utc": "2026-11-30T17:48:25.490110+00:00",
+  "ended_at_utc": "2026-11-30T17:49:49.020707+00:00"
+}
