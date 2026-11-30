@@ -1,0 +1,317 @@
+{
+  "base_seed": 20261201,
+  "fitter_mechanics_disclosure": {
+    "attribution_errata": "Unique 'nonlinear optimization local-minimum breakthrough' attribution is withdrawn: the 4 discordant worlds between FullHegel (32/32) and ZeroToken v1 (28/32, binary paired exact sign p = 0.125) are fully explained by reusing the validated T0 (D, b) prior (0/4 -> 4/4).",
+    "fitter_function": "fit_single_calibration_ir_family",
+    "parameterization_policy": "two_stage_fixed_diag_bias_then_coupled_nonlinear_lsq",
+    "technical_note": "fit_single_calibration_ir_family fixes (D, b) first (using prior_ir.(diag_d, bias_b) when prior_ir is provided, or pooled channelwise linear regression when prior_ir=None) and then optimizes (M, q) conditional on fixed (D, b) rather than performing simultaneous global optimization over (D, b, M, q). On w20-w23 (nonlinear_warp_calibration + in_scope_refutation), P1 and P2 have |c| > 1e-4 inside ker(M) while P3 excites (M, q); pooling P1+P2+P3 with prior_ir=None biases (D, b) so nonlinear_warp_calibration exceeds P1/P2 tolerance (0.08), whereas passing validated T0 prior_ir preserves exact (D, b) and passes P1-P4 on 4/4 worlds."
+  },
+  "per_world_ablation": [
+    {
+      "n_channels": 3,
+      "planned_challenge_type": "in_scope_refutation",
+      "prior_ir_none": {
+        "nonlinear_warp_direct_fit": {
+          "all_p1_to_p4_passed": false,
+          "p1_ir_rmse": 0.103835,
+          "p1_passed": false,
+          "p1_subprocess_rmse": 0.103835,
+          "p2_ir_rmse": 0.086426,
+          "p2_passed": false,
+          "p2_subprocess_rmse": 0.086426,
+          "p3_ir_rmse": 0.073325,
+          "p3_passed": true,
+          "p3_subprocess_rmse": 0.073325,
+          "p4_ir_rmse": 0.072654,
+          "p4_passed": true,
+          "p4_subprocess_rmse": 0.072654
+        },
+        "pooled_selector_result": {
+          "chosen_ir_kind": "diagonal_calibration",
+          "matches_sealed_v1_zerotoken": true,
+          "p1_retained_passed": true,
+          "p2_retained_passed": true,
+          "p4_normalized_loss": 3.860404,
+          "p4_passed": false,
+          "p4_rmse": 0.308832,
+          "shared_ir_modified": false
+        }
+      },
+      "prior_ir_validated_t0": {
+        "nonlinear_warp_direct_fit": {
+          "all_p1_to_p4_passed": true,
+          "p1_ir_rmse": 0.003557,
+          "p1_passed": true,
+          "p1_subprocess_rmse": 0.003557,
+          "p2_ir_rmse": 0.002728,
+          "p2_passed": true,
+          "p2_subprocess_rmse": 0.002728,
+          "p3_ir_rmse": 0.003075,
+          "p3_passed": true,
+          "p3_subprocess_rmse": 0.003075,
+          "p4_ir_rmse": 0.003914,
+          "p4_passed": true,
+          "p4_subprocess_rmse": 0.003914
+        },
+        "pooled_selector_result": {
+          "chosen_ir_kind": "nonlinear_warp_calibration",
+          "p1_retained_passed": true,
+          "p2_retained_passed": true,
+          "p4_normalized_loss": 0.048921,
+          "p4_passed": true,
+          "p4_rmse": 0.003914,
+          "shared_ir_modified": true
+        }
+      },
+      "sealed_v1_reference": {
+        "frozen_t0_p4_rmse": 0.308832,
+        "hegel_p4_passed": true,
+        "hegel_p4_rmse": 0.003914,
+        "ordinary_v1_flawed_p4_rmse": 0.308233,
+        "zerotoken_v1_chosen_ir_kind": "diagonal_calibration",
+        "zerotoken_v1_p4_passed": false,
+        "zerotoken_v1_p4_rmse": 0.308832
+      },
+      "seed": 20269381,
+      "stratum": "nonlinear_warp_calibration",
+      "tolerance": 0.08,
+      "world_id": "m11_4b_conf_w20_s20269381",
+      "world_index": 20
+    },
+    {
+      "n_channels": 4,
+      "planned_challenge_type": "in_scope_refutation",
+      "prior_ir_none": {
+        "nonlinear_warp_direct_fit": {
+          "all_p1_to_p4_passed": false,
+          "p1_ir_rmse": 0.087171,
+          "p1_passed": false,
+          "p1_subprocess_rmse": 0.087171,
+          "p2_ir_rmse": 0.077108,
+          "p2_passed": true,
+          "p2_subprocess_rmse": 0.077108,
+          "p3_ir_rmse": 0.080897,
+          "p3_passed": false,
+          "p3_subprocess_rmse": 0.080897,
+          "p4_ir_rmse": 0.084001,
+          "p4_passed": false,
+          "p4_subprocess_rmse": 0.084001
+        },
+        "pooled_selector_result": {
+          "chosen_ir_kind": "diagonal_calibration",
+          "matches_sealed_v1_zerotoken": true,
+          "p1_retained_passed": true,
+          "p2_retained_passed": true,
+          "p4_normalized_loss": 5.147978,
+          "p4_passed": false,
+          "p4_rmse": 0.411838,
+          "shared_ir_modified": false
+        }
+      },
+      "prior_ir_validated_t0": {
+        "nonlinear_warp_direct_fit": {
+          "all_p1_to_p4_passed": true,
+          "p1_ir_rmse": 0.003211,
+          "p1_passed": true,
+          "p1_subprocess_rmse": 0.003211,
+          "p2_ir_rmse": 0.003028,
+          "p2_passed": true,
+          "p2_subprocess_rmse": 0.003028,
+          "p3_ir_rmse": 0.003359,
+          "p3_passed": true,
+          "p3_subprocess_rmse": 0.003359,
+          "p4_ir_rmse": 0.003719,
+          "p4_passed": true,
+          "p4_subprocess_rmse": 0.003719
+        },
+        "pooled_selector_result": {
+          "chosen_ir_kind": "nonlinear_warp_calibration",
+          "p1_retained_passed": true,
+          "p2_retained_passed": true,
+          "p4_normalized_loss": 0.046491,
+          "p4_passed": true,
+          "p4_rmse": 0.003719,
+          "shared_ir_modified": true
+        }
+      },
+      "sealed_v1_reference": {
+        "frozen_t0_p4_rmse": 0.411838,
+        "hegel_p4_passed": true,
+        "hegel_p4_rmse": 0.003719,
+        "ordinary_v1_flawed_p4_rmse": 0.412668,
+        "zerotoken_v1_chosen_ir_kind": "diagonal_calibration",
+        "zerotoken_v1_p4_passed": false,
+        "zerotoken_v1_p4_rmse": 0.411838
+      },
+      "seed": 20269790,
+      "stratum": "nonlinear_warp_calibration",
+      "tolerance": 0.08,
+      "world_id": "m11_4b_conf_w21_s20269790",
+      "world_index": 21
+    },
+    {
+      "n_channels": 4,
+      "planned_challenge_type": "in_scope_refutation",
+      "prior_ir_none": {
+        "nonlinear_warp_direct_fit": {
+          "all_p1_to_p4_passed": false,
+          "p1_ir_rmse": 0.092409,
+          "p1_passed": false,
+          "p1_subprocess_rmse": 0.092409,
+          "p2_ir_rmse": 0.078016,
+          "p2_passed": true,
+          "p2_subprocess_rmse": 0.078016,
+          "p3_ir_rmse": 0.076553,
+          "p3_passed": true,
+          "p3_subprocess_rmse": 0.076553,
+          "p4_ir_rmse": 0.083146,
+          "p4_passed": false,
+          "p4_subprocess_rmse": 0.083146
+        },
+        "pooled_selector_result": {
+          "chosen_ir_kind": "diagonal_calibration",
+          "matches_sealed_v1_zerotoken": true,
+          "p1_retained_passed": true,
+          "p2_retained_passed": true,
+          "p4_normalized_loss": 9.421166,
+          "p4_passed": false,
+          "p4_rmse": 0.753693,
+          "shared_ir_modified": false
+        }
+      },
+      "prior_ir_validated_t0": {
+        "nonlinear_warp_direct_fit": {
+          "all_p1_to_p4_passed": true,
+          "p1_ir_rmse": 0.002963,
+          "p1_passed": true,
+          "p1_subprocess_rmse": 0.002963,
+          "p2_ir_rmse": 0.002471,
+          "p2_passed": true,
+          "p2_subprocess_rmse": 0.002471,
+          "p3_ir_rmse": 0.004299,
+          "p3_passed": true,
+          "p3_subprocess_rmse": 0.004299,
+          "p4_ir_rmse": 0.003813,
+          "p4_passed": true,
+          "p4_subprocess_rmse": 0.003813
+        },
+        "pooled_selector_result": {
+          "chosen_ir_kind": "nonlinear_warp_calibration",
+          "p1_retained_passed": true,
+          "p2_retained_passed": true,
+          "p4_normalized_loss": 0.047667,
+          "p4_passed": true,
+          "p4_rmse": 0.003813,
+          "shared_ir_modified": true
+        }
+      },
+      "sealed_v1_reference": {
+        "frozen_t0_p4_rmse": 0.753693,
+        "hegel_p4_passed": true,
+        "hegel_p4_rmse": 0.003813,
+        "ordinary_v1_flawed_p4_rmse": 0.753333,
+        "zerotoken_v1_chosen_ir_kind": "diagonal_calibration",
+        "zerotoken_v1_p4_passed": false,
+        "zerotoken_v1_p4_rmse": 0.753693
+      },
+      "seed": 20270199,
+      "stratum": "nonlinear_warp_calibration",
+      "tolerance": 0.08,
+      "world_id": "m11_4b_conf_w22_s20270199",
+      "world_index": 22
+    },
+    {
+      "n_channels": 5,
+      "planned_challenge_type": "in_scope_refutation",
+      "prior_ir_none": {
+        "nonlinear_warp_direct_fit": {
+          "all_p1_to_p4_passed": false,
+          "p1_ir_rmse": 0.0874,
+          "p1_passed": false,
+          "p1_subprocess_rmse": 0.0874,
+          "p2_ir_rmse": 0.096341,
+          "p2_passed": false,
+          "p2_subprocess_rmse": 0.096341,
+          "p3_ir_rmse": 0.081545,
+          "p3_passed": false,
+          "p3_subprocess_rmse": 0.081545,
+          "p4_ir_rmse": 0.103177,
+          "p4_passed": false,
+          "p4_subprocess_rmse": 0.103177
+        },
+        "pooled_selector_result": {
+          "chosen_ir_kind": "diagonal_calibration",
+          "matches_sealed_v1_zerotoken": true,
+          "p1_retained_passed": true,
+          "p2_retained_passed": true,
+          "p4_normalized_loss": 6.377227,
+          "p4_passed": false,
+          "p4_rmse": 0.510178,
+          "shared_ir_modified": false
+        }
+      },
+      "prior_ir_validated_t0": {
+        "nonlinear_warp_direct_fit": {
+          "all_p1_to_p4_passed": true,
+          "p1_ir_rmse": 0.002657,
+          "p1_passed": true,
+          "p1_subprocess_rmse": 0.002657,
+          "p2_ir_rmse": 0.002716,
+          "p2_passed": true,
+          "p2_subprocess_rmse": 0.002716,
+          "p3_ir_rmse": 0.003875,
+          "p3_passed": true,
+          "p3_subprocess_rmse": 0.003875,
+          "p4_ir_rmse": 0.004181,
+          "p4_passed": true,
+          "p4_subprocess_rmse": 0.004181
+        },
+        "pooled_selector_result": {
+          "chosen_ir_kind": "nonlinear_warp_calibration",
+          "p1_retained_passed": true,
+          "p2_retained_passed": true,
+          "p4_normalized_loss": 0.052265,
+          "p4_passed": true,
+          "p4_rmse": 0.004181,
+          "shared_ir_modified": true
+        }
+      },
+      "sealed_v1_reference": {
+        "frozen_t0_p4_rmse": 0.510178,
+        "hegel_p4_passed": true,
+        "hegel_p4_rmse": 0.004181,
+        "ordinary_v1_flawed_p4_rmse": 0.507619,
+        "zerotoken_v1_chosen_ir_kind": "diagonal_calibration",
+        "zerotoken_v1_p4_passed": false,
+        "zerotoken_v1_p4_rmse": 0.510178
+      },
+      "seed": 20270608,
+      "stratum": "nonlinear_warp_calibration",
+      "tolerance": 0.08,
+      "world_id": "m11_4b_conf_w23_s20270608",
+      "world_index": 23
+    }
+  ],
+  "schema_version": "m11_4b_w20_w23_prior_ablation_v1",
+  "sealed_evidence_verification": {
+    "all_world_ids_matched": true,
+    "max_abs_diff_vs_sealed_v1_zerotoken_p4_rmse": 0.0,
+    "sealed_summary_loaded": true,
+    "sealed_summary_path": "docs/evidence/m11_4b_frozen_confirmation_n32_20261130/m11_4b_live_theory_program_summary.json"
+  },
+  "summary_counts": {
+    "n_worlds_evaluated": 4,
+    "pass_transition": "0/4 -> 4/4",
+    "prior_none_nonlinear_joint_pass_count": 0,
+    "prior_none_selector_p4_pass_count": 0,
+    "prior_validated_t0_nonlinear_joint_pass_count": 4,
+    "prior_validated_t0_selector_p4_pass_count": 4
+  },
+  "target_world_indices": [
+    20,
+    21,
+    22,
+    23
+  ],
+  "zero_paid_llm_calls": true
+}

@@ -1,0 +1,978 @@
+{
+  "final_corrected_implementation_commit": "29d1acd8f16c6317e739848ad75badba29928ea4",
+  "frozen_experiment_code_commit": "3489e85fae606b0e24ebe2768db854a252812e7e",
+  "frozen_scientific_evidence_commit": "6984ddb7d93eb9d36e39590fe52808c77d6a6431",
+  "generated_at_utc": "2026-11-30T01:36:12.619172+00:00",
+  "m11_2_authoritative_baseline": {
+    "authoritative_directory": "docs/evidence/m11_2_1_integrity_ablation_20261129",
+    "candidate_decision_parity_formatted": "294/294",
+    "candidate_decision_parity_matched": 294,
+    "candidate_decision_parity_total": 294,
+    "evidence_regime": "Regime I: Controlled Development Evidence (0 LLM calls)",
+    "n12_domains_receipt_explain_obligation_blanket": 429,
+    "n12_domains_receipt_explain_obligation_full": 3988,
+    "n12_domains_receipt_savings_pct": 89.24,
+    "n12_domains_wall_clock_speedup_ratio": 1.5,
+    "out_of_template_n4_equal_expr_local_ood_pass": 0.25,
+    "out_of_template_n4_full_hegel_ood_pass": 0.0625,
+    "per_scale_candidate_counts": [
+      28,
+      38,
+      52,
+      74,
+      102
+    ],
+    "scope_boundary_note": "Demonstrates exact per-candidate parity and real verification-receipt savings within an explicit dependency/guard/node-version execution model; does NOT prove universal Markov-blanket conditional independence on unknown causal graphs, and AST MDL is an internal complexity proxy.",
+    "summary_sha256": "a6ee815c919a4c57534f0edf9bc158b63cd3ebfa1582b4d8169f1c8d6e0488ed"
+  },
+  "m11_3b_closure_errata": {
+    "in_run_amendment_timing_and_timeout_errata": {
+      "amendment_v1_1_recorded_at": {
+        "asia_shanghai": "2026-11-30 07:33:04.481 +08:00",
+        "utc": "2026-11-29T23:33:04.481374+00:00"
+      },
+      "corrected_timing_attestation": "In-run amendment recorded while donor controls were still executing; 128/128 primary episodes had already completed per-episode evaluation before the amendment timestamp. Locked source code, seeds, and primary endpoint formulas were unchanged; human inspection history cannot be independently proven from artifact timestamps alone.",
+      "donor_controls_completed_after_amendment": 10,
+      "first_primary_episode_completed": {
+        "arm": "ZeroToken_FullHegel",
+        "asia_shanghai_end": "2026-11-30 03:01:18.593 +08:00",
+        "utc_end": "2026-11-29T19:01:18.593066+00:00",
+        "world_id": "c3b_w00"
+      },
+      "last_primary_episode_completed": {
+        "arm": "Live_FullHegel",
+        "asia_shanghai_end": "2026-11-30 07:24:34.793 +08:00",
+        "utc_end": "2026-11-29T23:24:34.793164+00:00",
+        "world_id": "c3b_w23"
+      },
+      "operational_wait_timeout_revision_disclosure": "External subprocess wait timeout was revised operationally during execution/resume from 120s -> 300s (primary & initial controls) -> 600s (remaining donor controls); classified explicitly as an operational execution configuration revision, with all timeout attempts retained in m11_3b_call_receipts.jsonl as unknown usage (+ U).",
+      "primary_completed_and_evaluated_before_amendment": 128,
+      "total_primary_episodes": 128
+    },
+    "preregistered_primary_endpoint_verbatim": {
+      "endpoint_definition": "Delta_11.3 = mean_i(L_Wormhole,i - L_FullHegel,i) across all N=32 primary worlds, where probe loss ell = min(10.0, RMSE / epsilon) at probe activation (10.0 if invalid/out-of-scope).",
+      "mean_delta": 1.19465277,
+      "n_pairs": 32,
+      "overall_confirmation_status": "Positive mean point estimate (+1.19465277) and unadjusted 95% CI, but non-significant on exact sign (p=0.557197) and Wilcoxon (p=0.257823) and 98.333% Bonferroni CI crosses 0; overall familywise superiority NOT claimed.",
+      "post_hoc_bonferroni_3track_98_333_ci": [
+        -0.08812251,
+        2.41339109
+      ],
+      "sign_test": {
+        "L": 11,
+        "T": 6,
+        "W": 15,
+        "p_value_two_sided": 0.557197093963623
+      },
+      "stratified_bootstrap_95_ci_reproduced": [
+        0.16749009,
+        2.19781025
+      ],
+      "wilcoxon_signed_rank": {
+        "n_nonzero": 26,
+        "p_value_two_sided": 0.25782257318496704,
+        "w_minus": 130.0,
+        "w_plus": 221.0
+      }
+    },
+    "raw_rmse_opposite_direction_disclosure": {
+      "explanation": "Raw RMSE averages unclipped finite predictions without per-probe tolerance normalization or 10.0 cap; a small number of sparse_transfer extrapolation errors inflate FullHegel raw RMSE (1.732892 vs Wormhole 0.388873) even though FullHegel has lower capped normalized loss (1.847395 vs 3.042048) and higher OOD pass rate (0.8125 vs 0.632813). Both metrics must be reported side-by-side.",
+      "live_full_hegel_normalized_loss": 1.847395,
+      "live_full_hegel_ood_pass_rate": 0.8125,
+      "live_full_hegel_raw_rmse": 1.732892,
+      "live_strong_wormhole_normalized_loss": 3.042048,
+      "live_strong_wormhole_ood_pass_rate": 0.632812,
+      "live_strong_wormhole_raw_rmse": 0.388873
+    },
+    "separate_cost_accounting": {
+      "donor_controls": {
+        "completed_episodes": 63,
+        "expected_episodes": 64,
+        "logical_calls": 145,
+        "paused_episodes": [
+          {
+            "arm": "Live_IndependentSymbolic",
+            "pause_reason": "TimeoutExpired: Command 'codex' timed out after 600.0 seconds",
+            "status": "paused",
+            "world_id": "c3b_w02_c1"
+          }
+        ],
+        "subprocess_attempts": 146,
+        "unknown_usage_attempts": 75
+      },
+      "primary_32_worlds": {
+        "full_minus_wormhole_cost_expression": "+72,475.8 + U_F - U_W",
+        "known_portion_full_vs_wormhole_pct": 3.7314,
+        "live_full_hegel_cost_expression": "2,014,819.2 + U_F (33 unknown attempts)",
+        "live_full_hegel_known_v2": 2014819.2,
+        "live_full_hegel_unknown_attempts_u_f": 33,
+        "live_strong_wormhole_cost_expression": "1,942,343.4 + U_W (12 unknown attempts)",
+        "live_strong_wormhole_known_v2": 1942343.4,
+        "live_strong_wormhole_unknown_attempts_u_w": 12,
+        "logical_calls": 419,
+        "subprocess_attempts": 420,
+        "unknown_attempt_fraction_pct": 16.9,
+        "unknown_usage_attempts": 71
+      },
+      "project_m11_3b_grand_total": {
+        "cost_claim_boundary": "Unknown usage terms (U_F, U_W) are NOT bounded or set to 0; no total paid-cost advantage or economic ROI is claimed.",
+        "logical_calls": 564,
+        "subprocess_attempts": 566,
+        "unknown_usage_attempts": 146
+      }
+    },
+    "source_directory": "docs/evidence/m11_3b_frozen_confirmation_n32_20261130",
+    "stratified_4x8_breakdown": {
+      "negative_control": {
+        "full_hegel_active_nodes": 1.625,
+        "full_hegel_normalized_loss": 0.00763056,
+        "full_hegel_ood_pass_rate": 1.0,
+        "full_hegel_raw_rmse": 0.00049599,
+        "mean_delta_wormhole_minus_full": -0.00763026,
+        "n_pairs": 8,
+        "sign_test": {
+          "L": 4,
+          "T": 3,
+          "W": 1,
+          "p_value_two_sided": 0.375
+        },
+        "stratified_bootstrap_95_ci": [
+          -0.01874737,
+          -0.0
+        ],
+        "wilcoxon_signed_rank": {
+          "n_nonzero": 5,
+          "p_value_two_sided": 0.125,
+          "w_minus": 14.0,
+          "w_plus": 1.0
+        },
+        "wormhole_active_nodes": 2.125,
+        "wormhole_normalized_loss": 3.1e-07,
+        "wormhole_ood_pass_rate": 1.0,
+        "wormhole_raw_rmse": 2e-08
+      },
+      "retroactive_resolution": {
+        "full_hegel_active_nodes": 2.0,
+        "full_hegel_normalized_loss": 2.50000019,
+        "full_hegel_ood_pass_rate": 0.75,
+        "full_hegel_raw_rmse": 0.56816566,
+        "mean_delta_wormhole_minus_full": -0.24331155,
+        "n_pairs": 8,
+        "sign_test": {
+          "L": 3,
+          "T": 2,
+          "W": 3,
+          "p_value_two_sided": 1.0
+        },
+        "stratified_bootstrap_95_ci": [
+          -3.76439532,
+          3.47789776
+        ],
+        "wilcoxon_signed_rank": {
+          "n_nonzero": 6,
+          "p_value_two_sided": 0.84375,
+          "w_minus": 12.0,
+          "w_plus": 9.0
+        },
+        "wormhole_active_nodes": 4.0,
+        "wormhole_normalized_loss": 2.25668864,
+        "wormhole_ood_pass_rate": 0.75,
+        "wormhole_raw_rmse": 0.12411788
+      },
+      "shared_premise_revision": {
+        "full_hegel_active_nodes": 1.0,
+        "full_hegel_normalized_loss": 0.03223595,
+        "full_hegel_ood_pass_rate": 1.0,
+        "full_hegel_raw_rmse": 0.00016118,
+        "mean_delta_wormhole_minus_full": 6.88369403,
+        "n_pairs": 8,
+        "sign_test": {
+          "L": 0,
+          "T": 0,
+          "W": 8,
+          "p_value_two_sided": 0.0078125
+        },
+        "stratified_bootstrap_95_ci": [
+          5.78338187,
+          8.01606148
+        ],
+        "wilcoxon_signed_rank": {
+          "n_nonzero": 8,
+          "p_value_two_sided": 0.0078125,
+          "w_minus": 0.0,
+          "w_plus": 36.0
+        },
+        "wormhole_active_nodes": 3.875,
+        "wormhole_normalized_loss": 6.91592998,
+        "wormhole_ood_pass_rate": 0.09375,
+        "wormhole_raw_rmse": 0.02761874
+      },
+      "sparse_transfer": {
+        "full_hegel_active_nodes": 2.0,
+        "full_hegel_normalized_loss": 4.84971487,
+        "full_hegel_ood_pass_rate": 0.5,
+        "full_hegel_raw_rmse": 6.36274589,
+        "mean_delta_wormhole_minus_full": -1.85414116,
+        "n_pairs": 8,
+        "sign_test": {
+          "L": 4,
+          "T": 1,
+          "W": 3,
+          "p_value_two_sided": 1.0
+        },
+        "stratified_bootstrap_95_ci": [
+          -3.74009588,
+          -0.45550077
+        ],
+        "wilcoxon_signed_rank": {
+          "n_nonzero": 7,
+          "p_value_two_sided": 0.296875,
+          "w_minus": 21.0,
+          "w_plus": 7.0
+        },
+        "wormhole_active_nodes": 2.0,
+        "wormhole_normalized_loss": 2.99557372,
+        "wormhole_ood_pass_rate": 0.6875,
+        "wormhole_raw_rmse": 1.40375694
+      }
+    }
+  },
+  "m11_4b_closure_errata": {
+    "c4_baseline_and_fitter_attribution_errata": {
+      "binary_pass_rate_32_vs_28_exact_paired_test": {
+        "discordant_pairs": 4,
+        "note": "Continuous normalized-loss p-value cannot be transferred to binary pass-rate superiority.",
+        "p_value_one_sided": 0.0625,
+        "p_value_two_sided": 0.125
+      },
+      "fitter_two_stage_mechanics_disclosure": "fit_single_calibration_ir_family estimates (D, b) first and optimizes nonlinear (M, q) with (D, b) held fixed rather than performing unconstrained joint optimization over (D, b, M, q).",
+      "ordinary_v1_raw_interactions_checked": 32,
+      "ordinary_v1_update_shared_model_false_count": 32,
+      "preview_vs_execution_prior_mismatch": "Stage B joint_family_preview evaluated candidates with prior_ir=validated_T0, whereas Ordinary execution invoked fit_single_calibration_ir_family with prior_ir=None.",
+      "propagation_mediator_ablation_clarification": {
+        "interpretation": "24W/0L (p=1.2e-7) vs Frozen_T0_Control is a shared-theory version propagation ablation, NOT fair superiority over an equal-privilege shared fitter.",
+        "positive_worlds_vs_frozen_t0": {
+          "bootstrap_95ci": {
+            "ci95_high": 0.430783,
+            "ci95_low": 0.274921,
+            "mean": 0.347378,
+            "median": 0.283885,
+            "std": 0.199797
+          },
+          "exact_sign_test": {
+            "n_negative": 0,
+            "n_pairs": 24,
+            "n_positive": 24,
+            "n_ties": 0,
+            "p_value_two_sided": 1.2e-07
+          }
+        }
+      },
+      "unsatisfiable_predicate_defect": "Protocol v1 compute_stage_b_public_diagnostics emitted best_channel_permutation_rmse only when <= tolerance and null otherwise, while line 784 instructed Ordinary to require best_channel_permutation_rmse > tolerance \u2014 an unsatisfiable condition causing 32/32 refusals.",
+      "w20_w23_prior_ablation_bundle": {
+        "ingested": true,
+        "source_sha256": "44a49ba0b66dc63f17db24c92b40eb5887b8a2123b92e681520ffac28df4144d",
+        "summary": {
+          "base_seed": 20261201,
+          "fitter_mechanics_disclosure": {
+            "attribution_errata": "Unique 'nonlinear optimization local-minimum breakthrough' attribution is withdrawn: the 4 discordant worlds between FullHegel (32/32) and ZeroToken v1 (28/32, binary paired exact sign p = 0.125) are fully explained by reusing the validated T0 (D, b) prior (0/4 -> 4/4).",
+            "fitter_function": "fit_single_calibration_ir_family",
+            "parameterization_policy": "two_stage_fixed_diag_bias_then_coupled_nonlinear_lsq",
+            "technical_note": "fit_single_calibration_ir_family fixes (D, b) first (using prior_ir.(diag_d, bias_b) when prior_ir is provided, or pooled channelwise linear regression when prior_ir=None) and then optimizes (M, q) conditional on fixed (D, b) rather than performing simultaneous global optimization over (D, b, M, q). On w20-w23 (nonlinear_warp_calibration + in_scope_refutation), P1 and P2 have |c| > 1e-4 inside ker(M) while P3 excites (M, q); pooling P1+P2+P3 with prior_ir=None biases (D, b) so nonlinear_warp_calibration exceeds P1/P2 tolerance (0.08), whereas passing validated T0 prior_ir preserves exact (D, b) and passes P1-P4 on 4/4 worlds."
+          },
+          "per_world_ablation": [
+            {
+              "n_channels": 3,
+              "planned_challenge_type": "in_scope_refutation",
+              "prior_ir_none": {
+                "nonlinear_warp_direct_fit": {
+                  "all_p1_to_p4_passed": false,
+                  "p1_ir_rmse": 0.103835,
+                  "p1_passed": false,
+                  "p1_subprocess_rmse": 0.103835,
+                  "p2_ir_rmse": 0.086426,
+                  "p2_passed": false,
+                  "p2_subprocess_rmse": 0.086426,
+                  "p3_ir_rmse": 0.073325,
+                  "p3_passed": true,
+                  "p3_subprocess_rmse": 0.073325,
+                  "p4_ir_rmse": 0.072654,
+                  "p4_passed": true,
+                  "p4_subprocess_rmse": 0.072654
+                },
+                "pooled_selector_result": {
+                  "chosen_ir_kind": "diagonal_calibration",
+                  "matches_sealed_v1_zerotoken": true,
+                  "p1_retained_passed": true,
+                  "p2_retained_passed": true,
+                  "p4_normalized_loss": 3.860404,
+                  "p4_passed": false,
+                  "p4_rmse": 0.308832,
+                  "shared_ir_modified": false
+                }
+              },
+              "prior_ir_validated_t0": {
+                "nonlinear_warp_direct_fit": {
+                  "all_p1_to_p4_passed": true,
+                  "p1_ir_rmse": 0.003557,
+                  "p1_passed": true,
+                  "p1_subprocess_rmse": 0.003557,
+                  "p2_ir_rmse": 0.002728,
+                  "p2_passed": true,
+                  "p2_subprocess_rmse": 0.002728,
+                  "p3_ir_rmse": 0.003075,
+                  "p3_passed": true,
+                  "p3_subprocess_rmse": 0.003075,
+                  "p4_ir_rmse": 0.003914,
+                  "p4_passed": true,
+                  "p4_subprocess_rmse": 0.003914
+                },
+                "pooled_selector_result": {
+                  "chosen_ir_kind": "nonlinear_warp_calibration",
+                  "p1_retained_passed": true,
+                  "p2_retained_passed": true,
+                  "p4_normalized_loss": 0.048921,
+                  "p4_passed": true,
+                  "p4_rmse": 0.003914,
+                  "shared_ir_modified": true
+                }
+              },
+              "sealed_v1_reference": {
+                "frozen_t0_p4_rmse": 0.308832,
+                "hegel_p4_passed": true,
+                "hegel_p4_rmse": 0.003914,
+                "ordinary_v1_flawed_p4_rmse": 0.308233,
+                "zerotoken_v1_chosen_ir_kind": "diagonal_calibration",
+                "zerotoken_v1_p4_passed": false,
+                "zerotoken_v1_p4_rmse": 0.308832
+              },
+              "seed": 20269381,
+              "stratum": "nonlinear_warp_calibration",
+              "tolerance": 0.08,
+              "world_id": "m11_4b_conf_w20_s20269381",
+              "world_index": 20
+            },
+            {
+              "n_channels": 4,
+              "planned_challenge_type": "in_scope_refutation",
+              "prior_ir_none": {
+                "nonlinear_warp_direct_fit": {
+                  "all_p1_to_p4_passed": false,
+                  "p1_ir_rmse": 0.087171,
+                  "p1_passed": false,
+                  "p1_subprocess_rmse": 0.087171,
+                  "p2_ir_rmse": 0.077108,
+                  "p2_passed": true,
+                  "p2_subprocess_rmse": 0.077108,
+                  "p3_ir_rmse": 0.080897,
+                  "p3_passed": false,
+                  "p3_subprocess_rmse": 0.080897,
+                  "p4_ir_rmse": 0.084001,
+                  "p4_passed": false,
+                  "p4_subprocess_rmse": 0.084001
+                },
+                "pooled_selector_result": {
+                  "chosen_ir_kind": "diagonal_calibration",
+                  "matches_sealed_v1_zerotoken": true,
+                  "p1_retained_passed": true,
+                  "p2_retained_passed": true,
+                  "p4_normalized_loss": 5.147978,
+                  "p4_passed": false,
+                  "p4_rmse": 0.411838,
+                  "shared_ir_modified": false
+                }
+              },
+              "prior_ir_validated_t0": {
+                "nonlinear_warp_direct_fit": {
+                  "all_p1_to_p4_passed": true,
+                  "p1_ir_rmse": 0.003211,
+                  "p1_passed": true,
+                  "p1_subprocess_rmse": 0.003211,
+                  "p2_ir_rmse": 0.003028,
+                  "p2_passed": true,
+                  "p2_subprocess_rmse": 0.003028,
+                  "p3_ir_rmse": 0.003359,
+                  "p3_passed": true,
+                  "p3_subprocess_rmse": 0.003359,
+                  "p4_ir_rmse": 0.003719,
+                  "p4_passed": true,
+                  "p4_subprocess_rmse": 0.003719
+                },
+                "pooled_selector_result": {
+                  "chosen_ir_kind": "nonlinear_warp_calibration",
+                  "p1_retained_passed": true,
+                  "p2_retained_passed": true,
+                  "p4_normalized_loss": 0.046491,
+                  "p4_passed": true,
+                  "p4_rmse": 0.003719,
+                  "shared_ir_modified": true
+                }
+              },
+              "sealed_v1_reference": {
+                "frozen_t0_p4_rmse": 0.411838,
+                "hegel_p4_passed": true,
+                "hegel_p4_rmse": 0.003719,
+                "ordinary_v1_flawed_p4_rmse": 0.412668,
+                "zerotoken_v1_chosen_ir_kind": "diagonal_calibration",
+                "zerotoken_v1_p4_passed": false,
+                "zerotoken_v1_p4_rmse": 0.411838
+              },
+              "seed": 20269790,
+              "stratum": "nonlinear_warp_calibration",
+              "tolerance": 0.08,
+              "world_id": "m11_4b_conf_w21_s20269790",
+              "world_index": 21
+            },
+            {
+              "n_channels": 4,
+              "planned_challenge_type": "in_scope_refutation",
+              "prior_ir_none": {
+                "nonlinear_warp_direct_fit": {
+                  "all_p1_to_p4_passed": false,
+                  "p1_ir_rmse": 0.092409,
+                  "p1_passed": false,
+                  "p1_subprocess_rmse": 0.092409,
+                  "p2_ir_rmse": 0.078016,
+                  "p2_passed": true,
+                  "p2_subprocess_rmse": 0.078016,
+                  "p3_ir_rmse": 0.076553,
+                  "p3_passed": true,
+                  "p3_subprocess_rmse": 0.076553,
+                  "p4_ir_rmse": 0.083146,
+                  "p4_passed": false,
+                  "p4_subprocess_rmse": 0.083146
+                },
+                "pooled_selector_result": {
+                  "chosen_ir_kind": "diagonal_calibration",
+                  "matches_sealed_v1_zerotoken": true,
+                  "p1_retained_passed": true,
+                  "p2_retained_passed": true,
+                  "p4_normalized_loss": 9.421166,
+                  "p4_passed": false,
+                  "p4_rmse": 0.753693,
+                  "shared_ir_modified": false
+                }
+              },
+              "prior_ir_validated_t0": {
+                "nonlinear_warp_direct_fit": {
+                  "all_p1_to_p4_passed": true,
+                  "p1_ir_rmse": 0.002963,
+                  "p1_passed": true,
+                  "p1_subprocess_rmse": 0.002963,
+                  "p2_ir_rmse": 0.002471,
+                  "p2_passed": true,
+                  "p2_subprocess_rmse": 0.002471,
+                  "p3_ir_rmse": 0.004299,
+                  "p3_passed": true,
+                  "p3_subprocess_rmse": 0.004299,
+                  "p4_ir_rmse": 0.003813,
+                  "p4_passed": true,
+                  "p4_subprocess_rmse": 0.003813
+                },
+                "pooled_selector_result": {
+                  "chosen_ir_kind": "nonlinear_warp_calibration",
+                  "p1_retained_passed": true,
+                  "p2_retained_passed": true,
+                  "p4_normalized_loss": 0.047667,
+                  "p4_passed": true,
+                  "p4_rmse": 0.003813,
+                  "shared_ir_modified": true
+                }
+              },
+              "sealed_v1_reference": {
+                "frozen_t0_p4_rmse": 0.753693,
+                "hegel_p4_passed": true,
+                "hegel_p4_rmse": 0.003813,
+                "ordinary_v1_flawed_p4_rmse": 0.753333,
+                "zerotoken_v1_chosen_ir_kind": "diagonal_calibration",
+                "zerotoken_v1_p4_passed": false,
+                "zerotoken_v1_p4_rmse": 0.753693
+              },
+              "seed": 20270199,
+              "stratum": "nonlinear_warp_calibration",
+              "tolerance": 0.08,
+              "world_id": "m11_4b_conf_w22_s20270199",
+              "world_index": 22
+            },
+            {
+              "n_channels": 5,
+              "planned_challenge_type": "in_scope_refutation",
+              "prior_ir_none": {
+                "nonlinear_warp_direct_fit": {
+                  "all_p1_to_p4_passed": false,
+                  "p1_ir_rmse": 0.0874,
+                  "p1_passed": false,
+                  "p1_subprocess_rmse": 0.0874,
+                  "p2_ir_rmse": 0.096341,
+                  "p2_passed": false,
+                  "p2_subprocess_rmse": 0.096341,
+                  "p3_ir_rmse": 0.081545,
+                  "p3_passed": false,
+                  "p3_subprocess_rmse": 0.081545,
+                  "p4_ir_rmse": 0.103177,
+                  "p4_passed": false,
+                  "p4_subprocess_rmse": 0.103177
+                },
+                "pooled_selector_result": {
+                  "chosen_ir_kind": "diagonal_calibration",
+                  "matches_sealed_v1_zerotoken": true,
+                  "p1_retained_passed": true,
+                  "p2_retained_passed": true,
+                  "p4_normalized_loss": 6.377227,
+                  "p4_passed": false,
+                  "p4_rmse": 0.510178,
+                  "shared_ir_modified": false
+                }
+              },
+              "prior_ir_validated_t0": {
+                "nonlinear_warp_direct_fit": {
+                  "all_p1_to_p4_passed": true,
+                  "p1_ir_rmse": 0.002657,
+                  "p1_passed": true,
+                  "p1_subprocess_rmse": 0.002657,
+                  "p2_ir_rmse": 0.002716,
+                  "p2_passed": true,
+                  "p2_subprocess_rmse": 0.002716,
+                  "p3_ir_rmse": 0.003875,
+                  "p3_passed": true,
+                  "p3_subprocess_rmse": 0.003875,
+                  "p4_ir_rmse": 0.004181,
+                  "p4_passed": true,
+                  "p4_subprocess_rmse": 0.004181
+                },
+                "pooled_selector_result": {
+                  "chosen_ir_kind": "nonlinear_warp_calibration",
+                  "p1_retained_passed": true,
+                  "p2_retained_passed": true,
+                  "p4_normalized_loss": 0.052265,
+                  "p4_passed": true,
+                  "p4_rmse": 0.004181,
+                  "shared_ir_modified": true
+                }
+              },
+              "sealed_v1_reference": {
+                "frozen_t0_p4_rmse": 0.510178,
+                "hegel_p4_passed": true,
+                "hegel_p4_rmse": 0.004181,
+                "ordinary_v1_flawed_p4_rmse": 0.507619,
+                "zerotoken_v1_chosen_ir_kind": "diagonal_calibration",
+                "zerotoken_v1_p4_passed": false,
+                "zerotoken_v1_p4_rmse": 0.510178
+              },
+              "seed": 20270608,
+              "stratum": "nonlinear_warp_calibration",
+              "tolerance": 0.08,
+              "world_id": "m11_4b_conf_w23_s20270608",
+              "world_index": 23
+            }
+          ],
+          "schema_version": "m11_4b_w20_w23_prior_ablation_v1",
+          "sealed_evidence_verification": {
+            "all_world_ids_matched": true,
+            "max_abs_diff_vs_sealed_v1_zerotoken_p4_rmse": 0.0,
+            "sealed_summary_loaded": true,
+            "sealed_summary_path": "docs/evidence/m11_4b_frozen_confirmation_n32_20261130/m11_4b_live_theory_program_summary.json"
+          },
+          "summary_counts": {
+            "n_worlds_evaluated": 4,
+            "pass_transition": "0/4 -> 4/4",
+            "prior_none_nonlinear_joint_pass_count": 0,
+            "prior_none_selector_p4_pass_count": 0,
+            "prior_validated_t0_nonlinear_joint_pass_count": 4,
+            "prior_validated_t0_selector_p4_pass_count": 4
+          },
+          "target_world_indices": [
+            20,
+            21,
+            22,
+            23
+          ],
+          "zero_paid_llm_calls": true
+        }
+      },
+      "withdrawn_attribution": "Withdraws the claim that ZeroToken's 4 nonlinear_warp failures (w20-w23) prove unique dialectical graph or LLM escape from a joint optimization local minimum; reusing validated T0 prior parameters in the ordinary fitter resolves w20-w23 (0/4 -> 4/4) with zero LLM calls."
+    },
+    "protocol_v1_scores_verbatim": {
+      "fair_live_ordinary_comparison_status": "UNDETERMINED (Protocol v1 unsatisfiable predicate & prior_ir mismatch)",
+      "n_worlds": 32,
+      "pass_counts_by_arm": {
+        "Frozen_T0_Control": "8/32",
+        "Live_FullHegel": "32/32",
+        "Live_Ordinary_Shared_IR_Selector_v1_flawed": "8/32",
+        "ZeroToken_Shared_Selector": "28/32"
+      },
+      "unseen_p4_by_arm": {
+        "Frozen_T0_Control": {
+          "mean_normalized_loss": 3.257045,
+          "mean_rmse": 0.263896,
+          "pass_rate": 0.25
+        },
+        "Live_FullHegel": {
+          "mean_normalized_loss": 0.042032,
+          "mean_rmse": 0.003363,
+          "pass_rate": 1.0
+        },
+        "Live_Ordinary_Shared_IR_Selector": {
+          "mean_normalized_loss": 3.257714,
+          "mean_rmse": 0.263945,
+          "pass_rate": 0.25
+        },
+        "M10_Local_Program_Patch": {
+          "mean_normalized_loss": 3.257045,
+          "mean_rmse": 0.263896,
+          "pass_rate": 0.25
+        },
+        "Wrong_Theory_Same_Param_Control": {
+          "mean_normalized_loss": 6.19858,
+          "mean_rmse": 0.534049,
+          "pass_rate": 0.0
+        },
+        "ZeroToken_Shared_Selector": {
+          "mean_normalized_loss": 0.901431,
+          "mean_rmse": 0.072114,
+          "pass_rate": 0.875
+        }
+      }
+    },
+    "source_directory": "docs/evidence/m11_4b_frozen_confirmation_n32_20261130"
+  },
+  "m12_2_closure_errata": {
+    "amortization_logged_support_and_scope_boundaries": {
+      "amortized_training_cost": {
+        "algebraic_extrapolated_breakeven_vs_exhaustive_worlds": 58.62,
+        "breakeven_vs_random_worlds": null,
+        "n24_amortized_explain_calls_per_world": 221.0,
+        "n24_amortized_wall_ms_per_world": 2525.9563,
+        "n24_exhaustive_online_explain_calls_per_world": 144.0,
+        "note": "At N=24, training-amortized V (221.0/world) exceeds Exhaustive (144.0/world); 58.62 worlds is an algebraic extrapolation assuming stationary per-world means, and no V break-even exists vs Random.",
+        "training_explain_obligation_calls_total": 3129,
+        "training_wall_clock_ms_total": 44441.66
+      },
+      "logged_support_consistency": {
+        "on_recorded_train_trees": {
+          "decision_state_mismatches_on_hits": 0,
+          "drift_status": "verified_zero_drift",
+          "evaluation_kind": "logged_support_and_transition_consistency_check",
+          "exact_cache_hits": 18,
+          "logged_step_coverage_rate": 0.195652,
+          "max_final_rmse_drift_on_hits": 0.0,
+          "recorded_result_only_hits": 0,
+          "sha256_mismatches_on_hits": 0,
+          "steps_attempted_before_truncation": 24,
+          "total_actual_replay_explain_calls": 0,
+          "total_replayed_historical_explain_calls": 156,
+          "total_steps_in_worlds": 92,
+          "total_worlds": 6,
+          "truncated_worlds": 6,
+          "unknown_unrecorded_branches": 6,
+          "zero_drift_verified": true
+        },
+        "on_unseen_test_worlds_unrecorded": {
+          "decision_state_mismatches_on_hits": 0,
+          "drift_status": "not_evaluated",
+          "evaluation_kind": "logged_support_and_transition_consistency_check",
+          "exact_cache_hits": 0,
+          "logged_step_coverage_rate": 0.0,
+          "max_final_rmse_drift_on_hits": null,
+          "recorded_result_only_hits": 0,
+          "sha256_mismatches_on_hits": 0,
+          "steps_attempted_before_truncation": 4,
+          "total_actual_replay_explain_calls": 0,
+          "total_replayed_historical_explain_calls": 0,
+          "total_steps_in_worlds": 56,
+          "total_worlds": 4,
+          "truncated_worlds": 4,
+          "unknown_unrecorded_branches": 4,
+          "zero_drift_verified": null
+        }
+      },
+      "terminology_and_causal_attribution_boundaries": {
+        "action_mix_hypothesis_status": "The explanation that Learned incurs higher V than Random because Generalize/Unify/Reground issue full promotion certificates while Random selects uncertified Specialize branches is retained strictly as an unverified discussion hypothesis unless separately decomposed.",
+        "complexity_metrics_scope": "AST MDL bits and IR complexity_surrogate are implementation-internal encoding proxies, not general theory-uniqueness proofs.",
+        "eval_cap_scope": "max_candidate_evals_per_step=24 bounds the ranked-family proposal loop, not an unconditional global path ceiling.",
+        "topology_terminology": "Deep strata execute 8 domains with shared/coupled dependencies, NOT 8-layer arbitrary deep DAGs."
+      }
+    },
+    "dev_to_confirmation_weight_freeze_verification": {
+      "confirmation_canonical_weights_sha256": "ee5bbeb30616f759d4b9fe5dcda8d8b1035af817a88e18e0a497305b297f3fed",
+      "dev_canonical_weights_sha256": "ee5bbeb30616f759d4b9fe5dcda8d8b1035af817a88e18e0a497305b297f3fed",
+      "dev_exhaustive_smoke_checked_world_ids": [
+        "m12_conf24_s2_deep_same_00",
+        "m12_conf24_s4_deep_holdout_00"
+      ],
+      "weights_identical": true
+    },
+    "preregistered_n24_vs_post_hoc_n22_sensitivity": {
+      "post_hoc_n22_excluding_two_smoke_worlds": {
+        "analysis_label": "POST_HOC_SENSITIVITY_EXCLUDING_DEV_EXHAUSTIVE_SMOKE_WORLDS",
+        "delta_12_ci95": [
+          -0.259722,
+          -0.061568
+        ],
+        "delta_12_mean": -0.155257,
+        "delta_12_sign_test": {
+          "n_negative": 16,
+          "n_pairs": 22,
+          "n_positive": 6,
+          "n_ties": 0,
+          "p_value_two_sided": 0.05247879
+        },
+        "delta_12_wilcoxon": {
+          "n_nonzero": 22,
+          "p_value_two_sided": 0.00318336,
+          "w_minus": 214.0,
+          "w_plus": 39.0
+        },
+        "excluded_world_ids": [
+          "m12_conf24_s2_deep_same_00",
+          "m12_conf24_s4_deep_holdout_00"
+        ],
+        "n_worlds": 22,
+        "ood_pass_diff_vs_random_ci95": [
+          0.036364,
+          0.115151
+        ],
+        "ood_pass_diff_vs_random_mean": 0.072727,
+        "quality_noninferiority_one_sided_95_lb": 0.039394,
+        "quality_noninferiority_passed": true
+      },
+      "preregistered_n24_verbatim": {
+        "delta_12_ci95": [
+          -0.245954,
+          -0.060309
+        ],
+        "delta_12_mean": -0.147201,
+        "delta_12_sign_test": {
+          "n_negative": 17,
+          "n_pairs": 24,
+          "n_positive": 7,
+          "n_ties": 0,
+          "p_value_two_sided": 0.06391466
+        },
+        "delta_12_wilcoxon": {
+          "n_nonzero": 24,
+          "p_value_two_sided": 0.00247908,
+          "w_minus": 252.0,
+          "w_plus": 48.0
+        },
+        "direction_note": "Observed verification cost delta is negative (Learned uses more V than Random).",
+        "n_worlds": 24,
+        "ood_pass_diff_vs_random_ci95": [
+          0.045833,
+          0.127813
+        ],
+        "ood_pass_diff_vs_random_mean": 0.084722,
+        "primary_economic_hypothesis_confirmed": false,
+        "quality_noninferiority_one_sided_95_lb": 0.051389
+      }
+    },
+    "separate_comparator_tradeoff_tables": {
+      "learned_vs_exhaustive_full_hegel": {
+        "explain_obligation_mean_exhaustive": 144.0,
+        "explain_obligation_mean_learned": 90.625,
+        "n_paired_worlds": 24,
+        "noninferiority_gate_passed": false,
+        "noninferiority_one_sided_95_lb": -0.083333,
+        "online_wall_clock_ms_exhaustive": 1138.9269,
+        "online_wall_clock_ms_learned": 674.220475,
+        "ood_pass_diff_pp": -5.2083,
+        "ood_pass_exhaustive": 0.986111,
+        "ood_pass_learned": 0.934028,
+        "pareto_claim_prohibition": "Quality gain vs Random (+8.47pp) and online V savings vs Exhaustive (-37.07%) MUST NOT be combined into a claim of Pareto dominance over a single strong baseline.",
+        "ratio_of_means_cost_change_pct": -37.066,
+        "world_equal_weighted_delta_12_pct": 33.597
+      },
+      "learned_vs_random_order_budgeted_5seed_mean": {
+        "explain_obligation_mean_learned": 90.625,
+        "explain_obligation_mean_random": 83.466667,
+        "n_paired_worlds": 24,
+        "noninferiority_gate_passed": true,
+        "noninferiority_one_sided_95_lb": 0.051389,
+        "online_wall_clock_ci95_ms": [
+          -78.445582,
+          40.903156
+        ],
+        "online_wall_clock_delta_ms": -16.283854,
+        "online_wall_clock_ms_learned": 674.220475,
+        "online_wall_clock_ms_random": 690.504329,
+        "online_wall_clock_wilcoxon_p": 0.83337343,
+        "ood_pass_gain_pp": 8.4722,
+        "ood_pass_learned": 0.934028,
+        "ood_pass_random": 0.849306,
+        "ratio_of_means_cost_change_pct": 8.5763,
+        "rejected_work_learned": 1.166667,
+        "rejected_work_random": 3.45,
+        "rejected_work_reduction_pct": 66.18,
+        "world_equal_weighted_delta_12_pct": -14.7201
+      }
+    },
+    "source_directory": "docs/evidence/m12_2_frozen_confirmation_n24_20261130"
+  },
+  "post_hoc_cross_track_holm_sensitivity": {
+    "analysis_label": "POST_HOC_CROSS_TRACK_MULTIPLICITY_SENSITIVITY",
+    "m11_4b_placeholder_rule": "Fair Live_Ordinary_Shared_IR_Selector comparison in Protocol v1 is UNDETERMINED; assigned conservative placeholder p = 1.0* in the 3-track family without substituting ZeroToken or Frozen_T0.",
+    "protocol_gap_disclosure": "Manifest v1 specified 3-track Holm-Bonferroni alongside bootstrap 95% CIs, exact sign tests, and Wilcoxon signed-rank tests without designating a single canonical primary p-value rule per track or emitting a cross-track Holm table. Joint 3-track superiority is NOT confirmed.",
+    "unified_exact_sign_family": {
+      "holm_adjusted_p": {
+        "M11_3B_Delta_11_3": 1.0,
+        "M11_4B_Delta_11_4_undetermined_placeholder": 1.0,
+        "M12_2_Delta_12": 0.19174398
+      },
+      "raw_two_sided_p": {
+        "M11_3B_Delta_11_3": 0.557197093963623,
+        "M11_4B_Delta_11_4_undetermined_placeholder": 1.0,
+        "M12_2_Delta_12": 0.06391466
+      }
+    },
+    "unified_wilcoxon_signed_rank_family": {
+      "holm_adjusted_p": {
+        "M11_3B_Delta_11_3": 0.51564515,
+        "M11_4B_Delta_11_4_undetermined_placeholder": 1.0,
+        "M12_2_Delta_12": 0.00743724
+      },
+      "m12_direction_warning": "M12_2 Wilcoxon Holm-adjusted p = 0.00743724 reflects higher verification cost V in Learned than Random (Delta_12 = -0.147201), i.e., the OPPOSITE direction of the pre-registered cost-saving hypothesis.",
+      "raw_two_sided_p": {
+        "M11_3B_Delta_11_3": 0.25782257318496704,
+        "M11_4B_Delta_11_4_undetermined_placeholder": 1.0,
+        "M12_2_Delta_12": 0.00247908
+      }
+    }
+  },
+  "schema_version": "m11_m12_round3_final_closure_errata_v1_c5",
+  "sealed_integrity_postcheck": [
+    {
+      "directory": "docs/evidence/m11_2_1_integrity_ablation_20261129",
+      "intact": true,
+      "sha256sums_sha256": "a96f5571df2f882e50b5448d9a79c72a1354feb655b747eb7c3d5d2140bdc405",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m11_3a_live_gpt_dev_20261129",
+      "intact": true,
+      "sha256sums_sha256": "85f783b1c72c603a345fbf8f648c8e8d03f88d56647c7d755b723df4221d2725",
+      "verified_entries": 3
+    },
+    {
+      "directory": "docs/evidence/m11_4b_live_theory_program_20261129",
+      "intact": true,
+      "sha256sums_sha256": "e12e909262fdc07f1bdf4dc5c9279a2d6ec29ae6696415610e16c55207f450ff",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m12_2_learned_revision_policy_20261129",
+      "intact": true,
+      "sha256sums_sha256": "4e9c11c2df158020fb458b91d7d54709f41800722e10edf6f537af07911b65fc",
+      "verified_entries": 3
+    },
+    {
+      "directory": "docs/evidence/m11_round2_errata_20261130",
+      "intact": true,
+      "sha256sums_sha256": "55655d7aefe3fa13d7243b75dd83d21eaa5ce4ff46bc19614b089d91ada80f14",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m11_m12_frozen_preregistration_20261130",
+      "intact": true,
+      "sha256sums_sha256": "f281f88b64601c2035e63194a15eccaf9c0e702886fbb800715d00d465cb8f77",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m11_m12_frozen_preregistration_amendment_v1_1_20261130",
+      "intact": true,
+      "sha256sums_sha256": "785ffeca339270ca5a2276eb3e7a48a88f00c89bcfc5fe9d75723ab315b09e79",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m11_3b_frozen_confirmation_n32_20261130",
+      "intact": true,
+      "sha256sums_sha256": "75eaced241b93cf58847a555caea2afbac0a225b64b77c95aac32bd5b7bc1d5a",
+      "verified_entries": 1326
+    },
+    {
+      "directory": "docs/evidence/m11_4b_frozen_confirmation_n32_20261130",
+      "intact": true,
+      "sha256sums_sha256": "617982d9fcd1037e2beff160511ad31c60e700b8de07564930bf37b6d73d23be",
+      "verified_entries": 4
+    },
+    {
+      "directory": "docs/evidence/m12_2_round3_dev_20261130",
+      "intact": true,
+      "sha256sums_sha256": "4fdfc5ba84d3229c3cc464715aff3b8b148d6c37578d589a67696f373766bd80",
+      "verified_entries": 4
+    },
+    {
+      "directory": "docs/evidence/m12_2_frozen_confirmation_n24_20261130",
+      "intact": true,
+      "sha256sums_sha256": "28591182e5b6bac0e9ef0a98f8c578752abf436e2daf176d44ed0d9e55afa754",
+      "verified_entries": 4
+    }
+  ],
+  "sealed_integrity_precheck": [
+    {
+      "directory": "docs/evidence/m11_2_1_integrity_ablation_20261129",
+      "intact": true,
+      "sha256sums_sha256": "a96f5571df2f882e50b5448d9a79c72a1354feb655b747eb7c3d5d2140bdc405",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m11_3a_live_gpt_dev_20261129",
+      "intact": true,
+      "sha256sums_sha256": "85f783b1c72c603a345fbf8f648c8e8d03f88d56647c7d755b723df4221d2725",
+      "verified_entries": 3
+    },
+    {
+      "directory": "docs/evidence/m11_4b_live_theory_program_20261129",
+      "intact": true,
+      "sha256sums_sha256": "e12e909262fdc07f1bdf4dc5c9279a2d6ec29ae6696415610e16c55207f450ff",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m12_2_learned_revision_policy_20261129",
+      "intact": true,
+      "sha256sums_sha256": "4e9c11c2df158020fb458b91d7d54709f41800722e10edf6f537af07911b65fc",
+      "verified_entries": 3
+    },
+    {
+      "directory": "docs/evidence/m11_round2_errata_20261130",
+      "intact": true,
+      "sha256sums_sha256": "55655d7aefe3fa13d7243b75dd83d21eaa5ce4ff46bc19614b089d91ada80f14",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m11_m12_frozen_preregistration_20261130",
+      "intact": true,
+      "sha256sums_sha256": "f281f88b64601c2035e63194a15eccaf9c0e702886fbb800715d00d465cb8f77",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m11_m12_frozen_preregistration_amendment_v1_1_20261130",
+      "intact": true,
+      "sha256sums_sha256": "785ffeca339270ca5a2276eb3e7a48a88f00c89bcfc5fe9d75723ab315b09e79",
+      "verified_entries": 2
+    },
+    {
+      "directory": "docs/evidence/m11_3b_frozen_confirmation_n32_20261130",
+      "intact": true,
+      "sha256sums_sha256": "75eaced241b93cf58847a555caea2afbac0a225b64b77c95aac32bd5b7bc1d5a",
+      "verified_entries": 1326
+    },
+    {
+      "directory": "docs/evidence/m11_4b_frozen_confirmation_n32_20261130",
+      "intact": true,
+      "sha256sums_sha256": "617982d9fcd1037e2beff160511ad31c60e700b8de07564930bf37b6d73d23be",
+      "verified_entries": 4
+    },
+    {
+      "directory": "docs/evidence/m12_2_round3_dev_20261130",
+      "intact": true,
+      "sha256sums_sha256": "4fdfc5ba84d3229c3cc464715aff3b8b148d6c37578d589a67696f373766bd80",
+      "verified_entries": 4
+    },
+    {
+      "directory": "docs/evidence/m12_2_frozen_confirmation_n24_20261130",
+      "intact": true,
+      "sha256sums_sha256": "28591182e5b6bac0e9ef0a98f8c578752abf436e2daf176d44ed0d9e55afa754",
+      "verified_entries": 4
+    }
+  ]
+}
