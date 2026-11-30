@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fc683a4b380b4272b2157fce60ad673b",
+  "run_id": "1e3b70d6a0319850",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w07_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w07_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1e3b70d6a0319850_c0002_6jkwouh_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fc683a4b380b4272b2157fce60ad673b",
+      "attempt_uuid": "ab5b690256694e26a77ac4d8361b1ee5",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "601d0ce814845755baddaa89678082a18b8189dd06c9a22b202a0563ee957c35",
+      "known_usage": {
+        "input_tokens": 10770,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3622,
+        "scope1_v2_cost_units": 18000.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18000.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "06c56788a243d733607c685653915317920708bbd8077927ebffbf8ab451a658",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w07__Live_FullHegel/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b669157cce9d83372c3f1e890d89be42b443a51e9a59704df36dbb12a39d8972",
+  "mode": "live",
+  "prompt_tokens": 10770,
+  "uncached_prompt_tokens": 2706,
+  "cached_tokens": 8064,
+  "completion_tokens": 3622,
+  "total_tokens": 14392,
+  "proxy_v1_u_025c_1o": 8344,
+  "proxy_v2_u_010c_4o": 18000,
+  "scope1_v2_cost_units": 18000.4,
+  "wall_ms": 84176.49,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises steeply with x0, peaks near 3.6, and then declines smoothly through the final observation. There is no evident oscillation or systematic dependence on x1. The earliest points extrapolate close to zero, although the origin is unmeasured, so the zero-intercept model comes first. With no active node or compatible donor, the three local candidates test whether a baseline is needed and whether the late decline persists or eventually levels off.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "A": [
+          0.0,
+          null
+        ],
+        "slope_b": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise with a negative linear drift explains the turnover using three parameters and no intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as x0 approaches zero from above.",
+          "regime": "Near x0 = 0"
+        },
+        {
+          "expected_behavior": "After a single broad maximum, the slope approaches a constant negative value.",
+          "regime": "Beyond the observed maximum near x0 = 3.6"
+        },
+        {
+          "expected_behavior": "Varying x1 does not systematically change the response.",
+          "regime": "Matched observations at fixed x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "A": [
+          0.0,
+          null
+        ],
+        "slope_b": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline allows for a nonzero response at the unmeasured origin without changing the turnover mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements at and near zero converge to the fitted c0; if they instead support zero, the simpler law is preferred.",
+          "regime": "New measurements below the smallest observed x0"
+        },
+        {
+          "expected_behavior": "The response continues to decline with an approximately constant slope once the exponential contribution saturates.",
+          "regime": "Well beyond the observed x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d0",
+      "proposed_expression": "A_fast * (1.0 - exp(-k_fast * x0)) + A_slow * (1.0 - exp(-k_slow * x0)) + c0",
+      "linear_parameters": [
+        "A_fast",
+        "A_slow",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_fast",
+        "k_slow"
+      ],
+      "parameter_constraints": {
+        "k_fast": [
+          0.35,
+          3.0
+        ],
+        "k_slow": [
+          0.01,
+          0.25
+        ],
+        "A_fast": [
+          0.0,
+          null
+        ],
+        "A_slow": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fast positive relaxation competing with a slower negative relaxation can produce the observed turnover while predicting a finite asymptote.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fast rise dominates initially, but the slower negative contribution drives a decline after the maximum.",
+          "regime": "From the initial rise through the turnover"
+        },
+        {
+          "expected_behavior": "The declining slope eventually approaches zero and the response levels off at c0 + A_fast + A_slow, unlike the linear-drift candidates.",
+          "regime": "At x0 much larger than the fitted slow relaxation scale"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "601d0ce814845755baddaa89678082a18b8189dd06c9a22b202a0563ee957c35",
+  "started_at_utc": "2026-11-29T21:47:36.801295+00:00",
+  "ended_at_utc": "2026-11-29T21:48:57.839604+00:00"
+}

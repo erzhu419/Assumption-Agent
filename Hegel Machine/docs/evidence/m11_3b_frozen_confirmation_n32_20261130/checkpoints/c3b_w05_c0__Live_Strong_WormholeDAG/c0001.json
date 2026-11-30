@@ -1,0 +1,131 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "da85cc0c8a4840b5adc386924b4a5d46",
+  "run_id": "8ea93933dd488e0d",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w05_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w05_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8ea93933dd488e0d_c0001_1st5p0dk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "da85cc0c8a4840b5adc386924b4a5d46",
+      "attempt_uuid": "7ce01fea517e4f71aeb263c669a4b489",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w05_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d928cc58c34b8ed0a110cf799c613b0b650bb620086cd67a8262a750900fb2e0",
+      "known_usage": {
+        "input_tokens": 9485,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1190,
+        "scope1_v2_cost_units": 6987.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6987.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9b8d4451691a47c83e6824642233f6e9e73f2c2a0f04a65ecb41998b6c542338",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w05_c0__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f472eb138629104d1d41c6582e14815f4301c4f8680f891492bd89a6fb2e14eb",
+  "mode": "live",
+  "prompt_tokens": 9485,
+  "uncached_prompt_tokens": 1421,
+  "cached_tokens": 8064,
+  "completion_tokens": 1190,
+  "total_tokens": 10675,
+  "proxy_v1_u_025c_1o": 4627,
+  "proxy_v2_u_010c_4o": 6987,
+  "scope1_v2_cost_units": 6987.4,
+  "wall_ms": 32535.58,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or compatible donor, so a local specialization is needed. The reported initial linear-fit RMSE of 0.023924 is below the 0.035 tolerance. The four observations include neither a point near the joint origin nor a large-input tail, and show no evidence of oscillation. Test the zero-baseline plane first for parsimony and retain the affine plane as a backup; the sparse sample does not justify curvature or phase terms.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c0_d1",
+      "proposed_expression": "A * x2 + B * x3",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is the sum of two linear contributions and vanishes when both inputs are zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At x2 = x3 = 0 the response is zero; scaling both inputs by the same factor scales the response by that factor.",
+          "regime": "Joint-origin and proportional-input tests"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c0_d1",
+      "proposed_expression": "A * x2 + B * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline can reconcile the observations without introducing curvature or interactions.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 as both inputs approach zero.",
+          "regime": "Joint-origin measurements"
+        },
+        {
+          "expected_behavior": "Equal increments in x3 produce equal changes in the response at different fixed values of x2.",
+          "regime": "Independent sweeps of x3 at several fixed x2 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d928cc58c34b8ed0a110cf799c613b0b650bb620086cd67a8262a750900fb2e0",
+  "started_at_utc": "2026-11-29T21:11:07.147392+00:00",
+  "ended_at_utc": "2026-11-29T21:11:38.198548+00:00"
+}

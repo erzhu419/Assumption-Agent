@@ -1,0 +1,167 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6b1b0f25c13a4cccae1a8dff399fb793",
+  "run_id": "0b7669dae847ffa4",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w02_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w02_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0b7669dae847ffa4_c0001_vhnnmhz2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6b1b0f25c13a4cccae1a8dff399fb793",
+      "attempt_uuid": "8377dba94aaa4588b1aa798d40d2a55c",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3aa689bdd6693beec9768ad13da96db57a4e8ea2e7234b00588b466eaca6be16",
+      "known_usage": {
+        "input_tokens": 10713,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3478,
+        "scope1_v2_cost_units": 17367.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17367.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b14758951662a25c8d2bfc50a8107d67f076560b6638031eb15133a47b9a2d22",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w02__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0f30b55f35ea58892d3d6301a08baa885601369a2903059563f5bb0275248225",
+  "mode": "live",
+  "prompt_tokens": 10713,
+  "uncached_prompt_tokens": 2649,
+  "cached_tokens": 8064,
+  "completion_tokens": 3478,
+  "total_tokens": 14191,
+  "proxy_v1_u_025c_1o": 8143,
+  "proxy_v2_u_010c_4o": 17367,
+  "scope1_v2_cost_units": 17367.4,
+  "wall_ms": 79478.4,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response is already nonzero near x0 = 0. Accounting for an approximately additive x1 effect reveals oscillations about a negative baseline, with successive troughs about 3 x0 units apart and a shrinking amplitude. These features motivate a free-phase damped wave with an affine baseline. The observed range does not establish the large-x0 asymptote, so a constant baseline comes first and linear drift is a backup.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + gain_x1 * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "gain_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          0.6
+        ],
+        "omega": [
+          1.6,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A damped oscillation in x0 with free phase accounts for the main response; x1 shifts the baseline linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The conditional response tends to A_c + gain_x1 * x1 + c0, rather than being forced through zero.",
+          "regime": "x0 approaches zero at fixed x1"
+        },
+        {
+          "expected_behavior": "Successive peaks are about 3 x0 units apart, and their deviations from the conditional baseline shrink by a common factor each cycle.",
+          "regime": "Successive cycles at fixed x1"
+        },
+        {
+          "expected_behavior": "The response converges to c0 + gain_x1 * x1.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + gain_x1 * x1 + c0 + slope_b * x0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "gain_x1",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          0.6
+        ],
+        "omega": [
+          1.6,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The oscillation decays exponentially, but its baseline may drift linearly with x0 rather than remaining constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the fitted x0 trend and x1 shift, the remaining oscillation has a fixed period and an exponentially shrinking amplitude.",
+          "regime": "Across several cycles"
+        },
+        {
+          "expected_behavior": "If the fitted drift is nonzero, measurements continue to change with slope slope_b after the oscillation becomes negligible.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3aa689bdd6693beec9768ad13da96db57a4e8ea2e7234b00588b466eaca6be16",
+  "started_at_utc": "2026-11-29T19:05:21.332316+00:00",
+  "ended_at_utc": "2026-11-29T19:06:37.302291+00:00"
+}

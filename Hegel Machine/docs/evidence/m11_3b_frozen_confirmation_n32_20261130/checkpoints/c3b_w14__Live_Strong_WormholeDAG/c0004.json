@@ -1,0 +1,188 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "886a1820ca694c8186918fd105b16d6e",
+  "run_id": "109bb13a2f9465b9",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w14_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w14_d2",
+  "base_theory_sha256": "4e5c3604d1a21ab35590ac39a6c16e422c79668b209f22f72ee7fa80f7654127",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_109bb13a2f9465b9_c0004_k9n6z11l",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "886a1820ca694c8186918fd105b16d6e",
+      "attempt_uuid": "3027a341965c47c2a09f8d3d8c52ef23",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w14_obs_03",
+      "base_theory_sha256": "4e5c3604d1a21ab35590ac39a6c16e422c79668b209f22f72ee7fa80f7654127",
+      "request_sha256": "5d9165dafa98d36448310a342407c3b579990c508aa17f66c92da712e8f8eba6",
+      "known_usage": {
+        "input_tokens": 11669,
+        "cached_input_tokens": 0,
+        "output_tokens": 2346,
+        "scope1_v2_cost_units": 21053.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21053.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "79cdaea86130adaf27fe4e9db9b74ec10ec7be8902d484a0223db03f143b8905",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w14__Live_Strong_WormholeDAG/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e8ccdc3bf5762bff3444ef6096dabbfe2b2981560ecc7cbf8d955ce45aa2411f",
+  "mode": "live",
+  "prompt_tokens": 11669,
+  "uncached_prompt_tokens": 11669,
+  "cached_tokens": 0,
+  "completion_tokens": 2346,
+  "total_tokens": 14015,
+  "proxy_v1_u_025c_1o": 14015,
+  "proxy_v2_u_010c_4o": 21053,
+  "scope1_v2_cost_units": 21053.0,
+  "wall_ms": 56014.17,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 16 new samples decrease smoothly with upward curvature, closely tracking the neighboring domains where their x0 ranges overlap. The near-origin evidence favors a nonzero intercept, while the descending tail does not establish a plateau or a persistent drift. There is no oscillation to justify a phase term. The compatible donor's guard excludes the smallest new x0, so local fits test its mechanism over the full new range without changing the donor.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4e5c3604d1a21ab35590ac39a6c16e422c79668b209f22f72ee7fa80f7654127",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w14_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether one exponential relaxing toward a constant baseline explains the new domain without a drift term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts above zero and continues to decrease toward a constant, without a minimum or a rising tail.",
+          "regime": "Near zero and beyond the observed x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "4e5c3604d1a21ab35590ac39a6c16e422c79668b209f22f72ee7fa80f7654127",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w14_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the donor's exponential-plus-drift mechanism with a new local fit and a guard that covers the entire observation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equally spaced x0 values, the ratio of successive second differences is constant within measurement error.",
+          "regime": "Equally spaced samples across the descending branch"
+        },
+        {
+          "expected_behavior": "The fitted drift is positive, so the response reaches a minimum and then rises with a slope approaching a positive constant.",
+          "regime": "Beyond the observed descending branch"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "4e5c3604d1a21ab35590ac39a6c16e422c79668b209f22f72ee7fa80f7654127",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w14_d2",
+      "proposed_expression": "A * exp(-(k_slow + k_gap) * x0) + B * (1.0 - exp(-k_slow * x0)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_slow",
+        "k_gap"
+      ],
+      "parameter_constraints": {
+        "k_slow": [
+          0.001,
+          1.0
+        ],
+        "k_gap": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the apparent drift is instead the early part of a slower, bounded relaxation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the response turns upward, its positive slope eventually decays to zero and the response approaches a finite plateau rather than growing linearly.",
+          "regime": "Well beyond the observed range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5d9165dafa98d36448310a342407c3b579990c508aa17f66c92da712e8f8eba6",
+  "started_at_utc": "2026-11-29T19:49:36.701772+00:00",
+  "ended_at_utc": "2026-11-29T19:50:31.446456+00:00"
+}

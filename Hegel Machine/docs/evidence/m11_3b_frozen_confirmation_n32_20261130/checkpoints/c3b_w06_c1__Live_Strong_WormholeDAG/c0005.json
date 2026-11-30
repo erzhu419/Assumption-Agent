@@ -1,0 +1,152 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "a60be882e4c84b7d9afc716d98f812e7",
+  "run_id": "826a5b616f3bda01",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w06_c1_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w06_c1_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_826a5b616f3bda01_c0005_lfbthki6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a60be882e4c84b7d9afc716d98f812e7",
+      "attempt_uuid": "1214cb96b3a94f87b54426623fbe40fc",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w06_c1_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5d46e2ded7fad283625fca4d3b0948a6f8dcbaf24925ce4ebafde883782152a3",
+      "known_usage": {
+        "input_tokens": 10101,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2215,
+        "scope1_v2_cost_units": 11703.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11703.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "275adfcf9099249441b8c0e9d1bfc1f57b90cb817f28195e0fe4ac5489ff467e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w06_c1__Live_Strong_WormholeDAG/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a623b70f155563abdf766899caf52a05217734ccd71c0be4690f6bee0cb84d1",
+  "mode": "live",
+  "prompt_tokens": 10101,
+  "uncached_prompt_tokens": 2037,
+  "cached_tokens": 8064,
+  "completion_tokens": 2215,
+  "total_tokens": 12316,
+  "proxy_v1_u_025c_1o": 6268,
+  "proxy_v2_u_010c_4o": 11703,
+  "scope1_v2_cost_units": 11703.4,
+  "wall_ms": 52467.7,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The four responses rise with x3, but the successive slopes fall from about 2.19 to 1.22 to 0.92, consistent with saturation. The smallest response is close to zero, but neither feature was sampled at zero and the largest-x3 row does not establish a plateau. Two three-parameter hypotheses distinguish suppression by x2 from an affine baseline; varying x2 at fixed x3 is the direct test. The historical block belongs to a different unresolved domain, and no active donor is available.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3 + k_cross * x2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_cross"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ],
+        "k_cross": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates as x3 increases, while x2 suppresses the effective drive. The law is zero at the joint origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases as x2 increases.",
+          "regime": "Vary x2 while holding x3 fixed."
+        },
+        {
+          "expected_behavior": "The response approaches zero along the joint-origin limit and approaches a common plateau A at large x3.",
+          "regime": "Sample near x2 = x3 = 0 and extend x3 beyond the observed range at several fixed x2 values."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset exponential saturation in x3 alone can explain the observed rise without assigning a role to x2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response does not change systematically with x2.",
+          "regime": "Vary x2 while holding x3 fixed."
+        },
+        {
+          "expected_behavior": "The response approaches the same fitted baseline c0 at every x2 and approaches A + c0 as x3 increases.",
+          "regime": "Extend the x3 sweep toward zero and beyond the observed maximum."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5d46e2ded7fad283625fca4d3b0948a6f8dcbaf24925ce4ebafde883782152a3",
+  "started_at_utc": "2026-11-29T23:35:30.797982+00:00",
+  "ended_at_utc": "2026-11-29T23:36:19.742646+00:00"
+}

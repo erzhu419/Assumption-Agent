@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d88f41b46b5e4fba84476e90cfde8695",
+  "run_id": "e2ebb650c5b9a518",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w20_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w20_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e2ebb650c5b9a518_c0001_uemnewgo",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d88f41b46b5e4fba84476e90cfde8695",
+      "attempt_uuid": "fe2aba54183d4575ad3e57ee41497ce2",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w20_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c32ef0f61bf93b53e1db48b50482449f956c68c6db68e1913e35cf15596360d0",
+      "known_usage": {
+        "input_tokens": 9919,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2310,
+        "scope1_v2_cost_units": 11901.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11901.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5c6b69608c96c8d368f75099607c60dee080ca5821fc0c78ba8121ac63075175",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w20__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff090b93968bdbb8d683c059f957668c08058dff11d28edb029d610452148b23",
+  "mode": "live",
+  "prompt_tokens": 9919,
+  "uncached_prompt_tokens": 1855,
+  "cached_tokens": 8064,
+  "completion_tokens": 2310,
+  "total_tokens": 12229,
+  "proxy_v1_u_025c_1o": 6181,
+  "proxy_v2_u_010c_4o": 11901,
+  "scope1_v2_cost_units": 11901.4,
+  "wall_ms": 56060.97,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor, so the domain needs a new specialization. The reported affine RMSE of 0.004796 is well below the 0.025 tolerance. Near-matched x0 rows show a positive x1 effect; after accounting for it, the x0 response is increasing with a slight downward bend. The smallest x0 is about 0.023, so the origin is unmeasured and a zero intercept is not justified. The largest x0 is only about 0.095, so a plateau is untested. The candidates rank the adequate affine baseline first, then offer two distinct tests for curvature. No oscillation is evident.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d0",
+      "proposed_expression": "slope_x0 * x0 + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "slope_x0",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law in both observed features is the simplest adequate starting model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Held-out RMSE remains below 0.025, with no reproducible curvature in residuals after accounting for x1.",
+          "regime": "Held-out rows within the observed x0 and x1 ranges"
+        },
+        {
+          "expected_behavior": "At fixed x1, equal increments of x0 produce equal increments of y.",
+          "regime": "A controlled x0 sweep"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d0",
+      "proposed_expression": "slope_x0 * x0 + slope_x1 * x1 + curv_x0 * x0 ** 2 + c0",
+      "linear_parameters": [
+        "slope_x0",
+        "slope_x1",
+        "curv_x0",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single quadratic correction tests whether the slight downward bend is reproducible rather than noise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, slopes measured at successive x0 values decline at approximately a constant rate, and the quadratic removes systematic residual curvature on held-out rows.",
+          "regime": "Dense sampling across and just beyond the observed x0 interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          40.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response in x0 with an additive x1 effect provides a bounded alternative to local polynomial curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response continues rising but its slope decays toward zero, rather than remaining constant or eventually reversing.",
+          "regime": "An x0 sweep well above the observed maximum"
+        },
+        {
+          "expected_behavior": "Changing x1 by the same amount produces the same change in y at each tested x0.",
+          "regime": "Matched x1 sweeps at several fixed x0 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c32ef0f61bf93b53e1db48b50482449f956c68c6db68e1913e35cf15596360d0",
+  "started_at_utc": "2026-11-29T20:16:28.486011+00:00",
+  "ended_at_utc": "2026-11-29T20:17:23.214827+00:00"
+}

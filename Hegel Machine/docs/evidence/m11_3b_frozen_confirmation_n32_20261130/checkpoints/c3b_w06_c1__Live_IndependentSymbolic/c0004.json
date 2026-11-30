@@ -1,0 +1,297 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "83366ba9533c40d6b5ae13d92d6521c8",
+  "run_id": "6b4293fc186a4aab",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w06_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w06_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6b4293fc186a4aab_c0004_lye507e0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "83366ba9533c40d6b5ae13d92d6521c8",
+      "attempt_uuid": "8383eea53e4a44a3a8fbbd93a3fe2398",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w06_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9494d31ac42c12e199009b6e6acef10c3e3b56535e3ddfa3dcf10120c31b75f5",
+      "known_usage": {
+        "input_tokens": 10712,
+        "cached_input_tokens": 0,
+        "output_tokens": 12789,
+        "scope1_v2_cost_units": 61868.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 61868.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5964edfaa69703d33ea97032f5d8662910e8272a373cdc1117d3c83ceec2685c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w06_c1__Live_IndependentSymbolic/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe9ebcbbbadcc1a3228d07f7cfd3bd5e8d89b155ab08f2ad331c544dbeeb42ca",
+  "mode": "live",
+  "prompt_tokens": 10712,
+  "uncached_prompt_tokens": 10712,
+  "cached_tokens": 0,
+  "completion_tokens": 12789,
+  "total_tokens": 23501,
+  "proxy_v1_u_025c_1o": 23501,
+  "proxy_v2_u_010c_4o": 61868,
+  "scope1_v2_cost_units": 61868.0,
+  "wall_ms": 279512.57,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earliest responses are already near 4, and the upper envelope remains near 4 at large x0 despite intermittent deep troughs. That favors a nonzero baseline with localized dips over a zero-intercept law or an ordinary sinusoid. These candidates test three distinctions: notch shape, whether x1 shifts phase or changes detuning, and whether trough spacing drifts. Because x1 varies throughout the x0 sweep, the observations do not establish periodicity or identify a unique mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A / (1.0 + (sin(omega * x0 + phase_gain * x1 + phi) / width)**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "phase_gain",
+        "phi",
+        "width"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.2,
+          30.0
+        ],
+        "phase_gain": [
+          -24.0,
+          24.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "width": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a periodic resonance notch whose phase depends on both observed features.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, troughs recur at equal intervals in x0 and have the same depth.",
+          "regime": "New x0 sweeps at fixed x1"
+        },
+        {
+          "expected_behavior": "Changing x1 translates the trough locations linearly without changing their spacing.",
+          "regime": "Matched sweeps at several x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A * exp(-((sin(omega * x0 + phase_gain * x1 + phi) / width)**2))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "phase_gain",
+        "phi",
+        "width"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.2,
+          30.0
+        ],
+        "phase_gain": [
+          -24.0,
+          24.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "width": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The troughs are periodic in a joint phase, but their flanks return to the baseline faster than a Lorentzian notch predicts.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The log of the deficit from the fitted baseline is affine in squared sine of the fitted phase.",
+          "regime": "Dense samples from a trough to the adjacent plateau"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A / (1.0 + ((sin(omega * x0 + phi) + detune_gain * x1 + detune_bias) / width)**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "phi",
+        "detune_gain",
+        "detune_bias",
+        "width"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.2,
+          30.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "detune_gain": [
+          -5.0,
+          5.0
+        ],
+        "detune_bias": [
+          -3.0,
+          3.0
+        ],
+        "width": [
+          0.005,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The troughs occur where an oscillatory driver matches an x1-dependent detuning threshold.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x0, a sweep of x1 has at most one trough, and the trough locations trace a sinusoidal curve as x0 varies.",
+          "regime": "Dense x1 sweeps at several fixed x0 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A / (1.0 + (sin(omega * x0 + phase_gain * x1 + phi + chirp * x0**2 + phase_interaction * x0 * x1) / width)**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "phase_gain",
+        "phi",
+        "chirp",
+        "phase_interaction",
+        "width"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.2,
+          30.0
+        ],
+        "phase_gain": [
+          -24.0,
+          24.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "chirp": [
+          -3.0,
+          3.0
+        ],
+        "phase_interaction": [
+          -6.0,
+          6.0
+        ],
+        "width": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Trough spacing can drift with x0, and x1 can alter that spacing rather than merely translating the pattern.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Troughs remain equally spaced in fitted phase but need not remain equally spaced in x0.",
+          "regime": "Early versus late portions of a fixed-x1 sweep"
+        },
+        {
+          "expected_behavior": "Trough spacing can differ between fixed-x1 sweeps while the fitted notch profile remains unchanged in phase coordinates.",
+          "regime": "Repeated x0 sweeps at distinct x1 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9494d31ac42c12e199009b6e6acef10c3e3b56535e3ddfa3dcf10120c31b75f5",
+  "started_at_utc": "2026-11-29T23:35:22.837029+00:00",
+  "ended_at_utc": "2026-11-29T23:39:46.344159+00:00"
+}

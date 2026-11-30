@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "5c922191a04a47d0ba1c472f571f1be2",
+  "run_id": "3fcefd12ef51f473",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w22_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w22_d0",
+  "base_theory_sha256": "9be22a51f8876938095d825728d9ba70e6866d1b5e307d3de7492c52b056c07f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3fcefd12ef51f473_c0006_fyb_pr8t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5c922191a04a47d0ba1c472f571f1be2",
+      "attempt_uuid": "967436904c6e472a9335e32a4924fcd4",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w22_obs_02",
+      "base_theory_sha256": "9be22a51f8876938095d825728d9ba70e6866d1b5e307d3de7492c52b056c07f",
+      "request_sha256": "f7ef956ce83377c5d097ace54308c8e64a509a8c80f6a47d04e0d34a69466870",
+      "known_usage": {
+        "input_tokens": 12316,
+        "cached_input_tokens": 8064,
+        "output_tokens": 8863,
+        "scope1_v2_cost_units": 40510.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40510.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fc8c3807551acb31dc1ce87342fcaa95a6a6451aecab7a3909543c4f5e85c043",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w22__Live_FullHegel/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8a9201eecd3df6b9ba5912fd84f9497c38ab98fe540ead48e5d1181b94cd8f98",
+  "mode": "live",
+  "prompt_tokens": 12316,
+  "uncached_prompt_tokens": 4252,
+  "cached_tokens": 8064,
+  "completion_tokens": 8863,
+  "total_tokens": 21179,
+  "proxy_v1_u_025c_1o": 15131,
+  "proxy_v2_u_010c_4o": 40510,
+  "scope1_v2_cost_units": 40510.4,
+  "wall_ms": 196851.69,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical rows constrain a steep, nearly linear rise in x0 above a nonzero baseline. Accounting for the approximately additive x1 contribution, the expanded data show a single peak near x0 = 1 followed by sustained decay, not oscillation. The first candidate extends the historical rise with the fewest parameters. The alternatives test whether the two exponential modes must cancel at the origin and whether a rational factor better explains the curvature. All three are designed for joint testing against both observations in c3b_w22_d0 without changing the other domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9be22a51f8876938095d825728d9ba70e6866d1b5e307d3de7492c52b056c07f",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w22_d0_1"
+      ],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x0)) * exp(-k_rate * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          1.3,
+          2.7
+        ],
+        "k_rate": [
+          0.24,
+          0.48
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains both the historical near-linear response and the turnover in the expanded range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response approaches c0 + slope_b * x1 with a positive initial slope.",
+          "regime": "x0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "At fixed x1, the response has one maximum near x0 = 1 and then decays exponentially toward c0 + slope_b * x1.",
+          "regime": "Peak and tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "9be22a51f8876938095d825728d9ba70e6866d1b5e307d3de7492c52b056c07f",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w22_d0_1"
+      ],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "A_slow * exp(-k_slow * x0) + A_fast * exp(-k_fast * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_slow",
+        "k_fast"
+      ],
+      "parameter_constraints": {
+        "k_slow": [
+          0.24,
+          0.48
+        ],
+        "k_fast": [
+          1.5,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two independently weighted exponential modes allow incomplete cancellation at the origin while retaining a slow exponential tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at x0 = 0 differs from the large-x0 baseline by A_slow + A_fast at the same x1. If the fitted modes cancel, both limits coincide.",
+          "regime": "Matched-x1 measurements near zero and far beyond the peak"
+        },
+        {
+          "expected_behavior": "The fast mode contributes negligibly, leaving a straight line of slope -k_slow on a semilog plot of the positive excess above the baseline.",
+          "regime": "Large x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "9be22a51f8876938095d825728d9ba70e6866d1b5e307d3de7492c52b056c07f",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w22_d0_1"
+      ],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "A * x0 * exp(-k_rate * x0) / (1.0 + k_shape * abs(x0)**shape_p) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_shape",
+        "shape_p",
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_shape": [
+          0.3,
+          3.0
+        ],
+        "shape_p": [
+          1.01,
+          2.3
+        ],
+        "k_rate": [
+          0.08,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational denominator provides an alternative source of turnover curvature, while exponential attenuation governs the far tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The excess above c0 + slope_b * x1 is initially proportional to x0.",
+          "regime": "Small positive x0"
+        },
+        {
+          "expected_behavior": "After removing the fitted exponential attenuation, the excess scales as x0**(1.0 - shape_p) rather than approaching a constant.",
+          "regime": "Large x0 with k_shape * x0**shape_p much greater than one"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f7ef956ce83377c5d097ace54308c8e64a509a8c80f6a47d04e0d34a69466870",
+  "started_at_utc": "2026-11-29T23:18:06.427582+00:00",
+  "ended_at_utc": "2026-11-29T23:21:12.919977+00:00"
+}

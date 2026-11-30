@@ -1,0 +1,203 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "d3c09e46a0ad491481a7052e039416c4",
+  "run_id": "8b7aaa66d2bc6179",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w00_c1_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w00_c1_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b7aaa66d2bc6179_c0005_z_nuhnq4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d3c09e46a0ad491481a7052e039416c4",
+      "attempt_uuid": "8c7a3657dc3d45809a1fc67f9ea83864",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w00_c1_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "32f287ac3cb0e89ee04c4d1f02ff66c9ba0c7e6c95350cdef8c946054c47bebf",
+      "known_usage": {
+        "input_tokens": 10146,
+        "cached_input_tokens": 0,
+        "output_tokens": 6442,
+        "scope1_v2_cost_units": 35914.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 35914.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "78cdaddee4a59b3541a631d64bd1df3b4dc93aab88d36e4ae4d20e1a141bcae0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w00_c1__Live_FullHegel/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fc9d16d23551473f1469d0e3157684d21340b706ad000ad5ac4aaeded4c47563",
+  "mode": "live",
+  "prompt_tokens": 10146,
+  "uncached_prompt_tokens": 10146,
+  "cached_tokens": 0,
+  "completion_tokens": 6442,
+  "total_tokens": 16588,
+  "proxy_v1_u_025c_1o": 16588,
+  "proxy_v2_u_010c_4o": 35914,
+  "scope1_v2_cost_units": 35914.0,
+  "wall_ms": 144410.44,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active donor, and the unresolved historical preview uses a different feature pair. In the current domain, y falls as x3 rises in the pair with nearly matched x2, and rises as x2 increases in the pair with nearly matched x3. The four rows cannot distinguish curvature in x2 from an interaction with x3. They also do not sample the joint origin or a tail, so the candidates retain a fitted baseline and treat any turnover or plateau as a prediction to test, not an observed fact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d1",
+      "proposed_expression": "A * x2 * (1.0 - x2) + slope_b * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x2",
+          "op": ">=",
+          "value": -20.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline, a linear x3 trend, and one fixed-shape quadratic response to x2 can explain the four observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises below x2 = 0.5 and falls above it, with a maximum at x2 = 0.5.",
+          "regime": "Sweep x2 at fixed x3 across x2 = 0.5."
+        },
+        {
+          "expected_behavior": "Equal increments in x3 produce the same decrease in y at every fixed x2.",
+          "regime": "Sweep x3 at two distinct fixed x2 values."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d1",
+      "proposed_expression": "slope_a * x2 + curve_a * x2**2 + slope_b * x3 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "curve_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x2",
+          "op": ">=",
+          "value": -20.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The x2 response is concave, but its slope and curvature need not obey the fixed ratio in the first candidate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Centered second differences are negative and constant for a fixed step size, and are independent of x3.",
+          "regime": "Measure equally spaced x2 values at two fixed x3 levels."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d1",
+      "proposed_expression": "slope_a * x2 + slope_b * x3 + coupling * x2 * x3 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "coupling",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x2",
+          "op": ">=",
+          "value": -20.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An interaction between x2 and x3 could explain the changing apparent x2 sensitivity without requiring curvature at fixed x3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response to x2 is linear within each sweep, with a smaller slope at higher x3.",
+          "regime": "Sweep x2 at x3 near 0.35 and again at x3 near 1.15."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x2)) + slope_b * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x2",
+          "op": ">=",
+          "value": -20.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating x2 response can explain diminishing sensitivity without predicting the downturn of a concave quadratic.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As x2 increases beyond the observed range, y keeps rising by progressively smaller amounts toward a finite plateau rather than turning downward.",
+          "regime": "Extend the x2 sweep beyond 0.61 while holding x3 fixed."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "32f287ac3cb0e89ee04c4d1f02ff66c9ba0c7e6c95350cdef8c946054c47bebf",
+  "started_at_utc": "2026-11-29T23:28:32.872717+00:00",
+  "ended_at_utc": "2026-11-29T23:30:50.207097+00:00"
+}

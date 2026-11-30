@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "94b5520a83e4407cbafddef687cb737b",
+  "run_id": "e775e32b208c3494",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w04_c1_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w04_c1_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e775e32b208c3494_c0006_t0o3rueu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "94b5520a83e4407cbafddef687cb737b",
+      "attempt_uuid": "032bf707dda54c00a69d65c90a513637",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w04_c1_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8fe7b92b0ce435f094c3752c43a471f1ae14650f6f00349e2c608f18a3f72253",
+      "known_usage": {
+        "input_tokens": 10077,
+        "cached_input_tokens": 0,
+        "output_tokens": 1931,
+        "scope1_v2_cost_units": 17801.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17801.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e9e460dbbbc8621d2677179187fa111a71d5afd49bff6f4313a57687f58f4706",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w04_c1__Live_IndependentSymbolic/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a5f1c618787a10ff2a98b751c1f6d86b89a77add544048938836e723a8524e35",
+  "mode": "live",
+  "prompt_tokens": 10077,
+  "uncached_prompt_tokens": 10077,
+  "cached_tokens": 0,
+  "completion_tokens": 1931,
+  "total_tokens": 12008,
+  "proxy_v1_u_025c_1o": 12008,
+  "proxy_v2_u_010c_4o": 17801,
+  "scope1_v2_cost_units": 17801.0,
+  "wall_ms": 53934.87,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or validated donor for this domain. The reported linear-fit RMSE of 0.004118 is already below the 0.035 tolerance, so the affine law ranks first. The four observations do not approach the joint origin or establish a large-x3 asymptote, and they show no evidence of oscillation. A zero-intercept quadratic tests whether curvature can replace the baseline with the same parameter count; measurements near the joint origin and sweeps of x3 at fixed x2 would distinguish the laws.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_c1_d1",
+      "proposed_expression": "a2 * x2 + a3 * x3 + c0",
+      "linear_parameters": [
+        "a2",
+        "a3",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response to both features explains the current observations without introducing curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, equal increments in x3 produce equal increments in the mean response.",
+          "regime": "Held-out observations at three or more x3 levels with x2 held fixed"
+        },
+        {
+          "expected_behavior": "The slope with respect to x2 is the same at low and high x3.",
+          "regime": "Independent variation of x2 at two or more x3 levels"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_c1_d1",
+      "proposed_expression": "a2 * x2 + a3 * x3 + curve3 * x3 ** 2",
+      "linear_parameters": [
+        "a2",
+        "a3",
+        "curve3"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Curvature in x3 provides an alternative explanation that does not require a nonzero baseline at the joint origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response tends to zero as both x2 and x3 tend to zero.",
+          "regime": "New observations near the joint origin"
+        },
+        {
+          "expected_behavior": "At fixed x2, the fitted response has a larger slope at higher x3, unlike the affine candidate.",
+          "regime": "Held-out observations spanning the low and high ends of x3 at matched x2"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8fe7b92b0ce435f094c3752c43a471f1ae14650f6f00349e2c608f18a3f72253",
+  "started_at_utc": "2026-11-30T00:01:48.424176+00:00",
+  "ended_at_utc": "2026-11-30T00:02:40.489937+00:00"
+}

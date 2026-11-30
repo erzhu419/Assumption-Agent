@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "6d5557e4deda4933bd2949b673ccc8a0",
+  "run_id": "09151d6d1a8095b0",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w12_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w12_d2",
+  "base_theory_sha256": "0f26055d75c5aaea3809c3137b7f18c72cd7a632f60064e3111b6a31a5e7df88",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_09151d6d1a8095b0_c0006_hjj_trib",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6d5557e4deda4933bd2949b673ccc8a0",
+      "attempt_uuid": "b22559788eea499e89e158c797a53bf1",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w12_obs_05",
+      "base_theory_sha256": "0f26055d75c5aaea3809c3137b7f18c72cd7a632f60064e3111b6a31a5e7df88",
+      "request_sha256": "a95b8fed3309ec06ffdab09643a2df6ad18694c0608255b0cf654d8b1e575e2a",
+      "known_usage": {
+        "input_tokens": 13305,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4027,
+        "scope1_v2_cost_units": 22155.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22155.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ec487702772a088d516f497b5c03a8fcd1affb44f3f0046fdd7e85bde5a8e6b7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w12__Live_FullHegel/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "70abbe3e827a990eba87b46927d216d24a5b79d07d68562759f6371842145d7a",
+  "mode": "live",
+  "prompt_tokens": 13305,
+  "uncached_prompt_tokens": 5241,
+  "cached_tokens": 8064,
+  "completion_tokens": 4027,
+  "total_tokens": 17332,
+  "proxy_v1_u_025c_1o": 11284,
+  "proxy_v2_u_010c_4o": 22155,
+  "scope1_v2_cost_units": 22155.4,
+  "wall_ms": 91528.34,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The expanded data agree with the historical response in their overlap but expose a systematic extrapolation error. The response is about 3.20 at zero, falls steeply from negative x0 to a single minimum near 2.5, and then rises with an almost constant slope. This supports retaining the offset and recalibrating the shared exponential-plus-linear law first. The phase-flexible backup tests for residual curvature without assuming that the observed response is oscillatory.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0f26055d75c5aaea3809c3137b7f18c72cd7a632f60064e3111b6a31a5e7df88",
+      "operation": "AncestorReweight",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w12_d2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Recalibrate the existing shared exponential-plus-linear law before changing its structure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single recalibration fits the expanded range within RMSE 0.0018 while keeping every previously validated batch within its original tolerance.",
+          "regime": "Current and historical evidence"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "0f26055d75c5aaea3809c3137b7f18c72cd7a632f60064e3111b6a31a5e7df88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w12_d2",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One nonoscillatory exponential and a positive linear drift account for the steep negative-side rise, the smooth minimum, and the nearly linear positive tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches about 3.20 at zero and agrees with the historical curve over the overlapping positive range.",
+          "regime": "Near x0 = 0 and in the historical overlap"
+        },
+        {
+          "expected_behavior": "The response has one minimum near x0 = 2.5 and then rises with a slope approaching about 0.24 per unit x0.",
+          "regime": "Minimum and positive tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "0f26055d75c5aaea3809c3137b7f18c72cd7a632f60064e3111b6a31a5e7df88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w12_d2",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) - A_c + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "omega": [
+          0.0,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a phase-flexible transient only as a backup if recalibration leaves systematic curvature residuals. Zero frequency recovers the nonoscillatory law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A nonzero frequency is supported only if it removes a reproducible residual pattern across the expanded range without degrading agreement with the historical overlap.",
+          "regime": "Expanded range and historical overlap"
+        },
+        {
+          "expected_behavior": "Any deviation from the affine tail decays toward zero rather than persisting as an undamped oscillation.",
+          "regime": "Large positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a95b8fed3309ec06ffdab09643a2df6ad18694c0608255b0cf654d8b1e575e2a",
+  "started_at_utc": "2026-11-29T19:38:05.647159+00:00",
+  "ended_at_utc": "2026-11-29T19:39:33.495766+00:00"
+}

@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "68fdd542670e419fab7c65f05ab11e09",
+  "run_id": "380bc7b98ea39fba",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w15_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w15_d0",
+  "base_theory_sha256": "7fbc3b951bfd8cd36817026a30397a948e1cfef394897931a8a0ed0349a65fa1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_380bc7b98ea39fba_c0002_xzep1p8j",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "68fdd542670e419fab7c65f05ab11e09",
+      "attempt_uuid": "eba25937147f45dcb7d473b29b558303",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w15_obs_01",
+      "base_theory_sha256": "7fbc3b951bfd8cd36817026a30397a948e1cfef394897931a8a0ed0349a65fa1",
+      "request_sha256": "cd159e8366d82b889c5318b24ed7e1366c876818e31179955f25b2429b8f9efc",
+      "known_usage": {
+        "input_tokens": 10887,
+        "cached_input_tokens": 0,
+        "output_tokens": 2047,
+        "scope1_v2_cost_units": 19075.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19075.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "98e8c46bb10534bf06d25d21c6d5296f59788b2a723bf9ee5c03b5e6dc37c46d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w15__Live_FullHegel/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c37d06388d52005ddc60b7e2716445a4ac83560a5902681a6e45e8add230d30b",
+  "mode": "live",
+  "prompt_tokens": 10887,
+  "uncached_prompt_tokens": 10887,
+  "cached_tokens": 0,
+  "completion_tokens": 2047,
+  "total_tokens": 12934,
+  "proxy_v1_u_025c_1o": 12934,
+  "proxy_v2_u_010c_4o": 19075,
+  "scope1_v2_cost_units": 19075.0,
+  "wall_ms": 50486.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical data approach a nonzero intercept near 2.37, and the current data show smooth, monotone flattening with no evidence of oscillation or an observed plateau. Successive secant slopes suggest that curvature decays at a nearly constant fractional rate, even as the slope magnitude decays at an increasing fractional rate. A baseline exponential is the simplest test; adding linear drift can account for the difference without changing the curvature. Both candidates should be checked against both evidence sets.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7fbc3b951bfd8cd36817026a30397a948e1cfef394897931a8a0ed0349a65fa1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w15_d0_1"
+      ],
+      "domain": "c3b_w15_d0",
+      "proposed_expression": "A * exp(-k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical linear law is a short-range approximation to exponential relaxation toward a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to a nonzero intercept while retaining the steep negative slope seen in the historical data.",
+          "regime": "Near x0 = 0"
+        },
+        {
+          "expected_behavior": "The response keeps decreasing toward a constant baseline, and the logarithm of the slope magnitude falls linearly with x0.",
+          "regime": "Across and beyond the observed decay range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7fbc3b951bfd8cd36817026a30397a948e1cfef394897931a8a0ed0349a65fa1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w15_d0_1"
+      ],
+      "domain": "c3b_w15_d0",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential relaxation supplies the curvature, while a positive linear drift partially cancels the negative slope. One smooth law covers both sampled ranges.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted curve reproduces the historical near-linear descent and the current flattening within their stated tolerances, without a regime boundary.",
+          "regime": "Historical and current observed ranges"
+        },
+        {
+          "expected_behavior": "Positive curvature decays exponentially. If the fitted drift is positive, the response eventually reaches a minimum and turns upward rather than approaching a constant baseline.",
+          "regime": "Beyond the current range, if the mechanism persists"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cd159e8366d82b889c5318b24ed7e1366c876818e31179955f25b2429b8f9efc",
+  "started_at_utc": "2026-11-29T19:51:37.145191+00:00",
+  "ended_at_utc": "2026-11-29T19:52:25.015265+00:00"
+}

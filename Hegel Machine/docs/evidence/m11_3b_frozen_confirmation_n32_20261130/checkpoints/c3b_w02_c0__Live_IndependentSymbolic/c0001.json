@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1930db6d3b7d471f8e86e7e32891f9cc",
+  "run_id": "4b7fb7044a54c362",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w02_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w02_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4b7fb7044a54c362_c0001_zddwi44r",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1930db6d3b7d471f8e86e7e32891f9cc",
+      "attempt_uuid": "5e078d91e54346f091f4309bde64d1a6",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w02_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d5e48b7a2c934974c2051b51c0745d253f5dc3154962ed5f1a77b6c1b54ed820",
+      "known_usage": {
+        "input_tokens": 9480,
+        "cached_input_tokens": 8064,
+        "output_tokens": 5301,
+        "scope1_v2_cost_units": 23426.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23426.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c8559977024b72290ef78a17600ab588aeacb04b9f0f93781a426f9c4a0efbec",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w02_c0__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cd375b2343fe350b725bdb81601776de9e9719f4c617d7c5cdeb1b7f0e6594bf",
+  "mode": "live",
+  "prompt_tokens": 9480,
+  "uncached_prompt_tokens": 1416,
+  "cached_tokens": 8064,
+  "completion_tokens": 5301,
+  "total_tokens": 14781,
+  "proxy_v1_u_025c_1o": 8733,
+  "proxy_v2_u_010c_4o": 23426,
+  "scope1_v2_cost_units": 23426.4,
+  "wall_ms": 117982.63,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "With no active node or donor, the first candidate uses three coefficients to capture the decline along x3 while allowing x2 to contribute independently. The smallest observed x3 is 0.193, where y is about 0.058; this does not establish a zero intercept. The four points show neither a large-x3 tail nor a reversal, so the richer candidates test alternatives rather than establish a mechanism. A fixed-x2 sweep below and above the sampled range would distinguish exponential relaxation, continued logarithmic decline, and a shifted transition.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c0_d1",
+      "proposed_expression": "A * x2 + B * (1.0 - exp(-x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -20.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear x2 contribution and a unit-scale exponential response in x3 explain the observed decline with three coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a finite limit, and the magnitude of its x3 slope falls by a factor of exp(-1) per unit increase in x3.",
+          "regime": "Increasing x3 at fixed x2"
+        },
+        {
+          "expected_behavior": "Equal increments in x2 produce equal response increments at every tested x3.",
+          "regime": "Varying x2 at two or more fixed x3 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c0_d1",
+      "proposed_expression": "A * x2 + B * (1.0 - exp(-k_rate * x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -20.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential mechanism may require a relaxation scale other than one unit of x3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite limit exponentially; equal x3 increments multiply the remaining gap to that limit by the same fitted factor.",
+          "regime": "Equally spaced x3 measurements at fixed x2, extending beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c0_d1",
+      "proposed_expression": "A * x2 + B * log1p(k_log * x3) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_log"
+      ],
+      "parameter_constraints": {
+        "k_log": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response can explain the weakening x3 sensitivity without assuming a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope magnitude decreases approximately as 1/x3, but successive doublings of x3 still yield nonvanishing response decrements.",
+          "regime": "Successive doublings of large positive x3 at fixed x2"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c0_d1",
+      "proposed_expression": "A * x2 + B * tanh(x3 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "phi"
+      ],
+      "parameter_constraints": {
+        "phi": [
+          -2.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The points may lie on the upper-x3 side of a saturating transition whose midpoint is not fixed at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has its steepest decline at the fitted midpoint and changes curvature across it.",
+          "regime": "Sweeping x3 across the fitted transition at fixed x2"
+        },
+        {
+          "expected_behavior": "The response approaches a finite high-x3 plateau whose level shifts linearly with x2.",
+          "regime": "Large x3 measured at several fixed x2 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d5e48b7a2c934974c2051b51c0745d253f5dc3154962ed5f1a77b6c1b54ed820",
+  "started_at_utc": "2026-11-29T21:14:22.429908+00:00",
+  "ended_at_utc": "2026-11-29T21:16:14.514583+00:00"
+}

@@ -1,0 +1,270 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "a735720376eb42b0a10f7d646e63348c",
+  "run_id": "a8d0d5ef9bcce714",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w00_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w00_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a8d0d5ef9bcce714_c0004_lvcpkm_l",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a735720376eb42b0a10f7d646e63348c",
+      "attempt_uuid": "8224b22a93d241618443cb9b0243b6c3",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w00_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8ecd2c1e6381692a064d6c05a4419277eee2e3fa2eee59687949c080721e335c",
+      "known_usage": {
+        "input_tokens": 10708,
+        "cached_input_tokens": 8064,
+        "output_tokens": 10989,
+        "scope1_v2_cost_units": 47406.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 47406.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1c288737a365af3205841022ea74010f0a2a2e86a8a2defa3f6ef5c0970490ad",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w00_c1__Live_IndependentSymbolic/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d451578c1a20d588c6f23a88d51480ac33afa86d543f4f636dc7abb8a958def",
+  "mode": "live",
+  "prompt_tokens": 10708,
+  "uncached_prompt_tokens": 2644,
+  "cached_tokens": 8064,
+  "completion_tokens": 10989,
+  "total_tokens": 21697,
+  "proxy_v1_u_025c_1o": 15649,
+  "proxy_v2_u_010c_4o": 47406,
+  "scope1_v2_cost_units": 47406.4,
+  "wall_ms": 237569.52,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The two smallest x0 values are only 0.012 apart, yet their responses differ by 1.14 as x1 also changes. This favors testing a joint phase rather than imposing a smooth x0-only law. Neither the smallest-x0 rows nor the upper end of the observed range establishes a zero intercept or a limiting baseline, so each candidate leaves the offset and phase free. The ranked portfolio tests fixed phase, harmonic distortion, interference, and phase drift. Fixed-x1 sweeps would distinguish these mechanisms; the current scattered observations do not establish which, if any, meets the 0.035 tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d0",
+      "proposed_expression": "A_s * sin(omega * x0 + k_phase * x1) + A_c * cos(omega * x0 + k_phase * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "k_phase"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.05,
+          40.0
+        ],
+        "k_phase": [
+          -35.0,
+          35.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single oscillatory mode explains the response if both features contribute to its phase.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the spacing between successive peaks is constant.",
+          "regime": "A sweep in x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "Changing x1 shifts the positions of the peaks but does not change their heights.",
+          "regime": "Parallel x0 sweeps at different x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d0",
+      "proposed_expression": "A_s * sin(omega * x0 + k_phase * x1) + A_c * cos(omega * x0 + k_phase * x1) + B_s * sin(2.0 * (omega * x0 + k_phase * x1)) + B_c * cos(2.0 * (omega * x0 + k_phase * x1)) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "k_phase"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.05,
+          20.0
+        ],
+        "k_phase": [
+          -18.0,
+          18.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fundamental and its second harmonic can produce unequal positive and negative excursions while retaining a single phase coordinate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All sweeps trace the same waveform after a horizontal shift; the second harmonic has exactly twice the fundamental frequency.",
+          "regime": "Parallel x0 sweeps at different x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d0",
+      "proposed_expression": "A_s * sin(omega_a * x0 + k_phase_a * x1) + A_c * cos(omega_a * x0 + k_phase_a * x1) + B_s * sin(omega_b * x0 + k_phase_b * x1) + B_c * cos(omega_b * x0 + k_phase_b * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_a",
+        "k_phase_a",
+        "omega_b",
+        "k_phase_b"
+      ],
+      "parameter_constraints": {
+        "omega_a": [
+          0.0,
+          40.0
+        ],
+        "k_phase_a": [
+          -35.0,
+          35.0
+        ],
+        "omega_b": [
+          0.0,
+          40.0
+        ],
+        "k_phase_b": [
+          -35.0,
+          35.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two independent oscillatory modes can interfere, producing large excursions where they reinforce and small responses where they cancel.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each mode retains its x0 frequency, but changing x1 can change their relative phase. In that case a single horizontal shift will not align the composite sweeps.",
+          "regime": "Parallel x0 sweeps at different x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d0",
+      "proposed_expression": "A_s * sin(omega * (x0 - 3.0) + k_phase * x1 + k_chirp * (x0 - 3.0)**2 + k_cross * (x0 - 3.0) * x1) + A_c * cos(omega * (x0 - 3.0) + k_phase * x1 + k_chirp * (x0 - 3.0)**2 + k_cross * (x0 - 3.0) * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "k_phase",
+        "k_chirp",
+        "k_cross"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.0,
+          40.0
+        ],
+        "k_phase": [
+          -35.0,
+          35.0
+        ],
+        "k_chirp": [
+          -6.0,
+          6.0
+        ],
+        "k_cross": [
+          -10.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single mode with a variable phase rate can explain irregular peak spacing without invoking interference between two modes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The signed phase rate changes linearly with x0 when the quadratic phase coefficient is nonzero.",
+          "regime": "A sweep in x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "Changing x1 changes the phase rate when the cross term is nonzero, while the oscillation amplitude remains constant.",
+          "regime": "Parallel x0 sweeps at different x1 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8ecd2c1e6381692a064d6c05a4419277eee2e3fa2eee59687949c080721e335c",
+  "started_at_utc": "2026-11-29T23:19:26.802219+00:00",
+  "ended_at_utc": "2026-11-29T23:23:12.181066+00:00"
+}

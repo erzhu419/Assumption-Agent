@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d9a56f8a55094aaaae6aa53fcd61a7a2",
+  "run_id": "59d3af16c7018448",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w29_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w29_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_59d3af16c7018448_c0001_ii5w_bbe",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d9a56f8a55094aaaae6aa53fcd61a7a2",
+      "attempt_uuid": "9e251f35686f41bf99ad9760fbf5e9b6",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w29_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b26d6a267df34cb524dd76a9e9505b538cc74c4c6229507ef00f0feb82d1dacf",
+      "known_usage": {
+        "input_tokens": 10717,
+        "cached_input_tokens": 0,
+        "output_tokens": 2367,
+        "scope1_v2_cost_units": 20185.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20185.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "02f97d9b781276db512e525c62fa97ef6778161ea3175c01c701656473ac872f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w29__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "22071bab01b800e04a7aaa8ca390f063aeb50629a386282a86f1a71dcbf9ed08",
+  "mode": "live",
+  "prompt_tokens": 10717,
+  "uncached_prompt_tokens": 10717,
+  "cached_tokens": 0,
+  "completion_tokens": 2367,
+  "total_tokens": 13084,
+  "proxy_v1_u_025c_1o": 13084,
+  "proxy_v2_u_010c_4o": 20185,
+  "scope1_v2_cost_units": 20185.0,
+  "wall_ms": 57067.51,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or transfer donor. The measurements rise toward both ends of the observed x0 range, with no observed plateau or repeated oscillation. Near x0 = 0, variation with x1 is consistent with a negative response at the joint origin, so both candidates retain an intercept and allow a horizontal vertex shift. The additive model comes first; the full quadratic tests for interaction and x1 curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w29_d0",
+      "proposed_expression": "A * x0**2 + slope_b * x0 + B * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted parabola in x0 plus an additive linear response to x1 explains the observed bowl. The x0 linear term lets the vertex move horizontally, while c0 sets the response at the joint origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is negative, and the minimum along x0 lies near zero.",
+          "regime": "Both features near zero"
+        },
+        {
+          "expected_behavior": "Equal changes in x1 produce equal changes in y on both sides of the bowl; changing x1 does not move the vertex.",
+          "regime": "Matched x1 sweeps at several fixed x0 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w29_d0",
+      "proposed_expression": "A * x0**2 + slope_b * x0 + B * x1 + A_mix * x0 * x1 + A_aux * x1**2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "B",
+        "A_mix",
+        "A_aux",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A full quadratic surface tests whether x1 shifts the x0 vertex or has its own curvature, rather than merely shifting the bowl vertically.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A nonzero interaction produces a linear shift of the x0 vertex with x1. A stationary vertex supports the simpler additive law.",
+          "regime": "Matched x0 sweeps at several fixed x1 values"
+        },
+        {
+          "expected_behavior": "A nonzero x1 quadratic term produces equal, nonzero second differences at evenly spaced x1 values. Second differences consistent with zero support a linear x1 response.",
+          "regime": "Evenly spaced x1 sweeps at fixed x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b26d6a267df34cb524dd76a9e9505b538cc74c4c6229507ef00f0feb82d1dacf",
+  "started_at_utc": "2026-11-29T20:48:14.468610+00:00",
+  "ended_at_utc": "2026-11-29T20:49:08.711153+00:00"
+}

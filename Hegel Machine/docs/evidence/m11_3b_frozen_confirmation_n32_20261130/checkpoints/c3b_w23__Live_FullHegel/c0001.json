@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e1e85d27a30b4ed0a4a050baf95cd643",
+  "run_id": "063616f674a3abc6",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w23_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w23_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_063616f674a3abc6_c0001_581242aw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e1e85d27a30b4ed0a4a050baf95cd643",
+      "attempt_uuid": "834ddfceaefd4447a4e8cc257c7fdcd2",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w23_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8e926cfcbeb0f2a591a70800959dea92d3a0f1c6fee8456ec175cb4af1555b2d",
+      "known_usage": {
+        "input_tokens": 9961,
+        "cached_input_tokens": 0,
+        "output_tokens": 3236,
+        "scope1_v2_cost_units": 22905.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22905.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "81751e19b80bb60af691ce09e383729f2ba74c22527e256e669a85461409c8d2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w23__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "451cfe5574c713082f6628aa020a917a97ee26d80fdd67f9fac66f925dc9bfed",
+  "mode": "live",
+  "prompt_tokens": 9961,
+  "uncached_prompt_tokens": 9961,
+  "cached_tokens": 0,
+  "completion_tokens": 3236,
+  "total_tokens": 13197,
+  "proxy_v1_u_025c_1o": 13197,
+  "proxy_v2_u_010c_4o": 22905,
+  "scope1_v2_cost_units": 22905.0,
+  "wall_ms": 74986.86,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There are no active nodes or donors. The reported linear-fit RMSE of 0.004912 is already below the 0.025 tolerance, so the portfolio starts with local linear laws. The response rises with x0 after accounting for the strong x1 contribution, with some evidence that the slope declines. The smallest x0 is about 0.021, and x1 varies there, so the nonzero responses do not establish a nonzero baseline at the joint origin. No tail is observed: saturation and periodicity are competing extrapolations, distinguishable by whether the response levels off or reverses at fixed x1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-slope linear law is the simplest local hypothesis. It predicts a zero response only when both features are zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in x0 produce equal changes in y when x1 is held fixed.",
+          "regime": "Within the observed x0 interval"
+        },
+        {
+          "expected_behavior": "The response tends to zero as x0 tends to zero.",
+          "regime": "Near x0 = 0 with x1 fixed at zero"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law allows a baseline that the current data do not directly measure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being forced to zero.",
+          "regime": "Near x0 = 0 with x1 fixed at zero"
+        },
+        {
+          "expected_behavior": "After subtracting the x1 contribution, held-out measurements show no systematic curvature in x0.",
+          "regime": "Within the observed x0 interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A * tanh(k_rate * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The modest decline in adjusted slope could be the onset of monotone saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The positive x0 slope decreases but does not reverse sign.",
+          "regime": "Increasing positive x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "The adjusted response approaches the plateau A + c0.",
+          "regime": "Large positive x0 after subtracting the x1 contribution"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed interval could be a rising segment of a periodic response. The sine and cosine coefficients allow a free phase, and c0 allows a free baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The increasing response eventually reaches a maximum and reverses slope instead of approaching a plateau.",
+          "regime": "Increasing x0 beyond the observed interval at fixed x1"
+        },
+        {
+          "expected_behavior": "The adjusted response repeats after an x0 increment of 2*pi/omega.",
+          "regime": "Measurements separated by one fitted period after subtracting the x1 contribution"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8e926cfcbeb0f2a591a70800959dea92d3a0f1c6fee8456ec175cb4af1555b2d",
+  "started_at_utc": "2026-11-29T20:27:50.922899+00:00",
+  "ended_at_utc": "2026-11-29T20:29:03.133120+00:00"
+}

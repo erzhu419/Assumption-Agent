@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8976abc3e4724b049c88391bf20c292a",
+  "run_id": "3b9e08e2e9abf7f7",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w12_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w12_d1",
+  "base_theory_sha256": "833442df5b7253c1d4beb4a791b6781624d51586f37cf1227fe42dd865438791",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3b9e08e2e9abf7f7_c0003_2yia36ol",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8976abc3e4724b049c88391bf20c292a",
+      "attempt_uuid": "8509c12230d04dfc8ebeccd9ccf7f7c8",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w12_obs_02",
+      "base_theory_sha256": "833442df5b7253c1d4beb4a791b6781624d51586f37cf1227fe42dd865438791",
+      "request_sha256": "0680d24c8c4340ff156bb5f80c394dbe40e0894f43ee0a6f799263fb6a326a76",
+      "known_usage": {
+        "input_tokens": 11235,
+        "cached_input_tokens": 5504,
+        "output_tokens": 1695,
+        "scope1_v2_cost_units": 13061.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13061.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "965313a0b67fd853d2dd687857778f5e92d94a363e6b767336ec0bca7d415b05",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w12__Live_IndependentSymbolic/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bbad00283b2a4e03f4aaf3d383544446d69b5e6eb654f6cbab32ef5473f31ea9",
+  "mode": "live",
+  "prompt_tokens": 11235,
+  "uncached_prompt_tokens": 5731,
+  "cached_tokens": 5504,
+  "completion_tokens": 1695,
+  "total_tokens": 12930,
+  "proxy_v1_u_025c_1o": 8802,
+  "proxy_v2_u_010c_4o": 13061,
+  "scope1_v2_cost_units": 13061.4,
+  "wall_ms": 40473.71,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain shows a smooth, convex decline from about 2.97 to 1.64, closely tracking the established donor branch where the ranges overlap. The near-origin response does not support a zero-intercept law, and the sampled range reaches neither a plateau nor a minimum. With Unify unavailable, test a local exponential with an offset first, then the donor-shaped law with a movable minimum. The candidates differ in whether the decline ultimately levels off or reverses.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "833442df5b7253c1d4beb4a791b6781624d51586f37cf1227fe42dd865438791",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w12_d1",
+      "proposed_expression": "A * exp(-k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation toward a constant baseline may explain the observed decline without a drift term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps decreasing, but its slope approaches zero from below; it does not turn upward.",
+          "regime": "Measurements beyond the observed upper endpoint at x0 = 1.068"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "833442df5b7253c1d4beb4a791b6781624d51586f37cf1227fe42dd865438791",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w12_d1",
+      "proposed_expression": "A * (exp(-k_rate * (x0 - phi)) - 1.0 + k_rate * (x0 - phi)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.5
+        ],
+        "phi": [
+          1.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor branch's functional form carries over: a decaying exponential and positive linear drift balance at a minimum whose location and level are fitted locally.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains decreasing and convex, with curvature that decays exponentially as x0 increases.",
+          "regime": "Held-out points within the currently sampled interval"
+        },
+        {
+          "expected_behavior": "The slope crosses zero at the fitted phi, where the response equals c0, and then approaches a positive constant rather than flattening to a plateau.",
+          "regime": "Measurements spanning and extending beyond the fitted minimum"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0680d24c8c4340ff156bb5f80c394dbe40e0894f43ee0a6f799263fb6a326a76",
+  "started_at_utc": "2026-11-29T19:47:28.238554+00:00",
+  "ended_at_utc": "2026-11-29T19:48:06.189170+00:00"
+}

@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b85f719229fc4446909294fb862e5b3c",
+  "run_id": "3b9e08e2e9abf7f7",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w12_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w12_d0",
+  "base_theory_sha256": "ed0f7e116c0b478fe1a7ce8e5111eb3a4966ffe79f651954d99b0a9a47c45e18",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3b9e08e2e9abf7f7_c0002_v1jpvkj2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b85f719229fc4446909294fb862e5b3c",
+      "attempt_uuid": "b011f26355a04d03b4306421ff157eee",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w12_obs_01",
+      "base_theory_sha256": "ed0f7e116c0b478fe1a7ce8e5111eb3a4966ffe79f651954d99b0a9a47c45e18",
+      "request_sha256": "a3420d4a1e35cc27bdd3653ccb27e12d145be0afafac17f0361f128abf26b60b",
+      "known_usage": {
+        "input_tokens": 10845,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4618,
+        "scope1_v2_cost_units": 22059.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22059.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e30bb0bd2acc46da8229c3f97cc92f824f9ee7b90a6630f6af0ebc2999207b53",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w12__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "26396de8fc05ea6bcd7f041782010cee87eb44c2a86433f35586545e42845b23",
+  "mode": "live",
+  "prompt_tokens": 10845,
+  "uncached_prompt_tokens": 2781,
+  "cached_tokens": 8064,
+  "completion_tokens": 4618,
+  "total_tokens": 15463,
+  "proxy_v1_u_025c_1o": 9415,
+  "proxy_v2_u_010c_4o": 22059,
+  "scope1_v2_cost_units": 22059.4,
+  "wall_ms": 100949.07,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical response near x0 = 0 is nonzero and accurately linear. In the disjoint new regime, the response stays positive and decreases with positive curvature whose logarithm is approximately linear in x0. This favors an exponential transient plus constant drift over a linear refit. All candidates retain an offset and are guarded at the first new observation to preserve the historical branch. The observed tail is still descending, so it establishes neither a plateau nor an oscillation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ed0f7e116c0b478fe1a7ce8e5111eb3a4966ffe79f651954d99b0a9a47c45e18",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w12_d0_1"
+      ],
+      "domain": "c3b_w12_d0",
+      "proposed_expression": "A * (exp(-k_rate * (x0 - phi)) - 1.0 + k_rate * (x0 - phi)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.5
+        ],
+        "phi": [
+          1.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.1122031
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential transient plus constant drift explains the new branch. The horizontal shift phi locates the extrapolated minimum, and c0 is the response there.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains decreasing and convex, with approximately constant ratios of curvature at equal x0 spacings.",
+          "regime": "Held-out points within the new branch"
+        },
+        {
+          "expected_behavior": "If the branch persists, its slope crosses zero at phi and approaches a positive constant.",
+          "regime": "Measurements extending beyond the fitted minimum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "ed0f7e116c0b478fe1a7ce8e5111eb3a4966ffe79f651954d99b0a9a47c45e18",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w12_d0_1"
+      ],
+      "domain": "c3b_w12_d0",
+      "proposed_expression": "A * (exp(-k_rate * (x0 - phi)) - 1.0 + k_rate * (x0 - phi)) + drift_q * (x0 - phi)**2 + c0",
+      "linear_parameters": [
+        "A",
+        "drift_q",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.5
+        ],
+        "phi": [
+          1.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.1122031
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The transient remains exponential, but the background drift may have constant curvature rather than constant slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the fitted constant curvature contribution 2 * drift_q, the remaining curvature decays exponentially.",
+          "regime": "Held-out points within and just above the new branch"
+        },
+        {
+          "expected_behavior": "If drift_q is nonzero and the branch persists, the slope continues changing rather than approaching a constant.",
+          "regime": "Larger x0 after the transient has decayed"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "ed0f7e116c0b478fe1a7ce8e5111eb3a4966ffe79f651954d99b0a9a47c45e18",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w12_d0_1"
+      ],
+      "domain": "c3b_w12_d0",
+      "proposed_expression": "A_s * exp(-k_rate * x0) * sin(omega * x0) + A_c * exp(-k_rate * x0) * cos(omega * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.5
+        ],
+        "omega": [
+          0.0,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.1122031
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed branch may be a monotone segment of a damped oscillation on a linear background. Independent sine and cosine amplitudes allow an arbitrary phase, while zero frequency recovers the exponential transient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A nonzero fitted frequency predicts systematic departures from exponential curvature on held-out points.",
+          "regime": "An extended x0 range before the transient becomes negligible"
+        },
+        {
+          "expected_behavior": "After removal of the affine background, a nonzero-frequency transient reverses sign if the observed range is wide enough, with an exponentially shrinking amplitude.",
+          "regime": "Measurements spanning a predicted zero of the transient"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a3420d4a1e35cc27bdd3653ccb27e12d145be0afafac17f0361f128abf26b60b",
+  "started_at_utc": "2026-11-29T19:45:50.577991+00:00",
+  "ended_at_utc": "2026-11-29T19:47:27.720385+00:00"
+}

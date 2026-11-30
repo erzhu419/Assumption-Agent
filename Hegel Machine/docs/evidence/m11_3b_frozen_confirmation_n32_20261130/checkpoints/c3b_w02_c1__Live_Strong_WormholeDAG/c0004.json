@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "eec017c7e5f949869b1cd7cbc63bb46f",
+  "run_id": "d633fa87be075e06",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w02_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w02_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d633fa87be075e06_c0004_vn0t8jua",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eec017c7e5f949869b1cd7cbc63bb46f",
+      "attempt_uuid": "9c106f0957e94becb70f40b25b17d757",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w02_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "66d2384c6ca4d68928eb771a4f613dc3e334243a7df6e3952ca8310874ce016c",
+      "known_usage": {
+        "input_tokens": 10723,
+        "cached_input_tokens": 0,
+        "output_tokens": 8739,
+        "scope1_v2_cost_units": 45679.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 45679.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b38dc78c8f261fa92f865429e285714ce8ac61552d0f2bb6a8cb9a738300d0ca",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w02_c1__Live_Strong_WormholeDAG/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff9047547689b3bc78946856b44263a7368fe1e9822ebe53bfd0564c03255f73",
+  "mode": "live",
+  "prompt_tokens": 10723,
+  "uncached_prompt_tokens": 10723,
+  "cached_tokens": 0,
+  "completion_tokens": 8739,
+  "total_tokens": 19462,
+  "proxy_v1_u_025c_1o": 19462,
+  "proxy_v2_u_010c_4o": 45679,
+  "scope1_v2_cost_units": 45679.0,
+  "wall_ms": 192160.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor or historical prefix. The 48 observations show rapid sign reversals and a broader negative band in the middle of the x0 range. Because x1 varies throughout the sweep, adjacent rows do not distinguish rapid motion along x0 from sensitivity to x1. The first row is not at the joint origin and has a nonzero response; the tail still alternates in sign without establishing an asymptote. The candidates therefore retain a free offset and phase and test, in order, a single coupled wave, separate feature effects, and two-mode explanations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c1_d0",
+      "proposed_expression": "A_s * sin(omega * x0 + eta * x1) + A_c * cos(omega * x0 + eta * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "eta"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.1,
+          24.0
+        ],
+        "eta": [
+          -24.0,
+          24.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single oscillation is driven by a linear combination of the two features.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response repeats after a phase advance of 2\u03c0, with the same amplitude and baseline at every fixed x1.",
+          "regime": "Sweep x0 at a fixed x1, then repeat at a different x1."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c1_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + B_s * sin(eta * x1) + B_c * cos(eta * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "eta"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.1,
+          24.0
+        ],
+        "eta": [
+          0.1,
+          24.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The features produce separate oscillations that add without phase coupling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between the two x1 settings is constant across x0; the peaks and troughs do not shift.",
+          "regime": "Repeat the same x0 sweep at two fixed x1 settings."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c1_d0",
+      "proposed_expression": "A_s * sin(omega * x0 + eta * x1) + A_c * cos(omega * x0 + eta * x1) + B_s * sin(nu * x0) + B_c * cos(nu * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "eta",
+        "nu"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.1,
+          24.0
+        ],
+        "eta": [
+          -24.0,
+          24.0
+        ],
+        "nu": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A mixed-feature oscillation accounts for the rapid variation, while a separate x0 harmonic accounts for the broader variation in the local mean.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After averaging over a full cycle of the mixed phase in x1, the remaining response follows the same x0-only harmonic.",
+          "regime": "At several fixed x0 values, sweep x1 over a full fitted mixed-phase cycle where feasible."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c1_d0",
+      "proposed_expression": "A_s * sin(omega * x0 + eta * x1) + A_c * cos(omega * x0 + eta * x1) + B_s * sin(nu * x0 + zeta * x1) + B_c * cos(nu * x0 + zeta * x1) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "eta",
+        "nu",
+        "zeta"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.1,
+          24.0
+        ],
+        "eta": [
+          -24.0,
+          24.0
+        ],
+        "nu": [
+          0.1,
+          24.0
+        ],
+        "zeta": [
+          -24.0,
+          24.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two oscillatory modes can couple to x1 independently, with an optional linear drift in the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the common affine baseline, the same two x0 frequencies describe all sweeps, but each mode has its own phase shift per unit change in x1.",
+          "regime": "Sweep x0 at three or more fixed x1 settings."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "66d2384c6ca4d68928eb771a4f613dc3e334243a7df6e3952ca8310874ce016c",
+  "started_at_utc": "2026-11-29T23:21:24.196874+00:00",
+  "ended_at_utc": "2026-11-29T23:24:25.912574+00:00"
+}

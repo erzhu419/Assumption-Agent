@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f263577d95a84688986837d99fedabe4",
+  "run_id": "83a477ad8b82e905",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w01_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w01_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_83a477ad8b82e905_c0001_8cyhfof_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f263577d95a84688986837d99fedabe4",
+      "attempt_uuid": "c20d34c284e0449f9cd265be4524b49d",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w01_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0fd08a309a638632e5bc97d0f54a08afa13963e72802c957bedc441ac077efd7",
+      "known_usage": {
+        "input_tokens": 9482,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4442,
+        "scope1_v2_cost_units": 19992.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19992.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3e6a3c00a5a32a3bc4ef23f5063ed5c9210192a8757ef4b89a3644aad559501d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w01_c0__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "20c975c737355315c90ee8fad739b94579b93b2f7824c688ceb800e377523336",
+  "mode": "live",
+  "prompt_tokens": 9482,
+  "uncached_prompt_tokens": 1418,
+  "cached_tokens": 8064,
+  "completion_tokens": 4442,
+  "total_tokens": 13924,
+  "proxy_v1_u_025c_1o": 7876,
+  "proxy_v2_u_010c_4o": 19992,
+  "scope1_v2_cost_units": 19992.4,
+  "wall_ms": 100743.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor for this domain. The smallest observed x3 is about 0.143, where y is positive but x2 is not zero, so the data do not establish a zero intercept. At the upper end, x2 and x3 rise together, so the rebound establishes neither a turnover nor a tail asymptote. The four rows cannot reliably distinguish these mechanisms; the simplest candidate comes first, and the alternatives make different predictions for controlled feature sweeps.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "A * x2 + B * log1p(x3) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -0.99
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response in x2 plus a logarithmic response in x3 explains the observed rebound without requiring x3's effect to reverse.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As x3 increases at fixed x2, y continues to decrease, but the decrease per unit x3 shrinks. There is no finite plateau.",
+          "regime": "Hold x2 fixed and sweep x3 above the observed range."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "A * x2 + B * x3 + C * x3 ** 2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive quadratic in x3 tests whether the decline gives way to a genuine minimum rather than merely flattening.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response bends upward, reaches a minimum, and then rises. The minimum occurs at the same x3 for both x2 values.",
+          "regime": "Sweep x3 beyond the observed range at two fixed x2 values."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "A * x2 + B * x3 + C * x2 * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A bilinear interaction tests whether the rebound reflects a change in sensitivity to x2 rather than curvature in the response to x3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The sweeps are straight but nonparallel: the slope with respect to x2 increases as the fixed x3 value increases.",
+          "regime": "Sweep x2 at several fixed x3 values within the observed range."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "A * x2 + B * (1.0 - exp(-k_rate * x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential relaxation tests whether the x3 contribution approaches a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite limit from above, with an exponentially shrinking gap and no turnover.",
+          "regime": "Hold x2 fixed and extend x3 well beyond the observed maximum."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0fd08a309a638632e5bc97d0f54a08afa13963e72802c957bedc441ac077efd7",
+  "started_at_utc": "2026-11-29T21:10:51.602009+00:00",
+  "ended_at_utc": "2026-11-29T21:12:27.930125+00:00"
+}

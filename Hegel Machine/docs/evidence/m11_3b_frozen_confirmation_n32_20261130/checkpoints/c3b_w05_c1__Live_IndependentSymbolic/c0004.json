@@ -1,0 +1,302 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "e8cf41e2ddc6434e8f4f56b9f5256404",
+  "run_id": "858ac8c0c5391b0f",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w05_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w05_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_858ac8c0c5391b0f_c0004_dsb5cfy7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e8cf41e2ddc6434e8f4f56b9f5256404",
+      "attempt_uuid": "c81d5f32921a41dd81968a507cb38b39",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w05_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d6d56041a48fe2e5036c8c819811d54e09b695697b9873ede0969d6ce58c882c",
+      "known_usage": {
+        "input_tokens": 10716,
+        "cached_input_tokens": 8064,
+        "output_tokens": 10755,
+        "scope1_v2_cost_units": 46478.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 46478.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c86cd43ebe16f47496424207aec4b6ce18ec04a996697efcf1aad65e5986cb65",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w05_c1__Live_IndependentSymbolic/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5f1c68102d01bc7226436d4098b6a3638ce2a38cd13e4b41216f02f298148df8",
+  "mode": "live",
+  "prompt_tokens": 10716,
+  "uncached_prompt_tokens": 2652,
+  "cached_tokens": 8064,
+  "completion_tokens": 10755,
+  "total_tokens": 21471,
+  "proxy_v1_u_025c_1o": 15423,
+  "proxy_v2_u_010c_4o": 46478,
+  "scope1_v2_cost_units": 46478.4,
+  "wall_ms": 232379.39,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The smallest observed x0 already gives y about 3.48. Large x0 does not eliminate the dips: y still falls to about 1.57 and 2.31 before returning near 4. These are recurring troughs below an apparent ceiling, not evidence of monotone approach to a tail asymptote. With no active node, donor, or historical prefix, the portfolio tests four local explanations with a fitted baseline and free phase. Fixed-x1 sweeps would distinguish a translated periodic pattern, cancellation, and phase drift; dense trough scans would also distinguish a cusp from a smooth minimum.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d0",
+      "proposed_expression": "A * tanh(k_sat * abs(sin(omega * x0 + beta * x1 + phi))) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_sat",
+        "omega",
+        "beta",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_sat": [
+          0.1,
+          24.0
+        ],
+        "omega": [
+          0.3,
+          24.0
+        ],
+        "beta": [
+          -24.0,
+          24.0
+        ],
+        "phi": [
+          -3.141593,
+          3.141593
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single phase driven by both features produces recurring troughs below a common ceiling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, troughs are equally spaced in x0. Varying x1 translates the troughs without changing their spacing or depth.",
+          "regime": "Sweeps of x0 at several fixed x1 values"
+        },
+        {
+          "expected_behavior": "The response rises approximately linearly with absolute distance from a trough center before flattening.",
+          "regime": "Fine sampling across a trough"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * (sin(omega * x0 + phi) + beta * x1)**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          48.0
+        ],
+        "omega": [
+          0.3,
+          24.0
+        ],
+        "beta": [
+          -4.0,
+          4.0
+        ],
+        "phi": [
+          -3.141593,
+          3.141593
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The troughs are smooth suppression windows centered where an oscillatory x0 signal cancels a linear x1 contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has zero slope and rises quadratically away from a simple cancellation minimum.",
+          "regime": "Fine sampling across a trough"
+        },
+        {
+          "expected_behavior": "Adjacent trough spacings generally alternate as x1 changes. No exact cancellation occurs where abs(beta * x1) exceeds one.",
+          "regime": "Sweeps of x0 at several fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d0",
+      "proposed_expression": "A * tanh(abs(gain_s * sin(omega * x0 + phi) + gain_c * cos(omega_aux * x1 + phi_aux))) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "gain_s",
+        "gain_c",
+        "omega",
+        "omega_aux",
+        "phi",
+        "phi_aux"
+      ],
+      "parameter_constraints": {
+        "gain_s": [
+          0.1,
+          18.0
+        ],
+        "gain_c": [
+          0.0,
+          18.0
+        ],
+        "omega": [
+          0.3,
+          24.0
+        ],
+        "omega_aux": [
+          0.3,
+          24.0
+        ],
+        "phi": [
+          -3.141593,
+          3.141593
+        ],
+        "phi_aux": [
+          -3.141593,
+          3.141593
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Independent oscillations in x0 and x1 combine before saturation, so deep troughs mark cancellation rather than a fixed phase of either feature alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x0, the response repeats with period 2*pi/omega_aux in x1. At fixed x1, cancellation can yield unevenly spaced troughs that repeat as a pattern.",
+          "regime": "Separate feature sweeps with the other feature held fixed"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d0",
+      "proposed_expression": "A * tanh(k_sat * abs(sin(omega * x0 + beta * x1 + phi + chirp * x0**2 + cross_rate * x0 * x1))) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_sat",
+        "omega",
+        "beta",
+        "phi",
+        "chirp",
+        "cross_rate"
+      ],
+      "parameter_constraints": {
+        "k_sat": [
+          0.1,
+          24.0
+        ],
+        "omega": [
+          0.3,
+          24.0
+        ],
+        "beta": [
+          -24.0,
+          24.0
+        ],
+        "phi": [
+          -3.141593,
+          3.141593
+        ],
+        "chirp": [
+          -3.0,
+          3.0
+        ],
+        "cross_rate": [
+          -8.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating wave with phase drift allows the trough spacing to vary with both x0 and x1 while preserving a common ceiling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Within a fixed-x1 sweep, troughs compress where the magnitude of the local phase slope increases. Between sweeps, changing x1 can change the spacing as well as the location of troughs.",
+          "regime": "Dense x0 sweeps at several fixed x1 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d6d56041a48fe2e5036c8c819811d54e09b695697b9873ede0969d6ce58c882c",
+  "started_at_utc": "2026-11-29T23:27:33.082043+00:00",
+  "ended_at_utc": "2026-11-29T23:31:13.144497+00:00"
+}

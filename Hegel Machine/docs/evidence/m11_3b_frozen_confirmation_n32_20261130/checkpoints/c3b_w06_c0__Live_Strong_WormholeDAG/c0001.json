@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b95aa732f72a4628960a81d4ed9208fc",
+  "run_id": "8d9202cc340b2ef8",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w06_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w06_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8d9202cc340b2ef8_c0001_vml7whcx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b95aa732f72a4628960a81d4ed9208fc",
+      "attempt_uuid": "1853beff832d4e21b241aa336e9a2604",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w06_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e9516e2a111bd5836ac276ce1f1bc6aaf3c7fb1beab461ce91f7d2cec3872b80",
+      "known_usage": {
+        "input_tokens": 9494,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3532,
+        "scope1_v2_cost_units": 16364.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16364.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6d851831833d6ccd61bbc044340bcbec8a99db6025abd1fc914dac238da23ea5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w06_c0__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "28bbd492e40d5720b69abe06c141831dc7969e9ccd2b337f266108d5f9504925",
+  "mode": "live",
+  "prompt_tokens": 9494,
+  "uncached_prompt_tokens": 1430,
+  "cached_tokens": 8064,
+  "completion_tokens": 3532,
+  "total_tokens": 13026,
+  "proxy_v1_u_025c_1o": 6978,
+  "proxy_v2_u_010c_4o": 16364,
+  "scope1_v2_cost_units": 16364.4,
+  "wall_ms": 82771.82,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node, donor, or historical prefix. The response rises throughout the x3 sweep even when x2 reverses direction, and its successive secant slopes decline from about 2.19 to 1.22 to 0.92. The ratios of adjacent slopes are consistent with rational saturation on a single shared scale, so that form ranks first. The first observation is at x3 = 0.155, not at the origin, and the upper end still has positive slope. The candidates therefore leave the baseline free and distinguish different tail behaviors without assuming that a plateau has already been observed. Measurements varying x2 at fixed x3 would test the shared assumption that x3 alone is sufficient.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c0_d1",
+      "proposed_expression": "A * x3 / (s_half + x3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s_half"
+      ],
+      "parameter_constraints": {
+        "s_half": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single-scale rational saturation in x3 explains the decreasing slopes with one shape parameter and a free baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at x3 = 0 is c0, and the response at x3 = s_half is halfway from c0 to the plateau.",
+          "regime": "Near zero and around the fitted half-saturation scale"
+        },
+        {
+          "expected_behavior": "The gap to the plateau shrinks approximately as 1/x3.",
+          "regime": "x3 well above s_half"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c0_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single-rate exponential rise offers a finite plateau with a faster approach than rational saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of x3 reduce the gap to the plateau by the same multiplicative factor.",
+          "regime": "Equally spaced measurements in x3"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c0_d1",
+      "proposed_expression": "A * log1p(k_log * x3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_log"
+      ],
+      "parameter_constraints": {
+        "k_log": [
+          0.02,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Logarithmic growth explains the decreasing slopes without assuming the response reaches a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At sufficiently large x3, successive doublings of x3 produce roughly equal increases in the response.",
+          "regime": "x3 well above 1/k_log"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c0_d1",
+      "proposed_expression": "A * tanh(k_rate * x3 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          8.0
+        ],
+        "phi": [
+          -4.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A horizontally shifted sigmoid allows the observations to lie on the upper shoulder of a transition whose midpoint is not fixed at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted midpoint lies inside the guard, the slope peaks there and falls on either side.",
+          "regime": "A dense sweep around x3 = -phi/k_rate"
+        },
+        {
+          "expected_behavior": "The response approaches a finite upper plateau.",
+          "regime": "x3 well above the fitted midpoint and transition width"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e9516e2a111bd5836ac276ce1f1bc6aaf3c7fb1beab461ce91f7d2cec3872b80",
+  "started_at_utc": "2026-11-29T21:13:34.017134+00:00",
+  "ended_at_utc": "2026-11-29T21:14:52.390138+00:00"
+}

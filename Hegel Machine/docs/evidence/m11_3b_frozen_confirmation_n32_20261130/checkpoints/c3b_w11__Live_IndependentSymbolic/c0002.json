@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4e823f0f995c46d68e9e80b1c0f0894a",
+  "run_id": "aed30322988736e6",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w11_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w11_d0",
+  "base_theory_sha256": "a654fc2dd4103585fe158a2868e46924a8fe31973ddbcbb8fe970050a892268c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aed30322988736e6_c0002_22bvoioy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4e823f0f995c46d68e9e80b1c0f0894a",
+      "attempt_uuid": "68349bc22f5d416c9a7642da30678a6e",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w11_obs_01",
+      "base_theory_sha256": "a654fc2dd4103585fe158a2868e46924a8fe31973ddbcbb8fe970050a892268c",
+      "request_sha256": "3386b5944c453f336cd39c42e93baf3d3057b987e12b6b0292b1d85ce2d8123c",
+      "known_usage": {
+        "input_tokens": 10821,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4515,
+        "scope1_v2_cost_units": 21623.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21623.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2b396a1831ffbdddc33817c4fe2c1f84d7f3a14aad45f8dc01b48f81c4c9ce5e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w11__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "57a7f3ef08a8a5087dc4444f04eb62b2edc89fdb4d2286f2fc720fdb78f26f66",
+  "mode": "live",
+  "prompt_tokens": 10821,
+  "uncached_prompt_tokens": 2757,
+  "cached_tokens": 8064,
+  "completion_tokens": 4515,
+  "total_tokens": 15336,
+  "proxy_v1_u_025c_1o": 9288,
+  "proxy_v2_u_010c_4o": 21623,
+  "scope1_v2_cost_units": 21623.4,
+  "wall_ms": 102081.61,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical points nearest zero have a clearly nonzero intercept, so all candidates retain an offset. The new branch remains increasing, but its secant slope drops from about 2.50 to 1.19. The deficit relative to the historical line grows roughly cubically at first and then more slowly than a cubic, favoring the rational correction. The square-root and harmonic alternatives test distinct continuations because the observed upper end shows neither a plateau nor a repeated wave. The guard begins just below the first new point and leaves the historical regime to the existing affine node.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a654fc2dd4103585fe158a2868e46924a8fe31973ddbcbb8fe970050a892268c",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w11_d0_1"
+      ],
+      "domain": "c3b_w11_d0",
+      "proposed_expression": "c0 + slope_b * x0 - A * (x0 - phi)**3 / (1.0 + k_shape * (x0 - phi)**2)",
+      "linear_parameters": [
+        "c0",
+        "slope_b",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_shape",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_shape": [
+          0.05,
+          2.0
+        ],
+        "phi": [
+          -0.08,
+          0.08
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.1
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic correction explains the initial departure from the affine law, while a quadratic denominator limits its growth at larger x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains increasing, with secant slopes falling from about 2.5 near the lower end to about 1.2 near the upper end.",
+          "regime": "Held-out points within 0.10 <= x0 <= 1.08"
+        },
+        {
+          "expected_behavior": "If the fitted correction has positive amplitude, the curvature eventually changes sign once before the slope settles to a finite limit.",
+          "regime": "Extrapolation beyond the observed branch"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "a654fc2dd4103585fe158a2868e46924a8fe31973ddbcbb8fe970050a892268c",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w11_d0_1"
+      ],
+      "domain": "c3b_w11_d0",
+      "proposed_expression": "c0 + slope_b * x0 - A * (x0 - phi) * (1.0 - 1.0 / sqrt(1.0 + k_shape * (x0 - phi)**2))",
+      "linear_parameters": [
+        "c0",
+        "slope_b",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_shape",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_shape": [
+          0.04,
+          3.0
+        ],
+        "phi": [
+          -0.08,
+          0.08
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.1
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A square-root transition also produces an initially cubic departure, but predicts continued concave-down behavior as the slope levels off.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope decreases smoothly across the sampled branch without a turning point in the response.",
+          "regime": "Held-out points within 0.10 <= x0 <= 1.08"
+        },
+        {
+          "expected_behavior": "For positive fitted amplitude, the slope approaches slope_b - A from above without a curvature reversal.",
+          "regime": "Extrapolation beyond the observed branch"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "a654fc2dd4103585fe158a2868e46924a8fe31973ddbcbb8fe970050a892268c",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w11_d0_1"
+      ],
+      "domain": "c3b_w11_d0",
+      "proposed_expression": "c0 + slope_b * x0 + A_s * sin(omega * x0) + A_c * cos(omega * x0)",
+      "linear_parameters": [
+        "c0",
+        "slope_b",
+        "A_s",
+        "A_c"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.5,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.1
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-flexible harmonic correction on an affine trend tests whether the observed bend is one segment of recurring curvature rather than a one-time transition.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The harmonic correction accounts for the observed loss of slope without producing a reversal of the response within the sample.",
+          "regime": "Held-out points within 0.10 <= x0 <= 1.08"
+        },
+        {
+          "expected_behavior": "For a nonzero fitted harmonic amplitude, curvature changes sign repeatedly and the slope oscillates about slope_b instead of converging.",
+          "regime": "Extrapolation over one or more fitted periods"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3386b5944c453f336cd39c42e93baf3d3057b987e12b6b0292b1d85ce2d8123c",
+  "started_at_utc": "2026-11-29T19:39:07.020136+00:00",
+  "ended_at_utc": "2026-11-29T19:40:44.104756+00:00"
+}

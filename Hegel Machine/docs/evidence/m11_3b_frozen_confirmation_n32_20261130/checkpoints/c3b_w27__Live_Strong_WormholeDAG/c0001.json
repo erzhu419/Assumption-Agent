@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fd53538441b74aa6888681199d77ee3b",
+  "run_id": "7bc6ac8b17ed4e97",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w27_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w27_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7bc6ac8b17ed4e97_c0001_b2nz3sg6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fd53538441b74aa6888681199d77ee3b",
+      "attempt_uuid": "84bffeb1cf954ed380a48567485a10dd",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w27_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8831c954673459f5e30c6ba89e81af4bf32e7bb2bf3b9a7090eec3cebd27ab8d",
+      "known_usage": {
+        "input_tokens": 10721,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2986,
+        "scope1_v2_cost_units": 15407.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15407.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a47d4665f1e7da7a31585f794b7d1692300d97c3d1bf27efed212efaf6c19865",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w27__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d0602d1e7de40bb7ef6697ebac8cb08e9e39ff49cd97f300791099dd9543eb7",
+  "mode": "live",
+  "prompt_tokens": 10721,
+  "uncached_prompt_tokens": 2657,
+  "cached_tokens": 8064,
+  "completion_tokens": 2986,
+  "total_tokens": 13707,
+  "proxy_v1_u_025c_1o": 7659,
+  "proxy_v2_u_010c_4o": 15407,
+  "scope1_v2_cost_units": 15407.4,
+  "wall_ms": 72950.84,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor for this domain. After accounting for the approximately linear contribution from x1, the response has a negative baseline near x0 = 0 and rises approximately quadratically toward both sampled endpoints, with no visible oscillation or plateau. Test the quadratic first and retain the quartic correction as a backup for departures from constant curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d0",
+      "proposed_expression": "A * x0**2 + slope_x * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_x",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is quadratic in x0 and additive in x1. The linear x0 term allows the vertex to shift, while c0 accounts for the nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x0, equal increments in x1 produce equal changes in y, independent of x0.",
+          "regime": "Matched x1 sweeps at several x0 values"
+        },
+        {
+          "expected_behavior": "At fixed x1, equal distances to either side of the fitted vertex give equal responses, and equally spaced x0 measurements have constant second differences.",
+          "regime": "Held-out x0 sweeps"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d0",
+      "proposed_expression": "A * (x0 - x_center)**2 + B * (x0 - x_center)**4 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "x_center"
+      ],
+      "parameter_constraints": {
+        "x_center": [
+          -1.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted quadratic with a quartic correction tests whether the curvature changes away from the vertex while retaining an additive x1 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the quartic coefficient is nonzero, deviations from the quadratic grow with distance from the fitted center and have the same sign on both sides.",
+          "regime": "Matched x0 measurements near and beyond the sampled endpoints at fixed x1"
+        },
+        {
+          "expected_behavior": "If held-out second differences remain constant at fixed spacing, the quartic term should not improve predictive accuracy.",
+          "regime": "Equally spaced held-out x0 measurements at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8831c954673459f5e30c6ba89e81af4bf32e7bb2bf3b9a7090eec3cebd27ab8d",
+  "started_at_utc": "2026-11-29T20:44:56.611158+00:00",
+  "ended_at_utc": "2026-11-29T20:46:06.690555+00:00"
+}

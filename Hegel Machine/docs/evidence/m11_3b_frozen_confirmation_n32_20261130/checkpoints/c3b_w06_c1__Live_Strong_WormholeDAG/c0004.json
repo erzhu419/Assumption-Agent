@@ -1,0 +1,305 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "08d5a02d7fec42efb6cad97fc748b1ae",
+  "run_id": "826a5b616f3bda01",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w06_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w06_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_826a5b616f3bda01_c0004_t7q5j4l8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "08d5a02d7fec42efb6cad97fc748b1ae",
+      "attempt_uuid": "4b2ae15b18d942c68bd9eba27aaf0105",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w06_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "270e7602fca068b317b57548cd69ebd4be0401873248c0559f024e45e75574c4",
+      "known_usage": {
+        "input_tokens": 10730,
+        "cached_input_tokens": 0,
+        "output_tokens": 12442,
+        "scope1_v2_cost_units": 60498.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 60498.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "60443fe87a2a9be4ac166972861b1a134ab703df2bd01c27f7e3f155d67c79d5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w06_c1__Live_Strong_WormholeDAG/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe9ebcbbbadcc1a3228d07f7cfd3bd5e8d89b155ab08f2ad331c544dbeeb42ca",
+  "mode": "live",
+  "prompt_tokens": 10730,
+  "uncached_prompt_tokens": 10730,
+  "cached_tokens": 0,
+  "completion_tokens": 12442,
+  "total_tokens": 23172,
+  "proxy_v1_u_025c_1o": 23172,
+  "proxy_v2_u_010c_4o": 60498,
+  "scope1_v2_cost_units": 60498.0,
+  "wall_ms": 270375.15,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor nodes. The earliest measurement is 3.989 at x0 = 0.146, and the large-x0 observations repeatedly return near 4 between sharp dips. This supports fitting a nonzero upper baseline and allowing free phase rather than imposing a zero intercept or a monotonic tail. The observations vary both features together, so they do not establish whether x1 shifts the phase, changes the trough spacing, or moves one of two resonances. The ranked candidates make distinct predictions for fixed-x1 sweeps.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A / (1.0 + k_rate * sin(omega * x0 + beta * x1 + phi)**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          2000.0
+        ],
+        "omega": [
+          0.3,
+          16.0
+        ],
+        "beta": [
+          -12.0,
+          12.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single periodic resonance produces narrow depressions from a fitted upper baseline; x1 shifts the trough positions.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The troughs are equally spaced, have equal depths and widths, and shift linearly with x1.",
+          "regime": "Dense x0 sweeps at several fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A * exp(-k_rate * (sin(omega * x0 + phi) + shift_b * x1 + latent_bias)**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "phi",
+        "shift_b",
+        "latent_bias"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          120.0
+        ],
+        "omega": [
+          0.3,
+          16.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "shift_b": [
+          -4.0,
+          4.0
+        ],
+        "latent_bias": [
+          -2.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response dips when a sinusoidal driver approaches a threshold that depends on x1, with Gaussian recovery away from that threshold.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Troughs track the crossings between the sinusoidal driver and the threshold. As the threshold moves outside the sinusoid's range, the crossings disappear and the dips weaken.",
+          "regime": "Fixed-x1 sweeps spanning a wide range of x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A / (1.0 + k_rate * abs(sin(omega * x0 + beta * x1 + mix_rate * x0 * x1 + phi))**shape_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "mix_rate",
+        "phi",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          2000.0
+        ],
+        "omega": [
+          0.3,
+          16.0
+        ],
+        "beta": [
+          -12.0,
+          12.0
+        ],
+        "mix_rate": [
+          -8.0,
+          8.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "shape_p": [
+          2.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The spacing and positions of the troughs may both depend on x1, and the trough profile need not follow a squared-sine resonance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Within a fixed-x1 sweep the troughs repeat at equal intervals, but their spacing varies across sweeps as the effective frequency changes.",
+          "regime": "Comparison of dense x0 sweeps at negative, near-zero, and positive x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A / (1.0 + k_rate * sin(omega * x0 + phi)**2) - B / (1.0 + k_second * sin(omega_second * x0 + beta * x1 + phi_second)**2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "phi",
+        "k_second",
+        "omega_second",
+        "beta",
+        "phi_second"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          2000.0
+        ],
+        "omega": [
+          0.3,
+          16.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "k_second": [
+          0.1,
+          2000.0
+        ],
+        "omega_second": [
+          0.3,
+          16.0
+        ],
+        "beta": [
+          -12.0,
+          12.0
+        ],
+        "phi_second": [
+          -3.15,
+          3.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two periodic resonances can account for irregularly spaced troughs: one is fixed in x0, while the other shifts with x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As x1 changes, one family of troughs stays fixed while the other moves; overlapping troughs produce a larger depression than either one in isolation.",
+          "regime": "Dense x0 sweeps at several fixed x1 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "270e7602fca068b317b57548cd69ebd4be0401873248c0559f024e45e75574c4",
+  "started_at_utc": "2026-11-29T23:31:03.268058+00:00",
+  "ended_at_utc": "2026-11-29T23:35:19.450813+00:00"
+}

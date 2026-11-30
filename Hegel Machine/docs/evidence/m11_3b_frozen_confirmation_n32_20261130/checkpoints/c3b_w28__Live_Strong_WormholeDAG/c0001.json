@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "acfe1536b6ea49f29c59166be0466e66",
+  "run_id": "8f56857af2da5129",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w28_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w28_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8f56857af2da5129_c0001_p7ab0if8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "acfe1536b6ea49f29c59166be0466e66",
+      "attempt_uuid": "59e1a943bba549e4921a88d1ec72b347",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w28_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8a2f1a2566ecc3900fde693867c0b4052f89744f7724f09ec64d70d662476dd6",
+      "known_usage": {
+        "input_tokens": 10717,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2218,
+        "scope1_v2_cost_units": 12331.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12331.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8ff698c2e7987e36deef6eb5c0272a8accebcff283db98d95cdc16310476260c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w28__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe4f6d5e39dc33baa09d2d1f0906d65d804881fde3e0843e291cb55ac4ba7eb9",
+  "mode": "live",
+  "prompt_tokens": 10717,
+  "uncached_prompt_tokens": 2653,
+  "cached_tokens": 8064,
+  "completion_tokens": 2218,
+  "total_tokens": 12935,
+  "proxy_v1_u_025c_1o": 6887,
+  "proxy_v2_u_010c_4o": 12331,
+  "scope1_v2_cost_units": 12331.4,
+  "wall_ms": 53794.94,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active or donor node is available. Accounting for the approximately linear effect of x1 leaves a nearly symmetric bowl in x0 with a negative baseline near x0 = 0 and rising responses at both sampled extremes. This supports a centered affine quadratic rather than an oscillatory or saturating law. The alternatives free the vertex location and then the growth exponent to test departures from the simpler law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w28_d0",
+      "proposed_expression": "A * x0**2 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A centered quadratic in x0 with an additive linear response to x1 and a nonzero baseline explains the observed bowl.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, opposite values of x0 give the same response, and doubling |x0| quadruples the rise above the response at x0 = 0.",
+          "regime": "Matched observations on both sides of x0 = 0"
+        },
+        {
+          "expected_behavior": "Equal increments in x1 give equal changes in y, independent of x0.",
+          "regime": "Independent variation of x1 at fixed x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w28_d0",
+      "proposed_expression": "A * (x0 - phi)**2 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "phi"
+      ],
+      "parameter_constraints": {
+        "phi": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A freely shifted quadratic tests whether the minimum is displaced from x0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The minimum occurs at x0 = phi for every x1, and equal displacements to either side give equal responses at fixed x1.",
+          "regime": "A two-sided scan around the fitted minimum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w28_d0",
+      "proposed_expression": "A * abs(x0 - phi)**power_p + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "phi",
+        "power_p"
+      ],
+      "parameter_constraints": {
+        "phi": [
+          -0.5,
+          0.5
+        ],
+        "power_p": [
+          1.0,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted power law tests whether the growth away from the minimum is genuinely quadratic.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, doubling the distance from phi multiplies the rise above the minimum by 2**power_p. A quadratic mechanism predicts a factor of four on both sides.",
+          "regime": "Paired distances from the fitted minimum at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8a2f1a2566ecc3900fde693867c0b4052f89744f7724f09ec64d70d662476dd6",
+  "started_at_utc": "2026-11-29T20:46:46.094300+00:00",
+  "ended_at_utc": "2026-11-29T20:47:37.046735+00:00"
+}

@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "bc0fe9d8a6e246ab8160ae9704e7e090",
+  "run_id": "e10310a36bb9045e",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w13_obs_04",
+  "step_index": 4,
+  "domain": "c3b_w13_d3",
+  "base_theory_sha256": "336dad0d5ebd64e28b02b9b919bb276c2c6fddb1b8d57da4bfd51a93f5c4a374",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e10310a36bb9045e_c0005_1d4caqkw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bc0fe9d8a6e246ab8160ae9704e7e090",
+      "attempt_uuid": "85149dc7abea4d049656d1a587c4159f",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w13_obs_04",
+      "base_theory_sha256": "336dad0d5ebd64e28b02b9b919bb276c2c6fddb1b8d57da4bfd51a93f5c4a374",
+      "request_sha256": "30093c705334bf9fe167b8cd4a843a770dfe45a44bdc48b1880dfc8ebccf8122",
+      "known_usage": {
+        "input_tokens": 12883,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1054,
+        "scope1_v2_cost_units": 9841.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9841.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "100c11a0ff2e1f998c378a31dadee833adfbfb55d81eb5ed7c994498a3b6634c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w13__Live_IndependentSymbolic/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3ee3e6b77f97df57eedd571b55b4a8274978db7adff77c77b55264a5d10beb01",
+  "mode": "live",
+  "prompt_tokens": 12883,
+  "uncached_prompt_tokens": 4819,
+  "cached_tokens": 8064,
+  "completion_tokens": 1054,
+  "total_tokens": 13937,
+  "proxy_v1_u_025c_1o": 7889,
+  "proxy_v2_u_010c_4o": 9841,
+  "scope1_v2_cost_units": 9841.4,
+  "wall_ms": 29191.84,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain follows the donors' smooth, convex decline. Historical measurements near zero are close to 2.9, and the new measurements remain above 1.28 at the upper end without reaching a plateau. An offset is warranted, but there is no sign of oscillation and thus no need for phase. Compare a constant baseline with the donors' affine baseline to test whether drift is required. Both candidates are local specializations because cross-domain unification is unavailable.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "336dad0d5ebd64e28b02b9b919bb276c2c6fddb1b8d57da4bfd51a93f5c4a374",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w13_d3",
+      "proposed_expression": "A * exp(-k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxing toward a constant baseline is the simplest candidate consistent with the nonzero response near the origin and the observed monotone decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with positive curvature and stays within the stated RMSE tolerance without a drift term.",
+          "regime": "Observed interval, x0 from approximately 0.08 to 1.05"
+        },
+        {
+          "expected_behavior": "The response approaches a constant from above without turning upward.",
+          "regime": "Held-out measurements beyond the observed interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "336dad0d5ebd64e28b02b9b919bb276c2c6fddb1b8d57da4bfd51a93f5c4a374",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w13_d3",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential transient on an affine baseline reproduces the functional form validated in three neighboring domains, while allowing the coefficients to be fit locally.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fit remains decreasing and convex over the observed interval and meets the stated RMSE tolerance.",
+          "regime": "Observed interval, x0 from approximately 0.08 to 1.05"
+        },
+        {
+          "expected_behavior": "If the fitted drift is positive as in the donor domains, the response eventually reaches a minimum and turns upward rather than approaching a constant.",
+          "regime": "Held-out measurements after the exponential transient has substantially decayed"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "30093c705334bf9fe167b8cd4a843a770dfe45a44bdc48b1880dfc8ebccf8122",
+  "started_at_utc": "2026-11-29T19:56:14.119757+00:00",
+  "ended_at_utc": "2026-11-29T19:56:42.013800+00:00"
+}

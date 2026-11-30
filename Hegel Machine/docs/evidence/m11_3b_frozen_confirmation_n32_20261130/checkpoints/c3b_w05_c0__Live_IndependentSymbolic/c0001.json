@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ce05515cd3e4484182fc8fde6d7e855f",
+  "run_id": "2e4d697877e67308",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w05_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w05_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2e4d697877e67308_c0001_1gdencg1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ce05515cd3e4484182fc8fde6d7e855f",
+      "attempt_uuid": "64072c1813b54d3db0c42553fcea4e8a",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w05_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e51e5754ffc4ac54589293e4f445fd9b87f36ccc73f204bed73c7188070f0eaf",
+      "known_usage": {
+        "input_tokens": 9469,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2695,
+        "scope1_v2_cost_units": 12991.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12991.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "de39deac6f0aa0e4176e00e9a224ef370795ce36f6fbb89a549601d195036031",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w05_c0__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f472eb138629104d1d41c6582e14815f4301c4f8680f891492bd89a6fb2e14eb",
+  "mode": "live",
+  "prompt_tokens": 9469,
+  "uncached_prompt_tokens": 1405,
+  "cached_tokens": 8064,
+  "completion_tokens": 2695,
+  "total_tokens": 12164,
+  "proxy_v1_u_025c_1o": 6116,
+  "proxy_v2_u_010c_4o": 12991,
+  "scope1_v2_cost_units": 12991.4,
+  "wall_ms": 64563.82,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This domain has no active node, donor, or historical data. The reported linear-fit RMSE of 0.023924 is below the 0.035 tolerance, so the affine law ranks first. The four observations sample neither the joint origin nor a large-x3 tail, and both features increase together. They therefore do not distinguish a baseline offset from an interaction. Both candidates use three coefficients and make distinct predictions under independent variation of the features.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c0_d1",
+      "proposed_expression": "A * x2 + B * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response in x2 and x3 is the simplest candidate supported by the reported linear-fit error. The intercept is left free because the joint origin was not sampled.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, an equal increase in x3 produces the same response increment at every tested x2 level.",
+          "regime": "Vary x3 at several fixed x2 levels within the observed range."
+        },
+        {
+          "expected_behavior": "The response approaches the fitted intercept, which need not be zero.",
+          "regime": "Sample both features near zero."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c0_d1",
+      "proposed_expression": "A * x2 + B * x3 + C * x2 * x3",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A bilinear interaction is a three-parameter alternative that trades a free intercept for an x3 sensitivity that varies with x2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to x3 varies linearly with x2 rather than remaining constant.",
+          "regime": "Vary x3 at several fixed x2 levels within the observed range."
+        },
+        {
+          "expected_behavior": "The response approaches zero as both features approach zero.",
+          "regime": "Sample both features near zero."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e51e5754ffc4ac54589293e4f445fd9b87f36ccc73f204bed73c7188070f0eaf",
+  "started_at_utc": "2026-11-29T21:23:30.564599+00:00",
+  "ended_at_utc": "2026-11-29T21:24:32.091475+00:00"
+}

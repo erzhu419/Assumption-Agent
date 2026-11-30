@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "213808b0adb6488a9f66c3d5f656a5f4",
+  "run_id": "d6ada4c059205785",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w08_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w08_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d6ada4c059205785_c0001_uujv1wro",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "213808b0adb6488a9f66c3d5f656a5f4",
+      "attempt_uuid": "762a211642884b00916f08908d3c85f9",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w08_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ece54fa67ef518e43f9543766cb496098cf9af0231d655ffb46783d4582596a5",
+      "known_usage": {
+        "input_tokens": 9881,
+        "cached_input_tokens": 0,
+        "output_tokens": 1633,
+        "scope1_v2_cost_units": 16413.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16413.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "28c39c0aca2408c6641cc35f3ee6df49d841d51988088eeb667357fc0ff634a0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w08__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ba11d532e70410ce2cc5dab7dd9e9043b1587043567c629ceeacf8fe24c6a6e8",
+  "mode": "live",
+  "prompt_tokens": 9881,
+  "uncached_prompt_tokens": 9881,
+  "cached_tokens": 0,
+  "completion_tokens": 1633,
+  "total_tokens": 11514,
+  "proxy_v1_u_025c_1o": 11514,
+  "proxy_v2_u_010c_4o": 16413,
+  "scope1_v2_cost_units": 16413.0,
+  "wall_ms": 41212.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor nodes. All 24 observations lie in a short, nearly linear rising segment. The values nearest zero are decidedly nonzero, and a local linear extrapolation gives an intercept near -0.384, so the leading model retains an offset. There are no large-x measurements or observed turning points. The saturation and free-phase oscillation candidates therefore offer distinct tests for future data, not established tail behavior.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w08_d0",
+      "proposed_expression": "slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law is sufficient over the observed interval: the reported linear-fit RMSE is 0.000007, well below the 0.0025 tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope remains near 2.46, with no curvature large enough to breach the tolerance.",
+          "regime": "Held-out points in the observed x0 interval"
+        },
+        {
+          "expected_behavior": "If the same regime extends to the origin, the response approaches approximately -0.384 rather than zero.",
+          "regime": "x0 approaching zero"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w08_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.005,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise with a nonzero baseline is a monotone alternative if the slight decrease in slope persists beyond the observed interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope stays positive but decreases systematically as x0 increases.",
+          "regime": "Measurements beyond the upper end of the observed interval"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A rather than growing indefinitely.",
+          "regime": "Positive x0 with k_rate * x0 much greater than one"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w08_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sinusoid with a free baseline and phase can look linear over a short interval, but the current data do not establish oscillation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reverses direction as it passes the first maximum predicted by the fitted phase and frequency.",
+          "regime": "An extended sweep covering the first predicted maximum"
+        },
+        {
+          "expected_behavior": "The response repeats after 2*pi/omega and has a full-cycle mean of c0.",
+          "regime": "A sweep spanning at least one fitted period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ece54fa67ef518e43f9543766cb496098cf9af0231d655ffb46783d4582596a5",
+  "started_at_utc": "2026-11-29T19:15:52.129655+00:00",
+  "ended_at_utc": "2026-11-29T19:16:30.966078+00:00"
+}

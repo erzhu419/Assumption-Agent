@@ -1,0 +1,146 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1127ad0162bc478d99f5b085221bb3d5",
+  "run_id": "42e2de025df52496",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w30_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w30_d1",
+  "base_theory_sha256": "44b73404d0f0e87166884fde7658421efcf3fa7eaacb0128761f6f168721d633",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_42e2de025df52496_c0003_4clud3_t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1127ad0162bc478d99f5b085221bb3d5",
+      "attempt_uuid": "6a2550276e5a42a197792778f4e38e2b",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w30_obs_02",
+      "base_theory_sha256": "44b73404d0f0e87166884fde7658421efcf3fa7eaacb0128761f6f168721d633",
+      "request_sha256": "349d2551b61900eb4ec6449332fd891b49c40cc6421443a885e97d3b113fb608",
+      "known_usage": {
+        "input_tokens": 11220,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1286,
+        "scope1_v2_cost_units": 9106.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9106.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "03b92dd59658ccf2e6c8c0b8219139d62729459115804dc36f5629bcd44927f5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w30__Live_IndependentSymbolic/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f35b58133182daea649ff8fd111a3fd6f627432e31f66ad8bc768b7cf5e7b066",
+  "mode": "live",
+  "prompt_tokens": 11220,
+  "uncached_prompt_tokens": 3156,
+  "cached_tokens": 8064,
+  "completion_tokens": 1286,
+  "total_tokens": 12506,
+  "proxy_v1_u_025c_1o": 6458,
+  "proxy_v2_u_010c_4o": 9106,
+  "scope1_v2_cost_units": 9106.4,
+  "wall_ms": 34540.06,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 14 new-domain observations span x0 of about 0.020 to 0.092 and support a near-affine rise with an extrapolated intercept near 0.11. The donor's affine match has a reported RMSE of 4.7e-05. The donor's higher-input history shows a declining slope, but no comparable measurements establish a bend or plateau in the new domain. Because Unify is unavailable and the new domain has no active node, rank the local affine specialization first and use the shifted saturation law as a testable alternative. Both leave the donor nodes unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "44b73404d0f0e87166884fde7658421efcf3fa7eaacb0128761f6f168721d633",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w30_d1",
+      "proposed_expression": "slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law captures the nearly constant slope and nonzero intercept in the new domain without assuming that the donor's saturation transfers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches approximately 0.11 as x0 approaches zero from above.",
+          "regime": "x0 near zero"
+        },
+        {
+          "expected_behavior": "Equal increments of x0 produce equal increments in the response. A reproducible decline in slope would reject the affine extension.",
+          "regime": "held-out x0 above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "44b73404d0f0e87166884fde7658421efcf3fa7eaacb0128761f6f168721d633",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w30_d1",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "phi": [
+          -1.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset, horizontally shifted tanh tests whether the new domain's locally affine response is the low-input segment of a saturating law like the one observed in the donor domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the finite limit A * tanh(phi) + c0, which need not be zero.",
+          "regime": "x0 near zero"
+        },
+        {
+          "expected_behavior": "Beyond the fitted inflection point, the positive slope decreases toward zero and the response approaches A + c0. A persistent positive slope beyond the predicted bend would reject the fitted saturation law.",
+          "regime": "held-out x0 beyond the fitted inflection point"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "349d2551b61900eb4ec6449332fd891b49c40cc6421443a885e97d3b113fb608",
+  "started_at_utc": "2026-11-29T21:02:50.784674+00:00",
+  "ended_at_utc": "2026-11-29T21:03:23.889695+00:00"
+}

@@ -1,0 +1,314 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "44afb22ac1984dffb75db4de58374aaa",
+  "run_id": "507fed9aba4e3405",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w07_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w07_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_507fed9aba4e3405_c0004_o6o5n82n",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "44afb22ac1984dffb75db4de58374aaa",
+      "attempt_uuid": "805f87262e01408681e6eb659f78ed2a",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w07_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "854d04c751f25d197b383b06629a4eaba3f2fa6d3a1adb607290e36338f696af",
+      "known_usage": {
+        "input_tokens": 10772,
+        "cached_input_tokens": 8064,
+        "output_tokens": 8873,
+        "scope1_v2_cost_units": 39006.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39006.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2ffc2f4ca53e848d9940a71242f3095bf8c81d5f9f69e96a74f737576c99496e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w07_c1__Live_FullHegel/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "50d4868f738ed8bbb7b4f9060fe6c8457f5b1c7a043efd8449c67e3ff89bc470",
+  "mode": "live",
+  "prompt_tokens": 10772,
+  "uncached_prompt_tokens": 2708,
+  "cached_tokens": 8064,
+  "completion_tokens": 8873,
+  "total_tokens": 19645,
+  "proxy_v1_u_025c_1o": 13597,
+  "proxy_v2_u_010c_4o": 39006,
+  "scope1_v2_cost_units": 39006.4,
+  "wall_ms": 192719.53,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor. The response repeatedly approaches an upper level near 4.55 but has sharp depressions, including at large x0, so the upper level is not evidence of monotone approach to an asymptote. Several deeper depressions occur near x1 values spaced roughly 0.45 apart, but similar x1 values can also give plateau responses. The candidates test whether x0 shifts the troughs, changes their depths, or allows cancellation between two contributions. The smallest observed x0 already has a nonzero response, and there is no observation at the origin to justify fixing the intercept or phase.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * sin(omega * x1 + phase_slope * x0 + phi)**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "phase_slope",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          30.0
+        ],
+        "omega": [
+          3.0,
+          16.0
+        ],
+        "phase_slope": [
+          -16.0,
+          16.0
+        ],
+        "phi": [
+          -1.571,
+          1.571
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single periodic phase produces narrow depressions from a common upper baseline, with x0 shifting their locations along x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The depressions repeat at a fixed spacing in x1 and shift by a constant amount per unit increase in x0.",
+          "regime": "Sweeps of x1 at several fixed x0 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_x0 * sin(omega_x0 * x0 + phi_x0)**2 - k_x1 * sin(omega_x1 * x1 + phi_x1)**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_x0",
+        "k_x1",
+        "omega_x0",
+        "omega_x1",
+        "phi_x0",
+        "phi_x1"
+      ],
+      "parameter_constraints": {
+        "k_x0": [
+          0.01,
+          30.0
+        ],
+        "k_x1": [
+          0.01,
+          30.0
+        ],
+        "omega_x0": [
+          0.2,
+          15.0
+        ],
+        "omega_x1": [
+          3.0,
+          16.0
+        ],
+        "phi_x0": [
+          -1.571,
+          1.571
+        ],
+        "phi_x1": [
+          -1.571,
+          1.571
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturation depends on two independent periodic contributions; a deep depression requires both contributions to be small.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The locations of the depressions along x1 stay fixed, while their depths vary periodically with x0.",
+          "regime": "Parallel x1 sweeps through low-response and plateau regions of x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d0",
+      "proposed_expression": "A * tanh(k_rate * (sin(omega_x1 * x1 + phi_x1) + mix_ratio * sin(omega_x0 * x0 + phi_x0))**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "mix_ratio",
+        "omega_x0",
+        "omega_x1",
+        "phi_x0",
+        "phi_x1"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          30.0
+        ],
+        "mix_ratio": [
+          0.0,
+          4.0
+        ],
+        "omega_x0": [
+          0.2,
+          15.0
+        ],
+        "omega_x1": [
+          3.0,
+          18.0
+        ],
+        "phi_x0": [
+          -3.142,
+          3.142
+        ],
+        "phi_x1": [
+          -3.142,
+          3.142
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with the squared sum of two oscillatory terms. Deep depressions arise where the terms cancel, even when neither term is small.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Troughs follow curved cancellation lines and can disappear from an x1 sweep when the x0 contribution exceeds the range of the x1 contribution.",
+          "regime": "A dense two-feature grid spanning the observed depressions"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * sin(omega * x1 + phase_slope * x0 + phase_drift * x0**2 + phi)**2 - k_gate * sin(omega_gate * x0 + phi_gate)**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_gate",
+        "omega",
+        "phase_slope",
+        "phase_drift",
+        "phi",
+        "omega_gate",
+        "phi_gate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          30.0
+        ],
+        "k_gate": [
+          0.0,
+          30.0
+        ],
+        "omega": [
+          3.0,
+          16.0
+        ],
+        "phase_slope": [
+          -16.0,
+          16.0
+        ],
+        "phase_drift": [
+          -2.0,
+          2.0
+        ],
+        "phi": [
+          -1.571,
+          1.571
+        ],
+        "omega_gate": [
+          0.2,
+          15.0
+        ],
+        "phi_gate": [
+          -1.571,
+          1.571
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The trough pattern drifts nonlinearly with x0, and a separate periodic contribution controls how far the troughs fall below the upper baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Trough spacing within each x1 sweep stays fixed, but trough positions shift at a changing rate with x0 and their depths vary independently of that shift.",
+          "regime": "Closely spaced x1 sweeps across the observed x0 range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "854d04c751f25d197b383b06629a4eaba3f2fa6d3a1adb607290e36338f696af",
+  "started_at_utc": "2026-11-29T23:35:38.056407+00:00",
+  "ended_at_utc": "2026-11-29T23:38:40.107381+00:00"
+}

@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "260c211ce59a44f996baad320b84f3a4",
+  "run_id": "063616f674a3abc6",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w23_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w23_d0",
+  "base_theory_sha256": "a7a13545bdc307108dec855430f9ae6a31a4a2106024a354e1f56c5564b3577e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_063616f674a3abc6_c0006_srv478bx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "260c211ce59a44f996baad320b84f3a4",
+      "attempt_uuid": "0518b7a1458441eeb0b7b28b8961455c",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w23_obs_02",
+      "base_theory_sha256": "a7a13545bdc307108dec855430f9ae6a31a4a2106024a354e1f56c5564b3577e",
+      "request_sha256": "8d0f00f2fbd7a8dc2618b11e37bd6baa01bb76599449d5373faec1f441b6fd22",
+      "known_usage": {
+        "input_tokens": 12280,
+        "cached_input_tokens": 8064,
+        "output_tokens": 6186,
+        "scope1_v2_cost_units": 29766.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29766.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "586a5d1e74300f971667a945f567cb7056017247aad861246ae8e0868fda620c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w23__Live_FullHegel/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1936a366faa8d489bb0f884a2bd92c8d45385936ba71d51d71777605d402a669",
+  "mode": "live",
+  "prompt_tokens": 12280,
+  "uncached_prompt_tokens": 4216,
+  "cached_tokens": 8064,
+  "completion_tokens": 6186,
+  "total_tokens": 18466,
+  "proxy_v1_u_025c_1o": 12418,
+  "proxy_v2_u_010c_4o": 29766,
+  "scope1_v2_cost_units": 29766.4,
+  "wall_ms": 136558.72,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After accounting for an additive x1 contribution, the historical response rises nearly linearly at small x0, while the expanded observations show one broad peak near x0 = 0.9 followed by a positive, decaying tail. That pattern supports a transient pulse rather than transfer of the oscillatory donor. The candidates test a zero-intercept pulse first, then a free baseline because x0 = 0 was not sampled, and finally a second activation rate if the single-rate rise leaves systematic residuals.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a7a13545bdc307108dec855430f9ae6a31a4a2106024a354e1f56c5564b3577e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w23_d0_1"
+      ],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x0)) * exp(-k_decay * x0) + slope_b * x1",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.8,
+          4.0
+        ],
+        "k_decay": [
+          0.2,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rise-and-decay pulse in x0 plus an additive x1 response explains both the historical small-x0 regime and the new hump and tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, subtracting the additive x1 contribution leaves a response that approaches zero linearly as x0 approaches zero.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "At fixed x1, the response has one maximum and then decays exponentially toward slope_b * x1.",
+          "regime": "Across and beyond the observed peak"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "a7a13545bdc307108dec855430f9ae6a31a4a2106024a354e1f56c5564b3577e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w23_d0_1"
+      ],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x0)) * exp(-k_decay * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.8,
+          4.0
+        ],
+        "k_decay": [
+          0.2,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same pulse may sit on a small nonzero baseline shared by the historical and expanded regimes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting slope_b * x1, the small-x0 extrapolation and the large-x0 limit both equal c0.",
+          "regime": "Matched-x1 observations at both ends of the x0 range"
+        },
+        {
+          "expected_behavior": "A change in x1 shifts the response by the same amount at every x0 without moving the maximum.",
+          "regime": "Repeated x1 settings across the hump"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "a7a13545bdc307108dec855430f9ae6a31a4a2106024a354e1f56c5564b3577e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w23_d0_1"
+      ],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "exp(-k_decay * x0) * (A_slow * (1.0 - exp(-k_slow * x0)) + A_fast * (1.0 - exp(-k_fast * x0))) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_slow",
+        "k_fast",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_slow": [
+          0.25,
+          1.8
+        ],
+        "k_fast": [
+          1.8,
+          5.0
+        ],
+        "k_decay": [
+          0.2,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two activation rates under a common decay envelope can account for systematic curvature left by a single activation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If both activation terms are needed, denser sampling on the rising flank will reproduce departures from the single-rate pulse rather than eliminate them.",
+          "regime": "Held-out measurements from the historical regime through the rising flank"
+        },
+        {
+          "expected_behavior": "Once both activation terms saturate, the response after baseline subtraction has a constant logarithmic decay rate of -k_decay, provided the two amplitudes do not cancel.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8d0f00f2fbd7a8dc2618b11e37bd6baa01bb76599449d5373faec1f441b6fd22",
+  "started_at_utc": "2026-11-29T23:18:19.197632+00:00",
+  "ended_at_utc": "2026-11-29T23:20:27.124566+00:00"
+}

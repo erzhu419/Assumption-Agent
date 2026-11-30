@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "9292526768d745988a4f886c91b2e2d2",
+  "run_id": "b9fb3ea73991458b",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w05_c1_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w05_c1_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9fb3ea73991458b_c0005_ad196j85",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9292526768d745988a4f886c91b2e2d2",
+      "attempt_uuid": "325e97d1222142dc9bf1c9b11edb1f86",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w05_c1_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "97137f6720b02ecc48e453674c91c20ca19391a839e0b635941bcdd45a43c196",
+      "known_usage": {
+        "input_tokens": 10130,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2429,
+        "scope1_v2_cost_units": 12588.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12588.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "74c7a20c65b614266a65059237f0ae0258f561c8ab731a78a622de7cb670621f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w05_c1__Live_FullHegel/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3a674441a3517b2fb469d3e2c7262c4e1a2216219946d792baa4ddee27b4f5d5",
+  "mode": "live",
+  "prompt_tokens": 10130,
+  "uncached_prompt_tokens": 2066,
+  "cached_tokens": 8064,
+  "completion_tokens": 2429,
+  "total_tokens": 12559,
+  "proxy_v1_u_025c_1o": 6511,
+  "proxy_v2_u_010c_4o": 12588,
+  "scope1_v2_cost_units": 12588.4,
+  "wall_ms": 60297.69,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active node or donor is available. The reported initial linear RMSE of 0.023924 is below the 0.035 tolerance, favoring simple local models. The four rows do not sample the joint origin or establish a large-input asymptote, and the unresolved history belongs to another domain. The two three-coefficient candidates test whether a variable slope or a free baseline better explains the response. Measurements near the joint origin and independent feature sweeps would distinguish them.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d1",
+      "proposed_expression": "coef_a * x2 + coef_b * x3 + coef_ab * x2 * x3",
+      "linear_parameters": [
+        "coef_a",
+        "coef_b",
+        "coef_ab"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline response can account for the observed trend if each feature changes the sensitivity to the other.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as both features tend to zero.",
+          "regime": "Joint approach to x2 = 0 and x3 = 0"
+        },
+        {
+          "expected_behavior": "The slope with respect to x3 changes linearly with x2, in the direction set by the fitted interaction coefficient.",
+          "regime": "Sweep x3 at several fixed x2 levels"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d1",
+      "proposed_expression": "coef_a * x2 + coef_b * x3 + c0",
+      "linear_parameters": [
+        "coef_a",
+        "coef_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine additive response explains the local trend with a free baseline and no interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being constrained to zero.",
+          "regime": "Joint approach to x2 = 0 and x3 = 0"
+        },
+        {
+          "expected_behavior": "The slope with respect to x3 is the same at every fixed x2 level.",
+          "regime": "Sweep x3 at several fixed x2 levels"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "97137f6720b02ecc48e453674c91c20ca19391a839e0b635941bcdd45a43c196",
+  "started_at_utc": "2026-11-29T23:34:39.471631+00:00",
+  "ended_at_utc": "2026-11-29T23:35:37.957426+00:00"
+}

@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "84ce7adadc9f40fa872b864db203618b",
+  "run_id": "9718289c8301d67c",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w20_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w20_d1",
+  "base_theory_sha256": "07a51446f61bab13e3b8d201bdf23e2a69f0e13f91601af6540005571fe9b0c7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9718289c8301d67c_c0007_vqps0a9n",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "84ce7adadc9f40fa872b864db203618b",
+      "attempt_uuid": "e261434bfac6477ba2f43c53752d758d",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w20_obs_03",
+      "base_theory_sha256": "07a51446f61bab13e3b8d201bdf23e2a69f0e13f91601af6540005571fe9b0c7",
+      "request_sha256": "5fa0fda37eba7f3abc3343d8b8b873f8c14a6b97f71df3c8592dd1fc5643e0a9",
+      "known_usage": {
+        "input_tokens": 12067,
+        "cached_input_tokens": 8064,
+        "output_tokens": 6620,
+        "scope1_v2_cost_units": 31289.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31289.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b30302d42c3fc3b849a3704769d15b997a56e952ee2d6136d651eee01632e8cc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w20__Live_IndependentSymbolic/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a560b67c665ffbef31321d12af10e3a1b9d5a16a0c9ea23014eed46b510f95f9",
+  "mode": "live",
+  "prompt_tokens": 12067,
+  "uncached_prompt_tokens": 4003,
+  "cached_tokens": 8064,
+  "completion_tokens": 6620,
+  "total_tokens": 18687,
+  "proxy_v1_u_025c_1o": 12639,
+  "proxy_v2_u_010c_4o": 31289,
+  "scope1_v2_cost_units": 31289.4,
+  "wall_ms": 144804.31,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly identical x3 \u2248 0.40, the two batches differ in response by about 0.20 and in x2 by about 0.35, suggesting an additive x2 slope near 0.58. The historical sweep fixes x2 and shows a turnover and a declining tail, so the rise across the current rows does not establish a monotone x3 mechanism. The scoped candidate avoids extrapolating to the origin or tail. The wider candidates fit an affine baseline rather than imposing a zero intercept from a single small near-origin response.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "07a51446f61bab13e3b8d201bdf23e2a69f0e13f91601af6540005571fe9b0c7",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w20_d1_7"
+      ],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) * exp(-d_rate * x3) + slope_b * x2",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.6,
+          2.3
+        ],
+        "d_rate": [
+          0.25,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.40023309
+        },
+        {
+          "field": "x3",
+          "op": "<=",
+          "value": 1.96982928
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Within the new observation window, a saturating onset followed by decay and an additive x2 shift can explain the residuals without a separate intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x3, the response increases linearly with x2.",
+          "regime": "Matched x3 values within the guard"
+        },
+        {
+          "expected_behavior": "At fixed x2, the response turns over rather than continuing the rise seen across the four current rows.",
+          "regime": "An x3 sweep within the guard"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "07a51446f61bab13e3b8d201bdf23e2a69f0e13f91601af6540005571fe9b0c7",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w20_d1_7"
+      ],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) * exp(-d_rate * x3) + slope_b * x2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          1.8,
+          2.3
+        ],
+        "d_rate": [
+          0.27,
+          0.35
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared onset-and-decay curve with an affine x2 baseline explains both batches. The small historical response near x3 = 0.05 may reflect cancellation against the baseline rather than a superlinear onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing x2 shifts the response by the same amount per unit x2 at every x3, without shifting the x3 peak.",
+          "regime": "Matched x2 sweeps before and after the peak"
+        },
+        {
+          "expected_behavior": "At fixed x2, both ends approach the same affine baseline. The excess above that baseline grows linearly near zero and decays exponentially in the tail.",
+          "regime": "x3 approaching zero and x3 beyond the historical tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "07a51446f61bab13e3b8d201bdf23e2a69f0e13f91601af6540005571fe9b0c7",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w20_d1_7"
+      ],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3**onset_p)) * exp(-d_rate * x3) + slope_b * x2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate",
+        "onset_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.8,
+          6.0
+        ],
+        "d_rate": [
+          0.18,
+          0.5
+        ],
+        "onset_p": [
+          0.8,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allowing a fitted onset exponent tests whether the historical superlinear onset still improves the fit after accounting for the x2 shift and constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the affine baseline, doubling a sufficiently small x3 multiplies the response excess by approximately 2 raised to the fitted onset exponent.",
+          "regime": "Paired measurements near x3 = 0 at fixed x2"
+        },
+        {
+          "expected_behavior": "After the onset saturates, the baseline-subtracted response decays at the same exponential rate for all x2 values.",
+          "regime": "Tail measurements at multiple x2 levels"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5fa0fda37eba7f3abc3343d8b8b873f8c14a6b97f71df3c8592dd1fc5643e0a9",
+  "started_at_utc": "2026-11-29T23:21:12.440301+00:00",
+  "ended_at_utc": "2026-11-29T23:23:28.538237+00:00"
+}

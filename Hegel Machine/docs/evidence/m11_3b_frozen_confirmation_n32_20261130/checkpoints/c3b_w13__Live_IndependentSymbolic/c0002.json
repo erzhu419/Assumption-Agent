@@ -1,0 +1,202 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "59b6c6ad22d244c8a827329b4d527d27",
+  "run_id": "e10310a36bb9045e",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w13_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w13_d0",
+  "base_theory_sha256": "7772793f51ed8783452652bd133802f7e22da9191119eede98fedbf9174fe5f0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e10310a36bb9045e_c0002_d0xqjdfn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "59b6c6ad22d244c8a827329b4d527d27",
+      "attempt_uuid": "bebaae7c7aaa4fbb8877f34335403500",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w13_obs_01",
+      "base_theory_sha256": "7772793f51ed8783452652bd133802f7e22da9191119eede98fedbf9174fe5f0",
+      "request_sha256": "00fb6d753dd02e6a9b8a11064600f152150ba8b4abdb2927a471eb3e1dcbb077",
+      "known_usage": {
+        "input_tokens": 10827,
+        "cached_input_tokens": 0,
+        "output_tokens": 5503,
+        "scope1_v2_cost_units": 32839.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32839.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "260433b31d3ed0e1be49fbee1eabf1af64c67b025ceb1e2a0ce34107ffc64ad7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w13__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7fc8a0dc2d4df9f292cd8e21d39cfa033640c54e8e620c364e7450ef4485c16",
+  "mode": "live",
+  "prompt_tokens": 10827,
+  "uncached_prompt_tokens": 10827,
+  "cached_tokens": 0,
+  "completion_tokens": 5503,
+  "total_tokens": 16330,
+  "proxy_v1_u_025c_1o": 16330,
+  "proxy_v2_u_010c_4o": 32839,
+  "scope1_v2_cost_units": 32839.0,
+  "wall_ms": 119391.16,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical response is near 2.9 close to the origin, and the existing line already explains that regime within tolerance. The disjoint current interval is decreasing and convex, with the slope magnitude falling from about 2.26 to 0.87. Its apparent fractional decay rate increases slightly, making affine drift a useful test against simple exponential relaxation. The data establish neither a plateau nor a cycle, so all candidates retain an offset, and the oscillatory alternative leaves phase free. The guard starts at the first current observation, leaving the validated historical regime unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7772793f51ed8783452652bd133802f7e22da9191119eede98fedbf9174fe5f0",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w13_d0_1"
+      ],
+      "domain": "c3b_w13_d0",
+      "proposed_expression": "A * exp(-k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.10254611
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The expanded regime is a single exponential relaxation toward a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equal increments in x0, successive decreases have a constant ratio below one.",
+          "regime": "Within the expanded regime"
+        },
+        {
+          "expected_behavior": "The response approaches c0 without turning upward.",
+          "regime": "Beyond the measured range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7772793f51ed8783452652bd133802f7e22da9191119eede98fedbf9174fe5f0",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w13_d0_1"
+      ],
+      "domain": "c3b_w13_d0",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.10254611
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A decaying transient sits on an affine baseline. A positive baseline slope would explain why the apparent fractional decay rate of the negative slope increases across the measured interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the fitted baseline slope, the remaining slope decays at a constant fractional rate.",
+          "regime": "Within the expanded regime"
+        },
+        {
+          "expected_behavior": "If the fitted baseline slope is positive, the response reaches one minimum and then rises with slope approaching slope_b.",
+          "regime": "Beyond the measured range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7772793f51ed8783452652bd133802f7e22da9191119eede98fedbf9174fe5f0",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w13_d0_1"
+      ],
+      "domain": "c3b_w13_d0",
+      "proposed_expression": "A_s * exp(-k_rate * x0) * sin(omega * x0) + A_c * exp(-k_rate * x0) * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ],
+        "omega": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.10254611
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed decline could be one segment of a damped oscillation about a nonzero baseline. Independent sine and cosine coefficients leave the phase free.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0, any resolved zero crossings are separated by pi divided by omega.",
+          "regime": "Extended measurements beyond the current descending segment"
+        },
+        {
+          "expected_behavior": "Departures from c0 shrink within an exponential envelope rather than developing a persistent linear drift.",
+          "regime": "Far beyond the measured range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "00fb6d753dd02e6a9b8a11064600f152150ba8b4abdb2927a471eb3e1dcbb077",
+  "started_at_utc": "2026-11-29T19:52:51.483042+00:00",
+  "ended_at_utc": "2026-11-29T19:54:45.638441+00:00"
+}

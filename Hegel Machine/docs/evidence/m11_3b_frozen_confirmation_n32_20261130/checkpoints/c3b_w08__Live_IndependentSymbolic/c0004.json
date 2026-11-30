@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "5dcb862e73df48829614a0867a573623",
+  "run_id": "278b67686672e3a8",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w08_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w08_d2",
+  "base_theory_sha256": "218e74d622c07cccad8e3ce7dbc8342acbf8677d1a54c7e16965769ededd09a9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_278b67686672e3a8_c0004_d3ho74c3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5dcb862e73df48829614a0867a573623",
+      "attempt_uuid": "ca2f64a0b5174e7b9f2f5df9108cd8f0",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w08_obs_03",
+      "base_theory_sha256": "218e74d622c07cccad8e3ce7dbc8342acbf8677d1a54c7e16965769ededd09a9",
+      "request_sha256": "d26a22cbfc3e3c0ecb417b93ebce8c9e294016cf64e00f8c2e1c24f4c6994174",
+      "known_usage": {
+        "input_tokens": 12045,
+        "cached_input_tokens": 0,
+        "output_tokens": 1746,
+        "scope1_v2_cost_units": 19029.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19029.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3669c593c68bb854851e86aa68dd83855f8c20d5d61a3ac66bc64d3444ad15e0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w08__Live_IndependentSymbolic/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e78672a99238d3fadee9d7aaa4b047cb459de66b63dce6038e4d86d649281c41",
+  "mode": "live",
+  "prompt_tokens": 12045,
+  "uncached_prompt_tokens": 12045,
+  "cached_tokens": 0,
+  "completion_tokens": 1746,
+  "total_tokens": 13791,
+  "proxy_v1_u_025c_1o": 13791,
+  "proxy_v2_u_010c_4o": 19029,
+  "scope1_v2_cost_units": 19029.0,
+  "wall_ms": 47796.76,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain closely matches the donor curves: near x0 = 0.946, both the current response and the c3b_w08_d1 response are about 1.4872. The historical near-zero responses are negative, and the current response rises with a declining slope but has not reached a plateau. All candidates therefore retain a baseline and horizontal shift. With no active node in the new domain and no Unify operation available, the leading candidate fits the donor's symbolic form locally without modifying either donor. The alternatives test an algebraic tail and persistent drift.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "218e74d622c07cccad8e3ce7dbc8342acbf8677d1a54c7e16965769ededd09a9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w08_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          3.0
+        ],
+        "phi": [
+          -0.2,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A locally fitted shifted tanh captures the same declining slope seen in both donor domains, with a nonzero baseline and no persistent drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As x0 approaches zero, the response approaches a negative intercept; it crosses zero near x0 = 0.16.",
+          "regime": "Near zero and through the sign change"
+        },
+        {
+          "expected_behavior": "The response continues to rise with a diminishing slope and approaches a finite plateau exponentially.",
+          "regime": "Positive x0 beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "218e74d622c07cccad8e3ce7dbc8342acbf8677d1a54c7e16965769ededd09a9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w08_d2",
+      "proposed_expression": "A * (k_rate * x0 + phi) / sqrt(1.0 + (k_rate * x0 + phi)**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "phi": [
+          -0.4,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted algebraic saturation law tests whether the curvature is better explained by a slower approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises through zero while its slope decreases across the observed interval.",
+          "regime": "Observed positive x0"
+        },
+        {
+          "expected_behavior": "The gap to the plateau decays in proportion to x0 raised to the power -2, rather than exponentially.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "218e74d622c07cccad8e3ce7dbc8342acbf8677d1a54c7e16965769ededd09a9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w08_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0 + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          3.0
+        ],
+        "phi": [
+          -0.2,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted tanh plus linear drift tests whether only part of the response saturates. The drift is warranted only if it improves prediction over the simpler law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted drift is nonzero, the slope tends to that drift coefficient rather than to zero.",
+          "regime": "Large positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d26a22cbfc3e3c0ecb417b93ebce8c9e294016cf64e00f8c2e1c24f4c6994174",
+  "started_at_utc": "2026-11-29T19:22:04.496722+00:00",
+  "ended_at_utc": "2026-11-29T19:22:49.891148+00:00"
+}

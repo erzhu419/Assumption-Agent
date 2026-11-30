@@ -1,0 +1,327 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "80c2561c368540cdbccf510131f6e938",
+  "run_id": "2bfeabce73230647",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w01_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w01_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2bfeabce73230647_c0004_9h_lanx0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "80c2561c368540cdbccf510131f6e938",
+      "attempt_uuid": "79ead9b37cf844a2b4b9e8a24e2395e8",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w01_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ec724a2608052ad92473add01914640b9f2806573ef13ccea4c5b3b6301168c0",
+      "known_usage": {
+        "input_tokens": 10769,
+        "cached_input_tokens": 8064,
+        "output_tokens": 12412,
+        "scope1_v2_cost_units": 53159.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 53159.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "043046f35bf8c62178edb469e405a11a7bd2a8c32521b62e4f3959300138e229",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w01_c1__Live_FullHegel/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "349facb2bb6fa5c6fde9c7f8634d51f5bdbd280337e9db02a954a6ee1ebbdc0c",
+  "mode": "live",
+  "prompt_tokens": 10769,
+  "uncached_prompt_tokens": 2705,
+  "cached_tokens": 8064,
+  "completion_tokens": 12412,
+  "total_tokens": 23181,
+  "proxy_v1_u_025c_1o": 17133,
+  "proxy_v2_u_010c_4o": 53159,
+  "scope1_v2_cost_units": 53159.4,
+  "wall_ms": 267556.64,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earliest responses are already nonzero, and the late observations still span both signs without evidence of decay toward zero. All candidates therefore include an offset and free oscillatory phases. The observations suggest slower variation along x0 together with sharp reversals and a baseline that varies with x1. Because both inputs change between adjacent observations, the data do not establish whether those reversals come from a second fixed-frequency mode, a varying frequency, or an x1-dependent regime transition. With no active nodes or donors, the portfolio tests these explanations as local symbolic laws.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c1_d0",
+      "proposed_expression": "S_s * sin(omega_s * x0) + S_c * cos(omega_s * x0) + F_s * sin(omega_f * x0 + beta_f * x1) + F_c * cos(omega_f * x0 + beta_f * x1) + B_s * sin(omega_b * x1) + B_c * cos(omega_b * x1) + c0",
+      "linear_parameters": [
+        "S_s",
+        "S_c",
+        "F_s",
+        "F_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_s",
+        "omega_f",
+        "beta_f",
+        "omega_b"
+      ],
+      "parameter_constraints": {
+        "omega_s": [
+          1.8,
+          5.0
+        ],
+        "omega_f": [
+          4.0,
+          36.0
+        ],
+        "beta_f": [
+          -36.0,
+          36.0
+        ],
+        "omega_b": [
+          0.5,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A slow oscillation in x0 and a faster joint oscillation account for the variation around an x1-dependent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the slow and fast components each retain a constant period across the observed x0 range.",
+          "regime": "Dense x0 sweep at fixed x1"
+        },
+        {
+          "expected_behavior": "Changing x1 shifts the phase of the fast component but does not change its x0 period.",
+          "regime": "Matched x0 sweeps at different x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c1_d0",
+      "proposed_expression": "S_s * sin(omega_s * x0 + beta_s * x1) + S_c * cos(omega_s * x0 + beta_s * x1) + F_s * sin(omega_f * x0 + beta_f * x1) + F_c * cos(omega_f * x0 + beta_f * x1) + B_1 * x1 + B_2 * x1**2 + c0",
+      "linear_parameters": [
+        "S_s",
+        "S_c",
+        "F_s",
+        "F_c",
+        "B_1",
+        "B_2",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_s",
+        "beta_s",
+        "omega_f",
+        "beta_f"
+      ],
+      "parameter_constraints": {
+        "omega_s": [
+          1.5,
+          5.5
+        ],
+        "beta_s": [
+          -10.0,
+          10.0
+        ],
+        "omega_f": [
+          4.0,
+          72.0
+        ],
+        "beta_f": [
+          -36.0,
+          36.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both oscillations may shift in phase with x1, while a quadratic baseline captures the higher average response toward the ends of the sampled x1 range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removal of the quadratic baseline, the two oscillatory phases both vary linearly with x1.",
+          "regime": "Phase estimates from repeated fixed-x1 traces"
+        },
+        {
+          "expected_behavior": "The fitted x0 frequencies remain the same at different x1 values.",
+          "regime": "Frequency comparison across fixed-x1 traces"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c1_d0",
+      "proposed_expression": "S_s * sin(omega_s * x0) + S_c * cos(omega_s * x0) + F_s * sin(omega_f * x0 + beta_f * x1 + gamma_f * x0 * x1 + chirp_f * x0**2) + F_c * cos(omega_f * x0 + beta_f * x1 + gamma_f * x0 * x1 + chirp_f * x0**2) + B_s * sin(omega_b * x1) + B_c * cos(omega_b * x1) + c0",
+      "linear_parameters": [
+        "S_s",
+        "S_c",
+        "F_s",
+        "F_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_s",
+        "omega_f",
+        "beta_f",
+        "gamma_f",
+        "chirp_f",
+        "omega_b"
+      ],
+      "parameter_constraints": {
+        "omega_s": [
+          1.8,
+          5.0
+        ],
+        "omega_f": [
+          1.0,
+          32.0
+        ],
+        "beta_f": [
+          -28.0,
+          28.0
+        ],
+        "gamma_f": [
+          -16.0,
+          16.0
+        ],
+        "chirp_f": [
+          -4.0,
+          4.0
+        ],
+        "omega_b": [
+          0.5,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rapid oscillation may change frequency with x1 or drift in frequency along x0, rather than shifting only in phase.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the interaction is nonzero, the local fast frequency changes linearly with x1 at fixed x0.",
+          "regime": "Matched short x0 sweeps at several x1 values"
+        },
+        {
+          "expected_behavior": "If the chirp coefficient is nonzero, the local fast frequency changes linearly along x0 at fixed x1.",
+          "regime": "Dense fixed-x1 sweep spanning early and late x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c1_d0",
+      "proposed_expression": "S_s * sin(omega_s * x0) + S_c * cos(omega_s * x0) + 0.5 * (1.0 - tanh(gate_rate * (x1 - gate_center))) * (L_s * sin(omega_l * x0) + L_c * cos(omega_l * x0)) + 0.5 * (1.0 + tanh(gate_rate * (x1 - gate_center))) * (R_s * sin(omega_r * x0) + R_c * cos(omega_r * x0)) + B_1 * x1 + B_2 * x1**2 + c0",
+      "linear_parameters": [
+        "S_s",
+        "S_c",
+        "L_s",
+        "L_c",
+        "R_s",
+        "R_c",
+        "B_1",
+        "B_2",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_s",
+        "omega_l",
+        "omega_r",
+        "gate_rate",
+        "gate_center"
+      ],
+      "parameter_constraints": {
+        "omega_s": [
+          1.8,
+          5.0
+        ],
+        "omega_l": [
+          2.0,
+          36.0
+        ],
+        "omega_r": [
+          2.0,
+          36.0
+        ],
+        "gate_rate": [
+          1.0,
+          100.0
+        ],
+        "gate_center": [
+          -0.75,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A transition in x1 may switch the faster response between two oscillatory regimes while leaving the slow oscillation shared.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The faster x0 waveform approaches a distinct fixed shape on each side of the fitted transition.",
+          "regime": "Repeated x0 sweeps well below and well above the fitted x1 transition"
+        },
+        {
+          "expected_behavior": "Rapid changes in the fast waveform are concentrated near the same x1 threshold in different x0 windows.",
+          "regime": "Dense x1 sweeps at several fixed x0 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ec724a2608052ad92473add01914640b9f2806573ef13ccea4c5b3b6301168c0",
+  "started_at_utc": "2026-11-29T23:24:34.868085+00:00",
+  "ended_at_utc": "2026-11-29T23:28:48.411622+00:00"
+}

@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "cbcb0d50e1984c828ac86191c5b93bb2",
+  "run_id": "4391fb69589d71f8",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w10_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w10_d0",
+  "base_theory_sha256": "616b73579a84961b4af2b025e28fb51c75159fc7f4f5ef3492a3c763cbe7c5cb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4391fb69589d71f8_c0002_mwhfjnjr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cbcb0d50e1984c828ac86191c5b93bb2",
+      "attempt_uuid": "da34842f5e1b4272af9043edf6fe9245",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w10_obs_01",
+      "base_theory_sha256": "616b73579a84961b4af2b025e28fb51c75159fc7f4f5ef3492a3c763cbe7c5cb",
+      "request_sha256": "798e9fe841cfe3fffaabafe2ca7a987e467ecd96e70fa4d318f32a54d6dc2f38",
+      "known_usage": {
+        "input_tokens": 10841,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3391,
+        "scope1_v2_cost_units": 17147.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17147.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d2360ad4a1015a5fed0b4564ad360932c530ca773adf0df45d95121a0230aa6a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w10__Live_Strong_WormholeDAG/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc768274622959d23f1a3e549a1d3e7945b92ca121a03872d558a4ffee9c2b87",
+  "mode": "live",
+  "prompt_tokens": 10841,
+  "uncached_prompt_tokens": 2777,
+  "cached_tokens": 8064,
+  "completion_tokens": 3391,
+  "total_tokens": 14232,
+  "proxy_v1_u_025c_1o": 8184,
+  "proxy_v2_u_010c_4o": 17147,
+  "scope1_v2_cost_units": 17147.4,
+  "wall_ms": 77498.95,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated low-x0 line extrapolates to a nonzero intercept near 0.222. The new data initially track that line but then rise progressively more slowly, falling about 0.54 below it at the largest observed x0. The response is still rising there, so a plateau is a prediction, not an observation. The guarded candidates retain an offset and a horizontal shift, preserve the disjoint historical regime, and distinguish exponential saturation, algebraic saturation, and persistent drift.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "616b73579a84961b4af2b025e28fb51c75159fc7f4f5ef3492a3c763cbe7c5cb",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w10_d0_1"
+      ],
+      "domain": "c3b_w10_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.0
+        ],
+        "phi": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.11175987
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted hyperbolic tangent accounts for the smooth loss of slope in the new regime without changing the validated low-x branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive secant slopes should decrease smoothly rather than show a kink.",
+          "regime": "Held-out points within the current x0 range"
+        },
+        {
+          "expected_behavior": "The response should approach a finite plateau with an exponentially shrinking gap.",
+          "regime": "x0 well above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "616b73579a84961b4af2b025e28fb51c75159fc7f4f5ef3492a3c763cbe7c5cb",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w10_d0_1"
+      ],
+      "domain": "c3b_w10_d0",
+      "proposed_expression": "A * (k_rate * x0 + phi) / sqrt(1.0 + (k_rate * x0 + phi)**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.0
+        ],
+        "phi": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.11175987
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Algebraic saturation is a competing explanation for the same smooth bend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response should keep rising, but by less for each equal increment of x0.",
+          "regime": "Held-out points near the upper end of the current x0 range"
+        },
+        {
+          "expected_behavior": "The gap to the plateau should decrease in proportion to 1/x0**2 rather than exponentially.",
+          "regime": "x0 well above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "616b73579a84961b4af2b025e28fb51c75159fc7f4f5ef3492a3c763cbe7c5cb",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w10_d0_1"
+      ],
+      "domain": "c3b_w10_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.0
+        ],
+        "phi": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.11175987
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating component plus linear drift tests whether the observed bend leaves a persistent slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If a persistent drift is needed, it should reduce held-out residuals at the upper end relative to the drift-free fit.",
+          "regime": "Held-out points near and just beyond the largest measured x0"
+        },
+        {
+          "expected_behavior": "The slope should approach slope_b; a reliably nonzero limiting slope would rule out a finite plateau.",
+          "regime": "x0 well above the observed range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "798e9fe841cfe3fffaabafe2ca7a987e467ecd96e70fa4d318f32a54d6dc2f38",
+  "started_at_utc": "2026-11-29T19:28:07.964293+00:00",
+  "ended_at_utc": "2026-11-29T19:29:21.802990+00:00"
+}

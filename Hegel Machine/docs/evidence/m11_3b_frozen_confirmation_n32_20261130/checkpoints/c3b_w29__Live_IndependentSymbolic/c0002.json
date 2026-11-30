@@ -1,0 +1,138 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "dfedecd4fbf94e96a793fb051f23f024",
+  "run_id": "da38dd03e617d23e",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w29_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w29_d1",
+  "base_theory_sha256": "dc55f4fea536514fe3230a60c8a2c6fa545d6d9a45b61da75f52e0eb12446e25",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_da38dd03e617d23e_c0002__ugyv58s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dfedecd4fbf94e96a793fb051f23f024",
+      "attempt_uuid": "4868c4278645480cb33fd7d49ca91690",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w29_obs_01",
+      "base_theory_sha256": "dc55f4fea536514fe3230a60c8a2c6fa545d6d9a45b61da75f52e0eb12446e25",
+      "request_sha256": "cd9e3beabb07a74ded82a01438d00a5963e1347f5eec37eb285be1e9c2dd5754",
+      "known_usage": {
+        "input_tokens": 11538,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1360,
+        "scope1_v2_cost_units": 9720.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9720.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "11b8600e30505f463f09532cdcef0512bfe706ea17ec762481a6f35dcbd44704",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w29__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e7a445fa35173da18f0d15130c214606410c66400e343852cfb001891f48580b",
+  "mode": "live",
+  "prompt_tokens": 11538,
+  "uncached_prompt_tokens": 3474,
+  "cached_tokens": 8064,
+  "completion_tokens": 1360,
+  "total_tokens": 12898,
+  "proxy_v1_u_025c_1o": 6850,
+  "proxy_v2_u_010c_4o": 9720,
+  "scope1_v2_cost_units": 9720.4,
+  "wall_ms": 35735.45,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Subtracting the apparent linear x1 contribution leaves a nonzero baseline near x0 = 0 and departures that grow approximately cubically with opposite signs on the two sides. The data show no oscillation that would warrant a phase parameter. The historical branch is quadratic in x0 and cannot account for the opposite-sign departures, so it is left unchanged. The first candidate captures the observed pattern with three coefficients; the backup tests for a nonzero central slope and a shifted inflection.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dc55f4fea536514fe3230a60c8a2c6fa545d6d9a45b61da75f52e0eb12446e25",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w29_d1",
+      "proposed_expression": "A * x0**3 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain follows an odd cubic in x0 plus a linear x1 contribution and a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response approaches c0 + slope_b * x1 with zero slope in x0.",
+          "regime": "Near x0 = 0"
+        },
+        {
+          "expected_behavior": "The departures from the fixed-x1 baseline have equal magnitude and opposite sign, and their magnitude scales cubically with distance from zero.",
+          "regime": "Matched positive and negative x0 at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "dc55f4fea536514fe3230a60c8a2c6fa545d6d9a45b61da75f52e0eb12446e25",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w29_d1",
+      "proposed_expression": "A3 * x0**3 + A2 * x0**2 + A1 * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A3",
+        "A2",
+        "A1",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A general cubic allows the inflection to shift away from zero and the central slope to be nonzero, while retaining an additive linear x1 contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A nonzero fitted A1 produces a leading response proportional to x0 rather than x0 cubed.",
+          "regime": "Near x0 = 0 at fixed x1"
+        },
+        {
+          "expected_behavior": "The average response at matched opposite x0 values differs from the x0 = 0 baseline by A2 * x0**2. If this difference is absent on held-out data, the quadratic term is unnecessary.",
+          "regime": "Matched positive and negative x0 at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cd9e3beabb07a74ded82a01438d00a5963e1347f5eec37eb285be1e9c2dd5754",
+  "started_at_utc": "2026-11-29T21:00:53.412593+00:00",
+  "ended_at_utc": "2026-11-29T21:01:27.711648+00:00"
+}

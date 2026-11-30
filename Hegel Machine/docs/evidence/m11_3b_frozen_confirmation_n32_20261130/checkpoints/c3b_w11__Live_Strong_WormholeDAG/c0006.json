@@ -1,0 +1,163 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "860a8d7a98074cc9be507a5f309370ea",
+  "run_id": "a98a48248ba2ef2c",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w11_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w11_d2",
+  "base_theory_sha256": "68833d95b29b86982654ea1c7102350ed73c4dbe870de17df3122d8f6d9b97e1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a98a48248ba2ef2c_c0006__f7vbogr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "860a8d7a98074cc9be507a5f309370ea",
+      "attempt_uuid": "be07b5217aca4ea0b48fa5b61d056be9",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w11_obs_05",
+      "base_theory_sha256": "68833d95b29b86982654ea1c7102350ed73c4dbe870de17df3122d8f6d9b97e1",
+      "request_sha256": "332750577eab877752bbf3815218d4420fa6115cdb1870a504a2ebab100720eb",
+      "known_usage": {
+        "input_tokens": 14651,
+        "cached_input_tokens": 0,
+        "output_tokens": 3783,
+        "scope1_v2_cost_units": 29783.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29783.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8f4ff1f55fd54de385595889e4350bb026d8d7cabd5124d14fa75669a31bb21b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w11__Live_Strong_WormholeDAG/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e5fe6a9563f2a63f1b09f458b7ab71f83584b8fa468f29d4fba64a237eff95da",
+  "mode": "live",
+  "prompt_tokens": 14651,
+  "uncached_prompt_tokens": 14651,
+  "cached_tokens": 0,
+  "completion_tokens": 3783,
+  "total_tokens": 18434,
+  "proxy_v1_u_025c_1o": 18434,
+  "proxy_v2_u_010c_4o": 29783,
+  "scope1_v2_cost_units": 29783.0,
+  "wall_ms": 87012.46,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The inherited d2 guard excludes ten current rows. The expanded data show a smooth monotone transition through a nonzero response near x0 = 0 and flatten near 2.427. That favors a scoped recalibration of the transferred tanh before adding a shape correction. Both candidates cover the full current range; each must also preserve the previously validated d2 overlap within its historical tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "68833d95b29b86982654ea1c7102350ed73c4dbe870de17df3122d8f6d9b97e1",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "unify_c3b_w11_d2_12"
+      ],
+      "domain": "c3b_w11_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.7,
+          1.2
+        ],
+        "phi": [
+          -0.15,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.18731811
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Extend the existing d2 saturation mechanism into the newly observed low-x region and recalibrate its amplitude, rate, and offsets.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is increasing through y approximately -0.368 at x0 = 0, with a local slope near 2.56.",
+          "regime": "Near x0 = 0, including points below the inherited guard"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near 2.427 from below, with an exponentially shrinking gap.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "68833d95b29b86982654ea1c7102350ed73c4dbe870de17df3122d8f6d9b97e1",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "unify_c3b_w11_d2_12"
+      ],
+      "domain": "c3b_w11_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + slope_b * x0 * exp(-((k_rate * x0) ** 2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.7,
+          1.2
+        ],
+        "phi": [
+          -0.15,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.18731811
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a localized slope correction can reconcile the historical overlap with the expanded d2 observations without changing the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If a single shifted tanh leaves systematic residuals, the correction reduces them in the transition region while preserving agreement with the historical d2 observations.",
+          "regime": "Intermediate x0, including the historical overlap"
+        },
+        {
+          "expected_behavior": "The correction vanishes in the positive tail, leaving the finite asymptote A + c0.",
+          "regime": "Large positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "332750577eab877752bbf3815218d4420fa6115cdb1870a504a2ebab100720eb",
+  "started_at_utc": "2026-11-29T19:34:42.359786+00:00",
+  "ended_at_utc": "2026-11-29T19:36:05.662993+00:00"
+}

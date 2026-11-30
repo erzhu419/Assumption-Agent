@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "c1672708c15e4276a0490d5b96d94f34",
+  "run_id": "23343bb5a0a76231",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w11_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w11_d2",
+  "base_theory_sha256": "df7f9b72bb5c9f2570cea15c4ace1a8eb40cc86b0cb69f8df8f7c9e3cf7a04da",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_23343bb5a0a76231_c0006_zcyak4op",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c1672708c15e4276a0490d5b96d94f34",
+      "attempt_uuid": "b713dd5a7fea45ca99cd816d843740dd",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w11_obs_05",
+      "base_theory_sha256": "df7f9b72bb5c9f2570cea15c4ace1a8eb40cc86b0cb69f8df8f7c9e3cf7a04da",
+      "request_sha256": "6a264d282b665d71ab5e1a02b49e388817183da71ec26ac63c9cd7f583fb120e",
+      "known_usage": {
+        "input_tokens": 13316,
+        "cached_input_tokens": 0,
+        "output_tokens": 4959,
+        "scope1_v2_cost_units": 33152.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33152.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "83d35fe2653dbe9ad9a1cc63297f9e5a8be51bc6e34a56799fa7ec3abed6a645",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w11__Live_FullHegel/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e5fe6a9563f2a63f1b09f458b7ab71f83584b8fa468f29d4fba64a237eff95da",
+  "mode": "live",
+  "prompt_tokens": 13316,
+  "uncached_prompt_tokens": 13316,
+  "cached_tokens": 0,
+  "completion_tokens": 4959,
+  "total_tokens": 18275,
+  "proxy_v1_u_025c_1o": 18275,
+  "proxy_v2_u_010c_4o": 33152,
+  "scope1_v2_cost_units": 33152.0,
+  "wall_ms": 110229.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical and new measurements are monotone and consistent with sigmoid saturation. The new data imply a nonzero intercept near -0.368 and level off near 2.427, below the shared node's predicted plateau near 2.453. The batches agree much more closely in their overlapping range, so first test shared recalibration. Then compare a single shifted sigmoid against two tail corrections, retaining extra structure only if it improves the new fit without invalidating earlier evidence.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "df7f9b72bb5c9f2570cea15c4ace1a8eb40cc86b0cb69f8df8f7c9e3cf7a04da",
+      "operation": "AncestorReweight",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w11_d2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Recalibrate the shared shifted tanh before adding a new mechanism. The new observations may constrain the same sigmoid more tightly rather than reveal a distinct branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single shared parameter set fits the new batch within RMSE 0.0018 and preserves RMSE at or below 0.0025 for each previously explained batch.",
+          "regime": "Joint verification across all four mapped domains"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "df7f9b72bb5c9f2570cea15c4ace1a8eb40cc86b0cb69f8df8f7c9e3cf7a04da",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w11_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.55,
+          1.4
+        ],
+        "phi": [
+          -0.25,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One shifted tanh with a baseline offset explains both the historical and expanded ranges in this domain without a separate tail term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same curve fits the historical positive-x batch and the expanded batch within their respective tolerances, with an intercept near -0.368.",
+          "regime": "Historical overlap and the new near-origin measurements"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near 2.427 exponentially from below.",
+          "regime": "Positive tail beyond x0 = 5.14"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "df7f9b72bb5c9f2570cea15c4ace1a8eb40cc86b0cb69f8df8f7c9e3cf7a04da",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w11_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + B_tail * tanh(k_rate * x0 + phi)**2 + c0",
+      "linear_parameters": [
+        "A",
+        "B_tail",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.55,
+          1.4
+        ],
+        "phi": [
+          -0.25,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction in the tanh coordinate lets the two saturation levels shift relative to the sigmoid center without adding a second transition scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The correction vanishes at the sigmoid center and starts quadratically in displacement from that center; it does not change the slope there.",
+          "regime": "Near x0 = -phi / k_rate"
+        },
+        {
+          "expected_behavior": "The plateaus lie at c0 - A + B_tail and c0 + A + B_tail. Measurements of the lower plateau test whether a nonzero B_tail is needed.",
+          "regime": "Large negative and positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "df7f9b72bb5c9f2570cea15c4ace1a8eb40cc86b0cb69f8df8f7c9e3cf7a04da",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w11_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + B_tail * (1.0 + tanh(k_tail * (x0 - x_shift))) / 2.0 + c0",
+      "linear_parameters": [
+        "A",
+        "B_tail",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "k_tail",
+        "x_shift"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.55,
+          1.4
+        ],
+        "phi": [
+          -0.25,
+          0.25
+        ],
+        "k_tail": [
+          0.35,
+          3.0
+        ],
+        "x_shift": [
+          0.6,
+          2.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If a single sigmoid cannot preserve the historical fit, a smooth secondary transition can lower the positive plateau while leaving the negative wing nearly unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The departure from the primary sigmoid is negative and changes most rapidly near the fitted x_shift, rather than appearing as a discontinuity.",
+          "regime": "Additional measurements across the fitted secondary transition"
+        },
+        {
+          "expected_behavior": "The secondary term tends to zero far below the transition and to B_tail far above it, yielding a positive plateau near 2.427.",
+          "regime": "Measurements beyond both ends of the observed range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6a264d282b665d71ab5e1a02b49e388817183da71ec26ac63c9cd7f583fb120e",
+  "started_at_utc": "2026-11-29T19:33:16.474637+00:00",
+  "ended_at_utc": "2026-11-29T19:35:02.979960+00:00"
+}

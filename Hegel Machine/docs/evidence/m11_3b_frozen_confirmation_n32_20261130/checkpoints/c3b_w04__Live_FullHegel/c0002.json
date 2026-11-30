@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3b77052d9aee4b9a921de9998aad4ee3",
+  "run_id": "1f105ee84871fb81",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w04_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w04_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1f105ee84871fb81_c0002__pjzxenk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3b77052d9aee4b9a921de9998aad4ee3",
+      "attempt_uuid": "58bfc3ec1b8e4c93b27e3a075e2808ab",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f0ca2e8d867a89c4e0b1d17e83bb63fa9b233a2e50edeae6347fc1817aa980c2",
+      "known_usage": {
+        "input_tokens": 10758,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4199,
+        "scope1_v2_cost_units": 20296.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20296.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d2025022e946a29490c6518be1b65378bbc5f64552c0be12fe5444f315040893",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w04__Live_FullHegel/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "618f771f02ac3d8c05ccf01aa1c0793fd0a48306a2f225c559480fe678316476",
+  "mode": "live",
+  "prompt_tokens": 10758,
+  "uncached_prompt_tokens": 2694,
+  "cached_tokens": 8064,
+  "completion_tokens": 4199,
+  "total_tokens": 14957,
+  "proxy_v1_u_025c_1o": 8909,
+  "proxy_v2_u_010c_4o": 20296,
+  "scope1_v2_cost_units": 20296.4,
+  "wall_ms": 95231.23,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This new domain has no historical observations or transferable donor. The response rises smoothly with x0, peaks near 4.1, and then declines despite changes in x1. There is no evidence of oscillation or a flat asymptote over the sampled range. The first sample is at x0 = 0.133, so the origin is unmeasured and the intercept is left free. The candidates test whether one exponential suffices, whether a transient correction captures the early curvature, or whether two distinct rates are needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.4,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation with a negative linear drift can explain the rise, broad maximum, and subsequent decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted offset c0. Residuals should not show systematic curvature during the initial rise.",
+          "regime": "x0 approaches zero"
+        },
+        {
+          "expected_behavior": "The slope approaches the fitted negative drift rate, and varying x1 at fixed x0 leaves the prediction unchanged.",
+          "regime": "Beyond the observed maximum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + B * x0 * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.4,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A transient proportional to x0 times the exponential can change the initial curvature without introducing a second relaxation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The estimated transient should reduce systematic residuals in the early rise relative to the single-exponential law.",
+          "regime": "0.13 <= x0 <= 1.5"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted affine trend and multiplying by exp(k_rate * x0), the remaining response is linear in x0.",
+          "regime": "Across the observed driver range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A_slow * (1.0 - exp(-k_slow * x0)) + A_fast * (1.0 - exp(-k_fast * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_slow",
+        "k_fast"
+      ],
+      "parameter_constraints": {
+        "k_slow": [
+          0.6,
+          1.4
+        ],
+        "k_fast": [
+          1.6,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two distinct relaxation rates explain the faster early relaxation and the slower approach to a declining affine baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fast component contributes to the initial slope and curvature; removing it produces structured residuals in the early rise.",
+          "regime": "Near the origin and through the initial rise"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted affine trend, the remaining deviation decays at the slower fitted rate once the fast component is negligible.",
+          "regime": "Large x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f0ca2e8d867a89c4e0b1d17e83bb63fa9b233a2e50edeae6347fc1817aa980c2",
+  "started_at_utc": "2026-11-29T21:37:34.875254+00:00",
+  "ended_at_utc": "2026-11-29T21:39:05.516249+00:00"
+}

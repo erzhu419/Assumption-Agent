@@ -1,0 +1,351 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "b758595858ed4ec1bd31a7a70d761f70",
+  "run_id": "61452ed01fc13c40",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w07_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w07_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_61452ed01fc13c40_c0004_s9bx3v7s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b758595858ed4ec1bd31a7a70d761f70",
+      "attempt_uuid": "fba107ebd4194f63a876d2ade8859831",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w07_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4e31b03787cdb05b1bc1aa130478ab875f6facdb30abf0f698643b70db81beb7",
+      "known_usage": {
+        "input_tokens": 10726,
+        "cached_input_tokens": 0,
+        "output_tokens": 11309,
+        "scope1_v2_cost_units": 55962.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 55962.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "59c9ca32237f748cde912e1f4f493bc2eec89749e6822302abc434ec5a78aba7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w07_c1__Live_Strong_WormholeDAG/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "50d4868f738ed8bbb7b4f9060fe6c8457f5b1c7a043efd8449c67e3ff89bc470",
+  "mode": "live",
+  "prompt_tokens": 10726,
+  "uncached_prompt_tokens": 10726,
+  "cached_tokens": 0,
+  "completion_tokens": 11309,
+  "total_tokens": 22035,
+  "proxy_v1_u_025c_1o": 22035,
+  "proxy_v2_u_010c_4o": 55962,
+  "scope1_v2_cost_units": 55962.0,
+  "wall_ms": 244659.2,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no historical prefix, active node, or donor, so the candidates are local specializations. The earliest samples are already nonzero, and the late observations include both values near the upper envelope of 4.55 and sharp troughs below 1.6. This does not support forcing the response through zero or assuming monotone convergence to the envelope. All candidates retain an offset and phase freedom. They test progressively different explanations for the troughs: phase translation, cancellation of separate feature responses, drift with feature interaction, and two overlapping trough families. The observations do not isolate either feature in a controlled sweep, so these mechanisms remain hypotheses to test against the stated tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d0",
+      "proposed_expression": "A * exp(-k_rate * (sin(omega * x0 + beta * x1 + phi) + bias)**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "phi",
+        "bias"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          160.0
+        ],
+        "omega": [
+          0.3,
+          10.0
+        ],
+        "beta": [
+          -8.0,
+          8.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "bias": [
+          -1.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single periodic phase, shifted by x1, can produce narrow troughs on an otherwise flat upper envelope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, trough locations and depths repeat at constant intervals in x0.",
+          "regime": "Dense x0 sweep at fixed x1"
+        },
+        {
+          "expected_behavior": "Changing x1 translates the entire profile in x0 without changing its shape.",
+          "regime": "Matched x0 sweeps at two values of x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d0",
+      "proposed_expression": "A / (1.0 + k_rate * (sin(omega * x0 + phi) + rho * cos(nu * x1 + psi) + bias)**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "nu",
+        "phi",
+        "psi",
+        "rho",
+        "bias"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          250.0
+        ],
+        "omega": [
+          0.3,
+          10.0
+        ],
+        "nu": [
+          0.2,
+          12.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "psi": [
+          -3.15,
+          3.15
+        ],
+        "rho": [
+          0.0,
+          4.0
+        ],
+        "bias": [
+          -4.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Troughs occur where separate oscillatory contributions from x0 and x1 cancel. This permits x1 to change the spacing between troughs rather than just translate them.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As x1 changes, nearby troughs can approach, merge, and disappear when the cancellation condition leaves the range of the x0 sinusoid.",
+          "regime": "Dense sweeps over both features"
+        },
+        {
+          "expected_behavior": "Away from cancellation, the deviation from c0 falls as the inverse square of the latent mismatch.",
+          "regime": "Trough shoulders"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d0",
+      "proposed_expression": "A * tanh(k_rate * abs(sin(omega * x0 + phi) + bias + drift * x0 + curvature * x0**2 + (beta + interaction * x0) * x1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "phi",
+        "bias",
+        "drift",
+        "curvature",
+        "beta",
+        "interaction"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          40.0
+        ],
+        "omega": [
+          0.3,
+          10.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "bias": [
+          -5.0,
+          5.0
+        ],
+        "drift": [
+          -3.0,
+          3.0
+        ],
+        "curvature": [
+          -0.6,
+          0.6
+        ],
+        "beta": [
+          -6.0,
+          6.0
+        ],
+        "interaction": [
+          -1.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A drifting oscillatory input with x0-dependent sensitivity to x1 can suppress troughs through the middle of the observed range while retaining sharp troughs at either end.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Where the latent input crosses zero transversely, the trough has a cusp rather than a rounded minimum.",
+          "regime": "Fine sampling across an isolated trough"
+        },
+        {
+          "expected_behavior": "The effect of changing x1 on trough location varies with x0, so early and late troughs need not shift by the same amount or in the same direction.",
+          "regime": "Matched early- and late-range x1 sweeps"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d0",
+      "proposed_expression": "A * exp(-k_rate * sin(omega * x0 + beta * x1 + phi)**2) + B * exp(-j_rate * sin(omega * x0 + chirp * x0**2 + gamma * x1 + psi)**2) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "j_rate",
+        "omega",
+        "beta",
+        "gamma",
+        "phi",
+        "psi",
+        "chirp"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          160.0
+        ],
+        "j_rate": [
+          0.1,
+          160.0
+        ],
+        "omega": [
+          0.3,
+          10.0
+        ],
+        "beta": [
+          -8.0,
+          8.0
+        ],
+        "gamma": [
+          -8.0,
+          8.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ],
+        "psi": [
+          -3.15,
+          3.15
+        ],
+        "chirp": [
+          -0.7,
+          0.7
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two additive families of troughs can have different responses to x1, with one family changing its spacing along x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One trough family retains constant spacing while the other changes spacing across the sweep.",
+          "regime": "Fine x0 sweeps at fixed x1"
+        },
+        {
+          "expected_behavior": "If both fitted amplitudes describe depressions, a crossing of the two families produces a deeper trough than either family alone.",
+          "regime": "Two-dimensional sampling around a predicted crossing"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4e31b03787cdb05b1bc1aa130478ab875f6facdb30abf0f698643b70db81beb7",
+  "started_at_utc": "2026-11-29T23:27:05.573460+00:00",
+  "ended_at_utc": "2026-11-29T23:30:57.885646+00:00"
+}

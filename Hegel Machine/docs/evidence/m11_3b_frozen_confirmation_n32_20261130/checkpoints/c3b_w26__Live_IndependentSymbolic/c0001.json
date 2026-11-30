@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7d6682ad589e44e1a906b1f7b6e70e37",
+  "run_id": "c82976edf6afbfa9",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w26_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w26_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c82976edf6afbfa9_c0001_30dui2py",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7d6682ad589e44e1a906b1f7b6e70e37",
+      "attempt_uuid": "d9a573dbf0d64ee680db0dfd5393d1a3",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w26_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "79bab6e58c5a6695be7058c73187a4505c332a0ea27cc776704583bd44b390d2",
+      "known_usage": {
+        "input_tokens": 11133,
+        "cached_input_tokens": 0,
+        "output_tokens": 2439,
+        "scope1_v2_cost_units": 20889.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20889.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "847585afa6a4fa676aa73b7ef562bc6198a6502daea5753d8c1d18f9b9eb0a22",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w26__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d9cb2db5ebe62030aa074d0ec7affaab076e1d354f6a408959621da44e202590",
+  "mode": "live",
+  "prompt_tokens": 11133,
+  "uncached_prompt_tokens": 11133,
+  "cached_tokens": 0,
+  "completion_tokens": 2439,
+  "total_tokens": 13572,
+  "proxy_v1_u_025c_1o": 13572,
+  "proxy_v2_u_010c_4o": 20889,
+  "scope1_v2_cost_units": 20889.0,
+  "wall_ms": 60046.47,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor for this domain. Across the sampled range, subtracting approximately 0.83 times x0 and adding 0.40 times x1 leaves a nearly constant response of 0.047, including near x0 = 0 and at the upper end. This favors an affine law with a nonzero intercept. The phase-flexible alternative tests whether the observed interval is a nearly linear segment of a periodic response; the current data show no turnover and establish no large-x asymptote.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w26_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is affine in both observed features, with a nonzero baseline and constant partial slopes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a nonzero baseline of about 0.047.",
+          "regime": "Both features approach zero"
+        },
+        {
+          "expected_behavior": "Equal increments in x0 produce equal response increments, and increasing x1 lowers the response by the same amount at every x0.",
+          "regime": "Controlled sweeps of either feature across the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w26_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-shifted sinusoid could mimic the x0 trend over the observed interval while retaining an additive linear response to x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The conditional response eventually turns and repeats, rather than continuing at a constant slope.",
+          "regime": "Extended x0 sweep at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "79bab6e58c5a6695be7058c73187a4505c332a0ea27cc776704583bd44b390d2",
+  "started_at_utc": "2026-11-29T20:54:36.425917+00:00",
+  "ended_at_utc": "2026-11-29T20:55:35.034510+00:00"
+}

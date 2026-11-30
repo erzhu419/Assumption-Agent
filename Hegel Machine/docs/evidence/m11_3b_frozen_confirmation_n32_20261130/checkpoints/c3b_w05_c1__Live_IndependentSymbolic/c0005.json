@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "2f74d66ed49f4c84bee05efdfeb11af1",
+  "run_id": "858ac8c0c5391b0f",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w05_c1_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w05_c1_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_858ac8c0c5391b0f_c0005_5mdlh2sx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2f74d66ed49f4c84bee05efdfeb11af1",
+      "attempt_uuid": "ff22a95ecaba44d69ff11a7d610c6209",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w05_c1_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "53125b6c775df842cbe3739a7cdc27fb4dd1475cbaecf1f84da31fb376a1596f",
+      "known_usage": {
+        "input_tokens": 10080,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1884,
+        "scope1_v2_cost_units": 10358.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10358.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e46e93d22e74e68c5113abbcd62ad02f4593829cb8a86cc21e4a4bd30529f082",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w05_c1__Live_IndependentSymbolic/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3a674441a3517b2fb469d3e2c7262c4e1a2216219946d792baa4ddee27b4f5d5",
+  "mode": "live",
+  "prompt_tokens": 10080,
+  "uncached_prompt_tokens": 2016,
+  "cached_tokens": 8064,
+  "completion_tokens": 1884,
+  "total_tokens": 11964,
+  "proxy_v1_u_025c_1o": 5916,
+  "proxy_v2_u_010c_4o": 10358,
+  "scope1_v2_cost_units": 10358.4,
+  "wall_ms": 45872.5,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported initial linear-fit RMSE of 0.023924 is below the 0.035 tolerance, so an affine specialization is the first candidate. None of the four rows is near the joint origin, and both features vary together; the data cannot reliably distinguish a baseline from weak curvature in x3. No active donor is available, and the historical preview comes from a different, unresolved domain. The current data do not establish oscillation or a large-input asymptote.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d1",
+      "proposed_expression": "A * x2 + B * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-feature affine law is the simplest candidate supported by the reported fit error.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in x3 produce equal increments in the response.",
+          "regime": "Hold x2 fixed and sweep x3 across the observed range."
+        },
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0.",
+          "regime": "Bring both features close to zero."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d1",
+      "proposed_expression": "A * x2 + B * x3 + C * x3**2",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Weak curvature in x3 could account for the observations without a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "Bring both features close to zero."
+        },
+        {
+          "expected_behavior": "Equal steps of size h give a constant second difference of 2 * C * h**2, unlike the zero second difference of the affine model.",
+          "regime": "Hold x2 fixed and measure the response at equally spaced x3 values within the observed range."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "53125b6c775df842cbe3739a7cdc27fb4dd1475cbaecf1f84da31fb376a1596f",
+  "started_at_utc": "2026-11-29T23:31:18.691153+00:00",
+  "ended_at_utc": "2026-11-29T23:32:02.791211+00:00"
+}

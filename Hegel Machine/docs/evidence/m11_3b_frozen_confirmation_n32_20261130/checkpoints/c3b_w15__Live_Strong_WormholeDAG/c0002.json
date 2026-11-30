@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2e601952e165409785ef8e0000136622",
+  "run_id": "649167447a3646a4",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w15_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w15_d0",
+  "base_theory_sha256": "7fbc3b951bfd8cd36817026a30397a948e1cfef394897931a8a0ed0349a65fa1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_649167447a3646a4_c0002_73w0qryd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2e601952e165409785ef8e0000136622",
+      "attempt_uuid": "fdba2656b8884b07ae552f89b1b61afa",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w15_obs_01",
+      "base_theory_sha256": "7fbc3b951bfd8cd36817026a30397a948e1cfef394897931a8a0ed0349a65fa1",
+      "request_sha256": "4d7230f3e4c5465f977611a41fe9aac48403188785c3fcbb71e98a0023d89529",
+      "known_usage": {
+        "input_tokens": 10839,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3630,
+        "scope1_v2_cost_units": 18101.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18101.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7e4e910cbb22f1a355e8de0a3af4878bae652c722279a93b70f4586d1c340bd9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w15__Live_Strong_WormholeDAG/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c37d06388d52005ddc60b7e2716445a4ac83560a5902681a6e45e8add230d30b",
+  "mode": "live",
+  "prompt_tokens": 10839,
+  "uncached_prompt_tokens": 2775,
+  "cached_tokens": 8064,
+  "completion_tokens": 3630,
+  "total_tokens": 14469,
+  "proxy_v1_u_025c_1o": 8421,
+  "proxy_v2_u_010c_4o": 18101,
+  "scope1_v2_cost_units": 18101.4,
+  "wall_ms": 82559.17,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated low-x0 observations are nearly linear and remain well above zero. In the disjoint new interval, the response decreases while its slope becomes progressively less negative. Finite differences indicate that the positive curvature decays approximately exponentially, favoring a single exponential with an affine background. The quadratic and phase-flexible alternatives test distinct departures from that law; no oscillatory reversal is observed. The guard preserves the validated low-x0 mechanism without treating the first new sample as a measured transition point.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7fbc3b951bfd8cd36817026a30397a948e1cfef394897931a8a0ed0349a65fa1",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w15_d0_1"
+      ],
+      "domain": "c3b_w15_d0",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.12398878
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Within the new regime, an exponential relaxation superposed on a linear background explains the decreasing response and its weakening curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to decrease with positive curvature, and the logarithm of the curvature is approximately linear in x0.",
+          "regime": "Held-out points within the observed new interval"
+        },
+        {
+          "expected_behavior": "As the exponential contribution fades, the derivative approaches the constant slope_b.",
+          "regime": "Larger x0, if the same regime persists"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7fbc3b951bfd8cd36817026a30397a948e1cfef394897931a8a0ed0349a65fa1",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w15_d0_1"
+      ],
+      "domain": "c3b_w15_d0",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + curve_b * x0**2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "curve_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.12398878
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic background allows residual curvature after the exponential transient has faded.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the quadratic term is needed, held-out curvature estimates show a reproducible nonzero offset from a single decaying exponential.",
+          "regime": "Held-out points near and just beyond the upper end of the observed interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7fbc3b951bfd8cd36817026a30397a948e1cfef394897931a8a0ed0349a65fa1",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w15_d0_1"
+      ],
+      "domain": "c3b_w15_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "omega": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.12398878
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-flexible damped mode tests whether the observed decline is one segment of a transient oscillation rather than a purely exponential relaxation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If a nonzero frequency is supported, the response after subtracting the affine background crosses zero at regularly spaced x0 values, with successively smaller extrema.",
+          "regime": "Measurements spanning enough of the fitted period to resolve a reversal"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4d7230f3e4c5465f977611a41fe9aac48403188785c3fcbb71e98a0023d89529",
+  "started_at_utc": "2026-11-29T19:53:39.545910+00:00",
+  "ended_at_utc": "2026-11-29T19:54:58.156599+00:00"
+}

@@ -1,0 +1,288 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "6b6263f97d044429ade462ccddb8e894",
+  "run_id": "cab123c2a3d5961a",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w06_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w06_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cab123c2a3d5961a_c0004_7hv9voji",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6b6263f97d044429ade462ccddb8e894",
+      "attempt_uuid": "1596b1d249ef4a2196cecb2e9d2442e9",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w06_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "cb8a286100c42c6df0149a7f0800930c3a00b511c26015713b028e7e4a812961",
+      "known_usage": {
+        "input_tokens": 10772,
+        "cached_input_tokens": 8064,
+        "output_tokens": 13459,
+        "scope1_v2_cost_units": 57350.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 57350.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2a42d43483eda549d8c2b18d125558af7634ade3f4684108918a218350922d0b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w06_c1__Live_FullHegel/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe9ebcbbbadcc1a3228d07f7cfd3bd5e8d89b155ab08f2ad331c544dbeeb42ca",
+  "mode": "live",
+  "prompt_tokens": 10772,
+  "uncached_prompt_tokens": 2708,
+  "cached_tokens": 8064,
+  "completion_tokens": 13459,
+  "total_tokens": 24231,
+  "proxy_v1_u_025c_1o": 18183,
+  "proxy_v2_u_010c_4o": 57350,
+  "scope1_v2_cost_units": 57350.4,
+  "wall_ms": 294208.25,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earliest observations are already near 4, and the late observations still alternate between values near 4 and sharp downward excursions. This favors a nonzero upper level with localized troughs over a zero-intercept wave or monotone decay. There is no active node, donor, or historical prefix, so the portfolio tests local laws that differ in trough shape and in whether x1 changes trough position, spacing, or depth. The sampled rows vary both features, so fixed-x1 sweeps would distinguish these mechanisms more directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A / (1.0 + (k_rate * sin(omega * x0 + beta * x1 + phi))**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          50.0
+        ],
+        "omega": [
+          0.2,
+          18.0
+        ],
+        "beta": [
+          -15.0,
+          15.0
+        ],
+        "phi": [
+          -3.141593,
+          3.141593
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single periodic resonance produces narrow downward excursions from a common upper level, with x1 shifting the trough positions.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, troughs recur at equal x0 intervals and have equal depth.",
+          "regime": "Dense x0 sweep at fixed x1"
+        },
+        {
+          "expected_behavior": "Changing x1 translates the troughs without changing their spacing or depth.",
+          "regime": "Comparing x0 sweeps at different fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A * exp(-(k_rate * sin(omega * x0 + beta * x1 + phi))**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          20.0
+        ],
+        "omega": [
+          0.2,
+          18.0
+        ],
+        "beta": [
+          -15.0,
+          15.0
+        ],
+        "phi": [
+          -3.141593,
+          3.141593
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The excursions are localized Gaussian troughs in a shared periodic phase, with a faster recovery toward the upper level than in the rational model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Near each trough, the logarithm of the deficit from the upper level is approximately quadratic in distance from the trough center.",
+          "regime": "Closely spaced measurements on both sides of a trough"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A / (1.0 + (k_rate * (sin(omega * x0 + phi) + beta * x1 + delta))**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "phi",
+        "delta"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          50.0
+        ],
+        "omega": [
+          0.2,
+          18.0
+        ],
+        "beta": [
+          -4.0,
+          4.0
+        ],
+        "phi": [
+          -3.141593,
+          3.141593
+        ],
+        "delta": [
+          -2.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature shifts the resonance condition itself rather than merely translating the oscillation in x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two troughs in a full cycle can have unequal spacing. They merge and cease to reach the full trough depth if the detuning shifts the resonance condition outside the sinusoid's range.",
+          "regime": "Dense x0 sweeps at several fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_c1_d0",
+      "proposed_expression": "c0 - A / (1.0 + (k_rate * sin((omega + drift_b * x1) * x0 + beta * x1 + phi))**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "phi",
+        "drift_b"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          50.0
+        ],
+        "omega": [
+          0.2,
+          18.0
+        ],
+        "beta": [
+          -15.0,
+          15.0
+        ],
+        "phi": [
+          -3.141593,
+          3.141593
+        ],
+        "drift_b": [
+          -10.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An interaction between x0 and x1 changes the recurrence spacing as well as the position of the troughs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each fixed x1, the trough spacing is constant in x0, but the inverse spacing varies with the magnitude of the effective frequency omega + drift_b * x1.",
+          "regime": "Fixed-x1 sweeps spanning multiple troughs"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cb8a286100c42c6df0149a7f0800930c3a00b511c26015713b028e7e4a812961",
+  "started_at_utc": "2026-11-29T23:40:59.691977+00:00",
+  "ended_at_utc": "2026-11-29T23:45:37.709480+00:00"
+}

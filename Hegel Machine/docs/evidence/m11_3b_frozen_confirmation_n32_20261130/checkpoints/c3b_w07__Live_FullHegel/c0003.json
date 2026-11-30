@@ -1,0 +1,202 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "cd5d3f185d7a4a1499bd613107828bd8",
+  "run_id": "1e3b70d6a0319850",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w07_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w07_d1",
+  "base_theory_sha256": "1eb38954e2984c0d3c6b213845d0a2c920702ce1adfd50fb2aef247a20128941",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1e3b70d6a0319850_c0003_0ibu9lkh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cd5d3f185d7a4a1499bd613107828bd8",
+      "attempt_uuid": "8d4cb5cf92ae40b9abc5182fe42dc32f",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w07_obs_01",
+      "base_theory_sha256": "1eb38954e2984c0d3c6b213845d0a2c920702ce1adfd50fb2aef247a20128941",
+      "request_sha256": "fdb10a3a78300183d9a14229317e02304b84aaf189c4c10f16e1d209e8e19065",
+      "known_usage": {
+        "input_tokens": 10534,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2320,
+        "scope1_v2_cost_units": 12556.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12556.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bf8ea20a1a73d2525ae87d854abc673d77ab1d256907291b3831d98d7ca2cfe2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w07__Live_FullHegel/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a03421d84d5c3b14e4e0e2fba60f0aabb96601914e068e5efb3f1265c240ec60",
+  "mode": "live",
+  "prompt_tokens": 10534,
+  "uncached_prompt_tokens": 2470,
+  "cached_tokens": 8064,
+  "completion_tokens": 2320,
+  "total_tokens": 12854,
+  "proxy_v1_u_025c_1o": 6806,
+  "proxy_v2_u_010c_4o": 12556,
+  "scope1_v2_cost_units": 12556.4,
+  "wall_ms": 58744.64,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Successive slopes against x3 fall from about 2.83 to 1.87 to 1.47, supporting a rising saturation law but not identifying its tail. Direct donor transfer is incompatible with the tolerance: any concave law through the origin must predict at x3 = 0.210 at least 0.286 times its prediction at x3 = 0.735. The observed values violate that inequality enough to force an RMSE of at least 0.091 over the four rows, even allowing a donor parameter refit. No measurement is at zero, so the negative baseline is a testable extrapolation. The observed segment gives no evidence of oscillation or turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1eb38954e2984c0d3c6b213845d0a2c920702ce1adfd50fb2aef247a20128941",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k_rate": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau with a free baseline explains the rising, concave response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to a negative intercept; measurements near zero can test that prediction directly.",
+          "regime": "x3 near zero"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau from below with an exponentially shrinking gap.",
+          "regime": "x3 well above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "1eb38954e2984c0d3c6b213845d0a2c920702ce1adfd50fb2aef247a20128941",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d1",
+      "proposed_expression": "A * x3 / (half_scale + x3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "half_scale"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "half_scale": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset rational saturation explains the same curvature but predicts a slower approach to the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with decreasing slope, and the gap to the plateau decays as 1/x3 rather than exponentially.",
+          "regime": "x3 well above the observed range"
+        },
+        {
+          "expected_behavior": "Changing x2 alone leaves the mean response unchanged.",
+          "regime": "Matched observations at fixed x3"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "1eb38954e2984c0d3c6b213845d0a2c920702ce1adfd50fb2aef247a20128941",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + slope_b * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "slope_b": [
+          null,
+          0.0
+        ],
+        "k_rate": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's saturation-plus-drift mechanism remains a candidate if the new domain has its own baseline. The four rising observations do not establish a drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted drift is strictly negative, the response eventually turns over and its slope approaches the fitted negative drift.",
+          "regime": "x3 beyond the saturation scale"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fdb10a3a78300183d9a14229317e02304b84aaf189c4c10f16e1d209e8e19065",
+  "started_at_utc": "2026-11-29T21:48:58.369488+00:00",
+  "ended_at_utc": "2026-11-29T21:49:53.991092+00:00"
+}

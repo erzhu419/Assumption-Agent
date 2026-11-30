@@ -1,0 +1,166 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "90d6a054d9574fc9b5dcfddedfc665be",
+  "run_id": "2560dcf9f8e985f4",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w04_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w04_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2560dcf9f8e985f4_c0001_dc5b4fa4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "90d6a054d9574fc9b5dcfddedfc665be",
+      "attempt_uuid": "419ce37c03ca46909c8fe4ed422bc58f",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w04_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "116cd131d198481b14aaaa1d788080806c2d23aef6cfe7bb235caf69de0d1144",
+      "known_usage": {
+        "input_tokens": 9534,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2329,
+        "scope1_v2_cost_units": 11592.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11592.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5a8147e9d2c51aa836e41bab253270214185c1e4b846c53abd582e6bc6f9d3f0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w04_c0__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ac258178d0e35a0e00afec49d2630cb3a3d3084ed1db80955bf8b6ff82d9fe53",
+  "mode": "live",
+  "prompt_tokens": 9534,
+  "uncached_prompt_tokens": 1470,
+  "cached_tokens": 8064,
+  "completion_tokens": 2329,
+  "total_tokens": 11863,
+  "proxy_v1_u_025c_1o": 5815,
+  "proxy_v2_u_010c_4o": 11592,
+  "scope1_v2_cost_units": 11592.4,
+  "wall_ms": 56724.62,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with four observations and no donor. The reported initial linear-fit RMSE of 0.004118 is below the 0.035 tolerance, favoring a low-parameter model. The response rises along the sampled path, but both features vary, so the changing slope along that path does not establish curvature. There are no joint-origin or tail observations and no evidence of oscillation. The portfolio tests a zero-intercept reference, an affine offset, and an alternative curvature term without fitting both offset and curvature to four rows.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_c0_d1",
+      "proposed_expression": "A * x2 + B * x3",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use a zero-intercept linear law as the simplest test of whether the two measured features explain the response without an offset or curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Scaling both inputs by the same factor scales the response by that factor. The current rows appear to strain this restriction.",
+          "regime": "Joint variation of x2 and x3"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_c0_d1",
+      "proposed_expression": "A * x2 + B * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law captures the observed trend without attributing the changing slope along the sampled path to curvature in x3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, equal increments in x3 produce equal response increments.",
+          "regime": "Independent x3 sweep within the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches the fitted offset c0 rather than being forced to zero.",
+          "regime": "Both inputs approach zero"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_c0_d1",
+      "proposed_expression": "A * x2 + B * x3 + C * x3 ** 2",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction in x3 tests whether curvature can explain the response while retaining a zero joint intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, equally spaced values of x3 have a constant second difference, nonzero if the fitted curvature is nonzero.",
+          "regime": "Independent x3 sweep within the observed range"
+        },
+        {
+          "expected_behavior": "The response tends to zero.",
+          "regime": "Both inputs approach zero"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "116cd131d198481b14aaaa1d788080806c2d23aef6cfe7bb235caf69de0d1144",
+  "started_at_utc": "2026-11-29T21:01:06.859749+00:00",
+  "ended_at_utc": "2026-11-29T21:02:00.695609+00:00"
+}

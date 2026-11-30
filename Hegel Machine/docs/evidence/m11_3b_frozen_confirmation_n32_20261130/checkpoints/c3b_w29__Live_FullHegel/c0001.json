@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f4efd0d4280c48faa777f5c579846300",
+  "run_id": "85c7ad108afcb67e",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w29_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w29_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_85c7ad108afcb67e_c0001_ijiyllwv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f4efd0d4280c48faa777f5c579846300",
+      "attempt_uuid": "7697130ba7a44bb5af1944715ef10298",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w29_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3d2695dd924a5676abf63dab93297d491befeb76960f1a4d43cc0aa6989a96a1",
+      "known_usage": {
+        "input_tokens": 10761,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1390,
+        "scope1_v2_cost_units": 9063.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9063.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3efc05ce9f77f52f1899ccac51a575deedb7bcb931f23974a5b0f32139b3ba62",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w29__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "22071bab01b800e04a7aaa8ca390f063aeb50629a386282a86f1a71dcbf9ed08",
+  "mode": "live",
+  "prompt_tokens": 10761,
+  "uncached_prompt_tokens": 2697,
+  "cached_tokens": 8064,
+  "completion_tokens": 1390,
+  "total_tokens": 12151,
+  "proxy_v1_u_025c_1o": 6103,
+  "proxy_v2_u_010c_4o": 9063,
+  "scope1_v2_cost_units": 9063.4,
+  "wall_ms": 34161.45,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor node. The response rises toward both ends of the sampled x0 range and has a single trough near zero, consistent with a quadratic rather than an oscillation or saturation. Near zero, the values vary with x1 and suggest a negative baseline at x1 = 0. Both candidates retain that baseline; the simpler one fixes the minimum at zero, while the backup tests whether the data require a shifted minimum.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w29_d0",
+      "proposed_expression": "A * x0**2 + B * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is quadratic and symmetric in x0, with an additive linear contribution from x1 and a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, opposite values of x0 give the same response, and the minimum occurs at x0 = 0.",
+          "regime": "Matched positive and negative x0"
+        },
+        {
+          "expected_behavior": "Equal increments in x1 give equal response increments regardless of x0.",
+          "regime": "Varying x1 at several fixed x0 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w29_d0",
+      "proposed_expression": "A * x0**2 + B * x1 + c0 + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An added linear term in x0 allows the quadratic minimum to shift away from zero without changing the additive effect of x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response difference between +x0 and -x0 is 2 * slope_b * x0. A reproducible difference of this form would distinguish the shifted minimum from the symmetric model.",
+          "regime": "Matched measurements on both sides of x0 = 0"
+        },
+        {
+          "expected_behavior": "Changing x1 shifts the response vertically but does not move the minimum along x0.",
+          "regime": "Sweeps through the minimum at different fixed x1 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3d2695dd924a5676abf63dab93297d491befeb76960f1a4d43cc0aa6989a96a1",
+  "started_at_utc": "2026-11-29T20:41:12.834544+00:00",
+  "ended_at_utc": "2026-11-29T20:41:45.616169+00:00"
+}

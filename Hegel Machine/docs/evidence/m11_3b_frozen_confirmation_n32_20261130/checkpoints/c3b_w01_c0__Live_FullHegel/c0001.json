@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b63297268d7f4d35a37de83b81cba33d",
+  "run_id": "779d24985009fdac",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w01_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w01_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_779d24985009fdac_c0001_zjcby5ai",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b63297268d7f4d35a37de83b81cba33d",
+      "attempt_uuid": "5dc525001ba445f999f94d141333f579",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w01_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a53bd26011776389d96b8cd1ca12b8578bf61976fbabe67c945d6c2f64b70aa7",
+      "known_usage": {
+        "input_tokens": 9534,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3581,
+        "scope1_v2_cost_units": 16600.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16600.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "efe4011fadc471cedbb0609dcbba5398b154862138beb2ff16003b980eaf3b45",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w01_c0__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "20c975c737355315c90ee8fad739b94579b93b2f7824c688ceb800e377523336",
+  "mode": "live",
+  "prompt_tokens": 9534,
+  "uncached_prompt_tokens": 1470,
+  "cached_tokens": 8064,
+  "completion_tokens": 3581,
+  "total_tokens": 13115,
+  "proxy_v1_u_025c_1o": 7067,
+  "proxy_v2_u_010c_4o": 16600,
+  "scope1_v2_cost_units": 16600.4,
+  "wall_ms": 83893.58,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor for this domain. Across four rows, y decreases as x3 - x2 increases, but rebounds at the largest x3, where x2 also rises. The sample establishes neither a zero intercept nor a large-x3 asymptote. The candidates retain an offset and test three distinct explanations: a harmonic of the contrast, a harmonic of x3 with an independent x2 contribution, and a nonperiodic saturation law. Independent feature sweeps are needed to distinguish them.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "A_s * sin(x3 - x2) + A_c * cos(x3 - x2) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A unit-frequency harmonic of the contrast x3 - x2 can account for the four observations with three linear coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays unchanged when x2 and x3 increase by the same amount.",
+          "regime": "Matched shifts of x2 and x3 at several starting points."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "slope_b * x2 + A_s * sin(x3) + A_c * cos(x3) + c0",
+      "linear_parameters": [
+        "slope_b",
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear contribution from x2 may explain the final rebound without requiring x2 to shift the phase of the x3 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A given increment in x2 produces the same response increment at each tested x3.",
+          "regime": "Independent sweeps of x2 at several fixed values of x3."
+        },
+        {
+          "expected_behavior": "At fixed x2, the x3 response repeats after a shift of 2\u03c0 in the observed x3 units.",
+          "regime": "An extended sweep of x3 at fixed x2."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "slope_b * x2 + A * tanh(x3 + phi) + c0",
+      "linear_parameters": [
+        "slope_b",
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "phi"
+      ],
+      "parameter_constraints": {
+        "phi": [
+          -1.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The x3 contribution may be a monotone transition with an adjustable center rather than an oscillation; variation in x2 can then account for the observed rebound.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a plateau without reversing direction or repeating.",
+          "regime": "Increasing x3 beyond the observed range while holding x2 fixed."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a53bd26011776389d96b8cd1ca12b8578bf61976fbabe67c945d6c2f64b70aa7",
+  "started_at_utc": "2026-11-29T20:52:30.538059+00:00",
+  "ended_at_utc": "2026-11-29T20:53:50.128970+00:00"
+}

@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "3eb37168e7df4fdaade80ad8f0fb244b",
+  "run_id": "81228705bd7b98ac",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w06_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w06_d1",
+  "base_theory_sha256": "638c32b01ab65da30a9ae2ae505586f4dc38363c3c631e16e8e6cff05f34f0a6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_81228705bd7b98ac_c0005__fr98atp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3eb37168e7df4fdaade80ad8f0fb244b",
+      "attempt_uuid": "364f525a51774736b81dc717154e2887",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w06_obs_01",
+      "base_theory_sha256": "638c32b01ab65da30a9ae2ae505586f4dc38363c3c631e16e8e6cff05f34f0a6",
+      "request_sha256": "359d1993738d7cf7bacb28976760d6b09332aacfaa0910470187f7e4e067117f",
+      "known_usage": {
+        "input_tokens": 10461,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2165,
+        "scope1_v2_cost_units": 11863.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11863.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "de4c996fe6e2d1d17d514274758347d037fc09019d967b2fef9ff85d4ce5171d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w06__Live_IndependentSymbolic/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4ae257d91dc693465800624be2ae9f50d156eb8fb10da10308810657ef999c37",
+  "mode": "live",
+  "prompt_tokens": 10461,
+  "uncached_prompt_tokens": 2397,
+  "cached_tokens": 8064,
+  "completion_tokens": 2165,
+  "total_tokens": 12626,
+  "proxy_v1_u_025c_1o": 6578,
+  "proxy_v2_u_010c_4o": 11863,
+  "scope1_v2_cost_units": 11863.4,
+  "wall_ms": 50988.45,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response increases with x3, with successive secant slopes of about 2.19, 1.22, and 0.92; x2 does not even preserve the response ordering. The smallest driver value, x3 = 0.155, has y = 0.043, but a concave law through the origin and the next observation would predict at least 0.28 there. The candidates therefore leave the baseline free. The slope ratios favor rational saturation, while an exponential is a compact alternative consistent with the donor's qualitative shape. There is no direct measurement at the origin or in the asymptotic regime. Because transfer is not allowed, all candidates specialize the new domain without modifying the validated donor.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "638c32b01ab65da30a9ae2ae505586f4dc38363c3c631e16e8e6cff05f34f0a6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_d1",
+      "proposed_expression": "A * x3 / (half_scale + x3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "half_scale"
+      ],
+      "parameter_constraints": {
+        "half_scale": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset rational saturation in x3 explains the falling secant slopes without a drift term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x3, varying x2 does not change the mean response.",
+          "regime": "Independent variation of x2"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau, with the remaining gap decreasing as 1 / (half_scale + x3).",
+          "regime": "x3 well above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "638c32b01ab65da30a9ae2ae505586f4dc38363c3c631e16e8e6cff05f34f0a6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation with a free baseline is an equally compact alternative to rational saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in x3 multiply the remaining gap to the plateau by the same factor.",
+          "regime": "Equally spaced measurements extending beyond x3 = 1.32"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "638c32b01ab65da30a9ae2ae505586f4dc38363c3c631e16e8e6cff05f34f0a6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + slope_b * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's relaxation-plus-drift structure may also apply with x3 as the driver, but the four observations do not establish a persistent drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope tends to slope_b. A sustained nonzero slope would distinguish this model from both finite-plateau candidates.",
+          "regime": "x3 well beyond the relaxation scale"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "359d1993738d7cf7bacb28976760d6b09332aacfaa0910470187f7e4e067117f",
+  "started_at_utc": "2026-11-29T23:18:50.421038+00:00",
+  "ended_at_utc": "2026-11-29T23:19:37.925946+00:00"
+}

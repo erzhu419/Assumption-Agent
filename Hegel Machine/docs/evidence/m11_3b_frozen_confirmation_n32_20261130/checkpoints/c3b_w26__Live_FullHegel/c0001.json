@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b9842d4242294e09a402634f88613c8c",
+  "run_id": "d07533ba4771ff19",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w26_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w26_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d07533ba4771ff19_c0001_53g4w_h4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b9842d4242294e09a402634f88613c8c",
+      "attempt_uuid": "1df35a058ba94ccbb1830a8e4d9fc04e",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w26_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "1841f6eab0a67bf413e4e46edce08699c9cb7c444a7352c844a6694bbed50d3a",
+      "known_usage": {
+        "input_tokens": 11195,
+        "cached_input_tokens": 0,
+        "output_tokens": 1729,
+        "scope1_v2_cost_units": 18111.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18111.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d9ab4e4eabeefc27a2fddf1e32c2bf9410b38c711f5028e49b20b48d0b46cf14",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w26__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d9cb2db5ebe62030aa074d0ec7affaab076e1d354f6a408959621da44e202590",
+  "mode": "live",
+  "prompt_tokens": 11195,
+  "uncached_prompt_tokens": 11195,
+  "cached_tokens": 0,
+  "completion_tokens": 1729,
+  "total_tokens": 12924,
+  "proxy_v1_u_025c_1o": 12924,
+  "proxy_v2_u_010c_4o": 18111,
+  "scope1_v2_cost_units": 18111.0,
+  "wall_ms": 44197.5,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor to refit. Across the observed x0 range, including both endpoints, the response rises with x0 after accounting for the negative contribution of x1. Near x0 = 0, variation in x1 explains the changes in sign, but extrapolating both features to zero suggests a small positive intercept. There is no evidence of oscillation or saturation. The additive affine law is the simplest candidate; the bilinear extension tests whether either feature changes the slope of the other.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w26_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an affine sum of the two features, with a positive slope in x0, a negative slope in x1, and a positive intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A fixed increase in x0 produces the same increase in y at every fixed value of x1.",
+          "regime": "Vary x0 at several fixed x1 values within the observed range."
+        },
+        {
+          "expected_behavior": "The response decreases linearly with x1 and remains positive at the joint origin.",
+          "regime": "Sweep x1 through zero with x0 held at zero."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w26_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0 + coupling * x0 * x1",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0",
+        "coupling"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A bilinear interaction allows x1 to modulate the slope in x0 while retaining the affine baseline. The additive law is recovered when the interaction coefficient is zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each fixed x1, the response remains linear in x0. If the interaction is nonzero, the slope in x0 changes by a constant amount per unit change in x1.",
+          "regime": "Sweep x0 at three or more fixed x1 values within the observed range."
+        },
+        {
+          "expected_behavior": "The difference-in-differences divided by the product of the two feature increments is constant across rectangles; the additive model predicts zero.",
+          "regime": "Measure the response at the corners of several rectangles in the observed feature range."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1841f6eab0a67bf413e4e46edce08699c9cb7c444a7352c844a6694bbed50d3a",
+  "started_at_utc": "2026-11-29T20:36:42.244568+00:00",
+  "ended_at_utc": "2026-11-29T20:37:25.053439+00:00"
+}

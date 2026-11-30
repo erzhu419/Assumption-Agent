@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fd5d0c2093c2441daaf01fa7cbe49aa1",
+  "run_id": "ec448d3320bb3cf4",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w19_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w19_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ec448d3320bb3cf4_c0001_u4zk4nkh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fd5d0c2093c2441daaf01fa7cbe49aa1",
+      "attempt_uuid": "1408a56708ed45f986ad406c9e4e7a81",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w19_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "11f66a80a456743ce79d9ceedbf1f7abe8d7779176ab5f117572106d55f115d8",
+      "known_usage": {
+        "input_tokens": 9908,
+        "cached_input_tokens": 0,
+        "output_tokens": 3748,
+        "scope1_v2_cost_units": 24900.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24900.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a4682b0bda7b4ee8193c06c3113e5c11d2edc9441a3023e2fcaa9e8f9be7cda9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w19__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "26027c6b19206030e4f267763370174f8b4331a07951c19e6323b83f40217d25",
+  "mode": "live",
+  "prompt_tokens": 9908,
+  "uncached_prompt_tokens": 9908,
+  "cached_tokens": 0,
+  "completion_tokens": 3748,
+  "total_tokens": 13656,
+  "proxy_v1_u_025c_1o": 13656,
+  "proxy_v2_u_010c_4o": 24900,
+  "scope1_v2_cost_units": 24900.0,
+  "wall_ms": 88250.12,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no active node or donor. The reported initial linear fit RMSE of 0.001451 is well below the 0.025 tolerance, so the affine law ranks first. After accounting for x1, the response extrapolates to a positive value at x0 = 0 and shows a slight decrease in slope across the observed window. Every candidate retains an intercept. There is no historical or large-x0 evidence to distinguish saturation from a segment of an oscillation, so the backups make distinct tail predictions and both oscillatory candidates allow a free phase.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w19_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law with both features is the simplest supported model for the observed window.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As x0 approaches zero with x1 held at zero, the response approaches a nonzero intercept.",
+          "regime": "Near x0 = 0"
+        },
+        {
+          "expected_behavior": "Equal increments in x0 produce equal response increments at fixed x1.",
+          "regime": "Held-out points just above the observed x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w19_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The apparent reduction in x0 slope may be the onset of monotone saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response continues to rise, but the gain from equal x0 increments shrinks toward zero without reversing sign.",
+          "regime": "Extended positive x0 range"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A + slope_b * x1.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w19_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed rise may be part of a phase-shifted oscillation about an offset baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the rising segment eventually reverses. Successive peaks have equal heights and are separated by 2*pi/omega.",
+          "regime": "Positive x0 range spanning several fitted periods"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w19_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          8.0
+        ],
+        "omega": [
+          0.3,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A damped, phase-shifted oscillation is an alternative if the response reverses and then settles.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response repeatedly crosses c0 + slope_b * x1, and its peak deviations from that baseline shrink with increasing x0.",
+          "regime": "Positive x0 range spanning several fitted periods at fixed x1"
+        },
+        {
+          "expected_behavior": "The response converges to c0 + slope_b * x1 rather than sustaining constant-amplitude oscillations.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "11f66a80a456743ce79d9ceedbf1f7abe8d7779176ab5f117572106d55f115d8",
+  "started_at_utc": "2026-11-29T20:25:43.958889+00:00",
+  "ended_at_utc": "2026-11-29T20:27:09.504146+00:00"
+}

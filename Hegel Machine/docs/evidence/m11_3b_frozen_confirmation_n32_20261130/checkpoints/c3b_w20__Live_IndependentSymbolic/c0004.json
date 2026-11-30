@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "d13abc51acb3431f953ac5dddc81a51f",
+  "run_id": "9718289c8301d67c",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w20_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w20_d0",
+  "base_theory_sha256": "63e8c4c356ba79934609cc258c790aee4ae2dae2725ad3a2a355882dc463ce59",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9718289c8301d67c_c0004_hpiy2qou",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d13abc51acb3431f953ac5dddc81a51f",
+      "attempt_uuid": "49d5f526051e4aebb78a878cac024e84",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w20_obs_02",
+      "base_theory_sha256": "63e8c4c356ba79934609cc258c790aee4ae2dae2725ad3a2a355882dc463ce59",
+      "request_sha256": "cf4df42dc7c8c74a683d176a8ff0151639eb38d1bc7356c5b64daf2204b6bb04",
+      "known_usage": {
+        "input_tokens": 12290,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4234,
+        "scope1_v2_cost_units": 21968.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21968.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1ce7266e73168910c20b3cc47b5559d4874737e435618eb4fb63ec3b44b36efb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w20__Live_IndependentSymbolic/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "370d5034efae2cc0c490bf8d0c1fbaf2c460b83d7d0e04b07d21608fd41b38a6",
+  "mode": "live",
+  "prompt_tokens": 12290,
+  "uncached_prompt_tokens": 4226,
+  "cached_tokens": 8064,
+  "completion_tokens": 4234,
+  "total_tokens": 16524,
+  "proxy_v1_u_025c_1o": 10476,
+  "proxy_v2_u_010c_4o": 21968,
+  "scope1_v2_cost_units": 21968.4,
+  "wall_ms": 96957.58,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After accounting for the approximately additive x1 contribution, the new response rises to a single peak near x0 = 1 and then falls with an approximately exponential tail. The historical observations are near, but not at, x0 = 0; they do not establish a zero intercept, and the observed tail is still declining. The candidates therefore test a zero-intercept pulse first, then a free baseline and a free onset exponent. Each guard starts at the smallest new x0, preserving the validated low-x0 branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "63e8c4c356ba79934609cc258c790aee4ae2dae2725ad3a2a355882dc463ce59",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w20_d0_1"
+      ],
+      "domain": "c3b_w20_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) * exp(-d_rate * x0) + slope_b * x1",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.4,
+          6.0
+        ],
+        "d_rate": [
+          0.08,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15631221
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating onset followed by exponential decay explains the turnover, with x1 contributing an independent linear shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response has one maximum near x0 = 1 and declines thereafter toward slope_b * x1.",
+          "regime": "From moderate to large x0 within the guarded regime"
+        },
+        {
+          "expected_behavior": "Equal changes in x1 produce equal changes in the response on both sides of the peak.",
+          "regime": "Matched x0 values with varying x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "63e8c4c356ba79934609cc258c790aee4ae2dae2725ad3a2a355882dc463ce59",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w20_d0_1"
+      ],
+      "domain": "c3b_w20_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) * exp(-d_rate * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.4,
+          6.0
+        ],
+        "d_rate": [
+          0.08,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15631221
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay mechanism may sit above a nonzero baseline; the observed tail has not yet reached its asymptote.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting slope_b * x1, the response approaches c0 rather than being forced to approach zero.",
+          "regime": "At x0 well beyond the observed maximum, holding x1 fixed"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "63e8c4c356ba79934609cc258c790aee4ae2dae2725ad3a2a355882dc463ce59",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w20_d0_1"
+      ],
+      "domain": "c3b_w20_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0**onset_p)) * exp(-d_rate * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate",
+        "onset_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.4,
+          8.0
+        ],
+        "d_rate": [
+          0.08,
+          0.8
+        ],
+        "onset_p": [
+          0.65,
+          1.7
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15631221
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free onset exponent tests whether the rising flank needs different curvature without changing the exponential tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the free exponent captures real onset curvature, it will reduce systematic residuals on held-out rising-flank data relative to onset_p = 1.",
+          "regime": "Held-out measurements between x0 = 0.16 and x0 = 0.8"
+        },
+        {
+          "expected_behavior": "Once the onset saturates, the baseline-subtracted response decays at rate d_rate regardless of the onset exponent.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cf4df42dc7c8c74a683d176a8ff0151639eb38d1bc7356c5b64daf2204b6bb04",
+  "started_at_utc": "2026-11-29T22:16:16.707458+00:00",
+  "ended_at_utc": "2026-11-29T22:17:48.771712+00:00"
+}

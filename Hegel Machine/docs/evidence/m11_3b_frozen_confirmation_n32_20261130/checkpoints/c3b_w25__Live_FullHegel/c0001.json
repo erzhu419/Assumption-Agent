@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0b1c25fc856f4ef8abdc8c4f4d3ea378",
+  "run_id": "8e3558070f5263de",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w25_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w25_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8e3558070f5263de_c0001_u696yzp6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0b1c25fc856f4ef8abdc8c4f4d3ea378",
+      "attempt_uuid": "5a58c0e444ae428f819fdee3c3ef2a6d",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w25_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8fa6969ed929089df7c0cf1743cd6ea0d7a503ddbf2399501fd1157a883254e8",
+      "known_usage": {
+        "input_tokens": 11195,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2024,
+        "scope1_v2_cost_units": 12033.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12033.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "62a94d9e3379394aeb0ae6ea8a730140c6125511442a886169f2e850d6b6bfc9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w25__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81bc628febe96124b55ec9a08ed4534a5eeb629452bd7c7b566e930d64123ffe",
+  "mode": "live",
+  "prompt_tokens": 11195,
+  "uncached_prompt_tokens": 3131,
+  "cached_tokens": 8064,
+  "completion_tokens": 2024,
+  "total_tokens": 13219,
+  "proxy_v1_u_025c_1o": 7171,
+  "proxy_v2_u_010c_4o": 12033,
+  "scope1_v2_cost_units": 12033.4,
+  "wall_ms": 50687.69,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After accounting for x1, the response follows one straight line across the interior and both observed tails, with a negative intercept rather than a zero crossing at the joint origin. There is no active node or compatible donor to reuse. The affine law is therefore the first candidate; the periodic extension tests for curvature without assuming a fixed phase.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w25_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive affine law explains the observations: the response increases with x0, decreases with x1, and has a negative intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains negative as both features approach zero.",
+          "regime": "Near the joint origin"
+        },
+        {
+          "expected_behavior": "Equal increments in x0 produce equal response increments at fixed x1, including in both observed tails.",
+          "regime": "Matched observations across the sampled x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w25_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + A_s * sin(omega * x0) + A_c * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-flexible periodic correction tests whether reproducible curvature remains after fitting the affine law. Zero sine and cosine coefficients recover the affine law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the correction has nonzero amplitude, held-out residuals relative to the affine law follow a sinusoid in x0 with the fitted frequency and phase.",
+          "regime": "Held-out x0 sweep at fixed x1"
+        },
+        {
+          "expected_behavior": "The difference in response depends only on the difference in x1; the periodic correction is unchanged.",
+          "regime": "Matched x0 with varying x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8fa6969ed929089df7c0cf1743cd6ea0d7a503ddbf2399501fd1157a883254e8",
+  "started_at_utc": "2026-11-29T20:34:56.732241+00:00",
+  "ended_at_utc": "2026-11-29T20:35:44.625758+00:00"
+}

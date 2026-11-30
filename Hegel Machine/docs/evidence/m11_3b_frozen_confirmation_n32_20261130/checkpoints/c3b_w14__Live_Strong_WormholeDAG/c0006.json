@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "f8e77635c59445fb883975c846bff35d",
+  "run_id": "109bb13a2f9465b9",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w14_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w14_d2",
+  "base_theory_sha256": "57f12dfa668c51234c0d21268a51a6d1853bd6d96c891fcc251caba85272b7d3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_109bb13a2f9465b9_c0006_vxy83znn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f8e77635c59445fb883975c846bff35d",
+      "attempt_uuid": "3a514bcbec09415f825c626822c58a5e",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w14_obs_05",
+      "base_theory_sha256": "57f12dfa668c51234c0d21268a51a6d1853bd6d96c891fcc251caba85272b7d3",
+      "request_sha256": "6f9adbc48e706571017cc76d260157e9f8ad1d3282250f64edfe864138d38594",
+      "known_usage": {
+        "input_tokens": 14107,
+        "cached_input_tokens": 0,
+        "output_tokens": 4668,
+        "scope1_v2_cost_units": 32779.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32779.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "06088598875586af802a35d9bf40933a9df2d7245d661776f8f8a41b30246b6e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w14__Live_Strong_WormholeDAG/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "14701ce30680ae14537459c7699d57e5ffcc9920eb43fade629eeb74a33b234a",
+  "mode": "live",
+  "prompt_tokens": 14107,
+  "uncached_prompt_tokens": 14107,
+  "cached_tokens": 0,
+  "completion_tokens": 4668,
+  "total_tokens": 18775,
+  "proxy_v1_u_025c_1o": 18775,
+  "proxy_v2_u_010c_4o": 32779,
+  "scope1_v2_cost_units": 32779.0,
+  "wall_ms": 104226.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The active guard excludes all negative-x observations. The expanded data show a steep negative-side rise, a nonzero value near the origin, one smooth minimum, and a rising positive tail, with no evidence of oscillation. These features favor a guarded refit of exponential relaxation plus affine drift. Quadratic drift is a backup with a distinct tail prediction; both candidates must preserve the validated historical overlap.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "57f12dfa668c51234c0d21268a51a6d1853bd6d96c891fcc251caba85272b7d3",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w14_d2_12"
+      ],
+      "domain": "c3b_w14_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -2.36
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Extend the guard into the negative-x regime and refit the existing single-rate relaxation with affine drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted rate accounts for the steep rise toward negative x and the flattening on the positive side.",
+          "regime": "-2.36 <= x0 < 0, compared with the positive-x overlap"
+        },
+        {
+          "expected_behavior": "The response stays near 3.21 at x0 = 0 and agrees with the validated historical observations in the overlap within their tolerance.",
+          "regime": "Near zero and over the historical overlap"
+        },
+        {
+          "expected_behavior": "After the minimum near x0 = 2.5, the slope increases toward a positive constant.",
+          "regime": "Positive tail beyond the minimum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "57f12dfa668c51234c0d21268a51a6d1853bd6d96c891fcc251caba85272b7d3",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w14_d2_12"
+      ],
+      "domain": "c3b_w14_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + curve_q * x0 ** 2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "curve_q",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -2.36
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow weak curvature in the drift if the single-rate model leaves systematic residuals in the positive tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The quadratic correction lowers systematic tail residuals without degrading agreement in the validated near-origin overlap.",
+          "regime": "Historical overlap and observed positive tail"
+        },
+        {
+          "expected_behavior": "If the quadratic coefficient is nonzero, curvature approaches twice that coefficient as the exponential decays, rather than approaching zero.",
+          "regime": "Beyond the observed positive tail"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6f9adbc48e706571017cc76d260157e9f8ad1d3282250f64edfe864138d38594",
+  "started_at_utc": "2026-11-29T19:51:00.228140+00:00",
+  "ended_at_utc": "2026-11-29T19:52:39.437435+00:00"
+}

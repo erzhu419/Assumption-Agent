@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "201d080fb7a14322bf74a75bce94773a",
+  "run_id": "f3973f1d6dc46e63",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w27_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w27_d1",
+  "base_theory_sha256": "6cd67a813d4bddafa39ba0c32956a08a0e3d2f29416f68148b8320457e51b655",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f3973f1d6dc46e63_c0002_0pxnzfeu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "201d080fb7a14322bf74a75bce94773a",
+      "attempt_uuid": "82b3d781b19e48a890daadb112627a16",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w27_obs_01",
+      "base_theory_sha256": "6cd67a813d4bddafa39ba0c32956a08a0e3d2f29416f68148b8320457e51b655",
+      "request_sha256": "316e3ad319d6447d9fc5d07ad5238213d9ea8297cce3c31794cea4a922d7b89b",
+      "known_usage": {
+        "input_tokens": 11605,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1661,
+        "scope1_v2_cost_units": 10991.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10991.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "516d62612b464e180c76df336c510e15bc7d52c5577b30fda978e1600552b737",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w27__Live_FullHegel/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0535b92f0b0b467e21d18b06a6e65e4f4f053c7bbd952d57a8242cb42a0093b8",
+  "mode": "live",
+  "prompt_tokens": 11605,
+  "uncached_prompt_tokens": 3541,
+  "cached_tokens": 8064,
+  "completion_tokens": 1661,
+  "total_tokens": 13266,
+  "proxy_v1_u_025c_1o": 7218,
+  "proxy_v2_u_010c_4o": 10991,
+  "scope1_v2_cost_units": 10991.4,
+  "wall_ms": 43784.78,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Accounting for the additive x1 contribution leaves a baseline near 0.4 at x0 = 0 and approximately cubic deviations with opposite signs in the two tails. The historical donor is even in x0 and cannot reproduce those opposite-signed deviations. A new domain-local law preserves the validated historical branch. The centered cubic ranks first; the shifted cubic tests for asymmetry without introducing an oscillatory mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6cd67a813d4bddafa39ba0c32956a08a0e3d2f29416f68148b8320457e51b655",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d1",
+      "proposed_expression": "A * x0**3 + B * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An origin-centered cubic in x0, an additive linear response to x1, and a nonzero baseline explain the new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, equal positive and negative x0 give equal and opposite deviations from the value at x0 = 0. Doubling |x0| multiplies the deviation by eight.",
+          "regime": "Matched x0 pairs within the observed range"
+        },
+        {
+          "expected_behavior": "The response at x0 = 0 is c0 + B * x1, with c0 nonzero. The slope with respect to x1 is the same at every x0.",
+          "regime": "Vary x1 near x0 = 0 and in both tails"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "6cd67a813d4bddafa39ba0c32956a08a0e3d2f29416f68148b8320457e51b655",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d1",
+      "proposed_expression": "A * (x0 - x_shift)**3 + B * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "x_shift"
+      ],
+      "parameter_constraints": {
+        "x_shift": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted cubic tests whether the nearly flat part of the response is centered away from x0 = 0, while preserving the additive x1 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the local slope in x0 vanishes at x_shift, and equal displacements on either side give opposite deviations from the response at x_shift.",
+          "regime": "Dense sampling near the fitted x_shift"
+        },
+        {
+          "expected_behavior": "If x_shift is nonzero, responses at paired x0 = \u00b1a have a mean that differs from the response at x0 = 0 by an amount proportional to a squared.",
+          "regime": "Matched pairs at several distances a from x0 = 0, with x1 fixed"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "316e3ad319d6447d9fc5d07ad5238213d9ea8297cce3c31794cea4a922d7b89b",
+  "started_at_utc": "2026-11-29T20:39:02.625191+00:00",
+  "ended_at_utc": "2026-11-29T20:39:43.645713+00:00"
+}

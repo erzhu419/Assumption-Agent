@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6d5bcb5aafb44bf58372116bf8fc0ccd",
+  "run_id": "269c6780a6b9989f",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w20_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w20_d1",
+  "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_269c6780a6b9989f_c0002_ug7fd1is",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6d5bcb5aafb44bf58372116bf8fc0ccd",
+      "attempt_uuid": "574ec61612b745d6bcb174d9341947a0",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w20_obs_01",
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "request_sha256": "22f7159000c8f24930d32f10baaad09de13786b7dd91cd0edfa42030339861a7",
+      "known_usage": {
+        "input_tokens": 10344,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2580,
+        "scope1_v2_cost_units": 13406.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13406.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "22a5f73ff4c2ffcd23c7d4b2f394a12d0c0e6d56ce6574c6ee1a601ec6ca2645",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w20__Live_FullHegel/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "76a470e116c298f3d3ad61a9b9a39798fbb7eabdc37f4be83ef071c57ab14773",
+  "mode": "live",
+  "prompt_tokens": 10344,
+  "uncached_prompt_tokens": 2280,
+  "cached_tokens": 8064,
+  "completion_tokens": 2580,
+  "total_tokens": 12924,
+  "proxy_v1_u_025c_1o": 6876,
+  "proxy_v2_u_010c_4o": 13406,
+  "scope1_v2_cost_units": 13406.4,
+  "wall_ms": 62089.26,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "With x2 fixed, the response rises sharply from a small near-origin value and then falls as x3 increases. An affine donor cannot reproduce that turnover. Cubic activation captures the suppressed onset, while exponential decay captures the falling branch. The lowest-x3 sample is consistent with a zero intercept, but the single late sample does not establish the asymptote, so a shared baseline is the backup. These data do not identify any dependence on x2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x3))**3 * exp(-k_decay * x3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          1.0,
+          8.0
+        ],
+        "k_decay": [
+          0.05,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "At the observed x2 setting, a cubic activation followed by exponential decay gives a single peak and no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as x3 cubed.",
+          "regime": "x3 approaches zero from above at x2 = 0.15"
+        },
+        {
+          "expected_behavior": "The response peaks once near x3 = 0.9, then decays exponentially toward zero.",
+          "regime": "Densely sampled x3 across and beyond the peak at x2 = 0.15"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x3))**3 * exp(-k_decay * x3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          1.0,
+          8.0
+        ],
+        "k_decay": [
+          0.05,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same transient may sit on a constant background shared by the onset and the late tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, with a leading cubic departure.",
+          "regime": "x3 approaches zero from above at x2 = 0.15"
+        },
+        {
+          "expected_behavior": "Far-tail measurements tend toward the same baseline as near-origin measurements, rather than necessarily tending toward zero.",
+          "regime": "x3 well beyond the observed tail at x2 = 0.15"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "22f7159000c8f24930d32f10baaad09de13786b7dd91cd0edfa42030339861a7",
+  "started_at_utc": "2026-11-29T20:15:47.128230+00:00",
+  "ended_at_utc": "2026-11-29T20:16:46.543136+00:00"
+}

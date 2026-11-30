@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "fddda8dd672a4b1193c9d7671593e18a",
+  "run_id": "ae7a6b304305b83f",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w00_c1_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w00_c1_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ae7a6b304305b83f_c0006_455k9clr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fddda8dd672a4b1193c9d7671593e18a",
+      "attempt_uuid": "0119279ef0ae4227add86d426bf961d3",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w00_c1_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "10976c218d83c64b2501b2c47f7ad6673f3ee09902a84f3b4ef2f277c58f51d4",
+      "known_usage": {
+        "input_tokens": 10100,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4990,
+        "scope1_v2_cost_units": 22802.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22802.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0905dd8ea01b9211e7aa310c66fef6e49691d597824ea297f76fcc1d9d95572f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w00_c1__Live_Strong_WormholeDAG/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fc9d16d23551473f1469d0e3157684d21340b706ad000ad5ac4aaeded4c47563",
+  "mode": "live",
+  "prompt_tokens": 10100,
+  "uncached_prompt_tokens": 2036,
+  "cached_tokens": 8064,
+  "completion_tokens": 4990,
+  "total_tokens": 15090,
+  "proxy_v1_u_025c_1o": 9042,
+  "proxy_v2_u_010c_4o": 22802,
+  "scope1_v2_cost_units": 22802.4,
+  "wall_ms": 114031.52,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active donor is available, and the unresolved historical preview uses different features, so it does not establish a transferable origin or tail. In the current data, similar x2 values at x3 near 0.34 and 1.11 accompany a large response drop. The last two rows span little x3 but substantially different x2, making a linear x2 contribution plausible. After accounting for that contribution, the high-x3 response is consistent with either a plateau or a shallow minimum. Neither the joint origin nor the large-x3 limit is observed. The portfolio tests zero-baseline saturation first, then a free baseline and a local turning-point alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d1",
+      "proposed_expression": "A * x2 + B * (1.0 - exp(-k_rate * x3**3))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear x2 contribution plus a rapidly saturating x3 response can explain the four observations without an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The x3 contribution vanishes cubically, and the response approaches zero when both features approach zero.",
+          "regime": "x3 approaches zero from above"
+        },
+        {
+          "expected_behavior": "At fixed x2, the response approaches a plateau without turning upward.",
+          "regime": "x3 increases beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d1",
+      "proposed_expression": "A * x2 + B * (1.0 - exp(-k_rate * x3**3)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation mechanism may sit on a nonzero baseline; the current observations do not measure the joint origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being constrained to zero.",
+          "regime": "Both features approach zero"
+        },
+        {
+          "expected_behavior": "At fixed x2, the response approaches A * x2 + B + c0 without a reversal.",
+          "regime": "x3 increases beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d1",
+      "proposed_expression": "A * x2 + slope_b * x3 + curvature_c * x3**2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "curvature_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic x3 response with a free vertex tests whether the apparent flattening is a local minimum rather than an asymptote.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, the response turns upward beyond the fitted minimum instead of leveling off.",
+          "regime": "x3 is swept through and beyond the two largest observed values"
+        },
+        {
+          "expected_behavior": "Changing x2 shifts the response linearly without moving the minimum in x3.",
+          "regime": "The x3 sweep is repeated at several fixed x2 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "10976c218d83c64b2501b2c47f7ad6673f3ee09902a84f3b4ef2f277c58f51d4",
+  "started_at_utc": "2026-11-29T23:53:17.169459+00:00",
+  "ended_at_utc": "2026-11-29T23:55:03.940234+00:00"
+}

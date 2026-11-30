@@ -1,0 +1,320 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "c937957e178243489ecfc98904945b8f",
+  "run_id": "2078933f3e6d1154",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w05_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w05_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2078933f3e6d1154_c0004_0eh3bglq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c937957e178243489ecfc98904945b8f",
+      "attempt_uuid": "14c0a2253d5e4edb9a0ea50e1ea6e5e0",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w05_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab5a40f3babda32d5541fc8cf2e29d3eec52502a463bcde3707ff55eb9587d3e",
+      "known_usage": {
+        "input_tokens": 10730,
+        "cached_input_tokens": 8064,
+        "output_tokens": 11780,
+        "scope1_v2_cost_units": 50592.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 50592.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "92b9d74e2be10009227ae6599e5e8c9bde18fe00b079af486d189ddf635299b5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w05_c1__Live_Strong_WormholeDAG/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5f1c68102d01bc7226436d4098b6a3638ce2a38cd13e4b41216f02f298148df8",
+  "mode": "live",
+  "prompt_tokens": 10730,
+  "uncached_prompt_tokens": 2666,
+  "cached_tokens": 8064,
+  "completion_tokens": 11780,
+  "total_tokens": 22510,
+  "proxy_v1_u_025c_1o": 16462,
+  "proxy_v2_u_010c_4o": 50592,
+  "scope1_v2_cost_units": 50592.4,
+  "wall_ms": 257782.62,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no historical prefix or donor node, so these are local hypotheses. The first response is about 3.48 at x0 = 0.056; the data do not support imposing a zero intercept. Near the upper end of the observed x0 range, several responses are close to 4, but sizable dips persist. This suggests an upper plateau interrupted by troughs, not monotone convergence to an asymptote. Every candidate therefore allows a vertical offset and phase freedom. Because x1 varies between rows, the current data do not directly show whether troughs translate, curve, or change width; matched feature sweeps distinguish those predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d0",
+      "proposed_expression": "c0 + A * exp(-k_width * sin(omega * x0 + phase_gain * x1 + phi)**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_width",
+        "omega",
+        "phase_gain",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_width": [
+          0.01,
+          50.0
+        ],
+        "omega": [
+          0.3,
+          22.0
+        ],
+        "phase_gain": [
+          -14.0,
+          14.0
+        ],
+        "phi": [
+          -1.571,
+          1.571
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A periodic response in a phase shared by both features produces narrow troughs in an otherwise nearly constant response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, successive troughs are spaced by pi / omega, with the response returning toward c0 between troughs.",
+          "regime": "A densely sampled x0 sweep at fixed x1"
+        },
+        {
+          "expected_behavior": "The trough locations shift linearly with x1 while their depths and widths stay fixed.",
+          "regime": "Matched x0 sweeps at different fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d0",
+      "proposed_expression": "c0 + A * exp(-k_width * (x1 - center_bias - center_amp * sin(omega * x0 + phi))**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_width",
+        "center_amp",
+        "omega",
+        "phi",
+        "center_bias"
+      ],
+      "parameter_constraints": {
+        "k_width": [
+          0.01,
+          100.0
+        ],
+        "center_amp": [
+          0.0,
+          4.0
+        ],
+        "omega": [
+          0.3,
+          22.0
+        ],
+        "phi": [
+          -3.142,
+          3.142
+        ],
+        "center_bias": [
+          -3.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response drops near a sinusoidally moving center in x1, rather than at repeated phases of x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x0, there is one symmetric trough as x1 crosses the center. The response recovers on both sides.",
+          "regime": "A densely sampled x1 sweep at fixed x0"
+        },
+        {
+          "expected_behavior": "The center oscillates with x0, but the trough width measured along x1 stays constant.",
+          "regime": "Matched x1 sweeps across several x0 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d0",
+      "proposed_expression": "c0 + A * exp(-k_width * sin(omega * x0 + chirp * x0**2 + phase_gain * x1 + phase_curve * x1**2 + phi)**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_width",
+        "omega",
+        "phase_gain",
+        "chirp",
+        "phase_curve",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_width": [
+          0.01,
+          50.0
+        ],
+        "omega": [
+          0.3,
+          22.0
+        ],
+        "phase_gain": [
+          -14.0,
+          14.0
+        ],
+        "chirp": [
+          -2.0,
+          2.0
+        ],
+        "phase_curve": [
+          -12.0,
+          12.0
+        ],
+        "phi": [
+          -1.571,
+          1.571
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The troughs share a common shape in phase, but their spacing can drift with x0 and their displacement can curve with x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If phase drift is nonzero, consecutive trough spacings change systematically along x0 rather than remaining constant.",
+          "regime": "A fixed-x1 sweep spanning several consecutive troughs"
+        },
+        {
+          "expected_behavior": "If the quadratic x1 term is nonzero, a trough's displacement in phase is not proportional to the change in x1.",
+          "regime": "A single trough tracked across several x1 levels"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_c1_d0",
+      "proposed_expression": "c0 + A * tanh(k_shape * abs(sin(omega * x0 + phi) + gain_x1 * sin(omega_x1 * x1 + phi_x1) + latent_bias))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_shape",
+        "omega",
+        "phi",
+        "gain_x1",
+        "omega_x1",
+        "phi_x1",
+        "latent_bias"
+      ],
+      "parameter_constraints": {
+        "k_shape": [
+          0.01,
+          30.0
+        ],
+        "omega": [
+          0.3,
+          22.0
+        ],
+        "phi": [
+          -3.142,
+          3.142
+        ],
+        "gain_x1": [
+          0.0,
+          4.0
+        ],
+        "omega_x1": [
+          0.05,
+          14.0
+        ],
+        "phi_x1": [
+          -3.142,
+          3.142
+        ],
+        "latent_bias": [
+          -3.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two feature-specific oscillations combine before saturation. Troughs occur near cancellation of the combined signal, and their widths need not stay constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A trough broadens where the combined signal crosses zero more slowly. At a simple zero crossing, the absolute-value link predicts a cusp rather than a rounded Gaussian bottom.",
+          "regime": "Dense measurements around multiple troughs"
+        },
+        {
+          "expected_behavior": "The trough locations can reverse their direction of motion as x1 is varied through a turning point of its sinusoidal contribution.",
+          "regime": "A two-dimensional scan tracking trough locations across x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab5a40f3babda32d5541fc8cf2e29d3eec52502a463bcde3707ff55eb9587d3e",
+  "started_at_utc": "2026-11-29T23:22:23.794073+00:00",
+  "ended_at_utc": "2026-11-29T23:26:27.652598+00:00"
+}

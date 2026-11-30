@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "51c81bb6db644da1bb4fe60d914e461e",
+  "run_id": "e10310a36bb9045e",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w13_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w13_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e10310a36bb9045e_c0001_zg8bf4qx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "51c81bb6db644da1bb4fe60d914e461e",
+      "attempt_uuid": "feeacd6100da4a3eaaba6087c93acb5d",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w13_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "670cd655110ef12afc2961c9314f202ad4697abe52e351b6d8f7b7dad45d0bd7",
+      "known_usage": {
+        "input_tokens": 9826,
+        "cached_input_tokens": 0,
+        "output_tokens": 2902,
+        "scope1_v2_cost_units": 21434.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21434.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b2f0834c50865466fc811b025bf0338f3f18154056dfc55f09a140138229686e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w13__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c0836f26dfcce4a781d9e6a1ed951cc4938e5cc3d1b03ce3ba469172c6154bfc",
+  "mode": "live",
+  "prompt_tokens": 9826,
+  "uncached_prompt_tokens": 9826,
+  "cached_tokens": 0,
+  "completion_tokens": 2902,
+  "total_tokens": 12728,
+  "proxy_v1_u_025c_1o": 12728,
+  "proxy_v2_u_010c_4o": 21434,
+  "scope1_v2_cost_units": 21434.0,
+  "wall_ms": 65243.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor. The 24 observations cover only x0 \u2248 0.021\u20130.053. The response starts near 2.90 and decreases with slight, consistent flattening. The affine fit's RMSE of 0.000097 is already below the 0.0012 tolerance, so it ranks first. The near-origin data do not support forcing a zero intercept, and there are no large-x or historical observations to distinguish a plateau, persistent drift, or a damped reversal.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w13_d0",
+      "proposed_expression": "slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law is the simplest explanation at the stated tolerance over the observed interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The RMSE stays below 0.0012 on independent samples within the observed interval.",
+          "regime": "Held-out interpolation"
+        },
+        {
+          "expected_behavior": "The slope remains constant; a reproducible flattening would refute the affine law.",
+          "regime": "Extension beyond the observed interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w13_d0",
+      "proposed_expression": "A * exp(-k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Single-rate exponential relaxation explains the observed flattening without requiring drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps decreasing, and the magnitude of its slope falls by the same factor over equal increments of x0.",
+          "regime": "Extended positive x0"
+        },
+        {
+          "expected_behavior": "The response approaches c0 with no reversal.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w13_d0",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential transient plus linear drift allows the early curvature and the long-run slope to vary independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches slope_b while the curvature decays exponentially. A nonzero limiting slope distinguishes this law from pure relaxation.",
+          "regime": "Beyond the transient"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w13_d0",
+      "proposed_expression": "A_s * exp(-k_rate * x0) * sin(omega * x0) + A_c * exp(-k_rate * x0) * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ],
+        "omega": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-flexible damped oscillation tests whether the observed decline is one segment of a wave rather than monotone relaxation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted oscillation is nonzero and still measurable, the response reverses direction and crosses c0; successive crossings are spaced by pi divided by omega.",
+          "regime": "Extension spanning a fitted oscillation period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "670cd655110ef12afc2961c9314f202ad4697abe52e351b6d8f7b7dad45d0bd7",
+  "started_at_utc": "2026-11-29T19:51:48.639766+00:00",
+  "ended_at_utc": "2026-11-29T19:52:51.314178+00:00"
+}

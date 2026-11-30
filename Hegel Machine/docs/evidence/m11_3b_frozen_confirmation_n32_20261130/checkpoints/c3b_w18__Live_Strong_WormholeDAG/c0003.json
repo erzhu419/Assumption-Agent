@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ab4068f42d784581b988f4fed31989ff",
+  "run_id": "c085b01c1072b3ae",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w18_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w18_d0",
+  "base_theory_sha256": "ee9762d5e84095840b73868ce1ffafb7975710791fe871e94796b000329da5dd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c085b01c1072b3ae_c0003_oyt8p0ct",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ab4068f42d784581b988f4fed31989ff",
+      "attempt_uuid": "45deb80c5d2541d889f54dde633efeff",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w18_obs_02",
+      "base_theory_sha256": "ee9762d5e84095840b73868ce1ffafb7975710791fe871e94796b000329da5dd",
+      "request_sha256": "c4e86632e7c9d781a734767578997b7eaa1360cc7643fd7487cde4cc968515d0",
+      "known_usage": {
+        "input_tokens": 12257,
+        "cached_input_tokens": 0,
+        "output_tokens": 2205,
+        "scope1_v2_cost_units": 21077.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21077.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e781edb05493322f9c89d1ffd3ca997d1497bcfd66f2c9f18fad95f269b3d07e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w18__Live_Strong_WormholeDAG/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d8a36ab368b9a1ce209864c0406d79c1785058162df64a6a10f572693d7a7ac2",
+  "mode": "live",
+  "prompt_tokens": 12257,
+  "uncached_prompt_tokens": 12257,
+  "cached_tokens": 0,
+  "completion_tokens": 2205,
+  "total_tokens": 14462,
+  "proxy_v1_u_025c_1o": 14462,
+  "proxy_v2_u_010c_4o": 21077,
+  "scope1_v2_cost_units": 21077.0,
+  "wall_ms": 53198.17,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated near-zero data are well described by the existing linear node. The disjoint higher-x0 data show nearly regular peak spacing and shrinking excursions about a positive center after allowing for an additive x1 effect. The early rise does not justify forcing a zero phase or zero intercept, so both candidates retain phase freedom and an offset. A guard at the first new x0 observation preserves the historical fit without claiming where the transition occurs in the unsampled gap. The constant-baseline law ranks first; the drift term tests whether the cycle centers move systematically.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ee9762d5e84095840b73868ce1ffafb7975710791fe871e94796b000329da5dd",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w18_d0_1"
+      ],
+      "domain": "c3b_w18_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + c0 + slope_x1 * x1",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0",
+        "slope_x1"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          1.2
+        ],
+        "omega": [
+          2.25,
+          2.9
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.21473971
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In the new x0 regime, the response is a phase-shifted, exponentially damped oscillation about a constant baseline, with an additive linear contribution from x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, successive peaks are about 2.45 x0 units apart, and their heights above the baseline fall to roughly 44% of the preceding peak height.",
+          "regime": "Across the observed oscillatory regime"
+        },
+        {
+          "expected_behavior": "At fixed x1, the response approaches a constant as the oscillation decays.",
+          "regime": "Large x0 within the proposed branch"
+        },
+        {
+          "expected_behavior": "The existing linear mechanism remains in force, and its historical residuals are unchanged.",
+          "regime": "The previously validated near-zero x0 regime"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "ee9762d5e84095840b73868ce1ffafb7975710791fe871e94796b000329da5dd",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w18_d0_1"
+      ],
+      "domain": "c3b_w18_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + c0 + slope_x1 * x1 + slope_b * x0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0",
+        "slope_x1",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          1.2
+        ],
+        "omega": [
+          2.25,
+          2.9
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.21473971
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A damped oscillation with the same additive x1 contribution may be centered on a slowly drifting baseline rather than a constant one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for x1, the fitted center of the oscillation shifts linearly with x0. If it stays level on held-out cycles, the drift term is unnecessary.",
+          "regime": "Held-out cycles in the guarded x0 regime"
+        },
+        {
+          "expected_behavior": "Amplitude relative to the drifting baseline still decays exponentially, with nearly constant peak spacing.",
+          "regime": "Across successive cycles"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c4e86632e7c9d781a734767578997b7eaa1360cc7643fd7487cde4cc968515d0",
+  "started_at_utc": "2026-11-29T20:09:12.469508+00:00",
+  "ended_at_utc": "2026-11-29T20:10:04.333822+00:00"
+}

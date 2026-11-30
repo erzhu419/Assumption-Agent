@@ -1,0 +1,178 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ee767c0bc13748db95519ad5a457dbda",
+  "run_id": "48c6f22527d880fc",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w17_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w17_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_48c6f22527d880fc_c0001_v74xqh_m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ee767c0bc13748db95519ad5a457dbda",
+      "attempt_uuid": "80ed66c75e174a26bfd45e5524555f47",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "41117f17ea9f5c3148929e85d892728f2062ca091dd157faf2663340891c5d51",
+      "known_usage": {
+        "input_tokens": 9922,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2252,
+        "scope1_v2_cost_units": 11672.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11672.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2f9abf1aff8d3fc0c064a0c94b5a2e930dca7f6b2ff114c1bacb9800e9190d73",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w17__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e2dbbea0daa64cd3d42a1ac78e8cd136f445fb80bb40faadae95f90e56764e06",
+  "mode": "live",
+  "prompt_tokens": 9922,
+  "uncached_prompt_tokens": 1858,
+  "cached_tokens": 8064,
+  "completion_tokens": 2252,
+  "total_tokens": 12174,
+  "proxy_v1_u_025c_1o": 6126,
+  "proxy_v2_u_010c_4o": 11672,
+  "scope1_v2_cost_units": 11672.4,
+  "wall_ms": 54255.83,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or compatible donor. The reported linear-fit RMSE of 0.002668 is already below the 0.025 tolerance, so the two-feature affine law is the first candidate. The near-origin observations support retaining an intercept. Neither historical data nor the narrow sampled x0 interval establishes a large-x0 limit or periodicity; the two backups distinguish a monotone plateau from a phase-flexible periodic response in a wider sweep.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w17_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response to both measured features is sufficient on the sampled interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, equal increments in x0 produce equal changes in the mean response.",
+          "regime": "Repeated sweeps of x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "The slope with respect to x1 is the same at different values of x0.",
+          "regime": "Sweeps of x1 at several fixed values of x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w17_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed rise with x0 could be the initial segment of a saturating response with an additive x1 contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the positive slope decreases toward zero as x0 increases, and the response approaches a finite plateau.",
+          "regime": "Measurements beyond the sampled x0 interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w17_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sampled rise could be part of a periodic response; independent sine and cosine coefficients allow the phase to be fitted rather than fixed at x0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response reverses slope and repeats after a period of 2*pi/omega.",
+          "regime": "An x0 sweep spanning at least one fitted period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "41117f17ea9f5c3148929e85d892728f2062ca091dd157faf2663340891c5d51",
+  "started_at_utc": "2026-11-29T20:02:30.460524+00:00",
+  "ended_at_utc": "2026-11-29T20:03:23.401830+00:00"
+}

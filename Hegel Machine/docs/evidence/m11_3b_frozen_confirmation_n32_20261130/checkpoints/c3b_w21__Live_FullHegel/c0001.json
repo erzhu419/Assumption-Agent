@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "74c6ab68e98841278df6356e9a56af68",
+  "run_id": "b9969c0f48e25fbc",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w21_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w21_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9969c0f48e25fbc_c0001__aed9cln",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "74c6ab68e98841278df6356e9a56af68",
+      "attempt_uuid": "d2dc7d611693479dabf49a585e2f4055",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w21_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7f7e14b1b1dbe3a716a3a139d7ecb144715422c0465a686791d4596a95eab2dd",
+      "known_usage": {
+        "input_tokens": 9970,
+        "cached_input_tokens": 0,
+        "output_tokens": 3344,
+        "scope1_v2_cost_units": 23346.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23346.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3474a212d4b05b856909e15140780f76f1bbe5b6b568d3f9695a28397040bb97",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w21__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1cfe830d5701f2383d81755314fba81c83c24eb27cb85b4b7b8ad095b5c6b3b5",
+  "mode": "live",
+  "prompt_tokens": 9970,
+  "uncached_prompt_tokens": 9970,
+  "cached_tokens": 0,
+  "completion_tokens": 3344,
+  "total_tokens": 13314,
+  "proxy_v1_u_025c_1o": 13314,
+  "proxy_v2_u_010c_4o": 23346,
+  "scope1_v2_cost_units": 23346.0,
+  "wall_ms": 78061.0,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or compatible donor to reuse. The reported linear RMSE of 0.002862 is already below the 0.025 tolerance, so linear laws rank first. The observations cover only x0 \u2248 0.023\u20130.093; neither the joint origin nor a large-x0 tail is sampled. After accounting for x1, the response rises with x0 and shows slight downward curvature, with no evidence of oscillation. The nonlinear candidates test whether that curvature persists and make distinct predictions beyond the sampled range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive linear law through the joint origin may suffice over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as x0 and x1 jointly tend to zero.",
+          "regime": "Near the joint origin"
+        },
+        {
+          "expected_behavior": "Equal increments in x0 produce equal response increments at fixed x1.",
+          "regime": "Fixed x1, within the sampled x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline can improve the local linear fit without introducing curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At x1 = 0, the response extrapolates to the fitted c0 as x0 tends to zero.",
+          "regime": "Near x0 = 0 at fixed x1 = 0"
+        },
+        {
+          "expected_behavior": "The change in response per unit x1 is constant across low and high x0.",
+          "regime": "Matched x1 perturbations at different x0 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The slight decrease in x0 sensitivity may be the onset of exponential saturation, with an independent linear contribution from x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive fitted A, equal increments in x0 yield progressively smaller response increments.",
+          "regime": "Increasing x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "The response approaches the finite limit A + slope_b * x1 + c0.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "A * log1p(k_rate * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response provides a diminishing-sensitivity alternative that does not require a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive fitted A, the response rises with x0 while its slope decreases.",
+          "regime": "Increasing x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "At sufficiently large x0, successive doublings of x0 add approximately A * log(2) rather than approaching a finite response limit.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7f7e14b1b1dbe3a716a3a139d7ecb144715422c0465a686791d4596a95eab2dd",
+  "started_at_utc": "2026-11-29T20:18:42.113141+00:00",
+  "ended_at_utc": "2026-11-29T20:19:57.488986+00:00"
+}

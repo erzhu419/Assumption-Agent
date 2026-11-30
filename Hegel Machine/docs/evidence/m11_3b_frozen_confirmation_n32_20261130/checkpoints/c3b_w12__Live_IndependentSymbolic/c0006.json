@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "d4fe14420bf7405abc727097479bb443",
+  "run_id": "3b9e08e2e9abf7f7",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w12_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w12_d2",
+  "base_theory_sha256": "de468138e0f97858737c440ececfbff91e83613c6e8125373be2ae2d42d184ac",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3b9e08e2e9abf7f7_c0006_o5xu3r49",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d4fe14420bf7405abc727097479bb443",
+      "attempt_uuid": "ffffc51da7cf451aa9b7dfb197e24311",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w12_obs_05",
+      "base_theory_sha256": "de468138e0f97858737c440ececfbff91e83613c6e8125373be2ae2d42d184ac",
+      "request_sha256": "f5e00850e302031ee202591b47a1eea3e13a0a372c73d3b53382a1870bbd30c1",
+      "known_usage": {
+        "input_tokens": 14535,
+        "cached_input_tokens": 8064,
+        "output_tokens": 5476,
+        "scope1_v2_cost_units": 29181.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29181.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b0a3335ae7cc33c878fa6b26a194a7f8c4547f0610ab82ec5eed5fba7a64977c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w12__Live_IndependentSymbolic/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "70abbe3e827a990eba87b46927d216d24a5b79d07d68562759f6371842145d7a",
+  "mode": "live",
+  "prompt_tokens": 14535,
+  "uncached_prompt_tokens": 6471,
+  "cached_tokens": 8064,
+  "completion_tokens": 5476,
+  "total_tokens": 20011,
+  "proxy_v1_u_025c_1o": 13963,
+  "proxy_v2_u_010c_4o": 29181,
+  "scope1_v2_cost_units": 29181.4,
+  "wall_ms": 119413.52,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing guard excludes the negative-x0 observations, and the stored fit also overpredicts the far-right tail. The expanded data remain close to the validated prefix in the overlap, are nonzero near the origin, and show a single smooth minimum followed by a rising tail rather than oscillations or saturation. A scoped refit of the exponential-plus-drift law is the simplest test. The second candidate fits the minimum directly, and the third tests for an additional transient. Each guard covers both batches in the affected domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "de468138e0f97858737c440ececfbff91e83613c6e8125373be2ae2d42d184ac",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w12_d2_14"
+      ],
+      "domain": "c3b_w12_d2",
+      "proposed_expression": "A * (exp(-k_rate * x0) - 1.0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -2.31
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The wider regime is explained by the same exponential transient and linear drift with refitted coefficients. The transient and drift set the turning point without a separate shift parameter, and c0 is the nonzero response at x0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases steeply and remains convex, reaching about 26 at x0 = -2.30 and 3.20 near zero.",
+          "regime": "Negative extension and origin"
+        },
+        {
+          "expected_behavior": "One fit stays within RMSE 0.0012 on the historical batch and 0.0018 on the expanded batch.",
+          "regime": "Historical and expanded evidence"
+        },
+        {
+          "expected_behavior": "The curve has one minimum near x0 = 2.5, then rises toward a slope of about 0.24 per unit x0.",
+          "regime": "Turning point and positive tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "de468138e0f97858737c440ececfbff91e83613c6e8125373be2ae2d42d184ac",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w12_d2_14"
+      ],
+      "domain": "c3b_w12_d2",
+      "proposed_expression": "A * (exp(-k_rate * (x0 - phi)) - 1.0 + k_rate * (x0 - phi)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.6
+        ],
+        "phi": [
+          1.5,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -2.31
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Center the same single-transient law at its minimum. This parameterization fits the horizontal shift phi and the minimum level c0 directly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted shift lies near 2.5 and the fitted minimum level lies near 1.228, with zero slope there and positive curvature on both sides.",
+          "regime": "Neighborhood of the minimum"
+        },
+        {
+          "expected_behavior": "For positive fitted amplitude, curvature falls exponentially across the range at a single rate; systematic departures from that trend reject the single-transient law.",
+          "regime": "From the steep negative branch to the rising tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "de468138e0f97858737c440ececfbff91e83613c6e8125373be2ae2d42d184ac",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w12_d2_14"
+      ],
+      "domain": "c3b_w12_d2",
+      "proposed_expression": "A * (exp(-k_rate * x0) - 1.0) + A_fast * (exp(-2.0 * k_rate * x0) - 1.0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -2.31
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second, faster transient can account for systematic curvature residuals on the negative flank without replacing the positive-tail linear drift. Tying its rate to the primary rate adds only one coefficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If a faster transient is present, it removes a coherent curvature residual on the negative flank while keeping the historical batch within its tolerance. If its amplitude fits near zero, the single-transient law suffices.",
+          "regime": "Negative flank and historical overlap"
+        },
+        {
+          "expected_behavior": "Any extra curvature from the faster component decays at twice the primary rate; the far-right slope still approaches slope_b.",
+          "regime": "Large positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f5e00850e302031ee202591b47a1eea3e13a0a372c73d3b53382a1870bbd30c1",
+  "started_at_utc": "2026-11-29T19:49:54.236421+00:00",
+  "ended_at_utc": "2026-11-29T19:51:48.274241+00:00"
+}

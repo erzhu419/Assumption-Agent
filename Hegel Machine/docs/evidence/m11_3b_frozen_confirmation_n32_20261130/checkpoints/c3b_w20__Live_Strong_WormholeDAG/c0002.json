@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d8c4f444ef004933b512ff5691000269",
+  "run_id": "e2ebb650c5b9a518",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w20_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w20_d1",
+  "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e2ebb650c5b9a518_c0002_h1xy3wlg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d8c4f444ef004933b512ff5691000269",
+      "attempt_uuid": "e74d5a1f05e243b19ea44328a4236317",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w20_obs_01",
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "request_sha256": "e70cf3f1894cae3529187e818da3b4141bc6a08c47cbacc1bf903f097cc23fc0",
+      "known_usage": {
+        "input_tokens": 10296,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4372,
+        "scope1_v2_cost_units": 20526.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20526.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1a89c8c5125caafb771569659570fc0ad3c7a45ae124eea9c7ccb39d27904d7f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w20__Live_Strong_WormholeDAG/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "76a470e116c298f3d3ad61a9b9a39798fbb7eabdc37f4be83ef071c57ab14773",
+  "mode": "live",
+  "prompt_tokens": 10296,
+  "uncached_prompt_tokens": 2232,
+  "cached_tokens": 8064,
+  "completion_tokens": 4372,
+  "total_tokens": 14668,
+  "proxy_v1_u_025c_1o": 8620,
+  "proxy_v2_u_010c_4o": 20526,
+  "scope1_v2_cost_units": 20526.4,
+  "wall_ms": 97606.37,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain. The response rises as x3 increases and then falls, while x2 is fixed at 0.15. An affine donor cannot reproduce that turnover, and these probes cannot identify a separate x2 effect. The smallest-x3 response is near zero relative to the peak, but there is no observation at zero. Likewise, the last sample shows a decline but does not establish a tail baseline. The portfolio therefore tests a zero-intercept pulse first, then a pulse with a free baseline, and finally an oscillatory alternative with free phase and baseline. Near-origin and extended-range probes at fixed x2 can distinguish the alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_on * x3**2)) * exp(-k_decay * x3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_on",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_on": [
+          0.02,
+          20.0
+        ],
+        "k_decay": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A response that turns on quadratically, saturates, and then decays exponentially can explain the rise and fall without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with zero initial slope; halving a sufficiently small positive x3 reduces the response by approximately a factor of four.",
+          "regime": "x3 approaching zero at fixed x2"
+        },
+        {
+          "expected_behavior": "The response has a single maximum and then decays toward zero without a rebound.",
+          "regime": "x3 beyond the response maximum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_on * x3)) * exp(-k_decay * x3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_on",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_on": [
+          0.02,
+          12.0
+        ],
+        "k_decay": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A first-order turn-on with exponential decay and a free baseline is an alternative single-peak mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, with a nonzero initial slope if the pulse amplitude is nonzero.",
+          "regime": "x3 approaching zero at fixed x2"
+        },
+        {
+          "expected_behavior": "After its maximum, the response approaches the same c0 monotonically.",
+          "regime": "x3 well beyond the response maximum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A_s * exp(-k_decay * x3) * sin(omega * x3) + A_c * exp(-k_decay * x3) * cos(omega * x3) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_decay",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_decay": [
+          0.01,
+          4.0
+        ],
+        "omega": [
+          0.25,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A damped oscillation with free phase and baseline could account for the sampled turnover; the four probes do not establish that the response oscillates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 + A_c rather than being forced to start at zero or at the long-range baseline.",
+          "regime": "x3 approaching zero at fixed x2"
+        },
+        {
+          "expected_behavior": "The response repeatedly crosses c0, with successive crossings separated by pi divided by omega and an exponentially shrinking amplitude.",
+          "regime": "A dense x3 sweep extending beyond the observed range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e70cf3f1894cae3529187e818da3b4141bc6a08c47cbacc1bf903f097cc23fc0",
+  "started_at_utc": "2026-11-29T20:17:23.305768+00:00",
+  "ended_at_utc": "2026-11-29T20:18:56.850462+00:00"
+}

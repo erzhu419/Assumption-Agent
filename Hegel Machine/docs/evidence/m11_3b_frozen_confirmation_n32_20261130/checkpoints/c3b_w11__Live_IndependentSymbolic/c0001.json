@@ -1,0 +1,180 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "24233fb5dd6b42f8bb82665fd2e4fec2",
+  "run_id": "aed30322988736e6",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w11_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w11_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aed30322988736e6_c0001_w47lsl0t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "24233fb5dd6b42f8bb82665fd2e4fec2",
+      "attempt_uuid": "e7ba6fdc7b9844bcabd9086dccde2183",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w11_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "88bfc557e022a742b9aa0b73870335d311fdf495c0656cd14a8fefb03213c6d6",
+      "known_usage": {
+        "input_tokens": 9821,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1964,
+        "scope1_v2_cost_units": 10419.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10419.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d1deadfed99db7ffe5b14a1cdb2d9a364f75a6d23671135af1e1d9406d570b4c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w11__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "834c35ce7257f3690bf141a75061b3f12f7207f6c4995842ccd55deb665b76fd",
+  "mode": "live",
+  "prompt_tokens": 9821,
+  "uncached_prompt_tokens": 1757,
+  "cached_tokens": 8064,
+  "completion_tokens": 1964,
+  "total_tokens": 11785,
+  "proxy_v1_u_025c_1o": 5737,
+  "proxy_v2_u_010c_4o": 10419,
+  "scope1_v2_cost_units": 10419.4,
+  "wall_ms": 47889.99,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The domain has no active node or donor. The response is nearly linear over x0 = 0.022\u20130.054, with a reported linear-fit RMSE of 0.000006 against a tolerance of 0.0025. The negative response at the smallest inputs and the positive slope argue against forcing the fit through the origin. There are no large-x0 observations, so the affine law ranks first; a wider sweep would distinguish continued linear growth, saturation, and periodic reversal.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w11_d0",
+      "proposed_expression": "slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law with a free intercept explains the observed rise to well within tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Held-out points continue to rise at about 2.55 response units per unit of x0, with no resolvable curvature at the stated tolerance.",
+          "regime": "Within the observed interval"
+        },
+        {
+          "expected_behavior": "The response approaches a negative intercept rather than zero as x0 approaches zero.",
+          "regime": "Near x0 = 0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w11_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ],
+        "phi": [
+          -2.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed rise may be a short, nearly linear segment of a shifted saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps rising without reversing, but its slope eventually falls toward zero as the response approaches a finite plateau.",
+          "regime": "x0 well above the fitted transition"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w11_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A periodic response with a free baseline and phase can also appear nearly linear over a short rising segment.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The rising response reaches a turning point and then reverses, with subsequent oscillations centered on the fitted baseline.",
+          "regime": "A driver sweep extending over the fitted period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "88bfc557e022a742b9aa0b73870335d311fdf495c0656cd14a8fefb03213c6d6",
+  "started_at_utc": "2026-11-29T19:38:20.249092+00:00",
+  "ended_at_utc": "2026-11-29T19:39:06.902250+00:00"
+}

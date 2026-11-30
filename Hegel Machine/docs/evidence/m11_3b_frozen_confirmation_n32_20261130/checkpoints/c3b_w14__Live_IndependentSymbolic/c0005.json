@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f49abb70a9ca417dba50e04a4ac5a703",
+  "run_id": "faf4348def39c412",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w14_obs_04",
+  "step_index": 4,
+  "domain": "c3b_w14_d3",
+  "base_theory_sha256": "7c4d73cdef6b6d9366a4394ed7d240a47e69cd248c5a71875e5aff641c3b90c6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_faf4348def39c412_c0005_tpidrlbn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f49abb70a9ca417dba50e04a4ac5a703",
+      "attempt_uuid": "b594d25d81d04d4884735cd6d493664f",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w14_obs_04",
+      "base_theory_sha256": "7c4d73cdef6b6d9366a4394ed7d240a47e69cd248c5a71875e5aff641c3b90c6",
+      "request_sha256": "9cd1d9d259c488792f6629fde9ac3c2e97037281d422aeb8bf080c7e13560e82",
+      "known_usage": {
+        "input_tokens": 12928,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1671,
+        "scope1_v2_cost_units": 12354.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12354.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9537d71a4b23639f3a29a17fbfbf8e99f1a45142a9eec60b394ce977e97b3f00",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w14__Live_IndependentSymbolic/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1aec8b43449db2b2cd18aa0928fdb1ea507fe5aa34d234f71e8f8598b3c39ace",
+  "mode": "live",
+  "prompt_tokens": 12928,
+  "uncached_prompt_tokens": 4864,
+  "cached_tokens": 8064,
+  "completion_tokens": 1671,
+  "total_tokens": 14599,
+  "proxy_v1_u_025c_1o": 8551,
+  "proxy_v2_u_010c_4o": 12354,
+  "scope1_v2_cost_units": 12354.4,
+  "wall_ms": 40409.51,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has no active node, but its 16 observations follow the same decreasing, upward-curving trend as the three preceding domains over their overlapping ranges. Historical responses near zero are about 3.15, ruling out a zero-intercept law. The response is still falling at the highest observed x0, so the measurements do not directly establish the asymptote. With Unify unavailable, the portfolio tests a fixed plateau first, then an affine drift with a free transient amplitude, and finally the prior domains' bounded-shift parameterization. The last two share the same functional form for positive transient amplitudes; the last retains the prior bounds as a check on transfer.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7c4d73cdef6b6d9366a4394ed7d240a47e69cd248c5a71875e5aff641c3b90c6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w14_d3",
+      "proposed_expression": "exp(k_rate * (phase_x - x0)) + c0",
+      "linear_parameters": [
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phase_x"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "phase_x": [
+          -2.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether exponential relaxation toward a fixed plateau is sufficient over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases, and the magnitude of its slope decays at a constant exponential rate.",
+          "regime": "Observed interval, 0.135 <= x0 <= 1.056"
+        },
+        {
+          "expected_behavior": "The response approaches a constant plateau from above without turning upward.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7c4d73cdef6b6d9366a4394ed7d240a47e69cd248c5a71875e5aff641c3b90c6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w14_d3",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test exponential relaxation toward a drifting baseline, with a free transient amplitude and only one nonlinear fit parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains finite and nonzero, consistent with the overlapping historical observations.",
+          "regime": "Near x0 = 0"
+        },
+        {
+          "expected_behavior": "Subtracting the fitted affine baseline leaves a single decaying exponential.",
+          "regime": "Within and beyond the observed interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7c4d73cdef6b6d9366a4394ed7d240a47e69cd248c5a71875e5aff641c3b90c6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w14_d3",
+      "proposed_expression": "exp(k_rate * (phase_x - x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phase_x"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "phase_x": [
+          -2.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Refit the prior domains' shifted exponential with affine drift, retaining its positive transient and bounded shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The local fit reproduces the declining, upward-curving response with RMSE no greater than 0.0012.",
+          "regime": "Current observation"
+        },
+        {
+          "expected_behavior": "The response approaches its fitted affine baseline from above. If the drift slope is positive as in the prior domains, the decline eventually reverses.",
+          "regime": "Beyond the measured interval"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9cd1d9d259c488792f6629fde9ac3c2e97037281d422aeb8bf080c7e13560e82",
+  "started_at_utc": "2026-11-29T20:02:00.540175+00:00",
+  "ended_at_utc": "2026-11-29T20:02:39.620149+00:00"
+}

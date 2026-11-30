@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "703bff686a11488381e5371e6a4d1b8c",
+  "run_id": "b071b56ccde69534",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w31_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w31_d0",
+  "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b071b56ccde69534_c0002_agw7dx1h",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "703bff686a11488381e5371e6a4d1b8c",
+      "attempt_uuid": "eccff547da06449389e94ff60029f3f9",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w31_obs_01",
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "request_sha256": "07c42ba0ffab39cf73dabd1a26f9b7f2059a0f80b9a2dfb3ad6b269354a7e6c3",
+      "known_usage": {
+        "input_tokens": 11056,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3503,
+        "scope1_v2_cost_units": 17810.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17810.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a5aed430148d49c471ab40ddd12c2c5cc6e1d3e7695b7f527cd596d6ebf4898c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w31__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfd73f9d0385ca4587e43534a140ec6507ced375f8a7429faa6eed007c37c040",
+  "mode": "live",
+  "prompt_tokens": 11056,
+  "uncached_prompt_tokens": 2992,
+  "cached_tokens": 8064,
+  "completion_tokens": 3503,
+  "total_tokens": 14559,
+  "proxy_v1_u_025c_1o": 8511,
+  "proxy_v2_u_010c_4o": 17810,
+  "scope1_v2_cost_units": 17810.4,
+  "wall_ms": 81831.46,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical low-x observations support a precise local line with a nonzero intercept near 0.25. The new batch rises smoothly and flattens near 2.65, so the linear extrapolation fails systematically rather than through noise. All three candidates retain a baseline and a horizontal shift. Their guards leave the validated low-x regime unchanged, and their exponential, power-law, and potentially drifting tails give distinct tests beyond the observed range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w31_d0_1"
+      ],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "phi": [
+          -1.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15841285
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new regime follows a shifted tanh saturation law with an affine baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with decreasing slope and approaches a plateau near 2.65.",
+          "regime": "Held-out observations within and just above the sampled range"
+        },
+        {
+          "expected_behavior": "At large x0 the remaining distance to the plateau decays exponentially.",
+          "regime": "Measurements beyond x0 = 3.04"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w31_d0_1"
+      ],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * tanh(k_rate * log1p(rate_w * x0) / rate_w + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "rate_w"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "phi": [
+          -1.5,
+          1.5
+        ],
+        "rate_w": [
+          0.005,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15841285
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic driver can produce similar saturation over the observed range but a slower approach to the plateau farther out.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains monotone and bounded, but the distance to the plateau eventually decays as a power of x0 rather than exponentially.",
+          "regime": "Extended measurements at large x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w31_d0_1"
+      ],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0 + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "phi": [
+          -1.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15841285
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The apparent plateau may be a saturating component superposed on a weak linear background.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the tanh component has saturated, the slope approaches slope_b. A tail slope indistinguishable from zero does not support adding the drift term.",
+          "regime": "Extended measurements at large x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "07c42ba0ffab39cf73dabd1a26f9b7f2059a0f80b9a2dfb3ad6b269354a7e6c3",
+  "started_at_utc": "2026-11-29T21:04:57.882281+00:00",
+  "ended_at_utc": "2026-11-29T21:06:16.830038+00:00"
+}

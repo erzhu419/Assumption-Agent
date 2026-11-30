@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f6e9cc94140249b78a44c1017c5dad0b",
+  "run_id": "e9326f8536c17fd8",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w01_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w01_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e9326f8536c17fd8_c0001_sa_7myi4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f6e9cc94140249b78a44c1017c5dad0b",
+      "attempt_uuid": "dcf1aa79dd734c0b804b50de00aeaa70",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w01_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "aec865fc162b165e079a8edaecc438a34e2a714083a9c08a174e973d1ce9011b",
+      "known_usage": {
+        "input_tokens": 9494,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4684,
+        "scope1_v2_cost_units": 20972.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20972.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4d17c118af0389c2da1f21e0e2f13cddc46de79e11f46c784a1f37485748dadb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w01_c0__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "20c975c737355315c90ee8fad739b94579b93b2f7824c688ceb800e377523336",
+  "mode": "live",
+  "prompt_tokens": 9494,
+  "uncached_prompt_tokens": 1430,
+  "cached_tokens": 8064,
+  "completion_tokens": 4684,
+  "total_tokens": 14178,
+  "proxy_v1_u_025c_1o": 8130,
+  "proxy_v2_u_010c_4o": 20972,
+  "scope1_v2_cost_units": 20972.4,
+  "wall_ms": 104773.76,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The four rows show a decline followed by a rebound as x3 increases, but the rebound coincides with the largest change in x2. There is no joint-origin measurement to justify forcing a zero intercept, and the last row does not establish a large-x3 asymptote. With no donor or historical observations, the portfolio tests local curvature and interaction first, then contrasts bounded relaxation with a phase-flexible wave. Fixed-feature sweeps would distinguish these explanations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "gain_x2 * x2 + slope_x3 * x3 + curv_x3 * x3**2 + c0",
+      "linear_parameters": [
+        "gain_x2",
+        "slope_x3",
+        "curv_x3",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant x2 effect and a convex x3 response can account for the apparent rebound without requiring the x3 response itself to reverse within the measured range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, y decreases with x3 over the observed range, but the slope becomes less negative.",
+          "regime": "Sweep x3 from approximately 0.14 to 1.37 at fixed x2."
+        },
+        {
+          "expected_behavior": "The same increment in x2 produces the same change in y at every x3.",
+          "regime": "Repeat an x2 sweep at two distinct x3 levels."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "gain_x2 * x2 + gain_x3 * x3 + gain_cross * x2 * x3 + c0",
+      "linear_parameters": [
+        "gain_x2",
+        "gain_x3",
+        "gain_cross",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rebound could instead reflect an x2 effect that changes with x3, without requiring curvature in either fixed-feature sweep.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, the response is a straight line in x3; that line's slope changes with the chosen x2 level.",
+          "regime": "Sweep x3 at each of two fixed x2 levels."
+        },
+        {
+          "expected_behavior": "The fitted x2 slope is smaller at low x3 than at high x3.",
+          "regime": "Compare fixed-x3 sweeps near the low and high ends of the observed x3 range."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + gain_x2 * x2 + c0",
+      "linear_parameters": [
+        "A",
+        "gain_x2",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The x3 contribution could be a monotone relaxation toward a finite plateau, with x2 shifting the response additively.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau without reversing, and equal successive increases in x3 produce geometrically shrinking changes in y.",
+          "regime": "Extend the x3 sweep beyond 1.37 while holding x2 fixed."
+        },
+        {
+          "expected_behavior": "The two response curves differ by a constant vertical offset.",
+          "regime": "Repeat the x3 sweep at a second fixed x2 value."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c0_d1",
+      "proposed_expression": "A_s * sin(omega * x3) + A_c * cos(omega * x3) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sampled trough could be part of an offset, phase-shifted oscillation in x3 rather than a consequence of changing x2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The trough recurs with spacing 2*pi/omega, with a peak halfway between consecutive troughs.",
+          "regime": "Sample densely across the observed trough and extend the x3 sweep by one fitted period."
+        },
+        {
+          "expected_behavior": "Changing x2 does not systematically change y.",
+          "regime": "Sweep x2 while holding x3 fixed."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "aec865fc162b165e079a8edaecc438a34e2a714083a9c08a174e973d1ce9011b",
+  "started_at_utc": "2026-11-29T20:59:04.980130+00:00",
+  "ended_at_utc": "2026-11-29T21:00:45.366013+00:00"
+}

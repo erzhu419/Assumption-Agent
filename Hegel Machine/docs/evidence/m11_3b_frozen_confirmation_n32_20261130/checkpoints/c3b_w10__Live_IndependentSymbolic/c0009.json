@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 9,
+  "call_uuid": "ce0ce0af9df242538899d214f3255ce0",
+  "run_id": "925acac80d25126d",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w10_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w10_d2",
+  "base_theory_sha256": "043991cece8f0e0d50613f6d005b241b4fb150ea29eded0162e0daa7f17f4a9c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_925acac80d25126d_c0009_37lljq10",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ce0ce0af9df242538899d214f3255ce0",
+      "attempt_uuid": "c80a91ed4e0f40138f577bd141f74359",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w10_obs_05",
+      "base_theory_sha256": "043991cece8f0e0d50613f6d005b241b4fb150ea29eded0162e0daa7f17f4a9c",
+      "request_sha256": "ef7852f3cdb4179907eb077fde6fcc8b8f19aa7d7c6c265795cad11547e370fc",
+      "known_usage": {
+        "input_tokens": 14396,
+        "cached_input_tokens": 8064,
+        "output_tokens": 5300,
+        "scope1_v2_cost_units": 28338.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28338.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "604d909b659266e8d1ef6edbd7492edca49a2236508e394c01269d32ea84a3c7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w10__Live_IndependentSymbolic/c0009_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "071dd62cb22e959127a96ba9c7d294b791540f102f9ed5bd6ca688be48534893",
+  "mode": "live",
+  "prompt_tokens": 14396,
+  "uncached_prompt_tokens": 6332,
+  "cached_tokens": 8064,
+  "completion_tokens": 5300,
+  "total_tokens": 19696,
+  "proxy_v1_u_025c_1o": 13648,
+  "proxy_v2_u_010c_4o": 28338,
+  "scope1_v2_cost_units": 28338.4,
+  "wall_ms": 117572.35,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response remains monotone and saturating, but the active node approaches an upper plateau of about 3.252 while the new data level off near 3.223. The near-origin observations imply a nonzero response of about 0.219 at x0 = 0, so all candidates retain an affine baseline and allow a horizontal shift. The tail-only branch tests whether the dominant discrepancy can be resolved without changing any validated historical prediction. The wider branches test whether one smooth curve can cover both extensions of the sampled range while keeping the historical overlap within tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "043991cece8f0e0d50613f6d005b241b4fb150ea29eded0162e0daa7f17f4a9c",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w10_d2_15"
+      ],
+      "domain": "c3b_w10_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.2
+        ],
+        "phi": [
+          -0.15,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 1.1
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Recalibrate only the upper tail, starting beyond the last validated x0 in this domain. This preserves the historical predictions exactly and targets the largest residuals.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The existing node's predictions are unchanged on every historical row in this domain.",
+          "regime": "Historical interval, x0 from 0.128 to 1.0583"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near 3.223 from below. The combined prediction must meet the 0.0018 RMSE tolerance on the full current batch, including rows below the guard.",
+          "regime": "Current batch, with the new branch active at x0 >= 1.1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "043991cece8f0e0d50613f6d005b241b4fb150ea29eded0162e0daa7f17f4a9c",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w10_d2_15"
+      ],
+      "domain": "c3b_w10_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.2
+        ],
+        "phi": [
+          -0.15,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.17482447
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single recalibrated tanh covers both newly sampled ends of the response without a switch inside the current observation range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve passes near y = 0.219 at x0 = 0, rises monotonically, and flattens near y = 3.223 at large positive x0.",
+          "regime": "Full current observation range"
+        },
+        {
+          "expected_behavior": "The recalibrated curve remains within the historical RMSE tolerance of 0.0025 without relying on a branch switch.",
+          "regime": "Historical overlap, x0 from 0.128 to 1.0583"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "043991cece8f0e0d50613f6d005b241b4fb150ea29eded0162e0daa7f17f4a9c",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w10_d2_15"
+      ],
+      "domain": "c3b_w10_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + B_shape * tanh(k_rate * x0 + phi)**3 + c0",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "B_shape"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.2
+        ],
+        "phi": [
+          -0.15,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.17482447
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic correction in the bounded tanh response lets the central slope and shoulder curvature vary relative to the plateau, without introducing tail drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If a single tanh leaves systematic residuals on the shoulders, the cubic term reduces them while preserving the historical fit. If it does not, the extra term is unwarranted.",
+          "regime": "Transition and historical overlap"
+        },
+        {
+          "expected_behavior": "The positive tail levels off at c0 + A + B_shape rather than developing a persistent slope.",
+          "regime": "Large positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ef7852f3cdb4179907eb077fde6fcc8b8f19aa7d7c6c265795cad11547e370fc",
+  "started_at_utc": "2026-11-29T23:19:38.189102+00:00",
+  "ended_at_utc": "2026-11-29T23:21:28.819219+00:00"
+}

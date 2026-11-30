@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f06141670dee446e8dc7202460f9b420",
+  "run_id": "e82107bc5a3a7a2f",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w02_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w02_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e82107bc5a3a7a2f_c0001_wbn7jcl2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f06141670dee446e8dc7202460f9b420",
+      "attempt_uuid": "adc836e6fe20462ead37651dbe5f8406",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "2646ea34ed106c3904b155cd71cc9d863704e02307343175c468ca2188af0e24",
+      "known_usage": {
+        "input_tokens": 10767,
+        "cached_input_tokens": 0,
+        "output_tokens": 3532,
+        "scope1_v2_cost_units": 24895.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24895.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2045a2c93c293474eb36947ac3ea23e590c6f2ceb08ea3c3e34667346d735203",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w02__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0f30b55f35ea58892d3d6301a08baa885601369a2903059563f5bb0275248225",
+  "mode": "live",
+  "prompt_tokens": 10767,
+  "uncached_prompt_tokens": 10767,
+  "cached_tokens": 0,
+  "completion_tokens": 3532,
+  "total_tokens": 14299,
+  "proxy_v1_u_025c_1o": 14299,
+  "proxy_v2_u_010c_4o": 24895,
+  "scope1_v2_cost_units": 24895.0,
+  "wall_ms": 78221.03,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active node or compatible donor is available, so the candidates are local specializations. The response is already positive near x0 = 0. At larger x0, the swings shrink, and correcting for the apparent x1 contribution suggests a negative oscillation center rather than a zero baseline. The roughly three-unit spacing between troughs supports a single damped mode. All candidates therefore retain an offset and phase freedom. The two extensions separately test whether residual structure comes from changing x1 sensitivity or baseline drift.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          0.6
+        ],
+        "omega": [
+          1.7,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a single exponentially damped mode with a constant baseline and an additive linear effect of x1. Independent sine and cosine weights allow a nonzero phase.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After adjusting for x1, successive troughs are about 3 units apart and their deviations from the baseline shrink by roughly the same factor each cycle.",
+          "regime": "At fixed x1 over the observed x0 range and into the next cycle."
+        },
+        {
+          "expected_behavior": "Changing x1 shifts the response by the same amount per unit change at every x0, without changing the oscillation phase.",
+          "regime": "Paired measurements at the same x0 and different x1, early and late in the record."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0) + gain_b * x1) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "gain_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          0.6
+        ],
+        "omega": [
+          1.7,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The x1 response may have a transient component that decays at the same rate as the oscillation, in addition to a persistent linear effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference in x1 sensitivity between early and late measurements decays exponentially toward a constant sensitivity, rather than oscillating with phase.",
+          "regime": "Repeat paired x1 measurements at several fixed x0 values."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + slope_b * x1 + drift_b * x0 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "drift_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          0.6
+        ],
+        "omega": [
+          1.7,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A damped mode with constant x1 sensitivity may instead oscillate around a baseline that drifts linearly with x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the damped oscillation and the x1 contribution, the baseline changes by the same amount in each equal-length x0 interval.",
+          "regime": "Held-out late cycles measured at comparable x1."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2646ea34ed106c3904b155cd71cc9d863704e02307343175c468ca2188af0e24",
+  "started_at_utc": "2026-11-29T19:04:19.723149+00:00",
+  "ended_at_utc": "2026-11-29T19:05:34.453428+00:00"
+}

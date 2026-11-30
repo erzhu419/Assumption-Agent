@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "80cfd255459f4f1ba85e5275b400f688",
+  "run_id": "6225c351515cbc43",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w03_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w03_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6225c351515cbc43_c0003__v8257r0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "80cfd255459f4f1ba85e5275b400f688",
+      "attempt_uuid": "d66d08efb732463295e9bad994687749",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w03_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f12d2fddeea1ecc75feb464b0333bbf5b24fee4559e740acf3822a7d48ddfb5c",
+      "known_usage": {
+        "input_tokens": 10768,
+        "cached_input_tokens": 0,
+        "output_tokens": 2897,
+        "scope1_v2_cost_units": 22356.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22356.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "498aae7f2438b67d4c47e8086b5a050b4365346eaed768bb3b316b15a2053438",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w03_c1__Live_FullHegel/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f737524d96347aa226b87d68dcfe3427ec4f54825ba2f7193874fe40b8dffedf",
+  "mode": "live",
+  "prompt_tokens": 10768,
+  "uncached_prompt_tokens": 10768,
+  "cached_tokens": 0,
+  "completion_tokens": 2897,
+  "total_tokens": 13665,
+  "proxy_v1_u_025c_1o": 13665,
+  "proxy_v2_u_010c_4o": 22356,
+  "scope1_v2_cost_units": 22356.0,
+  "wall_ms": 73469.38,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or compatible donor. The observations change sign irregularly, the reported split score supplies no evidence for a branch, and the largest-x0 rows do not establish a decaying tail. The near-origin rows vary in x1 and do not justify forcing a zero intercept or fixed phase. These candidates test three distinct explanations for the apparent fluctuations: an x0-only oscillation, an x1-dependent baseline, and an x1-dependent phase. None is established by inspection; reject any candidate that fails the 0.035 RMSE threshold.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w03_c1_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.1,
+          26.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a single oscillation in x0 accounts for the observations without any dependence on x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x0, changing x1 does not change the predicted response.",
+          "regime": "Replicated x0 with varied x1"
+        },
+        {
+          "expected_behavior": "Successive maxima are separated by 2*pi/omega, and the cycle mean is c0.",
+          "regime": "Dense sweep in x0 at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w03_c1_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.1,
+          26.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether x1 shifts the baseline of an x0 oscillation without changing its phase.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between two x1 settings is slope_b times their difference and is independent of x0.",
+          "regime": "Matched x0 sweeps at two fixed x1 settings"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w03_c1_d0",
+      "proposed_expression": "A_s * sin(omega * x0 + phase_rate * x1) + A_c * cos(omega * x0 + phase_rate * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "phase_rate"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.1,
+          26.0
+        ],
+        "phase_rate": [
+          -16.0,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether x1 shifts the phase of the oscillation rather than its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing x1 by delta shifts each tracked maximum in x0 by -(phase_rate/omega)*delta, without changing the peak height or cycle mean.",
+          "regime": "Matched x0 sweeps at two fixed x1 settings"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f12d2fddeea1ecc75feb464b0333bbf5b24fee4559e740acf3822a7d48ddfb5c",
+  "started_at_utc": "2026-11-29T23:07:19.242659+00:00",
+  "ended_at_utc": "2026-11-29T23:08:29.320635+00:00"
+}

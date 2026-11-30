@@ -1,0 +1,286 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "f9ed1edc42ef401086c699aced30466e",
+  "run_id": "8b7aaa66d2bc6179",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w00_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w00_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b7aaa66d2bc6179_c0004_9n_ilej1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f9ed1edc42ef401086c699aced30466e",
+      "attempt_uuid": "468ffd1eb5f34cafa732b8a602a2a607",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w00_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e00e1e220e07a63e760901498ac6c5055282bee4addacfe2b389ad9924e4e326",
+      "known_usage": {
+        "input_tokens": 10774,
+        "cached_input_tokens": 8064,
+        "output_tokens": 13071,
+        "scope1_v2_cost_units": 55800.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 55800.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80cf1b3e3c83b14f963075abd4078f9d1b29443daf6397137baceca6c042555b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w00_c1__Live_FullHegel/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d451578c1a20d588c6f23a88d51480ac33afa86d543f4f636dc7abb8a958def",
+  "mode": "live",
+  "prompt_tokens": 10774,
+  "uncached_prompt_tokens": 2710,
+  "cached_tokens": 8064,
+  "completion_tokens": 13071,
+  "total_tokens": 23845,
+  "proxy_v1_u_025c_1o": 17797,
+  "proxy_v2_u_010c_4o": 55800,
+  "scope1_v2_cost_units": 55800.4,
+  "wall_ms": 285309.59,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response repeatedly changes sign, and some nearby input pairs differ in y by more than one unit. The earliest observations do not establish a zero intercept, and the tail still oscillates, so all candidates retain an offset and free phase. There is no active node or donor. The portfolio tests separability first, then two-dimensional wavevectors, and finally two distinct explanations for changing local spacing: coupling to x1 and phase drift along x0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d0",
+      "proposed_expression": "A_s * sin(omega_a * x0) + A_c * cos(omega_a * x0) + B_s * sin(omega_b * x1) + B_c * cos(omega_b * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_a",
+        "omega_b"
+      ],
+      "parameter_constraints": {
+        "omega_a": [
+          0.1,
+          28.0
+        ],
+        "omega_b": [
+          0.1,
+          32.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is the sum of independent oscillations in x0 and x1, with a free baseline and phase for each oscillation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The change in y between two fixed x0 values is the same at every x1.",
+          "regime": "Repeated x0 sweeps at different fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d0",
+      "proposed_expression": "A_s * sin(omega_a * x0 + eta_a * x1) + A_c * cos(omega_a * x0 + eta_a * x1) + B_s * sin(omega_b * x0 + eta_b * x1) + B_c * cos(omega_b * x0 + eta_b * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_a",
+        "eta_a",
+        "omega_b",
+        "eta_b"
+      ],
+      "parameter_constraints": {
+        "omega_a": [
+          0.0,
+          28.0
+        ],
+        "eta_a": [
+          -32.0,
+          32.0
+        ],
+        "omega_b": [
+          0.0,
+          28.0
+        ],
+        "eta_b": [
+          -32.0,
+          32.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two waves with constant wavevectors account for rapid changes and slower variation through superposition.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing x1 shifts each component's phase but leaves its x0 frequency unchanged.",
+          "regime": "Dense x0 sweeps at several fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d0",
+      "proposed_expression": "A_s * sin(omega_a * x0 + eta_a * x1 + mix_rate * x0 * x1) + A_c * cos(omega_a * x0 + eta_a * x1 + mix_rate * x0 * x1) + B_s * sin(omega_b * x0 + eta_b * x1) + B_c * cos(omega_b * x0 + eta_b * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_a",
+        "eta_a",
+        "mix_rate",
+        "omega_b",
+        "eta_b"
+      ],
+      "parameter_constraints": {
+        "omega_a": [
+          0.0,
+          28.0
+        ],
+        "eta_a": [
+          -32.0,
+          32.0
+        ],
+        "mix_rate": [
+          -12.0,
+          12.0
+        ],
+        "omega_b": [
+          0.0,
+          28.0
+        ],
+        "eta_b": [
+          -32.0,
+          32.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The secondary feature changes the x0 frequency of one wave rather than merely shifting its phase.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One component's x0 phase slope varies linearly with x1, while the other component's slope remains fixed.",
+          "regime": "Dense x0 sweeps with x1 held at several distinct levels"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c1_d0",
+      "proposed_expression": "A_s * sin(omega_a * x0 + eta_a * x1 + chirp_rate * x0**2) + A_c * cos(omega_a * x0 + eta_a * x1 + chirp_rate * x0**2) + B_s * sin(omega_b * x0 + eta_b * x1) + B_c * cos(omega_b * x0 + eta_b * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_a",
+        "eta_a",
+        "chirp_rate",
+        "omega_b",
+        "eta_b"
+      ],
+      "parameter_constraints": {
+        "omega_a": [
+          0.0,
+          28.0
+        ],
+        "eta_a": [
+          -32.0,
+          32.0
+        ],
+        "chirp_rate": [
+          -4.0,
+          4.0
+        ],
+        "omega_b": [
+          0.0,
+          28.0
+        ],
+        "eta_b": [
+          -32.0,
+          32.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One wave has a quadratic phase in x0, so its local frequency drifts even when x1 is held fixed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One component's signed local frequency varies linearly with x0, with the same drift at every fixed x1.",
+          "regime": "Early and late intervals of dense x0 sweeps at multiple fixed x1 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e00e1e220e07a63e760901498ac6c5055282bee4addacfe2b389ad9924e4e326",
+  "started_at_utc": "2026-11-29T23:23:56.755816+00:00",
+  "ended_at_utc": "2026-11-29T23:28:28.064980+00:00"
+}

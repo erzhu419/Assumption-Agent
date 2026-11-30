@@ -1,0 +1,167 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "adbe27dbea544537ab9d46b960c5e217",
+  "run_id": "5828c5384f8f5f3f",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w19_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w19_d0",
+  "base_theory_sha256": "1aa680e46fd3568bed8723a8d9b11f4ccd5fe6aadc4fbc6834138eea7f7303ee",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5828c5384f8f5f3f_c0003_yg3s6oxv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "adbe27dbea544537ab9d46b960c5e217",
+      "attempt_uuid": "30dc81c93d1f4b91912783fdedb7743b",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w19_obs_02",
+      "base_theory_sha256": "1aa680e46fd3568bed8723a8d9b11f4ccd5fe6aadc4fbc6834138eea7f7303ee",
+      "request_sha256": "77ec51162923a1e15446027b8d4be47888174df2ac806bb6f1ac0056f1fbaa66",
+      "known_usage": {
+        "input_tokens": 12276,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2141,
+        "scope1_v2_cost_units": 13582.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13582.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "41f8c4d29105f3b1c73fb793c9108d926bcc26ac4e93178e3612b6d7dfb81c9e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w19__Live_Strong_WormholeDAG/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06fd599aa1980c0ad775599dd0a20a338641cf080478a91d338e29e17b98ad0e",
+  "mode": "live",
+  "prompt_tokens": 12276,
+  "uncached_prompt_tokens": 4212,
+  "cached_tokens": 8064,
+  "completion_tokens": 2141,
+  "total_tokens": 14417,
+  "proxy_v1_u_025c_1o": 8369,
+  "proxy_v2_u_010c_4o": 13582,
+  "scope1_v2_cost_units": 13582.4,
+  "wall_ms": 52560.57,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Subtracting the historical x1 contribution reveals an oscillation with nearly regular peak spacing and markedly shrinking amplitude. The response near the origin is nonzero, and the late corrected values do not establish a zero baseline, so both candidates retain a free phase and an offset. The guard starts at the first new x0 value to preserve the validated small-x0 branch. The drift term is a backup to test whether the oscillation's center moves systematically.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1aa680e46fd3568bed8723a8d9b11f4ccd5fe6aadc4fbc6834138eea7f7303ee",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w19_d0_1"
+      ],
+      "domain": "c3b_w19_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + c0 + beta * x1",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0",
+        "beta"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.08,
+          0.75
+        ],
+        "omega": [
+          1.75,
+          2.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.13374174
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In the expanded x0 regime, the response is a damped oscillation with a constant baseline and an additive linear x1 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, successive peaks are about 3.1 x0 units apart, and their heights above the baseline shrink to roughly 36% of the previous peak height.",
+          "regime": "Repeated cycles at fixed x1"
+        },
+        {
+          "expected_behavior": "The response converges to c0 + beta * x1 as the oscillation decays.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "1aa680e46fd3568bed8723a8d9b11f4ccd5fe6aadc4fbc6834138eea7f7303ee",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w19_d0_1"
+      ],
+      "domain": "c3b_w19_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + c0 + beta * x1 + slope_b * x0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0",
+        "beta",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.08,
+          0.75
+        ],
+        "omega": [
+          1.75,
+          2.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.13374174
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A damped oscillation with an additive x1 effect may ride on a slowly drifting baseline rather than a constant one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the fitted oscillation and x1 contribution, the residual baseline has a reproducible linear trend in x0.",
+          "regime": "Held-out cycles spanning the expanded x0 range"
+        },
+        {
+          "expected_behavior": "Once the oscillations become small, the mean response retains slope slope_b rather than leveling off.",
+          "regime": "Beyond the observed x0 range at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "77ec51162923a1e15446027b8d4be47888174df2ac806bb6f1ac0056f1fbaa66",
+  "started_at_utc": "2026-11-29T20:13:43.294030+00:00",
+  "ended_at_utc": "2026-11-29T20:14:33.178720+00:00"
+}

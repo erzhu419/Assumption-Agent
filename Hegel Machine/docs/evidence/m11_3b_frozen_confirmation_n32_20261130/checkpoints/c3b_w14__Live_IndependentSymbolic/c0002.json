@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "003b7fd7e675497787c05069648ed2ec",
+  "run_id": "faf4348def39c412",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w14_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w14_d0",
+  "base_theory_sha256": "61199ab81579f229963dfebcefa9b142f86b23e48796883a5b1762c61bd51f6a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_faf4348def39c412_c0002_vlo1fig7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "003b7fd7e675497787c05069648ed2ec",
+      "attempt_uuid": "2c45be3eba3b4fcb80741321063c0629",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w14_obs_01",
+      "base_theory_sha256": "61199ab81579f229963dfebcefa9b142f86b23e48796883a5b1762c61bd51f6a",
+      "request_sha256": "07f8587f673539f01b8d6e6bebf1c3f91501ed864a0e619127c9ab6ba7ef5b51",
+      "known_usage": {
+        "input_tokens": 10821,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3889,
+        "scope1_v2_cost_units": 19119.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19119.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ebc40a42082fff1ad3ac9e0bec8087cbfb62f4bd4528f5f99a4f8af87c93458b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w14__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7c29bb1bc9b272e15c1a69b8df78dde72b7ba7347e0626629227406e4b08b2d9",
+  "mode": "live",
+  "prompt_tokens": 10821,
+  "uncached_prompt_tokens": 2757,
+  "cached_tokens": 8064,
+  "completion_tokens": 3889,
+  "total_tokens": 14710,
+  "proxy_v1_u_025c_1o": 8662,
+  "proxy_v2_u_010c_4o": 19119,
+  "scope1_v2_cost_units": 19119.4,
+  "wall_ms": 86112.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical branch fits the near-origin data, where y is about 3.1, so a zero-intercept extension is not justified. In the disjoint new interval, y decreases from 2.93 to 1.53 and its slope becomes progressively less negative, but the tail is still descending. The ranked tests distinguish a fixed baseline, a drifting baseline, and a local cubic without assuming the observed tail has reached an asymptote. All guards begin at the first new observation and leave the historical branch intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "61199ab81579f229963dfebcefa9b142f86b23e48796883a5b1762c61bd51f6a",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w14_d0_1"
+      ],
+      "domain": "c3b_w14_d0",
+      "proposed_expression": "exp(k_rate * (phase_x - x0)) + c0",
+      "linear_parameters": [
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phase_x"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "phase_x": [
+          -2.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.11090861
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a single exponential relaxation toward a nonzero baseline explains the new regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases and flattens; the magnitude of its slope falls by the same factor over equal increments of x0.",
+          "regime": "Current guarded interval"
+        },
+        {
+          "expected_behavior": "The response continues to decrease toward c0 without turning upward.",
+          "regime": "Larger x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "61199ab81579f229963dfebcefa9b142f86b23e48796883a5b1762c61bd51f6a",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w14_d0_1"
+      ],
+      "domain": "c3b_w14_d0",
+      "proposed_expression": "exp(k_rate * (phase_x - x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phase_x"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "phase_x": [
+          -2.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.11090861
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the transient relaxes toward a drifting baseline rather than a fixed plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The raw slope does not decay at a constant fractional rate, but the slope after subtracting slope_b does.",
+          "regime": "Current guarded interval"
+        },
+        {
+          "expected_behavior": "The slope approaches slope_b; a positive fitted slope_b predicts an eventual minimum and upturn.",
+          "regime": "Beyond the observed upper edge"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "61199ab81579f229963dfebcefa9b142f86b23e48796883a5b1762c61bd51f6a",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w14_d0_1"
+      ],
+      "domain": "c3b_w14_d0",
+      "proposed_expression": "A * (x0 - phase_x)**3 + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "phase_x"
+      ],
+      "parameter_constraints": {
+        "phase_x": [
+          0.5,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.11090861
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use a shifted cubic as a local alternative that does not assume exponential relaxation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases and flattens, with positive curvature that declines linearly with x0 rather than exponentially.",
+          "regime": "Held-out points within the current guarded interval"
+        },
+        {
+          "expected_behavior": "If the cubic remains valid up to the fitted phase_x, the curvature reaches zero there.",
+          "regime": "Measurements near the fitted phase_x"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "07f8587f673539f01b8d6e6bebf1c3f91501ed864a0e619127c9ab6ba7ef5b51",
+  "started_at_utc": "2026-11-29T19:59:17.286335+00:00",
+  "ended_at_utc": "2026-11-29T20:00:39.423603+00:00"
+}

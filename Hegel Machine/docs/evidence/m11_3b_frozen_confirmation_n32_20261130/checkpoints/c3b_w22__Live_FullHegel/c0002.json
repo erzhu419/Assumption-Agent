@@ -1,0 +1,203 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4894bd1d983e4903980bf36687200416",
+  "run_id": "3fcefd12ef51f473",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w22_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w22_d1",
+  "base_theory_sha256": "2118e1d14532e6eb4b42b6d4421c45e030389640b87210eebd01c46d7c199f32",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3fcefd12ef51f473_c0002_gt3mshe2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4894bd1d983e4903980bf36687200416",
+      "attempt_uuid": "4a82334280bc4c72af1594d6a1607628",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w22_obs_01",
+      "base_theory_sha256": "2118e1d14532e6eb4b42b6d4421c45e030389640b87210eebd01c46d7c199f32",
+      "request_sha256": "872b8a8de05c8634a196fee24ddfca70b8135e7661a803038646de0e91dbd004",
+      "known_usage": {
+        "input_tokens": 10337,
+        "cached_input_tokens": 0,
+        "output_tokens": 4406,
+        "scope1_v2_cost_units": 27961.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27961.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8a5bd82906d6fdb0a5f2b2c270132d67af30d450d5b2d3b7c298f783d05bc2a6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w22__Live_FullHegel/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2db2582cbb6eb684a4d09e2c71d156e95359d8c8ab29e6b18d0f2ed769e221c8",
+  "mode": "live",
+  "prompt_tokens": 10337,
+  "uncached_prompt_tokens": 10337,
+  "cached_tokens": 0,
+  "completion_tokens": 4406,
+  "total_tokens": 14743,
+  "proxy_v1_u_025c_1o": 14743,
+  "proxy_v2_u_010c_4o": 27961,
+  "scope1_v2_cost_units": 27961.0,
+  "wall_ms": 96828.48,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At fixed x2, the response rises and then falls, so the affine donor cannot reproduce the turnover. The small positive response at x3 = 0.037 is consistent with a finite rise from zero, while the last sample shows a decline but does not establish the asymptote. The candidates compare a zero-baseline cutoff with two alternatives that allow a fitted baseline and predict different tails. The four observations do not identify any dependence on x2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2118e1d14532e6eb4b42b6d4421c45e030389640b87210eebd01c46d7c199f32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d1",
+      "proposed_expression": "A * x3 * exp(-d_rate * x3) / (1.0 + k_shape * x3**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_shape",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_shape": [
+          0.1,
+          4.0
+        ],
+        "d_rate": [
+          0.005,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and turns over because of quadratic suppression with an exponential cutoff.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At x2 = 0.15, y approaches zero linearly as x3 approaches zero from above.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "At x2 = 0.15, the response falls toward zero beyond the peak, with an exponential cutoff rather than an algebraic tail.",
+          "regime": "Beyond the measured tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "2118e1d14532e6eb4b42b6d4421c45e030389640b87210eebd01c46d7c199f32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d1",
+      "proposed_expression": "A * x3 / (1.0 + k_shape * x3**shape_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_shape",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_shape": [
+          0.1,
+          5.0
+        ],
+        "shape_p": [
+          1.25,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating denominator produces the turnover, with an algebraic tail above a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At x2 = 0.15, y tends to c0 with a finite initial slope A.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "At x2 = 0.15, y minus c0 decays proportionally to x3 raised to the power 1 minus shape_p.",
+          "regime": "Beyond the measured tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "2118e1d14532e6eb4b42b6d4421c45e030389640b87210eebd01c46d7c199f32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) * exp(-d_rate * x3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          5.0
+        ],
+        "d_rate": [
+          0.05,
+          1.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rising component multiplied by a slower decay produces a single transient peak above a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At x2 = 0.15, the response starts at c0 and rises with initial slope A times k_rate.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "At x2 = 0.15, the response has one peak, then y minus c0 approaches zero at exponential rate d_rate.",
+          "regime": "Peak and late decay"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "872b8a8de05c8634a196fee24ddfca70b8135e7661a803038646de0e91dbd004",
+  "started_at_utc": "2026-11-29T20:24:22.975026+00:00",
+  "ended_at_utc": "2026-11-29T20:25:55.690982+00:00"
+}

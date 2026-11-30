@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "27af4e4a2b89491cb8fdcb21e1aba529",
+  "run_id": "f62be69a4d68c65c",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w05_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w05_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f62be69a4d68c65c_c0001_m_su8elz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "27af4e4a2b89491cb8fdcb21e1aba529",
+      "attempt_uuid": "126273225cd24ef298f7de75d4ff51e1",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "edadad6f5f2039c7dc78a7ddc737bfdfbc759400c48b2e617f33fd82c0193f72",
+      "known_usage": {
+        "input_tokens": 10720,
+        "cached_input_tokens": 5504,
+        "output_tokens": 4703,
+        "scope1_v2_cost_units": 24578.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24578.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e62c0b26f78bada8ccb368742923cd21f561bff75e45cbcd535dd8ed02dc773a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w05__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "26cd6972a3ba2375499f24ff3aa16a0d82e8617070d0247078163bd578a10623",
+  "mode": "live",
+  "prompt_tokens": 10720,
+  "uncached_prompt_tokens": 5216,
+  "cached_tokens": 5504,
+  "completion_tokens": 4703,
+  "total_tokens": 15423,
+  "proxy_v1_u_025c_1o": 11295,
+  "proxy_v2_u_010c_4o": 24578,
+  "scope1_v2_cost_units": 24578.4,
+  "wall_ms": 106011.43,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor nodes or historical data. The response rises smoothly with x0 despite large changes in x1. The first measured point and the steep early rise do not support forcing the curve through the origin. The late response is near 4 but still creeping upward, so the candidates test a constant asymptote first, then an affine tail, then two distinct transient mechanisms. The last candidate allows phase freedom through independent sine and cosine coefficients without assuming that the observed data resolve an oscillation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation with a free intercept may explain the observed rise and leveling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a constant, and its slope tends to zero. A persistent late slope rejects this model.",
+          "regime": "Larger x0"
+        },
+        {
+          "expected_behavior": "Changing x1 while holding x0 fixed does not change the response.",
+          "regime": "Matched x0, varied x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential plus linear drift explains both the rapid rise and the small, nearly constant late slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches the fitted drift coefficient rather than zero.",
+          "regime": "Larger x0"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted affine trend, the log magnitude of the remaining signal is linear in x0 wherever it is above measurement noise.",
+          "regime": "Resolved relaxation"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_d0",
+      "proposed_expression": "A_slow * (1.0 - exp(-k_slow * x0)) + A_fast * (1.0 - exp(-(k_slow + delta_rate) * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_slow",
+        "delta_rate"
+      ],
+      "parameter_constraints": {
+        "k_slow": [
+          0.01,
+          6.0
+        ],
+        "delta_rate": [
+          0.02,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two real relaxation rates may explain systematic curvature left after subtracting the late affine trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both exponential components are needed to predict held-out points across the rise. If one rate suffices, the second component is unsupported.",
+          "regime": "Early and intermediate x0"
+        },
+        {
+          "expected_behavior": "The departure from the affine trend eventually follows the slower exponential and does not exhibit repeated sign reversals.",
+          "regime": "Larger x0 with the transient still measurable"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_d0",
+      "proposed_expression": "A_s * exp(-k_rate * x0) * sin(omega * x0) + A_c * exp(-k_rate * x0) * cos(omega * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ],
+        "omega": [
+          0.02,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-free-to-fit damped mode around an affine baseline is an alternative to two real relaxation rates; the observed rise alone does not establish oscillation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If successive crossings of the affine trend are detectable, they occur at equal x0 intervals and the amplitudes decay exponentially.",
+          "regime": "Extended x0 range with a measurable transient"
+        },
+        {
+          "expected_behavior": "As the transient dies out, the local slope approaches the fitted drift coefficient.",
+          "regime": "Large x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "edadad6f5f2039c7dc78a7ddc737bfdfbc759400c48b2e617f33fd82c0193f72",
+  "started_at_utc": "2026-11-29T19:11:03.279008+00:00",
+  "ended_at_utc": "2026-11-29T19:12:45.722335+00:00"
+}

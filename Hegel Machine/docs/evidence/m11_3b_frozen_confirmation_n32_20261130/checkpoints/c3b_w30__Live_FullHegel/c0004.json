@@ -1,0 +1,188 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "ea6b5eab601a499ca00b56204cadb390",
+  "run_id": "60904246dee4ea2e",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w30_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w30_d1",
+  "base_theory_sha256": "dbf54ab12a08ff3448abb441269e5aca92a7f3743a1707797339178a983e9b50",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_60904246dee4ea2e_c0004__qccokl0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ea6b5eab601a499ca00b56204cadb390",
+      "attempt_uuid": "b305b7b262b04cc2978447d1edf95ac1",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w30_obs_03",
+      "base_theory_sha256": "dbf54ab12a08ff3448abb441269e5aca92a7f3743a1707797339178a983e9b50",
+      "request_sha256": "9c910d832af2eacbeef54efa3070005c34d67f66d871b76b0bbd2f421b8935bf",
+      "known_usage": {
+        "input_tokens": 12233,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3163,
+        "scope1_v2_cost_units": 17627.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17627.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8c54ce077a6df040c54c544a88450b3cda060ef4b6925fd006c8483883d6474b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w30__Live_FullHegel/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0c0d65363a87dc89eb521628692784415f3a6e132f73408a8693358414b6e115",
+  "mode": "live",
+  "prompt_tokens": 12233,
+  "uncached_prompt_tokens": 4169,
+  "cached_tokens": 8064,
+  "completion_tokens": 3163,
+  "total_tokens": 15396,
+  "proxy_v1_u_025c_1o": 9348,
+  "proxy_v2_u_010c_4o": 17627,
+  "scope1_v2_cost_units": 17627.4,
+  "wall_ms": 87546.62,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early c3b_w30_d1 points agree with the shared low-input curve and extrapolate to a nonzero baseline near 0.11. The new points retain the tanh shape but imply roughly 45% more gain above that baseline; the tail flattens above 2.76 with no evidence of oscillation or linear drift. Since c3b_w30_d0 retains its lower response at overlapping inputs, pooled recalibration risks breaking historical fits. Test recalibration first, then compare a single domain-specific curve against a smooth gain transition. The observed ranges do not locate the transition or determine its width.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dbf54ab12a08ff3448abb441269e5aca92a7f3743a1707797339178a983e9b50",
+      "operation": "AncestorReweight",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w30_d1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether recalibrating the shared saturation law can explain the higher response in c3b_w30_d1 without invalidating either domain's historical observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The recalibrated tanh law fits the 48 new points with RMSE at or below 0.045.",
+          "regime": "Current c3b_w30_d1 range"
+        },
+        {
+          "expected_behavior": "Every previously validated batch remains within its own tolerance. A shared gain increase that lifts the c3b_w30_d0 curve over the overlapping x0 range fails this test.",
+          "regime": "Historical batches in both domains"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "dbf54ab12a08ff3448abb441269e5aca92a7f3743a1707797339178a983e9b50",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w30_d1",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          3.0
+        ],
+        "phi": [
+          -0.2,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturation curve with a domain-specific gain, baseline, and input shift may fit both c3b_w30_d1 batches without requiring a separate transition.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One shifted tanh fits the early and current batches within their respective RMSE tolerances of 0.1 and 0.045. Measurements in the gap should follow that same curve without a distinct gain transition.",
+          "regime": "Early and current c3b_w30_d1 ranges and the gap between them"
+        },
+        {
+          "expected_behavior": "The response approaches the plateau A + c0, and its slope tends to zero.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "dbf54ab12a08ff3448abb441269e5aca92a7f3743a1707797339178a983e9b50",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w30_d1",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + delta_A * tanh(k_rate * x0 + phi) * (1.0 + tanh(gate_rate * (x0 - x_mid))) / 2.0 + c0",
+      "linear_parameters": [
+        "A",
+        "delta_A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "gate_rate",
+        "x_mid"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          3.0
+        ],
+        "phi": [
+          -0.2,
+          0.2
+        ],
+        "gate_rate": [
+          12.0,
+          35.0
+        ],
+        "x_mid": [
+          0.18,
+          0.46
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth gain transition in c3b_w30_d1 preserves the low-input response while increasing the amplitude of the same saturation curve at higher input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The early response stays on the lower-gain curve. New measurements across the gap reveal a continuous rise in effective gain, centered between x0 = 0.18 and 0.46.",
+          "regime": "Historical low-input range and unsampled gap"
+        },
+        {
+          "expected_behavior": "The response follows the higher-gain branch with the same underlying saturation rate, approaching A + delta_A + c0 with vanishing slope.",
+          "regime": "Current and larger positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9c910d832af2eacbeef54efa3070005c34d67f66d871b76b0bbd2f421b8935bf",
+  "started_at_utc": "2026-11-29T20:44:30.570959+00:00",
+  "ended_at_utc": "2026-11-29T20:45:53.851397+00:00"
+}

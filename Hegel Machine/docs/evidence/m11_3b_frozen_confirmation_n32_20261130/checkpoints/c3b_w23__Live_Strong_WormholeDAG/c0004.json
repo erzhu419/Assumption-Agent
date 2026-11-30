@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "a9fbf1deeb044d24a39efe21e7216f5d",
+  "run_id": "5f09b4c836fbf364",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w23_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w23_d1",
+  "base_theory_sha256": "244d4b2385110c1a4dd42c416779ed3a1606f8e1ff070dae33e9a705e994e5f4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5f09b4c836fbf364_c0004_u57cc7m8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a9fbf1deeb044d24a39efe21e7216f5d",
+      "attempt_uuid": "93326794fb8e4789a1ccb1de3c69c9f3",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w23_obs_03",
+      "base_theory_sha256": "244d4b2385110c1a4dd42c416779ed3a1606f8e1ff070dae33e9a705e994e5f4",
+      "request_sha256": "54eb2aa2504b301ffd6b9fead751d1dd1858cfc225fcbb7ea75dec4ac047d07a",
+      "known_usage": {
+        "input_tokens": 12040,
+        "cached_input_tokens": 0,
+        "output_tokens": 5313,
+        "scope1_v2_cost_units": 33292.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33292.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4f7667c4ee41334b831c8fdfe1d81a3fb1e4f8a90de6648f37d7867429f36799",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w23__Live_Strong_WormholeDAG/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9be87e1922335a0298ff68f8333b1ad70e9cc973172477a6143e96d8e3c6a4ba",
+  "mode": "live",
+  "prompt_tokens": 12040,
+  "uncached_prompt_tokens": 12040,
+  "cached_tokens": 0,
+  "completion_tokens": 5313,
+  "total_tokens": 17353,
+  "proxy_v1_u_025c_1o": 17353,
+  "proxy_v2_u_010c_4o": 33292,
+  "scope1_v2_cost_units": 33292.0,
+  "wall_ms": 118059.69,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The old x3-only law underpredicts both new rows with x2 above the historical value of 0.15 and overpredicts both rows below it. This supports testing an additive x2 correction before allowing x2 to alter the pulse kinetics. At x2 = 0.15, the response is negative both near x3 = 0 and at the last historical sample, with one observed crest. The candidates therefore retain a free baseline and flexible peak timing without imposing oscillations. The guard covers all four new rows while leaving the historical onset and tail under the incumbent branch; the historical point at x3 = 1.512662 remains a direct check on the new branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "244d4b2385110c1a4dd42c416779ed3a1606f8e1ff070dae33e9a705e994e5f4",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w23_d1_7"
+      ],
+      "domain": "c3b_w23_d1",
+      "proposed_expression": "(A_init + A_rise * x3) * exp(-k_rate * x3) + B * x2 + c0",
+      "linear_parameters": [
+        "A_init",
+        "A_rise",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.7,
+          1.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.44
+        },
+        {
+          "field": "x3",
+          "op": "<=",
+          "value": 2.07
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing relaxation pulse can explain the new observations if x2 contributes an additive shift. Independent transient coefficients let the initial level and peak timing vary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x3, increasing x2 shifts the response upward without moving the peak.",
+          "regime": "Matched x3 measurements within the guard"
+        },
+        {
+          "expected_behavior": "The prediction stays near 1.165, preserving agreement with the historical observation.",
+          "regime": "Historical overlap at x2 = 0.15 and x3 = 1.512662"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "244d4b2385110c1a4dd42c416779ed3a1606f8e1ff070dae33e9a705e994e5f4",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w23_d1_7"
+      ],
+      "domain": "c3b_w23_d1",
+      "proposed_expression": "A_slow * exp(-k_rate * x3) + A_fast * exp(-6.0 * k_rate * x3) + B * x2 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.44
+        },
+        {
+          "field": "x3",
+          "op": "<=",
+          "value": 2.07
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two opposing exponential terms with a fixed fast-to-slow rate ratio can account for the pulse with only one fitted rate. Their independent amplitudes let the onset level and peak timing vary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single crest, and the early side is governed by a component that decays six times as fast as the late component.",
+          "regime": "Dense x3 sweep at fixed x2 within the guard"
+        },
+        {
+          "expected_behavior": "The prediction stays near 1.165 despite the change in pulse shape.",
+          "regime": "Historical overlap at x2 = 0.15 and x3 = 1.512662"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "244d4b2385110c1a4dd42c416779ed3a1606f8e1ff070dae33e9a705e994e5f4",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w23_d1_7"
+      ],
+      "domain": "c3b_w23_d1",
+      "proposed_expression": "A_slow * exp(-k_decay * x3) + A_fast * exp(-(k_decay + k_rise) * x3) + B * x2 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_decay",
+        "k_rise"
+      ],
+      "parameter_constraints": {
+        "k_decay": [
+          0.2,
+          0.8
+        ],
+        "k_rise": [
+          1.2,
+          4.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.44
+        },
+        {
+          "field": "x3",
+          "op": "<=",
+          "value": 2.07
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The pulse may require independently fitted fast and slow rates, with x2 still acting only as an additive shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One pair of rates describes the rising and falling sides across x2 levels; changing x2 does not change the peak location or width.",
+          "regime": "Matched x3 sweeps at different x2 levels within the guard"
+        },
+        {
+          "expected_behavior": "Allowing the rates to vary independently preserves the prediction near 1.165.",
+          "regime": "Historical overlap at x2 = 0.15 and x3 = 1.512662"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "54eb2aa2504b301ffd6b9fead751d1dd1858cfc225fcbb7ea75dec4ac047d07a",
+  "started_at_utc": "2026-11-29T20:35:52.225944+00:00",
+  "ended_at_utc": "2026-11-29T20:37:44.721124+00:00"
+}

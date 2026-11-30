@@ -1,0 +1,195 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3614a2cb8d7442e2abeb130cbc32ff4a",
+  "run_id": "40c93ece8fc4bf3f",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w15_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w15_d1",
+  "base_theory_sha256": "4a0bd190069f5e1aff91be4ac99014bea22ad9721ba23e2b46c9501ef1116d74",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_40c93ece8fc4bf3f_c0003_5luk3tz_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3614a2cb8d7442e2abeb130cbc32ff4a",
+      "attempt_uuid": "ad35916e32d04ae5845e961bbc5f4f58",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w15_obs_02",
+      "base_theory_sha256": "4a0bd190069f5e1aff91be4ac99014bea22ad9721ba23e2b46c9501ef1116d74",
+      "request_sha256": "a44834b824ff2c379d608097f728bde55d65a9a2c4b098bb5518e84d0946004f",
+      "known_usage": {
+        "input_tokens": 11220,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2260,
+        "scope1_v2_cost_units": 13002.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13002.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dbf882e4a1c18aa23994d93b8ddf513195d1ff6d63020fe9f729fdbd53ce69c6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w15__Live_IndependentSymbolic/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "376c723cac3873bc458f15ec80b6d95f131b5c00ac5365a032e42fbbd194436f",
+  "mode": "live",
+  "prompt_tokens": 11220,
+  "uncached_prompt_tokens": 3156,
+  "cached_tokens": 8064,
+  "completion_tokens": 2260,
+  "total_tokens": 13480,
+  "proxy_v1_u_025c_1o": 7432,
+  "proxy_v2_u_010c_4o": 13002,
+  "scope1_v2_cost_units": 13002.4,
+  "wall_ms": 54870.22,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain shows a smooth, convex decline consistent with the neighboring domain over their shared range. The historical near-zero response is clearly nonzero, so all candidates retain an affine offset. The upper end of the new sample is still declining and does not distinguish a plateau from a later upturn. Test the plateau first, then test drift both with independent coefficients and with a bounded horizontal shift that locates the minimum directly. A horizontal shift of a pure exponential is absorbed into its amplitude. These local specializations leave the validated neighboring nodes unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4a0bd190069f5e1aff91be4ac99014bea22ad9721ba23e2b46c9501ef1116d74",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w15_d1",
+      "proposed_expression": "A * exp(-k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation toward a nonzero baseline may explain the new domain without a separate drift term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases and flattens throughout the sampled interval, with RMSE at or below 0.0012.",
+          "regime": "0.12 <= x0 <= 1.08"
+        },
+        {
+          "expected_behavior": "The response approaches a constant from above and never turns upward.",
+          "regime": "Beyond the sampled interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "4a0bd190069f5e1aff91be4ac99014bea22ad9721ba23e2b46c9501ef1116d74",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w15_d1",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential relaxation plus an independently fitted positive drift explains the flattening without requiring a constant tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve remains decreasing and convex, and the predicted response at zero is positive.",
+          "regime": "0 <= x0 <= 1.08"
+        },
+        {
+          "expected_behavior": "The slope crosses zero once and then approaches a positive constant.",
+          "regime": "Beyond the sampled interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "4a0bd190069f5e1aff91be4ac99014bea22ad9721ba23e2b46c9501ef1116d74",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w15_d1",
+      "proposed_expression": "A * (exp(-k_rate * (x0 - phi)) + k_rate * (x0 - phi)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          2.0
+        ],
+        "phi": [
+          1.08,
+          4.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The neighboring domain's shifted relaxation law can be tested locally by fitting the location of the minimum directly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The observed segment lies on the decreasing, convex side of the fitted curve.",
+          "regime": "0.12 <= x0 <= 1.08"
+        },
+        {
+          "expected_behavior": "The slope vanishes at the fitted shift and becomes positive beyond it.",
+          "regime": "Near and beyond the predicted minimum, 1.08 <= x0 <= 4.5"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a44834b824ff2c379d608097f728bde55d65a9a2c4b098bb5518e84d0946004f",
+  "started_at_utc": "2026-11-29T20:06:54.511892+00:00",
+  "ended_at_utc": "2026-11-29T20:07:46.706230+00:00"
+}

@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2b55f1e0652840268da9d444cf0d3ea8",
+  "run_id": "c3bbeb8a07675649",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w18_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w18_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c3bbeb8a07675649_c0001_yrt5wsc2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2b55f1e0652840268da9d444cf0d3ea8",
+      "attempt_uuid": "b91f835cb702494a934ae340afbb8fbd",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w18_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9efa8ca683a1749d967cd45463864bf1220ef96ec056939e4e59b8dae52e85de",
+      "known_usage": {
+        "input_tokens": 9909,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2513,
+        "scope1_v2_cost_units": 12703.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12703.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e006312979b4adfc8a81a1027ee9d01d39b1c7b6d0174426c4914c9cd6d77503",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w18__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c51d290b40b12466ad2b018d0060ec1468637574951e92f9ba06d5e0df95fab",
+  "mode": "live",
+  "prompt_tokens": 9909,
+  "uncached_prompt_tokens": 1845,
+  "cached_tokens": 8064,
+  "completion_tokens": 2513,
+  "total_tokens": 12422,
+  "proxy_v1_u_025c_1o": 6374,
+  "proxy_v2_u_010c_4o": 12703,
+  "scope1_v2_cost_units": 12703.4,
+  "wall_ms": 60239.09,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor to refit. Accounting for x1 reveals a nearly linear rise with a positive extrapolated intercept and slight concavity. The reported linear-fit RMSE of 0.000887 is already well below the 0.025 tolerance, so the affine law ranks first. The data span only x0 \u2248 0.023\u20130.091 and show neither a plateau nor a turning point. Saturation and a phase-shifted oscillation are therefore alternatives to test with a wider sweep, not conclusions from the current observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w18_d0",
+      "proposed_expression": "slope_x0 * x0 + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "slope_x0",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law is the most parsimonious starting model for this new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, equal increases in x0 produce equal increases in y across the observed range.",
+          "regime": "Observed x0 window at fixed x1"
+        },
+        {
+          "expected_behavior": "At x1 = 0, y approaches the fitted intercept c0, estimated from the observed trend to be positive.",
+          "regime": "x0 approaching zero"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w18_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k_rate": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The slight concavity may be the onset of exponential saturation rather than a constant slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response keeps rising but the slope decreases toward zero without reversing.",
+          "regime": "An extended sweep toward larger x0"
+        },
+        {
+          "expected_behavior": "At fixed x1, y approaches A + slope_x1 * x1 + c0.",
+          "regime": "x0 much larger than 1 / k_rate"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w18_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-flexible harmonic law tests whether the rising segment is part of an oscillation about an offset baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response reverses direction and repeats with period 2\u03c0 / omega rather than approaching a plateau.",
+          "regime": "A sweep spanning at least one fitted period in x0"
+        },
+        {
+          "expected_behavior": "At x1 = 0, the response approaches A_c + c0; the origin need not be a zero crossing.",
+          "regime": "x0 approaching zero"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9efa8ca683a1749d967cd45463864bf1220ef96ec056939e4e59b8dae52e85de",
+  "started_at_utc": "2026-11-29T20:20:53.379424+00:00",
+  "ended_at_utc": "2026-11-29T20:21:50.904135+00:00"
+}

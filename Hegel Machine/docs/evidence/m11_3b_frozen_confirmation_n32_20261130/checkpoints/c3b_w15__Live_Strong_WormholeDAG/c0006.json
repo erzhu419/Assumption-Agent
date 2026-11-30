@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "c5b714c47be743db91544be901a9ef8b",
+  "run_id": "649167447a3646a4",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w15_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w15_d2",
+  "base_theory_sha256": "4089c92d96c82f29e4eaeee353b1cdc3af5a5df263a788537e2c9040a30047e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_649167447a3646a4_c0006_28yv8rat",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c5b714c47be743db91544be901a9ef8b",
+      "attempt_uuid": "d45fc9953f294637a6f681bf40d39f09",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w15_obs_05",
+      "base_theory_sha256": "4089c92d96c82f29e4eaeee353b1cdc3af5a5df263a788537e2c9040a30047e3",
+      "request_sha256": "df3a1cc74b30e14fe46e6733166fa6c5d65c06ac693284f7c81698e120c66f6c",
+      "known_usage": {
+        "input_tokens": 13233,
+        "cached_input_tokens": 5504,
+        "output_tokens": 5068,
+        "scope1_v2_cost_units": 28551.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28551.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3796da3d1243f03b9f2e057fa94dace87d0becd320a1c900e8e1237b76147a00",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w15__Live_Strong_WormholeDAG/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "305b1f1bcfc0f3d2f8b86b7311f47631f4897185f50bc63fdd49ed8538b5c7b1",
+  "mode": "live",
+  "prompt_tokens": 13233,
+  "uncached_prompt_tokens": 7729,
+  "cached_tokens": 5504,
+  "completion_tokens": 5068,
+  "total_tokens": 18301,
+  "proxy_v1_u_025c_1o": 14173,
+  "proxy_v2_u_010c_4o": 28551,
+  "scope1_v2_cost_units": 28551.4,
+  "wall_ms": 112687.0,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 48 observations resolve a steep convex decline, a minimum near x0 = 2.4, and a rising right tail. The response is about 2.4 near the origin and shows no oscillation, motivating an affine offset but no phase parameter. The donor suggests the exponential-plus-affine form and agrees closely in the narrow historical overlap, but its stored coefficients miss the wide-range endpoints by much more than tolerance. Fit the donor's functional form locally first, and test a curved background only as a backup.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4089c92d96c82f29e4eaeee353b1cdc3af5a5df263a788537e2c9040a30047e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w15_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation on an affine background explains the steep decline, the minimum, and the subsequent recovery.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains nonzero at the origin and follows the decreasing branch in the historical overlap within its stated tolerance.",
+          "regime": "Near x0 = 0 and across the earlier d2 interval"
+        },
+        {
+          "expected_behavior": "There is one minimum near x0 = 2.4; beyond it, the slope approaches a positive constant from below.",
+          "regime": "Near the minimum and beyond the observed right tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "4089c92d96c82f29e4eaeee353b1cdc3af5a5df263a788537e2c9040a30047e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w15_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0 + curve_b * x0 ** 2",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0",
+        "curve_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If systematic curvature remains after fitting the exponential relaxation, a quadratic background can account for a recovery slope that continues to change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The law preserves the earlier decreasing branch and predicts a minimum near x0 = 2.4 without introducing a second turning point inside the measured interval.",
+          "regime": "Historical overlap and measured turning region"
+        },
+        {
+          "expected_behavior": "If the quadratic coefficient is nonzero, right-tail curvature tends toward twice that coefficient rather than decaying to zero.",
+          "regime": "Right of the observed interval, once the exponential term is small"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "df3a1cc74b30e14fe46e6733166fa6c5d65c06ac693284f7c81698e120c66f6c",
+  "started_at_utc": "2026-11-29T19:56:25.599535+00:00",
+  "ended_at_utc": "2026-11-29T19:58:14.344137+00:00"
+}

@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "7df6d843589e4c258ae757c88b9670c5",
+  "run_id": "3fcefd12ef51f473",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w22_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w22_d1",
+  "base_theory_sha256": "a3b8b832cc34b8991b86e58321b0dc2421b1bebdf0c98d0896bc3c19cb3584fd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3fcefd12ef51f473_c0007_aulygwku",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7df6d843589e4c258ae757c88b9670c5",
+      "attempt_uuid": "303099ea0884403a8a7eecf0fdaa2235",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w22_obs_03",
+      "base_theory_sha256": "a3b8b832cc34b8991b86e58321b0dc2421b1bebdf0c98d0896bc3c19cb3584fd",
+      "request_sha256": "de437237e623d7c9d5bf0d24246ea99347559cf48fe78dbd24a78f2ded29d37c",
+      "known_usage": {
+        "input_tokens": 11900,
+        "cached_input_tokens": 0,
+        "output_tokens": 5487,
+        "scope1_v2_cost_units": 33848.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33848.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "da129485c742633d9237d7fa8431950b0ff028ca99aadf89756f1ec7e5960db4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w22__Live_FullHegel/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c9bd83ca6752dfdcbdb8f599328bf4f43db9dbea1a48d0e8d8ed9532afbc8be8",
+  "mode": "live",
+  "prompt_tokens": 11900,
+  "uncached_prompt_tokens": 11900,
+  "cached_tokens": 0,
+  "completion_tokens": 5487,
+  "total_tokens": 17387,
+  "proxy_v1_u_025c_1o": 17387,
+  "proxy_v2_u_010c_4o": 33848,
+  "scope1_v2_cost_units": 33848.0,
+  "wall_ms": 121096.78,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated slice fixes x2 at 0.15 and shows a rise, turnover, and declining tail. The new slice at x2 \u2248 0.73\u20130.83 also turns over, but lies roughly 0.30\u20130.60 above the active prediction, with the largest gap at the largest new x3. This supports testing an x2-dependent correction, not an oscillatory phase. The historical point near x3 = 0 does not establish a nonzero intercept, so the first candidate tests a zero intercept and the backups allow c0. All three anchor their x2 dependence at the historical slice. Measurements at matched x3 across x2, and at larger x3 in the new slice, can distinguish additive uplift from a change in attenuation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a3b8b832cc34b8991b86e58321b0dc2421b1bebdf0c98d0896bc3c19cb3584fd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_c3b_w22_d1_8"
+      ],
+      "domain": "c3b_w22_d1",
+      "proposed_expression": "A * x3 / (1.0 + k_shape * x3**shape_p) + slope_b * (x2 - 0.15) * sqrt(1.0 + x3**2)",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_shape",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_shape": [
+          0.4,
+          1.8
+        ],
+        "shape_p": [
+          1.7,
+          2.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical turnover can be retained while adding a smooth response to x2 that vanishes on the validated x2 = 0.15 slice. The historical origin is constrained to zero in this candidate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The interaction vanishes, leaving the original rational turnover family with a zero intercept.",
+          "regime": "Historical slice at x2 = 0.15"
+        },
+        {
+          "expected_behavior": "At fixed x3, the response is linear in x2. Dividing its x2 slope by sqrt(1 + x3**2) gives the same value across x3.",
+          "regime": "Matched-x3 measurements between the historical and new x2 ranges"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "a3b8b832cc34b8991b86e58321b0dc2421b1bebdf0c98d0896bc3c19cb3584fd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_c3b_w22_d1_8"
+      ],
+      "domain": "c3b_w22_d1",
+      "proposed_expression": "A * x3 / (1.0 + k_shape * x3**shape_p) + (x2 - 0.15) * (slope_b + curve_b * x3**2) + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "curve_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_shape",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_shape": [
+          0.4,
+          1.8
+        ],
+        "shape_p": [
+          1.7,
+          2.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline offset and an x2 interaction with constant and quadratic components explain the growing uplift without changing the turnover law on the historical slice.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The interaction vanishes, and the near-origin response tends to the fitted intercept c0.",
+          "regime": "Historical slice at x2 = 0.15"
+        },
+        {
+          "expected_behavior": "Within the sampled x3 range, the uplift per unit increase in x2 is affine in x3 squared.",
+          "regime": "Matched-x3 measurements at several x2 levels"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "a3b8b832cc34b8991b86e58321b0dc2421b1bebdf0c98d0896bc3c19cb3584fd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_c3b_w22_d1_8"
+      ],
+      "domain": "c3b_w22_d1",
+      "proposed_expression": "A * x3 / (1.0 + k_shape * exp(k_gain * (x2 - 0.15)) * x3**(shape_p - shape_shift * (x2 - 0.15))) + slope_b * (x2 - 0.15) + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_shape",
+        "shape_p",
+        "k_gain",
+        "shape_shift"
+      ],
+      "parameter_constraints": {
+        "k_shape": [
+          0.4,
+          1.8
+        ],
+        "shape_p": [
+          1.85,
+          2.8
+        ],
+        "k_gain": [
+          -0.5,
+          0.8
+        ],
+        "shape_shift": [
+          0.05,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new regime changes the attenuation itself as well as the baseline. This gives a decaying tail at fixed x2 rather than an additive uplift that grows without bound.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The denominator and baseline reduce exactly to the historical rational family.",
+          "regime": "Historical slice at x2 = 0.15"
+        },
+        {
+          "expected_behavior": "At fixed x2 in the observed range, the response approaches c0 + slope_b * (x2 - 0.15). The tail above that baseline decays more slowly at higher x2.",
+          "regime": "Larger x3 at fixed x2 within the observed x2 range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "de437237e623d7c9d5bf0d24246ea99347559cf48fe78dbd24a78f2ded29d37c",
+  "started_at_utc": "2026-11-29T23:21:13.756623+00:00",
+  "ended_at_utc": "2026-11-29T23:23:07.867076+00:00"
+}

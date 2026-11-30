@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "490dc74b611b41a49d5a354aedfbc71b",
+  "run_id": "0d91b46eea4dcfa3",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w16_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w16_d0",
+  "base_theory_sha256": "7741202b2f4a3a8c1b9f75e09e640e12996e619daba85ce157a0c6c711df5c7e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0d91b46eea4dcfa3_c0003_iajfy33l",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "490dc74b611b41a49d5a354aedfbc71b",
+      "attempt_uuid": "4809e72ada2b43658fd4175f9fc4c208",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w16_obs_02",
+      "base_theory_sha256": "7741202b2f4a3a8c1b9f75e09e640e12996e619daba85ce157a0c6c711df5c7e",
+      "request_sha256": "4451e2e77a82ce05abb4b0fbcb2ce41749bef466b15875429832e1fa420a8474",
+      "known_usage": {
+        "input_tokens": 12270,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3343,
+        "scope1_v2_cost_units": 18384.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18384.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cc81ea246d6211d43d4ea4add21176c730cc3b343061cc7a6128072dbcc9834b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w16__Live_Strong_WormholeDAG/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7bf47642c5e7d007aa577e0061f9e7db97d29d3b68e9e1efbfeae2ae04b3d43",
+  "mode": "live",
+  "prompt_tokens": 12270,
+  "uncached_prompt_tokens": 4206,
+  "cached_tokens": 8064,
+  "completion_tokens": 3343,
+  "total_tokens": 15613,
+  "proxy_v1_u_025c_1o": 9565,
+  "proxy_v2_u_010c_4o": 18384,
+  "scope1_v2_cost_units": 18384.4,
+  "wall_ms": 78149.7,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical near-zero slice is well explained by the existing linear node, but its extrapolation misses the repeated sign changes in the new regime. After roughly accounting for the additive x1 effect, peaks near x0 = 0.75, 3.1, and 5.5 fall from about 2.38 to 1.57 to 1.07, suggesting a nearly fixed period and a decaying envelope. Neither the near-origin response nor the later cycle midlines justify forcing zero offset or zero phase. The guard preserves the historical regime, and the candidates test exponential decay, slower algebraic decay, and baseline drift without assuming that the observed tail has already reached its asymptote.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7741202b2f4a3a8c1b9f75e09e640e12996e619daba85ce157a0c6c711df5c7e",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w16_d0_1"
+      ],
+      "domain": "c3b_w16_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          0.8
+        ],
+        "omega": [
+          2.1,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.1636
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponentially damped oscillation in x0, with free phase, a constant baseline, and an additive x1 effect, explains the new regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, successive peaks are approximately 2.4 x0 units apart, and their heights above the baseline shrink by a nearly constant factor per cycle.",
+          "regime": "Repeated cycles within the guarded regime"
+        },
+        {
+          "expected_behavior": "Changing x1 shifts the response by the same amount at every oscillation phase, without moving the peaks or troughs in x0.",
+          "regime": "Measurements at matched x0 and different x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7741202b2f4a3a8c1b9f75e09e640e12996e619daba85ce157a0c6c711df5c7e",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w16_d0_1"
+      ],
+      "domain": "c3b_w16_d0",
+      "proposed_expression": "(A_s * sin(omega * x0) + A_c * cos(omega * x0)) / (1.0 + k_rate * x0)**2 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.005,
+          1.0
+        ],
+        "omega": [
+          2.1,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.1636
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An inverse-square envelope is an alternative to exponential damping; it preserves free phase and an additive x1 effect around a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, peak heights above baseline shrink by a progressively smaller fraction per cycle, leaving a larger late-time envelope than an exponential fitted to the early cycles.",
+          "regime": "Additional cycles beyond the observed x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7741202b2f4a3a8c1b9f75e09e640e12996e619daba85ce157a0c6c711df5c7e",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w16_d0_1"
+      ],
+      "domain": "c3b_w16_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + slope_b * x1 + drift_b * x0 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "drift_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          0.8
+        ],
+        "omega": [
+          2.1,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.1636
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponentially damped oscillation around a linearly drifting baseline tests whether the late-cycle midline shifts systematically with x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the fitted midline changes at a constant rate with x0. If that rate is indistinguishable from zero on held-out cycles, prefer the constant-baseline model.",
+          "regime": "Held-out cycles within or just beyond the observed x0 range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4451e2e77a82ce05abb4b0fbcb2ce41749bef466b15875429832e1fa420a8474",
+  "started_at_utc": "2026-11-29T19:59:30.615958+00:00",
+  "ended_at_utc": "2026-11-29T20:00:46.134581+00:00"
+}

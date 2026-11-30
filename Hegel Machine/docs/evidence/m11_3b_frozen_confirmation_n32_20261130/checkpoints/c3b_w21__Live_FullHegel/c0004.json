@@ -1,0 +1,148 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "c0c25ca1c5b14686a853be1430811830",
+  "run_id": "b9969c0f48e25fbc",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w21_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w21_d1",
+  "base_theory_sha256": "5477c2d9d89e25413df054a1e4e5ba7b12767d2a49d60c2d6ee26f6892e95b02",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9969c0f48e25fbc_c0004_2hwjrb7s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c0c25ca1c5b14686a853be1430811830",
+      "attempt_uuid": "eed3684842d340c5bb6e039251409ead",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w21_obs_03",
+      "base_theory_sha256": "5477c2d9d89e25413df054a1e4e5ba7b12767d2a49d60c2d6ee26f6892e95b02",
+      "request_sha256": "c210506a087a0bfddf1544465da8caa0b0dee5b2124a06676caa56b0f2086530",
+      "known_usage": {
+        "input_tokens": 11907,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2463,
+        "scope1_v2_cost_units": 14501.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14501.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "99d77383f316a18c94f2ceb392294bfc6b1138c0007099cd0ac654bacf71eedf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w21__Live_FullHegel/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6948615894bd530cea4a2f972ec7187d24f4cd7d7b5d35d6fa0adb0ca3313a6c",
+  "mode": "live",
+  "prompt_tokens": 11907,
+  "uncached_prompt_tokens": 3843,
+  "cached_tokens": 8064,
+  "completion_tokens": 2463,
+  "total_tokens": 14370,
+  "proxy_v1_u_025c_1o": 8322,
+  "proxy_v2_u_010c_4o": 14501,
+  "scope1_v2_cost_units": 14501.4,
+  "wall_ms": 59981.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Historical observations held x2 at 0.15, so they could not distinguish an x2 contribution from the intercept. In the new batch, residuals from the existing x3-only law are approximately proportional to x2 - 0.15, motivating an additive term without establishing causality. The historical near-origin response is nonzero, so both candidates retain an offset. The observed turnover does not establish whether the tail continues downward or levels off; the simpler drift model is ranked first, with the finite-baseline transient as a testable alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5477c2d9d89e25413df054a1e4e5ba7b12767d2a49d60c2d6ee26f6892e95b02",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_c3b_w21_d1_9"
+      ],
+      "domain": "c3b_w21_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x3)) + slope_b * x3 + B * x2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturation-plus-drift law can explain both batches if x2 adds a vertical shift independent of x3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in x2 produce equal positive shifts in y at different x3 values, without moving the peak.",
+          "regime": "Vary x2 at fixed x3 on both sides of the peak"
+        },
+        {
+          "expected_behavior": "At fixed x2, y continues to decrease approximately linearly rather than approaching a finite baseline.",
+          "regime": "Extend x3 beyond the historical maximum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "5477c2d9d89e25413df054a1e4e5ba7b12767d2a49d60c2d6ee26f6892e95b02",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_c3b_w21_d1_9"
+      ],
+      "domain": "c3b_w21_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x3)) * exp(-k_decay * x3) + B * x2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.5,
+          3.5
+        ],
+        "k_decay": [
+          0.05,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A transient with separate rise and decay rates explains the turnover while allowing the response to relax to an x2-dependent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises to one peak, then falls toward B * x2 + c0 with a slope that tends to zero.",
+          "regime": "Sweep x3 from near zero to well beyond the historical maximum at fixed x2"
+        },
+        {
+          "expected_behavior": "Changing x2 shifts the curve and its limiting baseline by the same amount, leaving the peak location unchanged.",
+          "regime": "Repeat the x3 sweep at two distinct x2 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c210506a087a0bfddf1544465da8caa0b0dee5b2124a06676caa56b0f2086530",
+  "started_at_utc": "2026-11-29T20:22:34.596796+00:00",
+  "ended_at_utc": "2026-11-29T20:23:31.877436+00:00"
+}

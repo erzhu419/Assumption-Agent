@@ -1,0 +1,168 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3d0c1d9da78a4781bcc6fd5882581f90",
+  "run_id": "5476c3a39453265a",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w22_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w22_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5476c3a39453265a_c0001_7f_adncz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3d0c1d9da78a4781bcc6fd5882581f90",
+      "attempt_uuid": "2bea937fb34b44aea8c0308815c3d844",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d60766006ad78df0ac663a2743b464e104163c798507021ed063f1f78789ee8a",
+      "known_usage": {
+        "input_tokens": 9908,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1552,
+        "scope1_v2_cost_units": 8858.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8858.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25cab82655505f8935119b38922f9a0d21496c2389437f46fb08c674bdb61163",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w22__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ecd6042f868f257540fd6799d66771c1d814d393443be5f68847c1c3bf0ed32b",
+  "mode": "live",
+  "prompt_tokens": 9908,
+  "uncached_prompt_tokens": 1844,
+  "cached_tokens": 8064,
+  "completion_tokens": 1552,
+  "total_tokens": 11460,
+  "proxy_v1_u_025c_1o": 5412,
+  "proxy_v2_u_010c_4o": 8858,
+  "scope1_v2_cost_units": 8858.4,
+  "wall_ms": 40584.42,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no active node or compatible donor. The reported linear-fit RMSE of 0.00373 is well below the 0.025 tolerance, so the affine model ranks first. After accounting for x1, the low-x0 observations do not support forcing the response through the origin. There are no measurements at x0 = 0 or in a large-x0 tail, so curvature and periodicity are alternatives to test on an expanded range, not established behavior.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response to x0 and x1 is the simplest model supported by the observed window.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, equal increments in x0 produce equal increments in mean y. Held-out residuals show no systematic curvature.",
+          "regime": "Held-out rows within the observed x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + curvature * x0 ** 2 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "curvature",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single quadratic term tests for smooth curvature in x0 without assuming periodicity.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, equally spaced x0 values give constant second differences in mean y. Nonzero curvature should recur in held-out rows.",
+          "regime": "Held-out rows within and just beyond the observed x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          30.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed rise may be a short segment of a wave. The sine and cosine coefficients allow free phase, and the offset allows a nonzero mean.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response turns at the fitted extrema and repeats after an x0 increment of 2*pi/omega.",
+          "regime": "Held-out rows spanning the fitted extrema and at least one fitted period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d60766006ad78df0ac663a2743b464e104163c798507021ed063f1f78789ee8a",
+  "started_at_utc": "2026-11-29T20:40:18.595514+00:00",
+  "ended_at_utc": "2026-11-29T20:40:57.798095+00:00"
+}

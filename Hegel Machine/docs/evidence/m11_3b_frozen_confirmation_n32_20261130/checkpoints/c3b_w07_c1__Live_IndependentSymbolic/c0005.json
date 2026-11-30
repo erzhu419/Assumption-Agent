@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "cc29d454fccc4d7bbeabe2fae6b6ac40",
+  "run_id": "5aa0ed477a83cac1",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w07_c1_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w07_c1_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5aa0ed477a83cac1_c0005_a6gfi88m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cc29d454fccc4d7bbeabe2fae6b6ac40",
+      "attempt_uuid": "f724d797d53f4b3baec3f8d3c9a17487",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w07_c1_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "212f680dfc8c4d6e180b7302914823762f72f7e0b49830bca8e9198180d2f7d7",
+      "known_usage": {
+        "input_tokens": 10087,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3336,
+        "scope1_v2_cost_units": 16173.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16173.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "43f5870773ec9a51b35641ede5f7b7dd1bbe75dfda9621545f1749ec27331aca",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w07_c1__Live_IndependentSymbolic/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "60fcae7334c2cf31a9b698d9789ce45ae7dc49508c596c493f864be73e64a9fc",
+  "mode": "live",
+  "prompt_tokens": 10087,
+  "uncached_prompt_tokens": 2023,
+  "cached_tokens": 8064,
+  "completion_tokens": 3336,
+  "total_tokens": 13423,
+  "proxy_v1_u_025c_1o": 7375,
+  "proxy_v2_u_010c_4o": 16173,
+  "scope1_v2_cost_units": 16173.4,
+  "wall_ms": 78170.72,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the four current rows, y rises monotonically with x3 and the successive secant slopes fall from about 2.83 to 1.87 to 1.47. The smallest sampled x3 is about 0.21, so neither the intercept nor the far-tail plateau is observed. The portfolio tests a zero-origin law first, then a free baseline and a movable inflection. There is no active donor, the historical preview is from a different domain, and no current rows vary x2 at fixed x3. The omission of x2 is therefore a testable simplification, not a causal conclusion.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d1",
+      "proposed_expression": "A * x3**hill_power / (half_scale**hill_power + x3**hill_power)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "half_scale",
+        "hill_power"
+      ],
+      "parameter_constraints": {
+        "half_scale": [
+          0.05,
+          5.0
+        ],
+        "hill_power": [
+          1.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a zero-origin saturation law driven by x3. A superlinear onset can account for the small first response without requiring a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with vanishing initial slope.",
+          "regime": "x3 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A decays as a power of x3 rather than exponentially.",
+          "regime": "x3 well above the sampled range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the decreasing slopes come from exponential relaxation toward a plateau, with the baseline estimated rather than fixed at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 with a finite initial slope A times k_rate.",
+          "regime": "x3 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Each equal increment of x3 multiplies the gap to A + c0 by the same factor.",
+          "regime": "x3 above the sampled range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c1_d1",
+      "proposed_expression": "A * tanh(k_rate * x3 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          6.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a shifted sigmoid as a more flexible alternative: phi moves the point of steepest response, and c0 independently shifts the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope peaks at x3 = -phi / k_rate and decreases on either side.",
+          "regime": "Measurements spanning the fitted inflection point, if it lies within the guard"
+        },
+        {
+          "expected_behavior": "The response tends to c0 + A, and the slope tends to zero.",
+          "regime": "x3 well above the fitted transition"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "212f680dfc8c4d6e180b7302914823762f72f7e0b49830bca8e9198180d2f7d7",
+  "started_at_utc": "2026-11-29T23:36:14.775283+00:00",
+  "ended_at_utc": "2026-11-29T23:37:29.403885+00:00"
+}

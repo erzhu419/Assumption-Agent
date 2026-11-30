@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fc16f41e9c2a4c9ebb9a9f69ab652ff3",
+  "run_id": "e27ef66d2ae91df0",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w30_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w30_d0",
+  "base_theory_sha256": "168379f502212cd12d34b8eecd1c16012768faddaf9fd013790bd15a917d5200",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e27ef66d2ae91df0_c0002_xexg8fkf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fc16f41e9c2a4c9ebb9a9f69ab652ff3",
+      "attempt_uuid": "05f5e9bda4f64e9fbbf6b3fe9a3cb174",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w30_obs_01",
+      "base_theory_sha256": "168379f502212cd12d34b8eecd1c16012768faddaf9fd013790bd15a917d5200",
+      "request_sha256": "4bb8a68a184af44bb60ae39add8c96e89a3220190048800db1133355e475590a",
+      "known_usage": {
+        "input_tokens": 11077,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2352,
+        "scope1_v2_cost_units": 13227.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13227.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "49b660ed1a9dd52c71af2a3499b174faac8808897a26fa8a5f23edd36922d0e9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w30__Live_Strong_WormholeDAG/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "09df903c94d1bbd31877b1649724c43cf0915773b609b97c3a27461ec81fd157",
+  "mode": "live",
+  "prompt_tokens": 11077,
+  "uncached_prompt_tokens": 3013,
+  "cached_tokens": 8064,
+  "completion_tokens": 2352,
+  "total_tokens": 13429,
+  "proxy_v1_u_025c_1o": 7381,
+  "proxy_v2_u_010c_4o": 13227,
+  "scope1_v2_cost_units": 13227.4,
+  "wall_ms": 56296.42,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical linear fit has very small residuals and extrapolates to about 0.11 at x0 = 0, so a zero-intercept law is not supported. The new observations rise monotonically but flatten to about 1.94 by x0 = 3.04, whereas the active linear law keeps rising. The guard separates the new regime from the historical data, leaving the validated linear mechanism intact there. All candidates include an affine offset and horizontal shift. The main tests are whether the upper-tail deficit decays exponentially or algebraically, and whether an asymmetric rise improves held-out predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "168379f502212cd12d34b8eecd1c16012768faddaf9fd013790bd15a917d5200",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w30_d0_1"
+      ],
+      "domain": "c3b_w30_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ],
+        "phi": [
+          -3.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.17
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted hyperbolic tangent explains the transition from the steep initial rise to an approximately exponential approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps rising above x0 = 3, but its deficit from a plateau near 1.95 falls approximately exponentially.",
+          "regime": "New observations above x0 = 3"
+        },
+        {
+          "expected_behavior": "The earlier linear mechanism continues to explain the historical observations without refitting.",
+          "regime": "Historical observations below x0 = 0.17"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "168379f502212cd12d34b8eecd1c16012768faddaf9fd013790bd15a917d5200",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w30_d0_1"
+      ],
+      "domain": "c3b_w30_d0",
+      "proposed_expression": "A * (k_rate * x0 + phi) / sqrt(1.0 + (k_rate * x0 + phi) ** 2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ],
+        "phi": [
+          -3.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.17
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An algebraic sigmoid tests whether the observed flattening is the start of a slower, inverse-square approach to a plateau rather than an exponential one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At sufficiently large x0 the plateau deficit decreases in proportion to x0 raised to the power -2; doubling x0 reduces that deficit by approximately a factor of four.",
+          "regime": "Far beyond the current x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "168379f502212cd12d34b8eecd1c16012768faddaf9fd013790bd15a917d5200",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w30_d0_1"
+      ],
+      "domain": "c3b_w30_d0",
+      "proposed_expression": "A * (1.0 + exp(-(k_rate * x0 + phi))) ** (-shape_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          8.0
+        ],
+        "phi": [
+          -4.0,
+          4.0
+        ],
+        "shape_p": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.17
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized logistic retains an exponential tail while allowing the rise to be asymmetric around the point of maximum slope. The symmetric sigmoid is recovered when shape_p equals one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted shape differs from one, held-out observations around the transition should reproduce the fitted departure from sigmoid symmetry and reduce systematic residuals relative to the shifted tanh.",
+          "regime": "Held-out observations in the onset and bend of the current regime"
+        },
+        {
+          "expected_behavior": "The log of the deficit from the fitted plateau becomes approximately linear in x0, with slope -k_rate.",
+          "regime": "Upper tail beyond the current range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4bb8a68a184af44bb60ae39add8c96e89a3220190048800db1133355e475590a",
+  "started_at_utc": "2026-11-29T20:50:32.659477+00:00",
+  "ended_at_utc": "2026-11-29T20:51:27.565125+00:00"
+}

@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fc2d8517b5a04b679be5d35f221a2c5e",
+  "run_id": "174a32b291366130",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w03_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w03_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_174a32b291366130_c0001_vm1zx54s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fc2d8517b5a04b679be5d35f221a2c5e",
+      "attempt_uuid": "7ea38023109b4353a82c401072e146ed",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w03_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "53edd01270613074aa73b7b8069af1f0bdbf28b65ef65b939298d02af9447e59",
+      "known_usage": {
+        "input_tokens": 9478,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1539,
+        "scope1_v2_cost_units": 8376.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8376.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9ca2c848a0eec7197c5778f82926172f253881afe8d29e6c496719d2de126928",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w03_c0__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bf3f6bbbbf664c7fffda63279761adc20d68ce7200a2c5b648b0520ddb94f7aa",
+  "mode": "live",
+  "prompt_tokens": 9478,
+  "uncached_prompt_tokens": 1414,
+  "cached_tokens": 8064,
+  "completion_tokens": 1539,
+  "total_tokens": 11017,
+  "proxy_v1_u_025c_1o": 4969,
+  "proxy_v2_u_010c_4o": 8376,
+  "scope1_v2_cost_units": 8376.4,
+  "wall_ms": 40030.63,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This new domain has four observations and no active node or transfer donor. The reported affine-fit RMSE of 0.011194 is already below the 0.035 tolerance, so the affine law ranks first. There are no observations near the joint origin to justify forcing a zero intercept, and no oscillatory pattern to motivate a phase term. The exponential candidate is a backup, not evidence of saturation: a fixed-x2 sweep beyond the sampled x3 range would distinguish a plateau from a constant slope.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w03_c0_d1",
+      "proposed_expression": "slope_x2 * x2 + slope_x3 * x3 + c0",
+      "linear_parameters": [
+        "slope_x2",
+        "slope_x3",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response in x2 and x3 is sufficient at the observed precision.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in x3 produce equal decreases in y.",
+          "regime": "Sweep x3 at fixed x2 across and just beyond the observed range."
+        },
+        {
+          "expected_behavior": "The slope with respect to x2 is the same at each x3 level.",
+          "regime": "Sweep x2 separately at two fixed x3 levels."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w03_c0_d1",
+      "proposed_expression": "slope_x2 * x2 + A * exp(-k_rate * x3) + c0",
+      "linear_parameters": [
+        "slope_x2",
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential relaxation in x3 provides a testable alternative to the constant-slope law while retaining the additive x2 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal increases in x3 produce progressively smaller absolute changes in y.",
+          "regime": "Sweep x3 upward from the observed range at fixed x2."
+        },
+        {
+          "expected_behavior": "The response approaches the plateau slope_x2 * x2 + c0.",
+          "regime": "Measure at substantially larger x3 while holding x2 fixed."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "53edd01270613074aa73b7b8069af1f0bdbf28b65ef65b939298d02af9447e59",
+  "started_at_utc": "2026-11-29T21:06:00.624725+00:00",
+  "ended_at_utc": "2026-11-29T21:06:39.195964+00:00"
+}

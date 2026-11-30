@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "831cfe421e544d0699d93c513966bbea",
+  "run_id": "976843ae156c1c28",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w18_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w18_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_976843ae156c1c28_c0001_c8hxvb37",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "831cfe421e544d0699d93c513966bbea",
+      "attempt_uuid": "142d86a778604aaab77554fabfd93ce4",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w18_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4010a7e4662f502ce5a403a03ac8e0efe847715273a9e71cd9a9ddb26f79b734",
+      "known_usage": {
+        "input_tokens": 9965,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2115,
+        "scope1_v2_cost_units": 11167.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11167.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "932ec44cd5141ba9d3e8a2bf4b52683856376046b7202d611ece2a3bc6ecf9c2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w18__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c51d290b40b12466ad2b018d0060ec1468637574951e92f9ba06d5e0df95fab",
+  "mode": "live",
+  "prompt_tokens": 9965,
+  "uncached_prompt_tokens": 1901,
+  "cached_tokens": 8064,
+  "completion_tokens": 2115,
+  "total_tokens": 12080,
+  "proxy_v1_u_025c_1o": 6032,
+  "proxy_v2_u_010c_4o": 11167,
+  "scope1_v2_cost_units": 11167.4,
+  "wall_ms": 51027.19,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor. The reported linear-fit RMSE of 0.000887 is well below the 0.025 tolerance, so the affine law ranks first. Accounting for x1, the near-origin trend suggests a nonzero intercept, although x0 = 0 was not sampled. The observed x0 interval is too narrow to establish either a plateau or a turning point; the nonlinear candidates are alternatives with distinct extrapolations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w18_d0",
+      "proposed_expression": "slope_x0 * x0 + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "slope_x0",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response in both observed features is the minimal adequate law over the sampled range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of x0 produce equal increments in y at fixed x1.",
+          "regime": "Held-out observations within the sampled x0 range"
+        },
+        {
+          "expected_behavior": "The response tends to a nonzero intercept as x0 approaches zero.",
+          "regime": "x0 approaching zero at x1 = 0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w18_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The nearly linear rise may be the early part of a saturating response, with an additive contribution from x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response keeps rising but gains less for each equal increment of x0.",
+          "regime": "x0 beyond the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau whose level shifts linearly with x1.",
+          "regime": "x0 large compared with the inverse fitted rate"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w18_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The local rise could be a segment of a phase-shifted oscillation; the sine and cosine coefficients leave the phase free.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the rise reverses and recurs with period 2*pi/omega rather than approaching a plateau.",
+          "regime": "An x0 sweep spanning at least one fitted period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4010a7e4662f502ce5a403a03ac8e0efe847715273a9e71cd9a9ddb26f79b734",
+  "started_at_utc": "2026-11-29T20:05:04.354082+00:00",
+  "ended_at_utc": "2026-11-29T20:05:52.728986+00:00"
+}

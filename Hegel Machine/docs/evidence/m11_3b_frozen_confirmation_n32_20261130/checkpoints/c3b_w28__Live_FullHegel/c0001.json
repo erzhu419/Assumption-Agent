@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "de10148b858c479ba9b3ad2ab60c6c0e",
+  "run_id": "e47fb73e7daf5997",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w28_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w28_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e47fb73e7daf5997_c0001_htve8auj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "de10148b858c479ba9b3ad2ab60c6c0e",
+      "attempt_uuid": "3a4c3c84593e4d59b440e278a533a521",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w28_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ba883046357501fd1f9362f99a7f51f4588ead20c1c726ec387e8417212219f2",
+      "known_usage": {
+        "input_tokens": 10757,
+        "cached_input_tokens": 0,
+        "output_tokens": 2473,
+        "scope1_v2_cost_units": 20649.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20649.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dc0f8e423c036369a60f5c20a6e97bb5245c16580279ed8239acea741262b2e3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w28__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe4f6d5e39dc33baa09d2d1f0906d65d804881fde3e0843e291cb55ac4ba7eb9",
+  "mode": "live",
+  "prompt_tokens": 10757,
+  "uncached_prompt_tokens": 10757,
+  "cached_tokens": 0,
+  "completion_tokens": 2473,
+  "total_tokens": 13230,
+  "proxy_v1_u_025c_1o": 13230,
+  "proxy_v2_u_010c_4o": 20649,
+  "scope1_v2_cost_units": 20649.0,
+  "wall_ms": 58961.2,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor, so these are local specializations. Removing the apparent linear contribution from x1 reveals a trough near x0 = 0 with a baseline near -0.25. The response rises approximately quadratically toward both sampled edges, with no visible leveling or oscillation. The additive quadratic is the simplest candidate; the alternatives separately test a displaced minimum and x1-dependent curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w28_d0",
+      "proposed_expression": "A * x0**2 + B * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An even quadratic in x0 plus an additive linear response to x1 explains the observed U-shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, opposite values of x0 give equal responses, with a minimum at x0 = 0.",
+          "regime": "Matched positive and negative x0"
+        },
+        {
+          "expected_behavior": "At x1 = 0 the response approaches a negative baseline near x0 = 0. Equal increments in x1 produce equal increments in the response at every x0.",
+          "regime": "Near x0 = 0 and across the sampled x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w28_d0",
+      "proposed_expression": "A * x0**2 + B * x1 + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear term in x0 allows the quadratic minimum to shift away from zero without coupling the two features.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the linear term is nonzero, the difference between the responses at +t and -t is proportional to t and independent of x1.",
+          "regime": "Matched positive and negative x0 at several fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w28_d0",
+      "proposed_expression": "A * x0**2 + B * x1 + C * x0**2 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A curvature interaction allows x1 to change the strength of the quadratic rise while preserving reflection symmetry in x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the interaction is nonzero, the response increment for a fixed change in x1 varies linearly with x0 squared and is equal at opposite x0 values.",
+          "regime": "Repeated x1 contrasts at several magnitudes of x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ba883046357501fd1f9362f99a7f51f4588ead20c1c726ec387e8417212219f2",
+  "started_at_utc": "2026-11-29T20:39:43.804521+00:00",
+  "ended_at_utc": "2026-11-29T20:40:41.356209+00:00"
+}

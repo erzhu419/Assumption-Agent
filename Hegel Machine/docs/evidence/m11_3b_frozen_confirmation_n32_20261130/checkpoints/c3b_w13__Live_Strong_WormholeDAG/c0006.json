@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "2c68eda1cff84f30a40ac8b21543f907",
+  "run_id": "c2f58d221136cb13",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w13_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w13_d2",
+  "base_theory_sha256": "b994783039f666a36c62259cbcdd62de716f8225229e4c42c37f16e75d8e5bf8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c2f58d221136cb13_c0006_e3u3gwux",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2c68eda1cff84f30a40ac8b21543f907",
+      "attempt_uuid": "c6027166c241473ab2146ca06c9bb1fd",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w13_obs_05",
+      "base_theory_sha256": "b994783039f666a36c62259cbcdd62de716f8225229e4c42c37f16e75d8e5bf8",
+      "request_sha256": "027a54b72617cc2e9a6cf2dee0fd576976aff3b622e41dd4e1c5e5d2beefc7a2",
+      "known_usage": {
+        "input_tokens": 13234,
+        "cached_input_tokens": 0,
+        "output_tokens": 4015,
+        "scope1_v2_cost_units": 29294.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29294.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d11b665fddede02668237809050f0cbbec83aa50314acb026815b093eedf0fb2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w13__Live_Strong_WormholeDAG/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fcc5f310d78f7552cff52468b9e9ff25a04e46513a6fb6ed199e32e3c8205a57",
+  "mode": "live",
+  "prompt_tokens": 13234,
+  "uncached_prompt_tokens": 13234,
+  "cached_tokens": 0,
+  "completion_tokens": 4015,
+  "total_tokens": 17249,
+  "proxy_v1_u_025c_1o": 17249,
+  "proxy_v2_u_010c_4o": 29294,
+  "scope1_v2_cost_units": 29294.0,
+  "wall_ms": 91512.09,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 48 observations extend well beyond the historical overlap and show a steep decline, a minimum near x0 = 3.2, and a rising right tail. The near-zero response is about 2.95, so the baseline is not forced through zero. The active donor has the right functional shape, but its fitted coefficients miss the new extremes by more than tolerance. The first candidate refits that shape locally; the second tests whether the late drift needs curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b994783039f666a36c62259cbcdd62de716f8225229e4c42c37f16e75d8e5bf8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w13_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A decaying exponential superposed on a rising linear baseline explains the steep descent, single minimum, and late recovery.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted curve predicts a response near 2.95 at x0 = 0 and matches the earlier observations on 0.10 <= x0 <= 1.07 within their tolerance.",
+          "regime": "Near zero and the historical overlap"
+        },
+        {
+          "expected_behavior": "The curve has one minimum near x0 = 3.2. Beyond it, the slope approaches a positive constant from below.",
+          "regime": "Minimum and right tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "b994783039f666a36c62259cbcdd62de716f8225229e4c42c37f16e75d8e5bf8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w13_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + drift_q * x0**2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "drift_q",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A weak quadratic drift is an alternative if the exponential-plus-linear law leaves systematic curvature in the right-tail residuals.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The added drift reduces systematic right-tail residuals without degrading predictions in the historical overlap or shifting the minimum away from x0 near 3.2.",
+          "regime": "Observed range and historical overlap"
+        },
+        {
+          "expected_behavior": "Once the exponential curvature becomes negligible, the curvature approaches a nonzero constant if the quadratic term is needed; the linear-drift model instead predicts curvature tending to zero.",
+          "regime": "Beyond the observed right tail"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "027a54b72617cc2e9a6cf2dee0fd576976aff3b622e41dd4e1c5e5d2beefc7a2",
+  "started_at_utc": "2026-11-29T19:45:34.757068+00:00",
+  "ended_at_utc": "2026-11-29T19:47:02.462491+00:00"
+}

@@ -1,0 +1,172 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8e78d96a9025404da6954062bd96ba7d",
+  "run_id": "f2025311291a176e",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w16_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w16_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f2025311291a176e_c0001_9mi61lky",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8e78d96a9025404da6954062bd96ba7d",
+      "attempt_uuid": "edd9fa8ab8744259a99be2028c401f68",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w16_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8a45dfbdbdcd925b8cf16cab70f6e74565ae4493a5e6296a41e3a66ad3e634be",
+      "known_usage": {
+        "input_tokens": 9964,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2054,
+        "scope1_v2_cost_units": 10922.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10922.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a4e35c3556945910bf47fc8ef5df6bcdd6ce5149473dfca70c14eb6203fe37d8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w16__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "31c07b92736f22b002bcb33c25950a93843a350aabc2910c79ffb1bcbf66de39",
+  "mode": "live",
+  "prompt_tokens": 9964,
+  "uncached_prompt_tokens": 1900,
+  "cached_tokens": 8064,
+  "completion_tokens": 2054,
+  "total_tokens": 12018,
+  "proxy_v1_u_025c_1o": 5970,
+  "proxy_v2_u_010c_4o": 10922,
+  "scope1_v2_cost_units": 10922.4,
+  "wall_ms": 50455.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor. The reported linear-fit RMSE of 0.000418 is already well below the 0.025 tolerance, so the affine law ranks first. The smallest-x0 measurements do not support forcing the response through the origin, and there are no large-x0 data to establish an asymptote. The quadratic and phase-flexible periodic alternatives make distinct predictions outside the observed window; the current data do not establish either mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w16_d0",
+      "proposed_expression": "slope_b * x0 + slope_d * x1 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "slope_d",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response in both features is sufficient over the observed window.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in x0 produce equal changes in the response.",
+          "regime": "Vary x0 while holding x1 fixed."
+        },
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "Approach x0 = 0 with x1 held at zero."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w16_d0",
+      "proposed_expression": "slope_b * x0 + curve_a * x0 ** 2 + slope_d * x1 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "curve_a",
+        "slope_d",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction tests whether the x0 slope changes while the x1 effect remains additive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After holding x1 fixed, the second difference on an equally spaced x0 grid is constant. If curvature is real, it should be reproducibly nonzero.",
+          "regime": "Measure several evenly spaced x0 values over a wider window."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w16_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_d * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_d",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.1,
+          30.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-flexible sinusoid with a free baseline tests whether the locally rising response is part of a bounded periodic law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For nonzero fitted amplitude, the slope reverses and the response repeats with period 2*pi/omega about the baseline slope_d * x1 + c0.",
+          "regime": "Hold x1 fixed and sweep x0 over at least one fitted period."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8a45dfbdbdcd925b8cf16cab70f6e74565ae4493a5e6296a41e3a66ad3e634be",
+  "started_at_utc": "2026-11-29T19:55:23.550151+00:00",
+  "ended_at_utc": "2026-11-29T19:56:12.704875+00:00"
+}

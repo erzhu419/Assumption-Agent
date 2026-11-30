@@ -1,0 +1,174 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c8adc24cb0a542c081421a2755e0f479",
+  "run_id": "b071b56ccde69534",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w31_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w31_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b071b56ccde69534_c0001_awqsrvvn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c8adc24cb0a542c081421a2755e0f479",
+      "attempt_uuid": "e87eed15426e4ddda7e37d1126151eb3",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w31_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9caadcbe07825b8ec1d389deb63d9adf8f770e59aa31c976adec4a8886a7401b",
+      "known_usage": {
+        "input_tokens": 9736,
+        "cached_input_tokens": 0,
+        "output_tokens": 1515,
+        "scope1_v2_cost_units": 15796.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15796.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e1a3f786b5ed59807167ff2f08a11542d03fbab6ffed738964f90ab500f66afd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w31__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8b1bb4f16eff74bc97e2e4ebc8fe28e76e65a689c0608f0591c768a4d4fcca7f",
+  "mode": "live",
+  "prompt_tokens": 9736,
+  "uncached_prompt_tokens": 9736,
+  "cached_tokens": 0,
+  "completion_tokens": 1515,
+  "total_tokens": 11251,
+  "proxy_v1_u_025c_1o": 11251,
+  "proxy_v2_u_010c_4o": 15796,
+  "scope1_v2_cost_units": 15796.0,
+  "wall_ms": 38946.18,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or compatible donor, so this new domain needs a local specialization. The 20 samples rise almost linearly over x0 \u2248 0.017\u20130.109 and extrapolate to a positive intercept near 0.25. The reported linear RMSE of 0.000131 is well below the 0.035 tolerance, so the affine law ranks first. The slight decrease in slope motivates a curvature test, but neither the current range nor the empty historical prefix establishes a tail or a turning point. The phase-flexible sinusoid is therefore an extrapolation hypothesis, not an inference of periodicity.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law captures the measured response without assuming unobserved curvature or saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive intercept near 0.25 rather than passing through the origin.",
+          "regime": "New measurements between x0 = 0 and the smallest observed x0"
+        },
+        {
+          "expected_behavior": "Equal increments in x0 give approximately equal increments in the response at the stated tolerance.",
+          "regime": "Held-out measurements in the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "slope_b * x0 + curv_b * x0 ** 2 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "curv_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "curv_b": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative quadratic correction tests whether the slight decline in slope is reproducible.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise, but its local slope decreases approximately linearly with x0.",
+          "regime": "High-precision measurements within and modestly above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset sinusoid with free phase tests whether the observed rise is a short segment of a bounded periodic response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted response turns over and repeats with period 2*pi/omega; a continued rise through the predicted first maximum would refute this candidate.",
+          "regime": "An extended sweep covering the fitted turning point and period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9caadcbe07825b8ec1d389deb63d9adf8f770e59aa31c976adec4a8886a7401b",
+  "started_at_utc": "2026-11-29T21:04:21.787178+00:00",
+  "ended_at_utc": "2026-11-29T21:04:57.788199+00:00"
+}

@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "565abea187314fbcb341edf7ac6ada1a",
+  "run_id": "69e0cb31698788dd",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w19_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w19_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_69e0cb31698788dd_c0001_o0b73e6j",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "565abea187314fbcb341edf7ac6ada1a",
+      "attempt_uuid": "529c44276fd94464a3825649428a0173",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w19_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c8673be0fafdc9677df418d11fb9c893fb4d99740e07d6d89bcc78ce15481938",
+      "known_usage": {
+        "input_tokens": 9970,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2150,
+        "scope1_v2_cost_units": 11312.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11312.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "04deb56a1ee582e14997ee575784038520f4d13851cc4ce44676676fecfa5f53",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w19__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "26027c6b19206030e4f267763370174f8b4331a07951c19e6323b83f40217d25",
+  "mode": "live",
+  "prompt_tokens": 9970,
+  "uncached_prompt_tokens": 1906,
+  "cached_tokens": 8064,
+  "completion_tokens": 2150,
+  "total_tokens": 12120,
+  "proxy_v1_u_025c_1o": 6072,
+  "proxy_v2_u_010c_4o": 11312,
+  "scope1_v2_cost_units": 11312.4,
+  "wall_ms": 53299.95,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no active node or donor. The initial linear RMSE of 0.001451 is well below the 0.025 tolerance, so the affine model ranks first. Comparisons at nearly equal x0 show a positive x1 contribution; accounting for it leaves a rising x0 trend that extrapolates to a nonzero intercept. The observations show no oscillation and do not extend far enough in x0 to establish an asymptote, so curvature and saturation remain backup hypotheses.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w19_d0",
+      "proposed_expression": "slope_x * x0 + slope_z * x1 + c0",
+      "linear_parameters": [
+        "slope_x",
+        "slope_z",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response in x0 and x1 is sufficient at the stated tolerance over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, equal increments in x0 produce equal increments in the response.",
+          "regime": "Matched-x1 observations within the current x0 range"
+        },
+        {
+          "expected_behavior": "The response approaches a nonzero baseline rather than passing through the origin.",
+          "regime": "x0 approaches zero with x1 held at zero"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w19_d0",
+      "proposed_expression": "slope_x * x0 + curve_x * x0**2 + slope_z * x1 + c0",
+      "linear_parameters": [
+        "slope_x",
+        "curve_x",
+        "slope_z",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction tests whether the slight flattening in x0 persists after accounting for x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the second finite difference for equally spaced x0 values is negative and constant for a given spacing.",
+          "regime": "Equally spaced x0 measurements spanning and modestly extending the current range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w19_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_z * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_z",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential relaxation is a bounded alternative to polynomial extrapolation, with an additive linear contribution from x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, successive equal increments in x0 produce smaller positive response increments, and the response approaches a finite plateau.",
+          "regime": "x0 well beyond the current range at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c8673be0fafdc9677df418d11fb9c893fb4d99740e07d6d89bcc78ce15481938",
+  "started_at_utc": "2026-11-29T20:09:47.866390+00:00",
+  "ended_at_utc": "2026-11-29T20:10:39.811939+00:00"
+}

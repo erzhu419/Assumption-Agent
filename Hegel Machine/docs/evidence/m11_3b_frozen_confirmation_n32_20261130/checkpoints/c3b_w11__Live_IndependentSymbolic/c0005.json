@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "657e96fcab064c06a6eedb971f2578aa",
+  "run_id": "aed30322988736e6",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w11_obs_04",
+  "step_index": 4,
+  "domain": "c3b_w11_d3",
+  "base_theory_sha256": "204f10ef4dc0b9da9f6c1e44498c57c72f575a20d7a9c9de221bf7f31434f65e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aed30322988736e6_c0005_pia8ob3t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "657e96fcab064c06a6eedb971f2578aa",
+      "attempt_uuid": "8b119d7d614846ba9d8a1041e46282de",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w11_obs_04",
+      "base_theory_sha256": "204f10ef4dc0b9da9f6c1e44498c57c72f575a20d7a9c9de221bf7f31434f65e",
+      "request_sha256": "847fed7af89deaeebc916b59eda32b69243eb70a58d6a793b51d1c1e75880118",
+      "known_usage": {
+        "input_tokens": 12879,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1781,
+        "scope1_v2_cost_units": 12745.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12745.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b387161f57c0b28165e0ca2eb0acfaab4be8866f2fc8cbdd75da4b592f4a1500",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w11__Live_IndependentSymbolic/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe11a5163c85eb051867681199e1c4df5aa1975d1e679a8e19d5bfc7f7e7e73a",
+  "mode": "live",
+  "prompt_tokens": 12879,
+  "uncached_prompt_tokens": 4815,
+  "cached_tokens": 8064,
+  "completion_tokens": 1781,
+  "total_tokens": 14660,
+  "proxy_v1_u_025c_1o": 8612,
+  "proxy_v2_u_010c_4o": 12745,
+  "scope1_v2_cost_units": 12745.4,
+  "wall_ms": 41988.48,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain follows the same rising, flattening curve as the two neighboring tanh branches over their overlapping range. Its first interval has a slope of about 2.51, versus about 1.23 on its last interval. The smallest-x historical measurements and the new curve's zero crossing away from the origin support retaining a baseline offset. No observed range establishes a plateau or recurring curvature, so those are competing extrapolations. Because Unify is unavailable, the candidates specialize only the new domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "204f10ef4dc0b9da9f6c1e44498c57c72f575a20d7a9c9de221bf7f31434f65e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w11_d3",
+      "proposed_expression": "A * tanh(k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.15,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline-offset tanh law already supported in neighboring domains explains the declining slope without a shift, drift, or oscillation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a nonzero baseline near -0.365 with an initial slope near 2.55.",
+          "regime": "x0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to rise with diminishing slope and approaches a plateau near 2.45.",
+          "regime": "Positive x0 well beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "204f10ef4dc0b9da9f6c1e44498c57c72f575a20d7a9c9de221bf7f31434f65e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w11_d3",
+      "proposed_expression": "A * tanh(k_rate * (x0 - x_center)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "x_center"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.15,
+          3.0
+        ],
+        "x_center": [
+          -0.4,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A horizontal shift tests whether the new domain shares the saturation mechanism but has a different location of maximum slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted center is positive, the slope peaks there and the curvature changes from positive to negative. If the fitted center is nonpositive, no interior slope peak occurs on the guarded range.",
+          "regime": "Dense measurements near the lower edge of the guarded range"
+        },
+        {
+          "expected_behavior": "The fitted response approaches c0 + A with vanishing slope, regardless of the fitted center.",
+          "regime": "Positive x0 well beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "204f10ef4dc0b9da9f6c1e44498c57c72f575a20d7a9c9de221bf7f31434f65e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w11_d3",
+      "proposed_expression": "c0 + slope_b * x0 + A_s * sin(omega * x0) + A_c * cos(omega * x0)",
+      "linear_parameters": [
+        "c0",
+        "slope_b",
+        "A_s",
+        "A_c"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.5,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A harmonic correction with a free phase and affine baseline tests whether the observed bend is part of recurring curvature rather than the onset of saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For a nonzero harmonic amplitude, curvature reverses sign and repeats with period 2*pi/omega rather than decaying toward zero from one side.",
+          "regime": "Extended measurements spanning at least one fitted period"
+        },
+        {
+          "expected_behavior": "The response tends to the fitted value c0 + A_c, not necessarily zero.",
+          "regime": "x0 approaches zero from above"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "847fed7af89deaeebc916b59eda32b69243eb70a58d6a793b51d1c1e75880118",
+  "started_at_utc": "2026-11-29T19:42:42.056951+00:00",
+  "ended_at_utc": "2026-11-29T19:43:21.466136+00:00"
+}

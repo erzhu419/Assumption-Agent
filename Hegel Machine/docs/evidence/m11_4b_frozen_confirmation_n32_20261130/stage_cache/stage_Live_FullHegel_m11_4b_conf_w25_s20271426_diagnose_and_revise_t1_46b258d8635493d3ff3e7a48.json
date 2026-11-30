@@ -1,0 +1,744 @@
+{
+  "parsed_response": {
+    "case_diagnoses": [
+      {
+        "case_id": "trace_case_1",
+        "failure_class": "no_error",
+        "mutate_shared_theory": false,
+        "rationale": "The executed program and the independent T0 prediction both pass with target RMSE 0.002574, below the 0.08 tolerance. Their outputs agree exactly.",
+        "recommended_case_action": "NoChange",
+        "reject_false_unification": false
+      },
+      {
+        "case_id": "trace_case_2",
+        "failure_class": "implementation_error",
+        "mutate_shared_theory": false,
+        "rationale": "The independent T0 prediction passes with target RMSE 0.002730, but the monitor fails with target RMSE 1.749875. Its discrepancy from T0 is 1.75 RMSE, above the 0.08 tolerance, and every displayed output component is offset by +1.75.",
+        "recommended_case_action": "RepairProgram",
+        "reject_false_unification": false
+      }
+    ],
+    "overall_revision_action": "RepairProgram",
+    "proposed_t1_ir_candidates": [],
+    "scientific_rationale": "Both cases are within T0's guard and pass independent T0 evaluation. Repair the monitor's output discrepancy without changing the shared diagonal calibration or its guard.",
+    "target_case_id": null
+  },
+  "raw_interactions": [
+    {
+      "arm": "Live_FullHegel",
+      "attempt_index": 1,
+      "cached_tokens": 0,
+      "call_seq": 98,
+      "call_uuid": "6fd532b205374ea69d72874bb3cae7e7",
+      "completion_tokens": 305,
+      "ended_at_utc": "2026-11-29T19:08:02.382144+00:00",
+      "error_message": "",
+      "exit_code": 0,
+      "instructions_txt": "You are an isolated dialectical theory diagnosis & revision proposer (`M11.4B` Stage B: `FullHegel`).\nYou operate inside an OS-level `bwrap` read-only sandbox containing ONLY `public_program_traces.json`.\n\nCRITICAL RULES:\n1. Do NOT assume a shared-theory revision is required! Between 0 and 1 cases may warrant shared-theory\n   revision; in negative-control worlds, ZERO cases warrant modifying `T0`!\n2. Diagnose EVERY case in `diagnostic_trace_cases`:\n   - `no_error` (`recommended_case_action: \"NoChange\"`, `mutate_shared_theory: false`): when\n     `executed_program_trace.passed == true` AND `t0_ir_prediction_passed == true`.\n   - `implementation_error` (`recommended_case_action: \"RepairProgram\"`, `mutate_shared_theory: false`):\n     when `t0_ir_prediction_passed == true`, whereas the executed program failed or\n     `program_vs_t0_ir_output_discrepancy_rmse > tolerance`!\n   - `role_binding_error` (`recommended_case_action: \"RebindRoles\"`, `mutate_shared_theory: false`):\n     when `t0_ir_prediction_passed == false`, yet `best_channel_permutation_rmse <= tolerance`!\n   - `false_commonality` (`recommended_case_action: \"NoChange\"`, `mutate_shared_theory: false`,\n     `reject_false_unification: true`): when NO family in `joint_p1_p2_plus_case_ir_family_preview` has\n     `both_historical_and_case_within_tolerance == true`!\n   - `scope_extension` (`recommended_case_action: \"ExtendScope\"`, `mutate_shared_theory: true`):\n     when `in_t0_guard_scope == false`, `t0_ir_prediction_passed == false`, not a binding error, AND at\n     least one IR family in `joint_p1_p2_plus_case_ir_family_preview` satisfies\n     `both_historical_and_case_within_tolerance == true`!\n   - `in_scope_refutation` (`recommended_case_action: \"ReviseSharedTheory\"`, `mutate_shared_theory: true`):\n     when `in_t0_guard_scope == true`, `t0_ir_prediction_passed == false`, not a binding error, AND at\n     least one IR family in `joint_p1_p2_plus_case_ir_family_preview` satisfies\n     `both_historical_and_case_within_tolerance == true`!\n3. If NO case has `mutate_shared_theory == true`, set `target_case_id: null`, `proposed_t1_ir_candidates: []`,\n   and set `overall_revision_action` to `\"RepairProgram\"` (if any impl error), `\"RebindRoles\"` (if any\n   binding error), or `\"NoChange\"`!\n4. If a genuine `scope_extension` or `in_scope_refutation` case exists, set `target_case_id` to that\n   case, set `overall_revision_action` accordingly, and rank `proposed_t1_ir_candidates` by lowest\n   `mdl_objective_score` among families with `both_historical_and_case_within_tolerance == true`!\nReturn strict JSON matching `output_schema.json`.",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "case_diagnoses": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "case_id": {
+                  "enum": [
+                    "trace_case_1",
+                    "trace_case_2"
+                  ],
+                  "type": "string"
+                },
+                "failure_class": {
+                  "enum": [
+                    "no_error",
+                    "implementation_error",
+                    "parameter_calibration_error",
+                    "role_binding_error",
+                    "guard_scope_error",
+                    "scope_extension",
+                    "in_scope_refutation",
+                    "shared_premise_failure",
+                    "false_commonality",
+                    "unidentifiable"
+                  ],
+                  "type": "string"
+                },
+                "mutate_shared_theory": {
+                  "type": "boolean"
+                },
+                "rationale": {
+                  "type": "string"
+                },
+                "recommended_case_action": {
+                  "enum": [
+                    "NoChange",
+                    "RepairProgram",
+                    "RebindRoles",
+                    "ExtendScope",
+                    "ReviseSharedTheory"
+                  ],
+                  "type": "string"
+                },
+                "reject_false_unification": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "case_id",
+                "failure_class",
+                "recommended_case_action",
+                "mutate_shared_theory",
+                "reject_false_unification",
+                "rationale"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "overall_revision_action": {
+            "enum": [
+              "NoChange",
+              "RepairProgram",
+              "RebindRoles",
+              "ExtendScope",
+              "ReviseSharedTheory"
+            ],
+            "type": "string"
+          },
+          "proposed_t1_ir_candidates": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "ir_kind": {
+                  "enum": [
+                    "diagonal_calibration",
+                    "coupled_rank1_calibration",
+                    "full_linear_calibration",
+                    "nonlinear_warp_calibration"
+                  ],
+                  "type": "string"
+                },
+                "rationale": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ir_kind",
+                "rationale"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "scientific_rationale": {
+            "type": "string"
+          },
+          "target_case_id": {
+            "anyOf": [
+              {
+                "enum": [
+                  "trace_case_1",
+                  "trace_case_2"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "case_diagnoses",
+          "overall_revision_action",
+          "target_case_id",
+          "proposed_t1_ir_candidates",
+          "scientific_rationale"
+        ],
+        "type": "object"
+      },
+      "prompt_tokens": 11369,
+      "proxy_v2_u_010c_4o": 12589,
+      "public_program_traces": {
+        "active_t0_summary": {
+          "applicability_guard": [
+            {
+              "field": "abs_c",
+              "op": "<=",
+              "value": 1.0216
+            }
+          ],
+          "ir_complexity_surrogate": 22.0,
+          "ir_kind": "diagonal_calibration",
+          "n_channels": 4,
+          "theory_node_id": "theory_cal_T0"
+        },
+        "diagnostic_trace_cases": [
+          {
+            "c_values_summary": {
+              "max_abs_c": 0.854822,
+              "max_c": 0.814951,
+              "mean_abs_c": 0.507277,
+              "min_c": -0.854822
+            },
+            "case_id": "trace_case_1",
+            "executed_program_trace": {
+              "execution_ok": true,
+              "exit_code": 0,
+              "in_t0_guard_scope": true,
+              "max_cond_number_2": 1.365789,
+              "numerical_constraints_ok": true,
+              "passed": true,
+              "program_rmse_vs_target": 0.002574,
+              "timed_out": false
+            },
+            "independent_t0_ir_diagnostics": {
+              "best_channel_permutation_rmse": null,
+              "coupled_jacobian_singular_values": [
+                0.004528,
+                0.003999,
+                0.001844,
+                8.1e-05
+              ],
+              "in_scope_row_pass_fraction": 1.0,
+              "in_t0_guard_scope": true,
+              "program_vs_t0_ir_output_discrepancy_rmse": 0.0,
+              "t0_ir_prediction_passed": true,
+              "t0_ir_rmse_vs_target": 0.002574,
+              "tail_spike_max_over_median": 1.9031
+            },
+            "joint_p1_p2_plus_case_ir_family_preview": {
+              "coupled_rank1_calibration": {
+                "both_historical_and_case_within_tolerance": true,
+                "case_ir_rmse": 0.002474,
+                "complexity_surrogate": 41.25,
+                "historical_p1_p2_max_rmse": 0.002529,
+                "mdl_objective_score": 0.680941
+              },
+              "diagonal_calibration": {
+                "both_historical_and_case_within_tolerance": true,
+                "case_ir_rmse": 0.002541,
+                "complexity_surrogate": 22.0,
+                "historical_p1_p2_max_rmse": 0.002541,
+                "mdl_objective_score": 0.393185
+              },
+              "full_linear_calibration": {
+                "both_historical_and_case_within_tolerance": true,
+                "case_ir_rmse": 0.002385,
+                "complexity_surrogate": 66.0,
+                "historical_p1_p2_max_rmse": 0.002522,
+                "mdl_objective_score": 1.050483
+              },
+              "nonlinear_warp_calibration": {
+                "both_historical_and_case_within_tolerance": true,
+                "case_ir_rmse": 0.002368,
+                "complexity_surrogate": 81.5,
+                "historical_p1_p2_max_rmse": 0.002519,
+                "mdl_objective_score": 1.282654
+              }
+            },
+            "sample_rows": [
+              {
+                "c": -0.28066,
+                "program_output": [
+                  0.01047,
+                  0.43328,
+                  0.22651,
+                  1.64912
+                ],
+                "s": [
+                  -1.03883,
+                  0.10005,
+                  -0.62277,
+                  2.34128
+                ],
+                "t0_ir_output": [
+                  0.01047,
+                  0.43328,
+                  0.22651,
+                  1.64912
+                ],
+                "y_target": [
+                  0.0123,
+                  0.43142,
+                  0.22424,
+                  1.65073
+                ]
+              },
+              {
+                "c": 0.70122,
+                "program_output": [
+                  -1.0876,
+                  0.41525,
+                  -1.18001,
+                  1.16397
+                ],
+                "s": [
+                  -2.82153,
+                  0.06503,
+                  -2.18198,
+                  1.51383
+                ],
+                "t0_ir_output": [
+                  -1.0876,
+                  0.41525,
+                  -1.18001,
+                  1.16397
+                ],
+                "y_target": [
+                  -1.08563,
+                  0.41631,
+                  -1.18092,
+                  1.16311
+                ]
+              },
+              {
+                "c": -0.57342,
+                "program_output": [
+                  1.60107,
+                  -0.0973,
+                  1.92505,
+                  0.99573
+                ],
+                "s": [
+                  1.54346,
+                  -0.93046,
+                  1.26014,
+                  1.2269
+                ],
+                "t0_ir_output": [
+                  1.60107,
+                  -0.0973,
+                  1.92505,
+                  0.99573
+                ],
+                "y_target": [
+                  1.59914,
+                  -0.10125,
+                  1.92259,
+                  0.99552
+                ]
+              },
+              {
+                "c": 0.80892,
+                "program_output": [
+                  1.17302,
+                  -0.3293,
+                  2.09586,
+                  0.58356
+                ],
+                "s": [
+                  0.84854,
+                  -1.38106,
+                  1.4495,
+                  0.52392
+                ],
+                "t0_ir_output": [
+                  1.17302,
+                  -0.3293,
+                  2.09586,
+                  0.58356
+                ],
+                "y_target": [
+                  1.17389,
+                  -0.33129,
+                  2.10029,
+                  0.5809
+                ]
+              },
+              {
+                "c": -0.26438,
+                "program_output": [
+                  1.5718,
+                  0.37279,
+                  0.86441,
+                  0.18159
+                ],
+                "s": [
+                  1.49594,
+                  -0.01745,
+                  0.08437,
+                  -0.16165
+                ],
+                "t0_ir_output": [
+                  1.5718,
+                  0.37279,
+                  0.86441,
+                  0.18159
+                ],
+                "y_target": [
+                  1.57573,
+                  0.37283,
+                  0.86084,
+                  0.18191
+                ]
+              },
+              {
+                "c": 0.13501,
+                "program_output": [
+                  0.76541,
+                  0.1485,
+                  -1.13221,
+                  -0.60804
+                ],
+                "s": [
+                  0.18679,
+                  -0.45307,
+                  -2.12898,
+                  -1.5084
+                ],
+                "t0_ir_output": [
+                  0.76541,
+                  0.1485,
+                  -1.13221,
+                  -0.60804
+                ],
+                "y_target": [
+                  0.76697,
+                  0.15001,
+                  -1.13036,
+                  -0.60612
+                ]
+              }
+            ],
+            "task_kind": "optimizer",
+            "tolerance": 0.08
+          },
+          {
+            "c_values_summary": {
+              "max_abs_c": 0.824421,
+              "max_c": 0.824421,
+              "mean_abs_c": 0.35376,
+              "min_c": -0.732503
+            },
+            "case_id": "trace_case_2",
+            "executed_program_trace": {
+              "execution_ok": true,
+              "exit_code": 0,
+              "in_t0_guard_scope": true,
+              "max_cond_number_2": 1.365789,
+              "numerical_constraints_ok": true,
+              "passed": false,
+              "program_rmse_vs_target": 1.749875,
+              "timed_out": false
+            },
+            "independent_t0_ir_diagnostics": {
+              "best_channel_permutation_rmse": null,
+              "coupled_jacobian_singular_values": [
+                0.006815,
+                0.005025,
+                0.001715,
+                0.000422
+              ],
+              "in_scope_row_pass_fraction": 1.0,
+              "in_t0_guard_scope": true,
+              "program_vs_t0_ir_output_discrepancy_rmse": 1.75,
+              "t0_ir_prediction_passed": true,
+              "t0_ir_rmse_vs_target": 0.00273,
+              "tail_spike_max_over_median": 1.9762
+            },
+            "joint_p1_p2_plus_case_ir_family_preview": {
+              "coupled_rank1_calibration": {
+                "both_historical_and_case_within_tolerance": true,
+                "case_ir_rmse": 0.002705,
+                "complexity_surrogate": 41.25,
+                "historical_p1_p2_max_rmse": 0.002555,
+                "mdl_objective_score": 0.684146
+              },
+              "diagonal_calibration": {
+                "both_historical_and_case_within_tolerance": true,
+                "case_ir_rmse": 0.002721,
+                "complexity_surrogate": 22.0,
+                "historical_p1_p2_max_rmse": 0.002551,
+                "mdl_objective_score": 0.395641
+              },
+              "full_linear_calibration": {
+                "both_historical_and_case_within_tolerance": true,
+                "case_ir_rmse": 0.00269,
+                "complexity_surrogate": 66.0,
+                "historical_p1_p2_max_rmse": 0.002502,
+                "mdl_objective_score": 1.054742
+              },
+              "nonlinear_warp_calibration": {
+                "both_historical_and_case_within_tolerance": true,
+                "case_ir_rmse": 0.002657,
+                "complexity_surrogate": 81.5,
+                "historical_p1_p2_max_rmse": 0.002511,
+                "mdl_objective_score": 1.286812
+              }
+            },
+            "sample_rows": [
+              {
+                "c": -0.44888,
+                "program_output": [
+                  1.84487,
+                  2.4955,
+                  1.59958,
+                  1.60274,
+                  7.0045
+                ],
+                "s": [
+                  -1.16524,
+                  0.18902,
+                  -0.88039,
+                  -1.05038
+                ],
+                "t0_ir_output": [
+                  0.09487,
+                  0.7455,
+                  -0.15042,
+                  -0.14726,
+                  5.2545
+                ],
+                "y_target": [
+                  0.09115,
+                  0.74354,
+                  -0.14992,
+                  -0.14452,
+                  5.25646
+                ]
+              },
+              {
+                "c": -0.57138,
+                "program_output": [
+                  0.6798,
+                  2.63563,
+                  2.31132,
+                  0.49837,
+                  6.49837
+                ],
+                "s": [
+                  -0.33815,
+                  -2.45949,
+                  -1.49998,
+                  -2.18645
+                ],
+                "t0_ir_output": [
+                  -1.0702,
+                  0.88563,
+                  0.56132,
+                  -1.25163,
+                  4.74837
+                ],
+                "y_target": [
+                  -1.07162,
+                  0.88517,
+                  0.56176,
+                  -1.25334,
+                  4.74666
+                ]
+              },
+              {
+                "c": -0.33388,
+                "program_output": [
+                  0.78795,
+                  2.83036,
+                  0.58567,
+                  2.042,
+                  6.58567
+                ],
+                "s": [
+                  -0.44741,
+                  0.69389,
+                  0.75357,
+                  -2.30411
+                ],
+                "t0_ir_output": [
+                  -0.96205,
+                  1.08036,
+                  -1.16433,
+                  0.292,
+                  4.83567
+                ],
+                "y_target": [
+                  -0.96605,
+                  1.08047,
+                  -1.16525,
+                  0.29158,
+                  4.83475
+                ]
+              },
+              {
+                "c": 0.43543,
+                "program_output": [
+                  1.4791,
+                  2.76196,
+                  3.35626,
+                  0.93789,
+                  6.14374
+                ],
+                "s": [
+                  -2.07982,
+                  -2.85428,
+                  -2.09607,
+                  -1.25816
+                ],
+                "t0_ir_output": [
+                  -0.2709,
+                  1.01196,
+                  1.60626,
+                  -0.81211,
+                  4.39374
+                ],
+                "y_target": [
+                  -0.26876,
+                  1.01395,
+                  1.60689,
+                  -0.80921,
+                  4.39311
+                ]
+              },
+              {
+                "c": -0.19897,
+                "program_output": [
+                  0.14584,
+                  2.32873,
+                  0.17686,
+                  1.71178,
+                  6.14584
+                ],
+                "s": [
+                  0.9245,
+                  0.26144,
+                  1.15657,
+                  -2.44299
+                ],
+                "t0_ir_output": [
+                  -1.60416,
+                  0.57873,
+                  -1.57314,
+                  -0.03822,
+                  4.39584
+                ],
+                "y_target": [
+                  -1.60589,
+                  0.58099,
+                  -1.57287,
+                  -0.0349,
+                  4.39411
+                ]
+              },
+              {
+                "c": -0.40345,
+                "program_output": [
+                  2.61881,
+                  2.77418,
+                  1.89575,
+                  1.37671,
+                  6.72582
+                ],
+                "s": [
+                  -1.85625,
+                  0.67351,
+                  -1.89141,
+                  -0.83582
+                ],
+                "t0_ir_output": [
+                  0.86881,
+                  1.02418,
+                  0.14575,
+                  -0.37329,
+                  4.97582
+                ],
+                "y_target": [
+                  0.8709,
+                  1.02151,
+                  0.14294,
+                  -0.36741,
+                  4.97849
+                ]
+              }
+            ],
+            "task_kind": "monitor",
+            "tolerance": 0.08
+          }
+        ],
+        "ir_catalog": [
+          {
+            "complexity_surrogate": 22.0,
+            "formula": "s - b = diag(d) @ z   (independent per-channel gain+bias)",
+            "ir_kind": "diagonal_calibration",
+            "parameter_count": 8
+          },
+          {
+            "complexity_surrogate": 41.25,
+            "formula": "s - b = (diag(d) + gamma * c * outer(u, v)) @ z   (rank-1 coupled Jacobian; 4K - 1 params)",
+            "ir_kind": "coupled_rank1_calibration",
+            "parameter_count": 15
+          },
+          {
+            "complexity_surrogate": 66.0,
+            "formula": "s - b = (diag(d) + c * M) @ z   (higher-rank KxK linear coupling matrix M; 2K + K^2 params)",
+            "ir_kind": "full_linear_calibration",
+            "parameter_count": 24
+          },
+          {
+            "complexity_surrogate": 81.5,
+            "formula": "z = solve(diag(d) + c * M, s - b) + c^2 * q * (s - b)^2   (linear coupling + quadratic sensor warp; 3K + K^2 params)",
+            "ir_kind": "nonlinear_warp_calibration",
+            "parameter_count": 28
+          }
+        ],
+        "lambda_ir_mdl": 0.015,
+        "stage": "diagnose_and_revise_t1"
+      },
+      "raw_interaction_sha256": "07184ec70c81232cfc7c742ce5efa004e36ff18319170bae0fd663133659e99f",
+      "raw_last_message": "{\n  \"case_diagnoses\": [\n    {\n      \"case_id\": \"trace_case_1\",\n      \"failure_class\": \"no_error\",\n      \"mutate_shared_theory\": false,\n      \"rationale\": \"The executed program and the independent T0 prediction both pass with target RMSE 0.002574, below the 0.08 tolerance. Their outputs agree exactly.\",\n      \"recommended_case_action\": \"NoChange\",\n      \"reject_false_unification\": false\n    },\n    {\n      \"case_id\": \"trace_case_2\",\n      \"failure_class\": \"implementation_error\",\n      \"mutate_shared_theory\": false,\n      \"rationale\": \"The independent T0 prediction passes with target RMSE 0.002730, but the monitor fails with target RMSE 1.749875. Its discrepancy from T0 is 1.75 RMSE, above the 0.08 tolerance, and every displayed output component is offset by +1.75.\",\n      \"recommended_case_action\": \"RepairProgram\",\n      \"reject_false_unification\": false\n    }\n  ],\n  \"overall_revision_action\": \"RepairProgram\",\n  \"proposed_t1_ir_candidates\": [],\n  \"scientific_rationale\": \"Both cases are within T0's guard and pass independent T0 evaluation. Repair the monitor's output discrepancy without changing the shared diagonal calibration or its guard.\",\n  \"target_case_id\": null\n}",
+      "raw_stderr": "[codex-router][ALERT] erzhu419-gmail: REDEEM_NOW_FULL: 95% used, voucher expires 12-01 03:50 (1d00h)\n[codex-router] routed to erzhu419-gmail (erzhu419@gmail.com) | wave 0 VOUCHER_UNLOCK (12-01 03:50), sunk=95% (rem 4% to unlock 100% reset), chain=48.4%/d, reset=12-04 23:27 [reserved=2%]\n[hegel-isolation] routed profile mount verified\n",
+      "raw_stdout": "{\"type\":\"thread.started\",\"thread_id\":\"01a228b4-df0c-7e42-86e8-86b743bac09c\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Under-development features enabled: skip_host_skill_discovery. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in /run/hegel-codex-profile/config.toml.\"}}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"error\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"}}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_2\",\"type\":\"agent_message\",\"text\":\"{\\n  \\\"case_diagnoses\\\": [\\n    {\\n      \\\"case_id\\\": \\\"trace_case_1\\\",\\n      \\\"failure_class\\\": \\\"no_error\\\",\\n      \\\"mutate_shared_theory\\\": false,\\n      \\\"rationale\\\": \\\"The executed program and the independent T0 prediction both pass with target RMSE 0.002574, below the 0.08 tolerance. Their outputs agree exactly.\\\",\\n      \\\"recommended_case_action\\\": \\\"NoChange\\\",\\n      \\\"reject_false_unification\\\": false\\n    },\\n    {\\n      \\\"case_id\\\": \\\"trace_case_2\\\",\\n      \\\"failure_class\\\": \\\"implementation_error\\\",\\n      \\\"mutate_shared_theory\\\": false,\\n      \\\"rationale\\\": \\\"The independent T0 prediction passes with target RMSE 0.002730, but the monitor fails with target RMSE 1.749875. Its discrepancy from T0 is 1.75 RMSE, above the 0.08 tolerance, and every displayed output component is offset by +1.75.\\\",\\n      \\\"recommended_case_action\\\": \\\"RepairProgram\\\",\\n      \\\"reject_false_unification\\\": false\\n    }\\n  ],\\n  \\\"overall_revision_action\\\": \\\"RepairProgram\\\",\\n  \\\"proposed_t1_ir_candidates\\\": [],\\n  \\\"scientific_rationale\\\": \\\"Both cases are within T0's guard and pass independent T0 evaluation. Repair the monitor's output discrepancy without changing the shared diagonal calibration or its guard.\\\",\\n  \\\"target_case_id\\\": null\\n}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":11369,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":305,\"reasoning_output_tokens\":0}}\n",
+      "request_sha256": "d260e1b7eb12db86773457f3dfd860f40f0b334c8f00c591d862517de69dd3cc",
+      "response_sha256": "77ffcf747d9aa41d3b6e201c0ada0490bf5754ad9b4853ba310aaa137b90b46d",
+      "run_id": "6e8e63d3a9",
+      "scope1_v2_cost_units": 12589.0,
+      "stage": "diagnose_and_revise_t1",
+      "started_at_utc": "2026-11-29T19:07:48.139868+00:00",
+      "status": "ok",
+      "usage_known": true,
+      "world_id": "m11_4b_conf_w25_s20271426"
+    }
+  ],
+  "receipts": [
+    {
+      "arm": "Live_FullHegel",
+      "attempt_index": 1,
+      "attempt_uuid": "6fd532b205374ea69d72874bb3cae7e7",
+      "bwrap_isolated": true,
+      "cached_tokens": 0,
+      "call_count": 1,
+      "call_seq": 98,
+      "call_uuid": "6fd532b205374ea69d72874bb3cae7e7",
+      "completion_tokens": 305,
+      "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+      "ended_at_utc": "2026-11-29T19:08:02.382144+00:00",
+      "error_message": "",
+      "known_usage": {
+        "cached_tokens": 0,
+        "completion_tokens": 305,
+        "prompt_tokens": 11369,
+        "proxy_v2_u_010c_4o": 12589,
+        "scope1_v2_cost_units": 12589.0
+      },
+      "model": "gpt-6.2-sol",
+      "prompt_tokens": 11369,
+      "proxy_v1_u_025c_1o": 11674,
+      "proxy_v2_u_010c_4o": 12589,
+      "raw_interaction_sha256": "07184ec70c81232cfc7c742ce5efa004e36ff18319170bae0fd663133659e99f",
+      "reasoning_effort": "high",
+      "request_sha256": "d260e1b7eb12db86773457f3dfd860f40f0b334c8f00c591d862517de69dd3cc",
+      "response_sha256": "77ffcf747d9aa41d3b6e201c0ada0490bf5754ad9b4853ba310aaa137b90b46d",
+      "run_id": "6e8e63d3a9",
+      "sandbox_dir_digest": "565ca892c15e77a3",
+      "scope1_v2_cost_units": 12589.0,
+      "stage": "diagnose_and_revise_t1",
+      "started_at_utc": "2026-11-29T19:07:48.139868+00:00",
+      "status": "ok",
+      "total_tokens": 11674,
+      "uncached_prompt_tokens": 11369,
+      "usage_known": true,
+      "usage_unknown_attempt_count": 0,
+      "wall_ms": 14242.26,
+      "world_id": "m11_4b_conf_w25_s20271426"
+    }
+  ]
+}

@@ -1,0 +1,180 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d7d8903c9fa746d8abee120a3050e9fc",
+  "run_id": "3fa3da6e6d226be2",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w31_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w31_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3fa3da6e6d226be2_c0001_y3nva3jy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d7d8903c9fa746d8abee120a3050e9fc",
+      "attempt_uuid": "5d99ad343295472583d8ca0b3673f9f3",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w31_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4ffe63bee6c9b74003e2d63e39e7073d308a8b28edca55722bf94879e7265ec8",
+      "known_usage": {
+        "input_tokens": 9808,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2523,
+        "scope1_v2_cost_units": 12642.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12642.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3d6b6a88be417a61d8e175b4fbe2c096bd1004b02f6dc8e22dfb01cd9d142aa9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w31__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8b1bb4f16eff74bc97e2e4ebc8fe28e76e65a689c0608f0591c768a4d4fcca7f",
+  "mode": "live",
+  "prompt_tokens": 9808,
+  "uncached_prompt_tokens": 1744,
+  "cached_tokens": 8064,
+  "completion_tokens": 2523,
+  "total_tokens": 12331,
+  "proxy_v1_u_025c_1o": 6283,
+  "proxy_v2_u_010c_4o": 12642,
+  "scope1_v2_cost_units": 12642.4,
+  "wall_ms": 58431.53,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "With no active theory or compatible donor, a local specialization is appropriate. The measurements extrapolate to about 0.25 at x0 = 0, and the reported affine-fit RMSE of 0.000131 is well below the 0.035 tolerance. The slope decreases slightly across the observed interval, but there are no large-x0 data to distinguish sustained growth, oscillatory turnover, or saturation. The affine law is therefore ranked first, with the two nonlinear alternatives retained for wider-range testing.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law with a nonzero intercept is sufficient over the observed interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements approach approximately 0.25 rather than zero.",
+          "regime": "Independent measurements near x0 = 0"
+        },
+        {
+          "expected_behavior": "Equal increments in x0 produce equal increments in y.",
+          "regime": "A wider interval at larger x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The slight decrease in slope could mark the rising portion of an oscillation. Independent sine and cosine coefficients leave the phase free.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a maximum, reverses direction, and then repeats with period 2*pi/omega around c0.",
+          "regime": "A positive-x0 sweep beyond the fitted maximum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          10.0
+        ],
+        "phi": [
+          -3.15,
+          3.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted saturation law can also account for the slight decrease in slope and predicts flattening without a reversal.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise toward c0 + A, with its slope tending to zero and no turnover.",
+          "regime": "Large positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4ffe63bee6c9b74003e2d63e39e7073d308a8b28edca55722bf94879e7265ec8",
+  "started_at_utc": "2026-11-29T20:45:53.962698+00:00",
+  "ended_at_utc": "2026-11-29T20:46:50.989035+00:00"
+}

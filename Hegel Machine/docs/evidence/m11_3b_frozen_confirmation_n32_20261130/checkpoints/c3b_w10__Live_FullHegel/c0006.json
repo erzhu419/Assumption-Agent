@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "b032f072a5ab44b39a72c1ab5e442555",
+  "run_id": "b18367cbe23a6dc6",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w10_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w10_d2",
+  "base_theory_sha256": "ac18d16517172b8ed22e58f25f1f71483ed18729690578bcbc799645cc63b1bf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b18367cbe23a6dc6_c0006_0jr7akvf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b032f072a5ab44b39a72c1ab5e442555",
+      "attempt_uuid": "b1aaa3f7f82c454aa94acb7dcdef1c41",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w10_obs_05",
+      "base_theory_sha256": "ac18d16517172b8ed22e58f25f1f71483ed18729690578bcbc799645cc63b1bf",
+      "request_sha256": "b1da168954ee48c4d1ceba6071594328b1bb40d7307cc0cfde1e03c8f6ec37fd",
+      "known_usage": {
+        "input_tokens": 13306,
+        "cached_input_tokens": 0,
+        "output_tokens": 5250,
+        "scope1_v2_cost_units": 34306.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34306.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bb641a63067958d4e5e133893cc051f5d7cf3aeb601c9b35300e091349540cff",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w10__Live_FullHegel/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "071dd62cb22e959127a96ba9c7d294b791540f102f9ed5bd6ca688be48534893",
+  "mode": "live",
+  "prompt_tokens": 13306,
+  "uncached_prompt_tokens": 13306,
+  "cached_tokens": 0,
+  "completion_tokens": 5250,
+  "total_tokens": 18556,
+  "proxy_v1_u_025c_1o": 18556,
+  "proxy_v2_u_010c_4o": 34306,
+  "scope1_v2_cost_units": 34306.0,
+  "wall_ms": 116789.75,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The expanded data are monotone and saturating, with an interpolated response near 0.219 at zero and an upper plateau near 3.223, below the shared law's approximately 3.252. The historical rising branch closely tracks the new data where they overlap. Test shared recalibration first, then compare a shifted tanh with two bounded extensions: a symmetric shoulder correction and a transition confined mainly to the positive branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ac18d16517172b8ed22e58f25f1f71483ed18729690578bcbc799645cc63b1bf",
+      "operation": "AncestorReweight",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w10_d2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Recalibrate the shared shifted-tanh law before adding structure. Accept the recalibration only if all previously validated evidence remains within tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A successful refit removes the sustained positive-tail overprediction and approaches a plateau near 3.223 without exceeding any historical tolerance.",
+          "regime": "Current positive tail and previously validated observations across all four domains"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "ac18d16517172b8ed22e58f25f1f71483ed18729690578bcbc799645cc63b1bf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w10_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.35,
+          1.5
+        ],
+        "phi": [
+          -0.3,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single shifted tanh may explain both the historical rising branch and the expanded saturation regime in this domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One smooth increasing curve fits both observations over their shared range and gives a response near 0.219 at zero.",
+          "regime": "Near zero and over the historical overlap"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A from below, with an exponentially shrinking gap at large positive x0.",
+          "regime": "Upper saturation"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "ac18d16517172b8ed22e58f25f1f71483ed18729690578bcbc799645cc63b1bf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w10_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + shape_b * tanh(k_rate * x0 + phi) ** 3 + c0",
+      "linear_parameters": [
+        "A",
+        "shape_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.35,
+          1.5
+        ],
+        "phi": [
+          -0.3,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic correction to the bounded tanh response can adjust the shoulders and plateaus without changing the slope at the inflection center.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The correction vanishes to third order at the center; any improvement should appear mainly on the shoulders rather than as a change in central slope.",
+          "regime": "Central rise and adjoining shoulders"
+        },
+        {
+          "expected_behavior": "The extrapolated upper and lower plateaus are c0 + A + shape_b and c0 - A - shape_b, respectively.",
+          "regime": "Both saturation tails"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "ac18d16517172b8ed22e58f25f1f71483ed18729690578bcbc799645cc63b1bf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w10_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0 + drift_b * 0.5 * (1.0 + tanh(k_gate * (x0 - x_gate)))",
+      "linear_parameters": [
+        "A",
+        "drift_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "k_gate",
+        "x_gate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.35,
+          1.5
+        ],
+        "phi": [
+          -0.3,
+          0.3
+        ],
+        "k_gate": [
+          0.35,
+          4.0
+        ],
+        "x_gate": [
+          0.7,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second, bounded transition may correct the positive shoulder and plateau while leaving the earlier rising branch nearly unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The correction is small before the second transition, and predictions remain within tolerance on the historical overlap.",
+          "regime": "Historical overlap and lower side of the transition"
+        },
+        {
+          "expected_behavior": "If the transition accounts for the tail overprediction, drift_b is negative and the upper plateau is c0 + A + drift_b.",
+          "regime": "Positive shoulder and upper saturation"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b1da168954ee48c4d1ceba6071594328b1bb40d7307cc0cfde1e03c8f6ec37fd",
+  "started_at_utc": "2026-11-29T19:28:43.357644+00:00",
+  "ended_at_utc": "2026-11-29T19:30:35.237174+00:00"
+}

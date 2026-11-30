@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "52038e04498d4a5cb51a450d10b48638",
+  "run_id": "fda38af07ff3cd2e",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w02_c1_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w02_c1_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fda38af07ff3cd2e_c0005_ub1hze47",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "52038e04498d4a5cb51a450d10b48638",
+      "attempt_uuid": "908885d7ab114f6eadab6347f6e1f7c2",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w02_c1_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "096647d76e56667eb56f5327498c33a0c25b9a4bfe2d99c3ed363e874c9b6cd4",
+      "known_usage": {
+        "input_tokens": 10147,
+        "cached_input_tokens": 0,
+        "output_tokens": 4533,
+        "scope1_v2_cost_units": 28279.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28279.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c5b4fa18c4edcde1533abf0d210d9c021e06881dff9432ddb4c0ee0be240c5da",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w02_c1__Live_FullHegel/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "358c3367fa9e2804230f4543ee5247b644fbd97aed4a6c2d10499a988094f579",
+  "mode": "live",
+  "prompt_tokens": 10147,
+  "uncached_prompt_tokens": 10147,
+  "cached_tokens": 0,
+  "completion_tokens": 4533,
+  "total_tokens": 14680,
+  "proxy_v1_u_025c_1o": 14680,
+  "proxy_v2_u_010c_4o": 28279,
+  "scope1_v2_cost_units": 28279.0,
+  "wall_ms": 104409.82,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active node or compatible donor is available. Across the four local rows, y falls as x3 increases, while x2 varies nonmonotonically. The smallest x3 is 0.193 with x2 nonzero, so the data do not establish a zero intercept. The largest x3 is 1.150, too small a range to establish a plateau or rule out a later reversal. The historical preview is from a different unresolved domain and does not establish either boundary here. The three-coefficient saturation law is the parsimonious first test; the alternatives distinguish interaction, a different saturation scale, and periodic turnover on new data.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c1_d1",
+      "proposed_expression": "A * (1.0 - exp(-x3)) + slope_b * x2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A unit-rate saturating decrease in x3 plus an additive x2 correction explains the four observations with three fitted coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, y decreases toward a plateau; its slope magnitude falls by a factor of exp(-1) per unit increase in x3.",
+          "regime": "Extend x3 above 1.15 at matched x2."
+        },
+        {
+          "expected_behavior": "Equal changes in x2 produce equal changes in y at every x3.",
+          "regime": "Repeat the same x2 contrast at low and high x3."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c1_d1",
+      "proposed_expression": "A * x3 + slope_b * x2 + interaction_b * x2 * x3 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "interaction_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The apparent curvature may instead arise from an interaction between x2 and x3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, the response is linear in x3 rather than approaching a plateau.",
+          "regime": "Sweep x3 while holding x2 fixed."
+        },
+        {
+          "expected_behavior": "The response to a fixed change in x2 varies linearly with x3.",
+          "regime": "Repeat the same x2 contrast at several x3 values."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c1_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + slope_b * x2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response may saturate on a scale other than one unit of x3 while retaining an additive x2 correction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched x2, the log magnitude of the local x3 slope is linear in x3 with slope -k_rate, not necessarily -1.",
+          "regime": "Measure local slopes at several x3 values across and beyond the observed range."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w02_c1_d1",
+      "proposed_expression": "A_s * sin(x3) + A_c * cos(x3) + slope_b * x2 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": -100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The falling segment may be part of a periodic response; sine and cosine allow an unknown phase without fitting a frequency to four rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, the decline reverses and the response repeats after 2\u03c0 units of x3 rather than settling to a plateau.",
+          "regime": "Sweep x3 over at least one full period at matched x2."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "096647d76e56667eb56f5327498c33a0c25b9a4bfe2d99c3ed363e874c9b6cd4",
+  "started_at_utc": "2026-11-29T23:34:38.200278+00:00",
+  "ended_at_utc": "2026-11-29T23:36:15.473498+00:00"
+}

@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c825c67536e24f2289549d3555b373d0",
+  "run_id": "08f045bf0bc4e7b8",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w25_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w25_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_08f045bf0bc4e7b8_c0001_5lb8z0vm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c825c67536e24f2289549d3555b373d0",
+      "attempt_uuid": "a4d21a35e6544debb710bf28ed8f548c",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w25_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dd70c90575491bfed6df169afcc93003af07ea6de6e64e57862bc423446511ad",
+      "known_usage": {
+        "input_tokens": 11143,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2357,
+        "scope1_v2_cost_units": 13313.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13313.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b540f13392ef8f5d72b9259e40eca6fe78570749de3e634de6c04070742c86d9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w25__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81bc628febe96124b55ec9a08ed4534a5eeb629452bd7c7b566e930d64123ffe",
+  "mode": "live",
+  "prompt_tokens": 11143,
+  "uncached_prompt_tokens": 3079,
+  "cached_tokens": 8064,
+  "completion_tokens": 2357,
+  "total_tokens": 13500,
+  "proxy_v1_u_025c_1o": 7452,
+  "proxy_v2_u_010c_4o": 13313,
+  "scope1_v2_cost_units": 13313.4,
+  "wall_ms": 57118.4,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Adding approximately 0.400*x1 to the response reveals a straight line in x0 across the observed range, with a nonzero intercept near -0.353. Neither tail shows evidence of bending or leveling off. With no active node or donor, a new affine specialization is the simplest candidate; the harmonic extension is a backup, not evidence of oscillation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w25_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is affine in both observed features, with constant slopes and a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each unit increase in x0 raises the response by about 1.375, independently of x1.",
+          "regime": "Vary x0 at fixed x1 across the observed range."
+        },
+        {
+          "expected_behavior": "At x0 = 0, the response is approximately -0.353 - 0.400*x1.",
+          "regime": "Vary x1 near x0 = 0."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w25_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + A_s * sin(omega * x0) + A_c * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-flexible harmonic correction tests for repeatable curvature that the affine law would miss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the harmonic correction is real, residuals from the affine law repeat as a function of x0 and reduce held-out error.",
+          "regime": "Sweep x0 at several fixed x1 levels."
+        },
+        {
+          "expected_behavior": "The response remains linear in x1 with the same slope at every x0.",
+          "regime": "Vary x1 at fixed x0."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dd70c90575491bfed6df169afcc93003af07ea6de6e64e57862bc423446511ad",
+  "started_at_utc": "2026-11-29T20:52:45.396804+00:00",
+  "ended_at_utc": "2026-11-29T20:53:39.668645+00:00"
+}

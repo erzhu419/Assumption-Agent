@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "5a8cfb51b8b64dd19810d368955e9935",
+  "run_id": "5476c3a39453265a",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w22_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w22_d0",
+  "base_theory_sha256": "fb8023e9e8f4ee39bf50c7dfed358264dc67be409fb54f82f849b0bb14124845",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5476c3a39453265a_c0003_689x_6wl",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5a8cfb51b8b64dd19810d368955e9935",
+      "attempt_uuid": "1e077dd2184a4890852a73e45e307307",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w22_obs_02",
+      "base_theory_sha256": "fb8023e9e8f4ee39bf50c7dfed358264dc67be409fb54f82f849b0bb14124845",
+      "request_sha256": "b62f277d184aa79c5fdd1383bd9a7174f3ee04ec2cb1cbe91ffea74ad0744053",
+      "known_usage": {
+        "input_tokens": 12250,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2647,
+        "scope1_v2_cost_units": 15580.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15580.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2472c67db73451fdc55c62627b056091941e307b22a49d4cf05391af377f20ad",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w22__Live_IndependentSymbolic/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8a9201eecd3df6b9ba5912fd84f9497c38ab98fe540ead48e5d1181b94cd8f98",
+  "mode": "live",
+  "prompt_tokens": 12250,
+  "uncached_prompt_tokens": 4186,
+  "cached_tokens": 8064,
+  "completion_tokens": 2647,
+  "total_tokens": 14897,
+  "proxy_v1_u_025c_1o": 8849,
+  "proxy_v2_u_010c_4o": 15580,
+  "scope1_v2_cost_units": 15580.4,
+  "wall_ms": 62506.51,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After subtracting the historical affine background in x1, the new response rises to a single peak near x0 = 1 and has an approximately exponential tail. The historical near-origin data support a nonzero background, so both candidates retain a fitted intercept. The first ties the two exponential amplitudes so the turnover contribution vanishes at the origin; the second relaxes that constraint if the rising limb warrants it. Both guards start at the smallest new x0 to preserve the validated low-x0 branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fb8023e9e8f4ee39bf50c7dfed358264dc67be409fb54f82f849b0bb14124845",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w22_d0_1"
+      ],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x0)) * exp(-k_decay * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.1,
+          5.0
+        ],
+        "k_decay": [
+          0.02,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.20171629
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating activation followed by exponential decay produces a single peak above an affine background in x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one peak near x0 = 1.0 and falls on either side of that peak as x0 moves away from it.",
+          "regime": "Within the new branch at fixed x1"
+        },
+        {
+          "expected_behavior": "The excess above c0 + slope_b * x1 remains positive and decays approximately exponentially toward zero.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "fb8023e9e8f4ee39bf50c7dfed358264dc67be409fb54f82f849b0bb14124845",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w22_d0_1"
+      ],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "A_slow * exp(-k_slow * x0) - A_fast * exp(-(k_slow + k_gap) * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_slow",
+        "k_gap"
+      ],
+      "parameter_constraints": {
+        "k_slow": [
+          0.02,
+          1.5
+        ],
+        "k_gap": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.20171629
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two exponential contributions with independent amplitudes allow the early rise to vary independently of the late decay while retaining an affine background in x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If unequal amplitudes are needed, the equal-amplitude model will leave systematic residuals on held-out rising-limb data after accounting for x1, while this model will reduce them.",
+          "regime": "Held-out points in the lower part of the new branch"
+        },
+        {
+          "expected_behavior": "The slow exponential dominates the excess above c0 + slope_b * x1; extra amplitude freedom changes the rise but does not introduce oscillations or a second peak.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b62f277d184aa79c5fdd1383bd9a7174f3ee04ec2cb1cbe91ffea74ad0744053",
+  "started_at_utc": "2026-11-29T20:42:40.809457+00:00",
+  "ended_at_utc": "2026-11-29T20:43:40.502187+00:00"
+}

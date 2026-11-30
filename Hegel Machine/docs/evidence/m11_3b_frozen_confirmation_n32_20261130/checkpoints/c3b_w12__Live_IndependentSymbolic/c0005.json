@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "d0f5d59541934f1d8e3468b3635dd47c",
+  "run_id": "3b9e08e2e9abf7f7",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w12_obs_04",
+  "step_index": 4,
+  "domain": "c3b_w12_d3",
+  "base_theory_sha256": "4006a16adb607c7e970ad1fe5973e50e772a073f3c6f98ee716d52df716bcc44",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3b9e08e2e9abf7f7_c0005_gheon552",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d0f5d59541934f1d8e3468b3635dd47c",
+      "attempt_uuid": "ade7a39a01ff4e3aaeacafcaf728103b",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w12_obs_04",
+      "base_theory_sha256": "4006a16adb607c7e970ad1fe5973e50e772a073f3c6f98ee716d52df716bcc44",
+      "request_sha256": "d2106c2cc55e4ec51e6d11bc78edff4d190114142e864120d6673939020a30ab",
+      "known_usage": {
+        "input_tokens": 13914,
+        "cached_input_tokens": 5504,
+        "output_tokens": 2115,
+        "scope1_v2_cost_units": 17420.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17420.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bcb2cd17daa24cec1bf98613dbee712cff9fa325d4498fa9a6edd686044fa4cd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w12__Live_IndependentSymbolic/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9e125e35243a4c0eef7605d89f3b6d9f8d5968a3ec42d2d1eb760d56e934dc31",
+  "mode": "live",
+  "prompt_tokens": 13914,
+  "uncached_prompt_tokens": 8410,
+  "cached_tokens": 5504,
+  "completion_tokens": 2115,
+  "total_tokens": 16029,
+  "proxy_v1_u_025c_1o": 11901,
+  "proxy_v2_u_010c_4o": 17420,
+  "scope1_v2_cost_units": 17420.4,
+  "wall_ms": 53901.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 16 new observations follow the same decreasing, convex curve as the validated neighboring domains. The near-zero historical response is about 3.2, so a zero-intercept law is inappropriate. The new data show neither oscillation nor a large-x tail: the minimum and eventual linear rise are extrapolations to test, not observed features. Because the current domain has no active node and Unify is unavailable, the candidates are scoped to the new domain and leave the historical branches untouched.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4006a16adb607c7e970ad1fe5973e50e772a073f3c6f98ee716d52df716bcc44",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w12_d3",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A decaying exponential plus constant drift and an affine baseline accounts for the observed decline and flattening. The balance between transient and drift determines the turning point without a separate shift parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches approximately 3.20 as x0 approaches zero from above, rather than passing through the origin.",
+          "regime": "Near x0 = 0"
+        },
+        {
+          "expected_behavior": "If the historical mechanism carries over, the response reaches a single minimum near x0 = 2.47 and then rises with a slope approaching 0.26.",
+          "regime": "Beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "4006a16adb607c7e970ad1fe5973e50e772a073f3c6f98ee716d52df716bcc44",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w12_d3",
+      "proposed_expression": "A * (exp(-k_rate * (x0 - phi)) - 1.0 + k_rate * (x0 - phi)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.5
+        ],
+        "phi": [
+          1.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same transient-plus-drift mechanism can be fitted with an explicit horizontal shift phi and a free response level c0 at the minimum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope changes from negative to positive at the fitted phi, where the response equals c0. The historical branches suggest phi near 2.47 and c0 near 1.24.",
+          "regime": "Measurements bracketing the predicted minimum"
+        },
+        {
+          "expected_behavior": "For a positive fitted amplitude, curvature stays positive and decreases exponentially at the fitted rate.",
+          "regime": "Measurements spanning both sides of the minimum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "4006a16adb607c7e970ad1fe5973e50e772a073f3c6f98ee716d52df716bcc44",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w12_d3",
+      "proposed_expression": "A * (exp(-k_rate * (x0 - phi)) - 1.0 + k_rate * (x0 - phi)) + curve_b * (x0 - phi)**2 + c0",
+      "linear_parameters": [
+        "A",
+        "curve_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.5
+        ],
+        "phi": [
+          1.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted exponential transient with a quadratic correction tests whether the background drift changes with x0 rather than staying constant. The correction leaves the stationary point at phi and recovers the constant-drift law when curve_b is zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If curve_b is nonzero, curvature tends to 2 * curve_b once the transient fades, rather than tending to zero.",
+          "regime": "Well beyond the fitted turning point"
+        },
+        {
+          "expected_behavior": "If the constant-drift model predicts held-out measurements within tolerance with no systematic curvature residual, the extra term is not warranted.",
+          "regime": "Held-out measurements beyond x0 = 1.04"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d2106c2cc55e4ec51e6d11bc78edff4d190114142e864120d6673939020a30ab",
+  "started_at_utc": "2026-11-29T19:49:01.094024+00:00",
+  "ended_at_utc": "2026-11-29T19:49:53.738357+00:00"
+}

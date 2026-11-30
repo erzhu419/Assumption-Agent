@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b6f17407625e4a8b98ce49819a69fdd3",
+  "run_id": "18a6bd5c594974e3",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w04_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w04_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_18a6bd5c594974e3_c0002__duiqdrt",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b6f17407625e4a8b98ce49819a69fdd3",
+      "attempt_uuid": "caf3584696204fc3abf93fd3c230401f",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "eb92a6b1a88fccb975f6ccbb061b30300ad88f7499000873a7ccafbce593f529",
+      "known_usage": {
+        "input_tokens": 10704,
+        "cached_input_tokens": 8064,
+        "output_tokens": 5113,
+        "scope1_v2_cost_units": 23898.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23898.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f918b8e2e17f479ab3149113ccce305c979d59bcb823587b7c43f4ddc6cdbc3d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w04__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "618f771f02ac3d8c05ccf01aa1c0793fd0a48306a2f225c559480fe678316476",
+  "mode": "live",
+  "prompt_tokens": 10704,
+  "uncached_prompt_tokens": 2640,
+  "cached_tokens": 8064,
+  "completion_tokens": 5113,
+  "total_tokens": 15817,
+  "proxy_v1_u_025c_1o": 9769,
+  "proxy_v2_u_010c_4o": 23898,
+  "scope1_v2_cost_units": 23898.4,
+  "wall_ms": 114879.56,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor, so the candidates establish a new specialization. The response rises steeply with x0, peaks near x0 = 4.1 at 4.08, and then declines smoothly to 4.00. The data show one broad maximum, not repeated oscillations, and no visible response to sign changes in x1. The first sample is already at x0 = 0.133, so its positive response does not establish a nonzero intercept. The portfolio tests a zero-intercept law first, then a free baseline, a downturn that levels off, and a second relaxation rate for the early rise.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating rise with a weak negative drift explains the broad maximum without requiring a nonzero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as x0 approaches zero from above.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "Beyond the maximum, the local slope approaches a negative constant. At fixed x0, changing x1 does not shift the response.",
+          "regime": "Beyond the observed range, with x1 varied independently"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline tests whether the early rise is offset from zero while retaining the single-rate rise and linear downturn.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements closer to x0 = 0 converge to the fitted baseline c0. If the fitted baseline is appreciably nonzero, these measurements distinguish this model from the zero-intercept model.",
+          "regime": "Below the smallest observed x0"
+        },
+        {
+          "expected_behavior": "The baseline shifts the level but does not change the limiting negative slope.",
+          "regime": "Late decline"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) * exp(-d_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ],
+        "d_rate": [
+          0.0001,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Slow attenuation of a saturating response can produce the observed downturn without a persistent linear drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the rise has saturated, the response above c0 decays exponentially. The absolute slope eventually tends to zero rather than to a negative constant.",
+          "regime": "Far beyond the observed maximum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A_slow * (1.0 - exp(-k_slow * x0)) + A_fast * (1.0 - exp(-k_fast * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_slow",
+        "k_fast"
+      ],
+      "parameter_constraints": {
+        "k_slow": [
+          0.2,
+          1.7
+        ],
+        "k_fast": [
+          1.8,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second relaxation rate can account for extra curvature in the early rise independently of the slower approach to the maximum and the late drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fast component is real, densely sampled measurements below x0 = 1 resolve extra curvature that the single-rate baseline model misses.",
+          "regime": "Early rise"
+        },
+        {
+          "expected_behavior": "The fast component contributes negligibly to the slope, leaving the slow relaxation and then the fitted linear drift.",
+          "regime": "Near and beyond the maximum"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "eb92a6b1a88fccb975f6ccbb061b30300ad88f7499000873a7ccafbce593f529",
+  "started_at_utc": "2026-11-29T21:39:28.316531+00:00",
+  "ended_at_utc": "2026-11-29T21:41:18.611147+00:00"
+}

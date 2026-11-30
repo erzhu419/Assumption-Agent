@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0648e5c8a334416998708119da6dcec6",
+  "run_id": "0720440410aed08a",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w27_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w27_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0720440410aed08a_c0001_61iqva8m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0648e5c8a334416998708119da6dcec6",
+      "attempt_uuid": "26c3dceb4edb42478ba680068599916d",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w27_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "78c1a3ff571306ef5dfd31f85dbef06493c09e96d24ba07f2684e60622980b3b",
+      "known_usage": {
+        "input_tokens": 10699,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1832,
+        "scope1_v2_cost_units": 10769.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10769.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2571404c8c180192cd6ec57d8c7f7a3620896fcd31ffbaf4bfc9ce6dd1a8c61d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w27__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d0602d1e7de40bb7ef6697ebac8cb08e9e39ff49cd97f300791099dd9543eb7",
+  "mode": "live",
+  "prompt_tokens": 10699,
+  "uncached_prompt_tokens": 2635,
+  "cached_tokens": 8064,
+  "completion_tokens": 1832,
+  "total_tokens": 12531,
+  "proxy_v1_u_025c_1o": 6483,
+  "proxy_v2_u_010c_4o": 10769,
+  "scope1_v2_cost_units": 10769.4,
+  "wall_ms": 45717.83,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor to reuse. The response rises on both flanks of x0, and accounting for x1 makes the flanks nearly symmetric and quadratic. Near x0 = 0, the response varies with x1 but suggests a nonzero baseline at x1 = 0, so all candidates retain an intercept. The data do not suggest oscillation; the two alternatives instead test a displaced minimum and a change in outer curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d0",
+      "proposed_expression": "A * x0**2 + B * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A centered quadratic in x0, an additive linear response to x1, and a nonzero baseline explain the observed bowl.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At x0 = 0, the response is affine in x1 and need not vanish at x1 = 0.",
+          "regime": "Near the center"
+        },
+        {
+          "expected_behavior": "At matched x1, opposite values of x0 give the same response, and the rise from the center is proportional to x0 squared.",
+          "regime": "Both flanks"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d0",
+      "proposed_expression": "A * x0**2 + B * x1 + drift * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "drift",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The bowl may have a displaced minimum while retaining constant curvature and an additive x1 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched x1, the difference between responses at x0 = r and x0 = -r is proportional to r.",
+          "regime": "Matched points on opposite flanks"
+        },
+        {
+          "expected_behavior": "Changing x1 shifts the response vertically without moving the x0 location of the minimum.",
+          "regime": "Cross-sections at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d0",
+      "proposed_expression": "A * x0**2 + B * x1 + Q * x0**4 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "Q",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quartic correction can test whether the curvature changes toward the outer flanks without breaking mirror symmetry.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the rise from the center divided by x0 squared varies linearly with x0 squared.",
+          "regime": "From the center to the outer flanks"
+        },
+        {
+          "expected_behavior": "The curvature correction is the same at positive and negative x0 of equal magnitude.",
+          "regime": "Matched points on opposite flanks"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "78c1a3ff571306ef5dfd31f85dbef06493c09e96d24ba07f2684e60622980b3b",
+  "started_at_utc": "2026-11-29T20:57:29.895562+00:00",
+  "ended_at_utc": "2026-11-29T20:58:12.735582+00:00"
+}

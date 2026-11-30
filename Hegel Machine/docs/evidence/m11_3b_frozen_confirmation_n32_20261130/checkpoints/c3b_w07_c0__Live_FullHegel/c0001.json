@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "db4c6c465ff940b0978bcf5544093d25",
+  "run_id": "719febc159230b3b",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w07_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w07_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_719febc159230b3b_c0001_3qn7670n",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "db4c6c465ff940b0978bcf5544093d25",
+      "attempt_uuid": "e2d5a95554fb46959eabbcd8593b6bce",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w07_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "066ef5141da8f26aad8857a5b81da1d06a3dc2cf9270fcb0d5d28a1a82f12c53",
+      "known_usage": {
+        "input_tokens": 9538,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3318,
+        "scope1_v2_cost_units": 15552.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15552.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "df20b1a68c44450d0d14fd1afeb75fd7b41dcd6f0648055a74e497f17fce1d3a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w07_c0__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c65d28583c979d7c45dda9e494929e36e36ccd600fb0890783944c2b642f3f76",
+  "mode": "live",
+  "prompt_tokens": 9538,
+  "uncached_prompt_tokens": 1474,
+  "cached_tokens": 8064,
+  "completion_tokens": 3318,
+  "total_tokens": 12856,
+  "proxy_v1_u_025c_1o": 6808,
+  "proxy_v2_u_010c_4o": 15552,
+  "scope1_v2_cost_units": 15552.4,
+  "wall_ms": 78757.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor or historical observations. Across the four rows, y rises with x3 while consecutive secant slopes fall from about 2.83 to 1.87 to 1.47. The first row has y about 0.33 at x3 about 0.21; there is no measurement at zero or in the far tail, so neither a zero intercept nor a plateau is established. The candidates retain a free baseline and make different extrapolation predictions. All treat x3 as the driver, an assumption to test by varying x2 at fixed x3.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c0_d1",
+      "proposed_expression": "A * x3 / (1.0 + x3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset saturating response with a fixed unit half-saturation scale is the simplest candidate. The unit scale is a testable restriction, not a fitted constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 + A, with the gap shrinking in proportion to 1/x3 at large x3.",
+          "regime": "x3 well above the observed range"
+        },
+        {
+          "expected_behavior": "Changing x2 does not systematically change the response.",
+          "regime": "Fixed x3 with independently varied x2"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c0_d1",
+      "proposed_expression": "slope_b * x3 + curvature_b * x3 ** 2 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "curvature_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic tests whether constant negative curvature accounts for the declining slopes without assuming saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of x3 produce approximately constant negative second differences.",
+          "regime": "Equally spaced x3 values within and just beyond the observed interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c0_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.02,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single-rate exponential models the declining slopes as relaxation toward a finite plateau while allowing the rate to be fitted.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal increments of x3 reduce the remaining gap to c0 + A by the same factor, distinguishing this model from the rational tail.",
+          "regime": "An equally spaced sweep extending beyond the observed x3 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c0_d1",
+      "proposed_expression": "A_s * sin(omega * x3) + A_c * cos(omega * x3) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-flexible sinusoid tests whether the observed rise is part of an oscillation rather than an approach to a plateau. No turnover is observed yet.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted rising segment gives way to a maximum and a decline, followed by recurring extrema rather than convergence.",
+          "regime": "An extended x3 sweep spanning at least one fitted period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "066ef5141da8f26aad8857a5b81da1d06a3dc2cf9270fcb0d5d28a1a82f12c53",
+  "started_at_utc": "2026-11-29T21:10:14.158698+00:00",
+  "ended_at_utc": "2026-11-29T21:11:29.970573+00:00"
+}

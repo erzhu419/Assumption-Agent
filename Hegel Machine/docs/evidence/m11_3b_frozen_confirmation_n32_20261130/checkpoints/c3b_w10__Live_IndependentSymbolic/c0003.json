@@ -1,0 +1,210 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "dae8f61dd8b849ef8ccbc41568a57c6f",
+  "run_id": "925acac80d25126d",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w10_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w10_d1",
+  "base_theory_sha256": "30ce6cf756b3ccda79f0e1bc16d5bc590683e2d85bffe47bb7da5be5706d3046",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_925acac80d25126d_c0003_v36j00me",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dae8f61dd8b849ef8ccbc41568a57c6f",
+      "attempt_uuid": "063340a72f88428ba96b04a3712da6b7",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w10_obs_02",
+      "base_theory_sha256": "30ce6cf756b3ccda79f0e1bc16d5bc590683e2d85bffe47bb7da5be5706d3046",
+      "request_sha256": "5f5998719725831b31442f715e9c5e3ac163627038194c7d3d9d05aac1a21725",
+      "known_usage": {
+        "input_tokens": 11189,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2187,
+        "scope1_v2_cost_units": 12679.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12679.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "00b3d8d86229c3783029409460f82f3860c873d29313a4e2391cf0158932fe7c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w10__Live_IndependentSymbolic/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d20c5a27747e18217d7dc9f1e7f31346baf337060a0616f0cc5c9c87b07c8733",
+  "mode": "live",
+  "prompt_tokens": 11189,
+  "uncached_prompt_tokens": 3125,
+  "cached_tokens": 8064,
+  "completion_tokens": 2187,
+  "total_tokens": 13376,
+  "proxy_v1_u_025c_1o": 7328,
+  "proxy_v2_u_010c_4o": 12679,
+  "scope1_v2_cost_units": 12679.4,
+  "wall_ms": 53328.35,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has no active node, and Unify is unavailable, so the candidates are local specializations that leave the historical domain unchanged. The response is monotone, but its secant slope falls from about 2.47 to 1.35 across the observed range. The low-x0 data favor a nonzero baseline, and the donor's shifted tanh is consistent with the level and curvature of the new observations. Because the observed tail has not reached a plateau, the alternatives test whether the flattening persists or gives way to a nonzero slope.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "30ce6cf756b3ccda79f0e1bc16d5bc590683e2d85bffe47bb7da5be5706d3046",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w10_d1",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          2.0
+        ],
+        "phi": [
+          -0.6,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted tanh with an affine baseline is the simplest candidate supported by the donor domain and the new observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As x0 approaches zero from above, the response approaches approximately 0.22 rather than zero.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near 3.25 and its slope tends to zero.",
+          "regime": "Well above the observed x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "30ce6cf756b3ccda79f0e1bc16d5bc590683e2d85bffe47bb7da5be5706d3046",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w10_d1",
+      "proposed_expression": "A * (x0 + shift_x) * (1.0 + num_curv * (x0 + shift_x)**2) / (1.0 + den_curv * (x0 + shift_x)**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "shift_x",
+        "num_curv",
+        "den_curv"
+      ],
+      "parameter_constraints": {
+        "shift_x": [
+          -0.3,
+          0.3
+        ],
+        "num_curv": [
+          0.005,
+          0.2
+        ],
+        "den_curv": [
+          0.1,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted rational response can reproduce the observed flattening without requiring a true plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive secant slopes decrease across the observed range, as they do in the current data.",
+          "regime": "Held-out points between x0 = 0.1 and x0 = 1.04"
+        },
+        {
+          "expected_behavior": "Far above the observed range, the slope tends to the nonzero value A * num_curv / den_curv rather than zero.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "30ce6cf756b3ccda79f0e1bc16d5bc590683e2d85bffe47bb7da5be5706d3046",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w10_d1",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          2.0
+        ],
+        "phi": [
+          -0.6,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive linear drift tests whether a persistent trend remains after the saturating contribution has leveled off.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the drift is needed, it removes a reproducible trend in the residuals of the shifted tanh on held-out points.",
+          "regime": "Repeated measurements across the observed x0 range"
+        },
+        {
+          "expected_behavior": "The slope approaches slope_b; a fit with nonzero slope_b predicts continued drift rather than a plateau.",
+          "regime": "Large positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5f5998719725831b31442f715e9c5e3ac163627038194c7d3d9d05aac1a21725",
+  "started_at_utc": "2026-11-29T19:33:37.780181+00:00",
+  "ended_at_utc": "2026-11-29T19:34:29.871575+00:00"
+}

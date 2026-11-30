@@ -1,0 +1,172 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5792db207cc242219236eaa2854dc0b2",
+  "run_id": "0720440410aed08a",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w27_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w27_d1",
+  "base_theory_sha256": "6cd67a813d4bddafa39ba0c32956a08a0e3d2f29416f68148b8320457e51b655",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0720440410aed08a_c0002_h410e_uw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5792db207cc242219236eaa2854dc0b2",
+      "attempt_uuid": "3262bcb752884995b97c5316bff8fef1",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w27_obs_01",
+      "base_theory_sha256": "6cd67a813d4bddafa39ba0c32956a08a0e3d2f29416f68148b8320457e51b655",
+      "request_sha256": "16a9aa0f3339d491eb7826691a446b76c43748c9f84444778d3017c1eb3f9e8b",
+      "known_usage": {
+        "input_tokens": 11537,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1536,
+        "scope1_v2_cost_units": 10423.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10423.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "41cb243e904b480ad8335d2e2a38aba893ea5ed30ebf6449b2f41adbb9b4c726",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w27__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0535b92f0b0b467e21d18b06a6e65e4f4f053c7bbd952d57a8242cb42a0093b8",
+  "mode": "live",
+  "prompt_tokens": 11537,
+  "uncached_prompt_tokens": 3473,
+  "cached_tokens": 8064,
+  "completion_tokens": 1536,
+  "total_tokens": 13073,
+  "proxy_v1_u_025c_1o": 7025,
+  "proxy_v2_u_010c_4o": 10423,
+  "scope1_v2_cost_units": 10423.4,
+  "wall_ms": 40284.98,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In c3b_w27_d1, adding approximately 0.6 times x1 to the observed response reveals a baseline near 0.4 around x0 = 0 and departures of opposite signs at the two tails, consistent with cubic rather than quadratic scaling. There is no evidence of oscillation. The validated quadratic in c3b_w27_d0 rises at both tails, so the candidates leave that branch unchanged and test the cubic first, then allow a central slope and a free exponent.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6cd67a813d4bddafa39ba0c32956a08a0e3d2f29416f68148b8320457e51b655",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d1",
+      "proposed_expression": "A * x0**3 + b1 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "b1",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain follows a cubic response in x0, with a nonzero baseline and an additive linear effect of x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At x0 = 0, the response is affine in x1 with a negative slope and a baseline near 0.4 at x1 = 0.",
+          "regime": "Near x0 = 0"
+        },
+        {
+          "expected_behavior": "After subtracting the baseline, opposite x0 values give opposite responses. Doubling the magnitude of x0 multiplies the magnitude of that centered response by eight.",
+          "regime": "Fixed x1, within the observed driver range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "6cd67a813d4bddafa39ba0c32956a08a0e3d2f29416f68148b8320457e51b655",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d1",
+      "proposed_expression": "A * x0**3 + slope_b * x0 + b1 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "b1",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear term in x0 can account for a nonzero slope at the origin while retaining the cubic response away from it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, symmetric finite-difference slopes converge to slope_b as the displacement from zero shrinks. A slope distinguishable from zero would rule out the pure cubic.",
+          "regime": "Matched measurements just above and below x0 = 0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "6cd67a813d4bddafa39ba0c32956a08a0e3d2f29416f68148b8320457e51b655",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w27_d1",
+      "proposed_expression": "A * x0 * abs(x0)**p_shape + slope_b * x0 + b1 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "b1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "p_shape"
+      ],
+      "parameter_constraints": {
+        "p_shape": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An odd power law tests whether the steepening is exactly cubic or follows a different common exponent on both sides of zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the fitted baseline and linear terms, doubling the magnitude of x0 multiplies the remaining magnitude by 2**(1 + p_shape) on either side of zero. Exact cubic scaling requires p_shape = 2.",
+          "regime": "Matched positive and negative x0 values away from zero"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "16a9aa0f3339d491eb7826691a446b76c43748c9f84444778d3017c1eb3f9e8b",
+  "started_at_utc": "2026-11-29T20:58:12.833068+00:00",
+  "ended_at_utc": "2026-11-29T20:58:51.692856+00:00"
+}

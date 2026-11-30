@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a88c57ce41cf4166be287a7dcf9c8180",
+  "run_id": "c9ab9ca68f51d86a",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w07_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w07_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c9ab9ca68f51d86a_c0001_7pk4kuvt",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a88c57ce41cf4166be287a7dcf9c8180",
+      "attempt_uuid": "34f9cfcb149948cb8fbd613205b88ebb",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w07_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d6488d92252a9d43efa99d6c2c7808e4c1a014769011cd4be934a65a2ee45d7f",
+      "known_usage": {
+        "input_tokens": 9482,
+        "cached_input_tokens": 0,
+        "output_tokens": 3265,
+        "scope1_v2_cost_units": 22542.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22542.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e50650f011ed5e37cdd5dbeb021ad6a56216c58529ae89688407943fabd76c32",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w07_c0__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c65d28583c979d7c45dda9e494929e36e36ccd600fb0890783944c2b642f3f76",
+  "mode": "live",
+  "prompt_tokens": 9482,
+  "uncached_prompt_tokens": 9482,
+  "cached_tokens": 0,
+  "completion_tokens": 3265,
+  "total_tokens": 12747,
+  "proxy_v1_u_025c_1o": 12747,
+  "proxy_v2_u_010c_4o": 22542,
+  "scope1_v2_cost_units": 22542.0,
+  "wall_ms": 76702.56,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises with x3, while successive secant slopes fall from about 2.83 to 1.87 to 1.47. The four rows resolve neither an oscillation nor an asymptote, and the smallest x3 is about 0.21, so the intercept is unknown. With no donor or historical observations, the portfolio starts with a two-parameter zero-intercept law, then tests free-baseline laws with different tails. The x2 correction ranks last because no rows hold x3 fixed while varying x2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c0_d1",
+      "proposed_expression": "A * x3**2 / (half_sq + x3**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "half_sq"
+      ],
+      "parameter_constraints": {
+        "half_sq": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-intercept saturation law tests whether the low first response reflects a quadratic onset rather than a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero quadratically as x3 approaches zero.",
+          "regime": "x3 below the observed range, approaching zero"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau with an inverse-square gap.",
+          "regime": "x3 well above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c0_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential relaxation with a free baseline explains the declining slopes without requiring a zero response at x3 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, with a finite initial slope.",
+          "regime": "x3 approaching zero from above"
+        },
+        {
+          "expected_behavior": "Consecutive response increments for equally spaced x3 values shrink by a constant factor.",
+          "regime": "Equally spaced x3 values above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c0_d1",
+      "proposed_expression": "A * log1p(k_scale * x3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_scale"
+      ],
+      "parameter_constraints": {
+        "k_scale": [
+          0.01,
+          25.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Logarithmic growth with a free baseline tests whether the observed flattening occurs without a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The local slope falls approximately as the reciprocal of x3, but the response continues rising without a finite plateau.",
+          "regime": "x3 well above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_c0_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3)) + c0 + slope_b * x2",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive x2 term tests whether the secondary feature shifts the response without changing the x3 relaxation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal changes in x2 produce equal response shifts at every fixed x3.",
+          "regime": "Repeated x2 sweeps at several fixed x3 values"
+        },
+        {
+          "expected_behavior": "The plateau shifts linearly with x2, while the rate of approach stays the same.",
+          "regime": "Large x3 at multiple fixed x2 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d6488d92252a9d43efa99d6c2c7808e4c1a014769011cd4be934a65a2ee45d7f",
+  "started_at_utc": "2026-11-29T21:31:42.017887+00:00",
+  "ended_at_utc": "2026-11-29T21:32:55.698687+00:00"
+}

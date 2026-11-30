@@ -1,0 +1,167 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "c5bf9d28a0d74d239c27783a239fe154",
+  "run_id": "4391fb69589d71f8",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w10_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w10_d2",
+  "base_theory_sha256": "9c3dc1b7041165d08eff1ec131ebc12986bab842e11f3457ca364b7313414617",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4391fb69589d71f8_c0006_7uusrmu7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c5bf9d28a0d74d239c27783a239fe154",
+      "attempt_uuid": "054164dc6d8f4e59b2212ae8f3e5ffd2",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w10_obs_05",
+      "base_theory_sha256": "9c3dc1b7041165d08eff1ec131ebc12986bab842e11f3457ca364b7313414617",
+      "request_sha256": "2333ca8b68a7fb98be8e53de1f14a0ab622235ce1a0be7f9d85c57662c4dafea",
+      "known_usage": {
+        "input_tokens": 14206,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2800,
+        "scope1_v2_cost_units": 18148.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18148.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "15d2c074c4212fe4135ab8e92d21cf6a37b5dd6c1d9afec07ae7cb6532f6ee58",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w10__Live_Strong_WormholeDAG/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "071dd62cb22e959127a96ba9c7d294b791540f102f9ed5bd6ca688be48534893",
+  "mode": "live",
+  "prompt_tokens": 14206,
+  "uncached_prompt_tokens": 6142,
+  "cached_tokens": 8064,
+  "completion_tokens": 2800,
+  "total_tokens": 17006,
+  "proxy_v1_u_025c_1o": 10958,
+  "proxy_v2_u_010c_4o": 18148,
+  "scope1_v2_cost_units": 18148.4,
+  "wall_ms": 65452.94,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The transferred guard excludes the negative and near-zero observations. The new response crosses x0 = 0 near y = 0.22 and levels off near 3.223, below the transferred tanh's implied plateau of about 3.252. This motivates a wider local guard and a refit with both baseline and horizontal-shift freedom, not a change to the donor. The previously validated positive-x interval remains a check on both candidates because it overlaps the expanded guard.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9c3dc1b7041165d08eff1ec131ebc12986bab842e11f3457ca364b7313414617",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "unify_c3b_w10_d2_10"
+      ],
+      "domain": "c3b_w10_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.6,
+          1.1
+        ],
+        "phi": [
+          -0.25,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.17482447
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Extend the local guard to cover the new negative-x observations and refit the shifted tanh. This preserves the transferred mechanism's functional form while allowing a different plateau in this domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises smoothly through y near 0.22 at x0 = 0, with its steepest slope near the origin.",
+          "regime": "Across the origin"
+        },
+        {
+          "expected_behavior": "The response approaches an upper plateau near 3.223 from below, and the gap to the plateau shrinks exponentially.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "9c3dc1b7041165d08eff1ec131ebc12986bab842e11f3457ca364b7313414617",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "unify_c3b_w10_d2_10"
+      ],
+      "domain": "c3b_w10_d2",
+      "proposed_expression": "A * (1.0 + exp(-k_rate * x0 - phi))**(-shape_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          1.2,
+          2.2
+        ],
+        "phi": [
+          -0.5,
+          0.5
+        ],
+        "shape_p": [
+          0.7,
+          1.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.17482447
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized logistic retains smooth saturation but allows the rising curve to be asymmetric about its inflection point. The extra shape parameter is warranted only if the shifted tanh leaves systematic residuals.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the shape exponent differs materially from one, points equally far on either side of the inflection have unequal response increments relative to the inflection value. At exponent one, the shifted tanh symmetry is recovered.",
+          "regime": "Matched offsets around the inflection within the expanded guard"
+        },
+        {
+          "expected_behavior": "The response remains monotone and approaches a finite plateau near 3.223 rather than developing a linear drift.",
+          "regime": "Large positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2333ca8b68a7fb98be8e53de1f14a0ab622235ce1a0be7f9d85c57662c4dafea",
+  "started_at_utc": "2026-11-29T19:30:54.117414+00:00",
+  "ended_at_utc": "2026-11-29T19:31:57.067116+00:00"
+}

@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "d3eaf228f2814cbcbea1ef4ce2354196",
+  "run_id": "925acac80d25126d",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w10_obs_04",
+  "step_index": 4,
+  "domain": "c3b_w10_d3",
+  "base_theory_sha256": "2c90ce8e8540a94d74d3bf37cf645f79d5a0a6f55edd6db193cb114d8fc652d2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_925acac80d25126d_c0005_e2ve2mtx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d3eaf228f2814cbcbea1ef4ce2354196",
+      "attempt_uuid": "e3f4275e13334fd9b0a7f385c2e2d1a7",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w10_obs_04",
+      "base_theory_sha256": "2c90ce8e8540a94d74d3bf37cf645f79d5a0a6f55edd6db193cb114d8fc652d2",
+      "request_sha256": "7cb51a792190e0884094dfd79f83e426b2a77b1f718be8e20098fff90cdffd1b",
+      "known_usage": {
+        "input_tokens": 12856,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1216,
+        "scope1_v2_cost_units": 10462.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10462.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7812883c2c8807af8343fa17f0caf65b3649909c2ce0a7a581997c1ceb2a5e20",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w10__Live_IndependentSymbolic/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d82e1b0944939d451b2edb56aea872e6a48bed00d4bd78882345ef4ba8e381b9",
+  "mode": "live",
+  "prompt_tokens": 12856,
+  "uncached_prompt_tokens": 4792,
+  "cached_tokens": 8064,
+  "completion_tokens": 1216,
+  "total_tokens": 14072,
+  "proxy_v1_u_025c_1o": 8024,
+  "proxy_v2_u_010c_4o": 10462,
+  "scope1_v2_cost_units": 10462.4,
+  "wall_ms": 37928.23,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new observations rise monotonically while their slope falls from about 2.45 to 1.34, matching the donor tanh curves over the same range. The historical near-origin measurements support a nonzero baseline near 0.22, so both candidates retain an offset. The donor shifts are effectively zero, making the unshifted form the first candidate and the shifted form a test of whether the inflection moves in the new domain. The upper plateau is a prediction, not an observed feature. Both candidates fit only the new domain and leave the validated branches unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2c90ce8e8540a94d74d3bf37cf645f79d5a0a6f55edd6db193cb114d8fc652d2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w10_d3",
+      "proposed_expression": "A * tanh(k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline-offset tanh with no horizontal shift explains the declining slope in the new domain using the same symbolic form as the simplest donor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As x0 approaches zero, y approaches the fitted baseline c0, expected to be near 0.22. The slope is maximal at zero and decreases for positive x0.",
+          "regime": "Near-origin measurements"
+        },
+        {
+          "expected_behavior": "Beyond the observed range, y continues to rise with decreasing slope and approaches c0 + A rather than growing linearly.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "2c90ce8e8540a94d74d3bf37cf645f79d5a0a6f55edd6db193cb114d8fc652d2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w10_d3",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          2.0
+        ],
+        "phi": [
+          -0.6,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted tanh retains the saturation mechanism while allowing the point of maximum slope to move away from zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The maximum slope occurs at x0 = -phi / k_rate, and the response there is c0. If the donor shape carries over, the fitted shift should be close to zero.",
+          "regime": "Measurements spanning the fitted inflection"
+        },
+        {
+          "expected_behavior": "The horizontal shift changes where the curve bends but does not change the upper plateau c0 + A.",
+          "regime": "Large positive x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7cb51a792190e0884094dfd79f83e426b2a77b1f718be8e20098fff90cdffd1b",
+  "started_at_utc": "2026-11-29T19:35:48.075799+00:00",
+  "ended_at_utc": "2026-11-29T19:36:24.770607+00:00"
+}

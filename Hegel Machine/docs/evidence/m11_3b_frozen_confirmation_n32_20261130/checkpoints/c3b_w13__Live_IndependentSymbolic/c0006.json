@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "942fffd5806d4543930485e28eca844a",
+  "run_id": "e10310a36bb9045e",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w13_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w13_d2",
+  "base_theory_sha256": "4632e8a25f8e284b251c389f369ebe7cb1fcbfe09c1541d66693c16d9f01df25",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e10310a36bb9045e_c0006_d3l5l1rr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "942fffd5806d4543930485e28eca844a",
+      "attempt_uuid": "479bf5707d6a48908e479ac4b3f579ea",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w13_obs_05",
+      "base_theory_sha256": "4632e8a25f8e284b251c389f369ebe7cb1fcbfe09c1541d66693c16d9f01df25",
+      "request_sha256": "76b15d47d82658129f1745498ebecb0675645b834b8b94aae68caa093d0857d0",
+      "known_usage": {
+        "input_tokens": 14425,
+        "cached_input_tokens": 0,
+        "output_tokens": 4550,
+        "scope1_v2_cost_units": 32625.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32625.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ca3ae6b8ba86f5b5f7376249d5d219cbb5ba0532c6936f45410c3a046259c673",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w13__Live_IndependentSymbolic/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fcc5f310d78f7552cff52468b9e9ff25a04e46513a6fb6ed199e32e3c8205a57",
+  "mode": "live",
+  "prompt_tokens": 14425,
+  "uncached_prompt_tokens": 14425,
+  "cached_tokens": 0,
+  "completion_tokens": 4550,
+  "total_tokens": 18975,
+  "proxy_v1_u_025c_1o": 18975,
+  "proxy_v2_u_010c_4o": 32625,
+  "scope1_v2_cost_units": 32625.0,
+  "wall_ms": 99567.77,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The active guard excludes every negative-x0 row in the new observation. The new data rise sharply toward negative x0, pass smoothly through a nonzero value near zero, and turn upward after a shallow minimum near x0 = 3.2. That shape favors extending and refitting the existing exponential-plus-affine law before adding baseline curvature. The historical positive-x0 overlap tests whether either extension preserves the validated fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4632e8a25f8e284b251c389f369ebe7cb1fcbfe09c1541d66693c16d9f01df25",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w13_d2_15"
+      ],
+      "domain": "c3b_w13_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.7,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -2.30439664
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Extend the existing domain law to negative x0 and refit its coefficients. A decaying exponential on a rising affine baseline can explain both the steep decline and the shallow minimum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve rises steeply as x0 decreases below zero and joins the positive-x0 curve smoothly at zero, where y is about 2.95.",
+          "regime": "New negative-x0 range and the old guard boundary"
+        },
+        {
+          "expected_behavior": "The slope changes sign once near x0 = 3.2, then approaches a positive constant as the exponential fades.",
+          "regime": "Observed minimum and right tail"
+        },
+        {
+          "expected_behavior": "The refit keeps RMSE at or below 0.0012 on historical evidence c3b_w13_obs_03 and at or below 0.0018 on current evidence c3b_w13_obs_05.",
+          "regime": "Historical and current validation"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "4632e8a25f8e284b251c389f369ebe7cb1fcbfe09c1541d66693c16d9f01df25",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w13_d2_15"
+      ],
+      "domain": "c3b_w13_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + slope_b * x0 + c0 + curve_b * x0**2",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0",
+        "curve_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.7,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -2.30439664
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow weak quadratic baseline drift as a backup if the affine baseline leaves systematic tail residuals after refitting.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If baseline curvature is needed, the affine fit leaves coherent residuals on the right tail that the quadratic term removes. Otherwise the extra term is unnecessary.",
+          "regime": "Right tail after refitting"
+        },
+        {
+          "expected_behavior": "Any improvement on the wider range must preserve the historical RMSE tolerance of 0.0012.",
+          "regime": "Historical positive-x0 overlap"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "76b15d47d82658129f1745498ebecb0675645b834b8b94aae68caa093d0857d0",
+  "started_at_utc": "2026-11-29T19:56:42.232778+00:00",
+  "ended_at_utc": "2026-11-29T19:58:17.858151+00:00"
+}

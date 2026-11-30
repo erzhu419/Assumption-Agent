@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "99d04e438aae413492715ec49afcb6a7",
+  "run_id": "c3bbeb8a07675649",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w18_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w18_d1",
+  "base_theory_sha256": "7a904f6231b92c11a6ce251ecb089cee3b96860da1fc715eb47262c3d0158f2c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c3bbeb8a07675649_c0002_q0c091qf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "99d04e438aae413492715ec49afcb6a7",
+      "attempt_uuid": "20278f4011d140eda05dac625a7565c0",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w18_obs_01",
+      "base_theory_sha256": "7a904f6231b92c11a6ce251ecb089cee3b96860da1fc715eb47262c3d0158f2c",
+      "request_sha256": "4b003e10fa9db52fb19aa6762b4e8e19ff8b39a3f239238c9b63a2126b23f43e",
+      "known_usage": {
+        "input_tokens": 10276,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2525,
+        "scope1_v2_cost_units": 13118.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13118.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a09cefba4f5deefa99029b2ada167d5c11a90b8c8a62e87c91cd5e78ac460863",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w18__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dc397426a2ad5c8d416b38166b8014b2149bbaa85b4704814e244dcd44d47b4f",
+  "mode": "live",
+  "prompt_tokens": 10276,
+  "uncached_prompt_tokens": 2212,
+  "cached_tokens": 8064,
+  "completion_tokens": 2525,
+  "total_tokens": 12801,
+  "proxy_v1_u_025c_1o": 6753,
+  "proxy_v2_u_010c_4o": 13118,
+  "scope1_v2_cost_units": 13118.4,
+  "wall_ms": 59404.12,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node. At fixed x2, the response rises, falls, and rises as x3 increases, so the affine mechanism from the other domain is not a compatible donor. The nearest-to-zero sample is distinctly negative, and the largest-x3 sample is still positive; these four points establish neither a zero intercept nor an asymptotic baseline. All candidates therefore retain phase freedom and an affine offset. The constant-frequency harmonic comes first because it can explain the observed reversals without damping or phase drift. The richer alternatives predict different behavior over additional cycles, but four samples at a single x2 level cannot independently establish damping, phase drift, or dependence on x2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7a904f6231b92c11a6ce251ecb089cee3b96860da1fc715eb47262c3d0158f2c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w18_d1",
+      "proposed_expression": "A_s * sin(omega * x3) + A_c * cos(omega * x3) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          2.4,
+          3.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "At the observed x2 level, the response is consistent with a constant-amplitude, constant-frequency oscillation in x3 about an affine baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The lowest-frequency fit predicts a trough near x3 = 1.7 followed by a crest near x3 = 2.7.",
+          "regime": "Additional samples at x2 = 0.15 between the two largest observed x3 values"
+        },
+        {
+          "expected_behavior": "Successive crests have equal heights and equal spacing.",
+          "regime": "A sweep over multiple cycles at x2 = 0.15"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7a904f6231b92c11a6ce251ecb089cee3b96860da1fc715eb47262c3d0158f2c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w18_d1",
+      "proposed_expression": "exp(-k_rate * x3) * (A_s * sin(omega * x3) + A_c * cos(omega * x3)) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          2.4,
+          3.8
+        ],
+        "k_rate": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant-frequency oscillation with decaying amplitude is an alternative if later cycles have smaller excursions from the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted decay rate is positive, crest spacing stays constant while successive crest heights above c0 decrease by a constant ratio. The zero-rate limit recovers the undamped model.",
+          "regime": "A sweep spanning several crests at x2 = 0.15"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7a904f6231b92c11a6ce251ecb089cee3b96860da1fc715eb47262c3d0158f2c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w18_d1",
+      "proposed_expression": "A_s * sin(omega * x3 + chirp_q * x3**2) + A_c * cos(omega * x3 + chirp_q * x3**2) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega",
+        "chirp_q"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          2.4,
+          3.8
+        ],
+        "chirp_q": [
+          -0.2,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Weak quadratic phase drift is an alternative if crest spacing changes without a corresponding change in amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Crest heights remain constant. Crest spacing decreases for positive chirp_q and increases for negative chirp_q.",
+          "regime": "A sweep at x2 = 0.15 across several cycles over which the phase remains increasing"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4b003e10fa9db52fb19aa6762b4e8e19ff8b39a3f239238c9b63a2126b23f43e",
+  "started_at_utc": "2026-11-29T20:21:51.163936+00:00",
+  "ended_at_utc": "2026-11-29T20:22:47.885072+00:00"
+}

@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6f6bf5b92ed74c4fbf967612c632a52a",
+  "run_id": "4ce4ec861a96f813",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w31_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w31_d0",
+  "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4ce4ec861a96f813_c0002_d_7ulsbz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6f6bf5b92ed74c4fbf967612c632a52a",
+      "attempt_uuid": "550623f119d848b283011595a897b014",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w31_obs_01",
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "request_sha256": "33403705e6b074cc69e05e4139390fe93b03abb2e0546aa5a02bcf5776f7eef9",
+      "known_usage": {
+        "input_tokens": 11072,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3058,
+        "scope1_v2_cost_units": 16046.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16046.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b3469c8cd83b9a129c19295fb462cc79835b05a14ea9a38792c67ce8130ad224",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w31__Live_Strong_WormholeDAG/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfd73f9d0385ca4587e43534a140ec6507ced375f8a7429faa6eed007c37c040",
+  "mode": "live",
+  "prompt_tokens": 11072,
+  "uncached_prompt_tokens": 3008,
+  "cached_tokens": 8064,
+  "completion_tokens": 3058,
+  "total_tokens": 14130,
+  "proxy_v1_u_025c_1o": 8082,
+  "proxy_v2_u_010c_4o": 16046,
+  "scope1_v2_cost_units": 16046.4,
+  "wall_ms": 71802.1,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical measurements support an affine law with a nonzero intercept near 0.25. The new measurements rise monotonically but flatten near 2.65, giving the old linear extrapolation an RMSE of 2.73 against a tolerance of 0.04. Each candidate retains an offset and permits a horizontal shift. The guard starts at the first new measurement, preserving the validated low-x0 law without claiming a sharp physical transition in the unsampled gap. The candidates compare simple exponential saturation, a correction to the bend, and an algebraic tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w31_d0_1"
+      ],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          5.0
+        ],
+        "phi": [
+          -0.6,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15841285
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted tanh describes the higher-x0 branch with a single saturation scale, while the existing linear node remains in force below the guard.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "New measurements should follow the existing linear law within its historical tolerance of 0.035 RMSE.",
+          "regime": "Previously validated low-x0 range"
+        },
+        {
+          "expected_behavior": "The response should keep increasing with diminishing slope, and the gap to the fitted plateau c0 + A should decay exponentially.",
+          "regime": "Held-out measurements near and above x0 = 3"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w31_d0_1"
+      ],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + bend_b * tanh(k_rate * x0 + phi)**3 + c0",
+      "linear_parameters": [
+        "A",
+        "bend_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          5.0
+        ],
+        "phi": [
+          -0.6,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15841285
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic correction in the tanh response allows the bend toward saturation to differ from the single-amplitude tanh without adding another rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the correction is needed, it should reduce systematic residuals on held-out measurements around the bend relative to the simpler tanh.",
+          "regime": "Held-out measurements with x0 between 0.4 and 1.6"
+        },
+        {
+          "expected_behavior": "The response should approach c0 + A + bend_b, with no sustained linear drift.",
+          "regime": "Measurements beyond the current high-x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w31_d0_1"
+      ],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * (k_rate * x0 + phi) / (1.0 + abs(k_rate * x0 + phi)**shape_p)**(1.0 / shape_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          5.0
+        ],
+        "phi": [
+          -0.6,
+          0.6
+        ],
+        "shape_p": [
+          1.5,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15841285
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An algebraically saturating branch tests whether the plateau is approached more slowly than the tanh models predict.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response should increase and flatten across the guarded range, with RMSE no greater than 0.04.",
+          "regime": "Held-out measurements across the observed higher-x0 range"
+        },
+        {
+          "expected_behavior": "The gap to c0 + A should scale as x0**(-shape_p) at sufficiently large x0 rather than decay exponentially.",
+          "regime": "Measurements well beyond x0 = 3"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "33403705e6b074cc69e05e4139390fe93b03abb2e0546aa5a02bcf5776f7eef9",
+  "started_at_utc": "2026-11-29T20:53:36.106584+00:00",
+  "ended_at_utc": "2026-11-29T20:54:43.648766+00:00"
+}

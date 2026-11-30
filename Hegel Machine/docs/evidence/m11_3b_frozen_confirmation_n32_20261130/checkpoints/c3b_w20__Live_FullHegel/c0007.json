@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "da7ac649634f4b49af4a11ee9468c9aa",
+  "run_id": "269c6780a6b9989f",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w20_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w20_d1",
+  "base_theory_sha256": "c1592ba214c593432055256f5aa9f60488a53f680f1e80f9facf156d5d2068b0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_269c6780a6b9989f_c0007_ddd941gy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "da7ac649634f4b49af4a11ee9468c9aa",
+      "attempt_uuid": "04d4f919a31d42f584ff7c4dce20db7f",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w20_obs_03",
+      "base_theory_sha256": "c1592ba214c593432055256f5aa9f60488a53f680f1e80f9facf156d5d2068b0",
+      "request_sha256": "443e6690791998fdf36cad5e4ed47e41d95eeb919daf218bd3e2750fb8e5e2e7",
+      "known_usage": {
+        "input_tokens": 11884,
+        "cached_input_tokens": 8064,
+        "output_tokens": 9417,
+        "scope1_v2_cost_units": 42294.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 42294.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ff2b446c9648465260c0affdf2e4e40ab0aa10f2d7e84a4271fd7df96655ff10",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w20__Live_FullHegel/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a560b67c665ffbef31321d12af10e3a1b9d5a16a0c9ea23014eed46b510f95f9",
+  "mode": "live",
+  "prompt_tokens": 11884,
+  "uncached_prompt_tokens": 3820,
+  "cached_tokens": 8064,
+  "completion_tokens": 9417,
+  "total_tokens": 21301,
+  "proxy_v1_u_025c_1o": 15253,
+  "proxy_v2_u_010c_4o": 42294,
+  "scope1_v2_cost_units": 42294.4,
+  "wall_ms": 204752.03,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At the historical setting x2 = 0.15, the response is already small at x3 = 0.049 and falls substantially beyond the peak, supporting a zero-intercept pulse rather than an oscillation or a pure saturation law. The current response is lower near x3 = 0.40 at lower x2 than at the almost identical historical x3, and it exceeds the historical pulse prediction at the higher-x2 points. The ranked candidates preserve the pulse structure at the historical setting while testing a transient additive correction, an affine baseline backup, and a distinct gain-and-lifetime mechanism. Fixed-x2 sweeps beyond the peak would distinguish a persistent offset from slower decay.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c1592ba214c593432055256f5aa9f60488a53f680f1e80f9facf156d5d2068b0",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_c3b_w20_d1_7"
+      ],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x3))**3 * exp(-k_decay * x3) + (x2 - 0.15) * (slope_b * (1.0 - exp(-k_rise * x3)) + A_peak * (1.0 - exp(-k_rise * x3))**3 * exp(-k_decay * x3 - k_width * (x3 - log1p(3.0 * k_rise / k_decay) / k_rise)**2))",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "A_peak"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay",
+        "k_width"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          1.0,
+          8.0
+        ],
+        "k_decay": [
+          0.05,
+          1.5
+        ],
+        "k_width": [
+          0.2,
+          25.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Preserve the historical cubic activation-decay pulse at x2 = 0.15. Away from that setting, add an x2-dependent response with a saturating component and a transient component centered on the historical pulse maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises cubically from zero, peaks once, and decays to zero.",
+          "regime": "An x3 sweep at x2 = 0.15"
+        },
+        {
+          "expected_behavior": "The slope with respect to x2 is larger near the historical peak than at large x3, where the slope approaches a constant.",
+          "regime": "Vary x2 at several fixed x3 values near and beyond the historical peak"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "c1592ba214c593432055256f5aa9f60488a53f680f1e80f9facf156d5d2068b0",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_c3b_w20_d1_7"
+      ],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x3))**3 * exp(-k_decay * x3) + (x2 - 0.15) * (slope_b * (1.0 - exp(-k_rise * x3)) + A_peak * (1.0 - exp(-k_rise * x3))**3 * exp(-k_decay * x3 - k_width * (x3 - log1p(3.0 * k_rise / k_decay) / k_rise)**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "A_peak",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay",
+        "k_width"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          1.0,
+          8.0
+        ],
+        "k_decay": [
+          0.05,
+          1.5
+        ],
+        "k_width": [
+          0.2,
+          25.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a common measurement offset in addition to the cubic pulse and its x2-dependent correction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements at different x2 values converge to the same intercept c0.",
+          "regime": "Repeat measurements as x3 approaches zero at several fixed x2 values"
+        },
+        {
+          "expected_behavior": "The response returns to the same c0 measured at the origin after the pulse decays.",
+          "regime": "Extend the x3 sweep at x2 = 0.15 well beyond the historical peak"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "c1592ba214c593432055256f5aa9f60488a53f680f1e80f9facf156d5d2068b0",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_c3b_w20_d1_7"
+      ],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x3))**3 * exp((x2 - 0.15) * (gain_base + gain_gate * tanh(k_gate * x2)) - k_decay * exp(-rate_coupling * (x2 - 0.15)) * x3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay",
+        "gain_base",
+        "gain_gate",
+        "k_gate",
+        "rate_coupling"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          1.0,
+          8.0
+        ],
+        "k_decay": [
+          0.05,
+          1.5
+        ],
+        "gain_base": [
+          -1.5,
+          1.5
+        ],
+        "gain_gate": [
+          -1.5,
+          1.5
+        ],
+        "k_gate": [
+          1.0,
+          9.0
+        ],
+        "rate_coupling": [
+          0.05,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, x2 changes the gain and lifetime of the cubic pulse rather than adding a separate response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing x2 shifts the peak to larger x3 and makes the late exponential decay slower.",
+          "regime": "Compare full x3 sweeps at several fixed x2 values"
+        },
+        {
+          "expected_behavior": "Every fixed-x2 sweep eventually decays to zero, unlike the additive model with an x2-dependent plateau.",
+          "regime": "Measure far beyond the peak at x2 values different from 0.15"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "443e6690791998fdf36cad5e4ed47e41d95eeb919daf218bd3e2750fb8e5e2e7",
+  "started_at_utc": "2026-11-29T23:21:05.721599+00:00",
+  "ended_at_utc": "2026-11-29T23:24:20.031552+00:00"
+}

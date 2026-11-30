@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 9,
+  "call_uuid": "87962ffc1d2c4a3ba9a23d2bbd804ad3",
+  "run_id": "17e48ffa5931a48e",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w09_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w09_d2",
+  "base_theory_sha256": "5993716bfef0f5b6d6daf4971e91210212e47f823f1a9ac729a69629a1df973a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_17e48ffa5931a48e_c0009_fzf06_5r",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "87962ffc1d2c4a3ba9a23d2bbd804ad3",
+      "attempt_uuid": "a7b86692eb44427096e93ef0c2850c5b",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w09_obs_05",
+      "base_theory_sha256": "5993716bfef0f5b6d6daf4971e91210212e47f823f1a9ac729a69629a1df973a",
+      "request_sha256": "672855a4a763af3f25c22b726fc152423a2396017dcbcee32096818680f50531",
+      "known_usage": {
+        "input_tokens": 13310,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3767,
+        "scope1_v2_cost_units": 21120.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21120.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f0215a038e2915fca748ae48234c090f072cd1fc0eea4740e1d8f1983d0cb1cc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w09__Live_FullHegel/c0009_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "851408f3920b67fdcfb5345c10e609ad770700bae043e6ab904d768f775703ba",
+  "mode": "live",
+  "prompt_tokens": 13310,
+  "uncached_prompt_tokens": 5246,
+  "cached_tokens": 8064,
+  "completion_tokens": 3767,
+  "total_tokens": 17077,
+  "proxy_v1_u_025c_1o": 11029,
+  "proxy_v2_u_010c_4o": 21120,
+  "scope1_v2_cost_units": 21120.4,
+  "wall_ms": 89577.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The expanded observations remain monotone and sigmoid-shaped. They agree closely with the historical c3b_w09_d2 observations in the overlapping range, but the positive tail approaches 2.920 rather than the shared law's asymptote of 2.944. The nonzero response near the origin warrants an affine offset and a free transition location. Test shared recalibration first, then a domain-specific sigmoid; the two more flexible candidates separately test a change in saturation amplitude and an asymmetry in transition curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5993716bfef0f5b6d6daf4971e91210212e47f823f1a9ac729a69629a1df973a",
+      "operation": "AncestorReweight",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w09_d2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared tanh law remains valid if its existing coefficients can be recalibrated without invalidating prior observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One shared coefficient set brings the new batch to RMSE at or below 0.0018 and keeps every previously explained batch within its own tolerance.",
+          "regime": "New wide-range batch and all previously validated domains"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "5993716bfef0f5b6d6daf4971e91210212e47f823f1a9ac729a69629a1df973a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w09_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          1.8
+        ],
+        "phi": [
+          -0.25,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single shifted tanh curve with domain-specific coefficients explains both the historical and expanded ranges.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same curve retains the historical positive-range fit and predicts a response near 0.392 at zero input.",
+          "regime": "Near zero and across the historical positive-input range"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near 2.920 from below, with no persistent linear drift.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "5993716bfef0f5b6d6daf4971e91210212e47f823f1a9ac729a69629a1df973a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w09_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + B * tanh(k_rate * x0 + phi)**3 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          1.8
+        ],
+        "phi": [
+          -0.25,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A bounded cubic correction lets the saturation levels vary independently of the slope at the center of the transition.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The correction vanishes to third order in the centered tanh argument, leaving the slope at the transition center unchanged for fixed A and k_rate.",
+          "regime": "Near the transition center"
+        },
+        {
+          "expected_behavior": "The two plateaus approach c0 + A + B and c0 - A - B, with no residual tail slope.",
+          "regime": "Large positive and negative x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "5993716bfef0f5b6d6daf4971e91210212e47f823f1a9ac729a69629a1df973a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w09_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi + phase_drift * x0**2 / (1.0 + x0**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "phase_drift"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          1.8
+        ],
+        "phi": [
+          -0.25,
+          0.25
+        ],
+        "phase_drift": [
+          -0.2,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A bounded input shift tests whether the two sides of the transition have different curvature without changing the saturation levels.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For fixed A, c0, k_rate and phi, the shift first appears at quadratic order and changes neither the value nor the first derivative at zero.",
+          "regime": "Near x0 = 0"
+        },
+        {
+          "expected_behavior": "The shift can alter the approach to saturation but leaves the limiting levels at c0 plus or minus A.",
+          "regime": "Large absolute x0"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "672855a4a763af3f25c22b726fc152423a2396017dcbcee32096818680f50531",
+  "started_at_utc": "2026-11-29T23:16:41.444325+00:00",
+  "ended_at_utc": "2026-11-29T23:18:05.778296+00:00"
+}

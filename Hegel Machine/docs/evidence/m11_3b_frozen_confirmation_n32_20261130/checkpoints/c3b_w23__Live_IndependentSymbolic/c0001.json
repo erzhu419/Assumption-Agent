@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2240acdf975749f1ae412ee915775142",
+  "run_id": "91871230ca4b7863",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w23_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w23_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_91871230ca4b7863_c0001_beb1zrsh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2240acdf975749f1ae412ee915775142",
+      "attempt_uuid": "4b4cb8c85a24417d83b06c6cd794ca8b",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w23_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5c16e7341813a279755d3b7104f9e888f5fd70538eee11639187a948e3e8dc6e",
+      "known_usage": {
+        "input_tokens": 9903,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2044,
+        "scope1_v2_cost_units": 10821.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10821.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "091e33c7edb09e21bd2518b844edf385757af462d47bc304b199077388729bdd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w23__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "451cfe5574c713082f6628aa020a917a97ee26d80fdd67f9fac66f925dc9bfed",
+  "mode": "live",
+  "prompt_tokens": 9903,
+  "uncached_prompt_tokens": 1839,
+  "cached_tokens": 8064,
+  "completion_tokens": 2044,
+  "total_tokens": 11947,
+  "proxy_v1_u_025c_1o": 5899,
+  "proxy_v2_u_010c_4o": 10821,
+  "scope1_v2_cost_units": 10821.4,
+  "wall_ms": 51005.55,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor, so the candidates are new-domain specializations. The reported linear-fit RMSE of 0.004912 is already below the 0.025 tolerance. Much of the variation at small x0 tracks x1, so it is not evidence of a nonzero response at the joint origin. The origin itself is unsampled, making a free baseline a useful backup. The narrow x0 range shows neither a plateau nor oscillation; saturation is an extrapolation hypothesis, not an observed asymptote.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A * x0 + slope_b * x1",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive linear law is the simplest candidate: x0 drives the rise and x1 explains much of the scatter around it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in x0 produce equal changes in the mean response.",
+          "regime": "Within the sampled x0 range at fixed x1"
+        },
+        {
+          "expected_behavior": "The mean response tends to zero.",
+          "regime": "As both x0 and x1 approach zero"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline allows an offset at the joint origin without introducing curvature or an interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response tends to the fitted baseline c0.",
+          "regime": "As both x0 and x1 approach zero"
+        },
+        {
+          "expected_behavior": "The response to a given increment in x1 is the same at every x0.",
+          "regime": "Matched x1 increments at several x0 levels"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A * tanh(k_rate * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth saturation law tests whether the apparent weakening of the x0 response is real while retaining an additive x1 contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal positive increments in x0 produce progressively smaller increases in the mean response.",
+          "regime": "Increasing positive x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "The mean response approaches A + slope_b * x1 + c0 rather than continuing to rise linearly.",
+          "regime": "Large positive x0 at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5c16e7341813a279755d3b7104f9e888f5fd70538eee11639187a948e3e8dc6e",
+  "started_at_utc": "2026-11-29T20:44:58.782394+00:00",
+  "ended_at_utc": "2026-11-29T20:45:48.360988+00:00"
+}

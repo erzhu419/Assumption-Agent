@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7582e862e20e406391e5db348c4ce604",
+  "run_id": "57f377177eb34de1",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w09_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w09_d0",
+  "base_theory_sha256": "ee412444664ea7cfab6bff9afb5271adbf4f9aebdc9271325637f8a7994bad03",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_57f377177eb34de1_c0002_qbtg0sot",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7582e862e20e406391e5db348c4ce604",
+      "attempt_uuid": "698cf8a8d50c4f2fb803ee97509f0df2",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w09_obs_01",
+      "base_theory_sha256": "ee412444664ea7cfab6bff9afb5271adbf4f9aebdc9271325637f8a7994bad03",
+      "request_sha256": "fa84f60822f73e5cd0498b3a4540990cba0663cb895b3cdd3f47231a5ec119b4",
+      "known_usage": {
+        "input_tokens": 10824,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4010,
+        "scope1_v2_cost_units": 19606.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19606.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25de4f7be070f0966e09274c87482a293dde052d4985149fc7d132751bc4a592",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w09__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "42f75e18afc539600fc3106d0a3d85faa0c28002032dcf00b475ba91477db3b6",
+  "mode": "live",
+  "prompt_tokens": 10824,
+  "uncached_prompt_tokens": 2760,
+  "cached_tokens": 8064,
+  "completion_tokens": 4010,
+  "total_tokens": 14834,
+  "proxy_v1_u_025c_1o": 8786,
+  "proxy_v2_u_010c_4o": 19606,
+  "scope1_v2_cost_units": 19606.4,
+  "wall_ms": 95370.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated low-x branch extrapolates to a nonzero intercept near 0.394. In the disjoint new regime, secant slopes fall smoothly from about 2.14 to 1.06, and the original line increasingly overpredicts the response. This supports a guarded curvature correction, not a global linear refit. The upper observations are still rising, so a finite plateau is a prediction to test, not an observed asymptote.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ee412444664ea7cfab6bff9afb5271adbf4f9aebdc9271325637f8a7994bad03",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w09_d0_1"
+      ],
+      "domain": "c3b_w09_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          2.5
+        ],
+        "phi": [
+          -0.3,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.11
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A guarded, horizontally shifted tanh captures the smooth decline in slope without changing the validated low-x linear branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Across the observed regime, the response remains increasing while its slope falls from about 2.14 to 1.06.",
+          "regime": "0.117 <= x0 <= 1.071"
+        },
+        {
+          "expected_behavior": "If the same branch persists, the response approaches a finite plateau and its slope tends to zero.",
+          "regime": "x0 well above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "ee412444664ea7cfab6bff9afb5271adbf4f9aebdc9271325637f8a7994bad03",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w09_d0_1"
+      ],
+      "domain": "c3b_w09_d0",
+      "proposed_expression": "slope_b * (x0 + phi) + A_3 * (x0 + phi)**3 + A_5 * (x0 + phi)**5 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "A_3",
+        "A_5",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "phi"
+      ],
+      "parameter_constraints": {
+        "phi": [
+          -0.25,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.11
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted odd quintic is a local curvature model that does not assume the response saturates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Intermediate samples follow a smooth, increasing, concave-down curve with no systematic residual trend after refitting.",
+          "regime": "Held-out samples within 0.117 <= x0 <= 1.071"
+        },
+        {
+          "expected_behavior": "A nonzero quintic coefficient eventually produces departure from any finite plateau, distinguishing this model from tanh saturation.",
+          "regime": "x0 well above the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "ee412444664ea7cfab6bff9afb5271adbf4f9aebdc9271325637f8a7994bad03",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w09_d0_1"
+      ],
+      "domain": "c3b_w09_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          2.5
+        ],
+        "phi": [
+          -0.3,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.11
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted tanh with linear drift allows the curvature to fade while retaining a nonzero long-range slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If drift is needed, held-out samples near the upper end show less systematic residual bias than under the no-drift tanh fit.",
+          "regime": "Held-out samples near the upper end of the observed range"
+        },
+        {
+          "expected_behavior": "The slope tends to the fitted drift coefficient as curvature vanishes; a slope tending to zero would favor the simpler model.",
+          "regime": "x0 well above the observed range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fa84f60822f73e5cd0498b3a4540990cba0663cb895b3cdd3f47231a5ec119b4",
+  "started_at_utc": "2026-11-29T19:25:57.607763+00:00",
+  "ended_at_utc": "2026-11-29T19:27:29.300649+00:00"
+}

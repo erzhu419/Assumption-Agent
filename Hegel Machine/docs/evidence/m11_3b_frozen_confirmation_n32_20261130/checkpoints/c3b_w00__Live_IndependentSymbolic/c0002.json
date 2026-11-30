@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5253c1df417249b089f6ba37a9bcc4b3",
+  "run_id": "f49d7143e5343002",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w00_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w00_d1",
+  "base_theory_sha256": "fe6e536e09ead74b6690a93092604bbb083751ca99a575611e4ca7aaca62598f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f49d7143e5343002_c0002_28q99kzg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5253c1df417249b089f6ba37a9bcc4b3",
+      "attempt_uuid": "97feb74ba09d425a83d9aa5a0e80b649",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w00_obs_01",
+      "base_theory_sha256": "fe6e536e09ead74b6690a93092604bbb083751ca99a575611e4ca7aaca62598f",
+      "request_sha256": "550e4cc1189848baecef1e63a60a73d9603fe693ae0509173866bfddb3326f1b",
+      "known_usage": {
+        "input_tokens": 10558,
+        "cached_input_tokens": 0,
+        "output_tokens": 3222,
+        "scope1_v2_cost_units": 23446.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23446.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e52d59aa34585ae1cbb6612afdd080e459115d036c6dbbd034ceba895903e22c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w00__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "75e178fa120b7693eff109ecf61c5bee8a2cd26141abd87dcfce31b6faac874c",
+  "mode": "live",
+  "prompt_tokens": 10558,
+  "uncached_prompt_tokens": 10558,
+  "cached_tokens": 0,
+  "completion_tokens": 3222,
+  "total_tokens": 13780,
+  "proxy_v1_u_025c_1o": 13780,
+  "proxy_v2_u_010c_4o": 23446,
+  "scope1_v2_cost_units": 23446.0,
+  "wall_ms": 71922.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Direct donor transfer is unavailable, so these candidates specialize only the new domain. The decline and rebound when rows are ordered by x3 motivate testing x3 first, but x2 changes substantially during the rebound, so the driver is not identified. The historical wave is nonzero near its origin, and the new data establish neither a zero intercept nor a large-driver baseline; all candidates therefore retain free phase and an affine offset. The first two candidates use a nominal frequency within the donor's search range and fit only four linear coefficients. The damped alternatives test whether the donor's functional form transfers, but four observations cannot independently establish its frequency and decay rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fe6e536e09ead74b6690a93092604bbb083751ca99a575611e4ca7aaca62598f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_d1",
+      "proposed_expression": "A_s * sin(2.5 * x3) + A_c * cos(2.5 * x3) + slope_b * x2 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "On the sampled interval, x3 drives a sinusoid at the nominal angular frequency 2.5, while x2 shifts the baseline linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, successive extrema are separated by about 1.26 x3 units and the oscillation amplitude does not decay.",
+          "regime": "A sweep of x3 beyond the observed interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "fe6e536e09ead74b6690a93092604bbb083751ca99a575611e4ca7aaca62598f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_d1",
+      "proposed_expression": "A_s * sin(2.5 * x2) + A_c * cos(2.5 * x2) + slope_b * x3 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x2",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same four-coefficient model with the feature roles reversed tests whether x2 is the oscillation driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2 the response is affine in x3; at fixed x3 it has a constant-amplitude sinusoidal component in x2.",
+          "regime": "Independent sweeps of x2 and x3"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "fe6e536e09ead74b6690a93092604bbb083751ca99a575611e4ca7aaca62598f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_d1",
+      "proposed_expression": "exp(-k_rate * x3) * (A_s * sin(omega * x3) + A_c * cos(omega * x3)) + slope_b * x2 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          1.0
+        ],
+        "omega": [
+          2.0,
+          3.1
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The damped oscillation seen in the historical domain is a candidate mechanism here, with x3 as the driver and independently fitted coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, the peak-to-trough envelope shrinks exponentially and the response approaches slope_b * x2 + c0.",
+          "regime": "Increasing x3 over multiple cycles"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "fe6e536e09ead74b6690a93092604bbb083751ca99a575611e4ca7aaca62598f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_d1",
+      "proposed_expression": "exp(-k_rate * x2) * (A_s * sin(omega * x2) + A_c * cos(omega * x2)) + slope_b * x3 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          1.0
+        ],
+        "omega": [
+          2.0,
+          3.1
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x2",
+          "op": ">=",
+          "value": -10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A complementary damped model assigns the oscillation and its decay to x2 and gives x3 only a linear effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x3, oscillations decay as x2 increases; changing x3 shifts the baseline without changing the extrema locations in x2.",
+          "regime": "Sweeps of x2 at several fixed values of x3"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "550e4cc1189848baecef1e63a60a73d9603fe693ae0509173866bfddb3326f1b",
+  "started_at_utc": "2026-11-29T19:02:25.893223+00:00",
+  "ended_at_utc": "2026-11-29T19:03:34.203566+00:00"
+}

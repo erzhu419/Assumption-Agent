@@ -1,0 +1,176 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 9,
+  "call_uuid": "0b211192c9574ca6a64591baca7c7e82",
+  "run_id": "fc3891d11ca8222b",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w13_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w13_d2",
+  "base_theory_sha256": "eae86e5d851b9232cc38c1f56b6d767a0d910326ed652b25fc7faa7fb2a4f860",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc3891d11ca8222b_c0009_gn5l_sll",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0b211192c9574ca6a64591baca7c7e82",
+      "attempt_uuid": "f815b4071b234ca296f215317eee6d76",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w13_obs_05",
+      "base_theory_sha256": "eae86e5d851b9232cc38c1f56b6d767a0d910326ed652b25fc7faa7fb2a4f860",
+      "request_sha256": "02378723e103a474974c1bfea7c00fe204a8ec7721347f57311921595b24b1db",
+      "known_usage": {
+        "input_tokens": 13285,
+        "cached_input_tokens": 8064,
+        "output_tokens": 9484,
+        "scope1_v2_cost_units": 43963.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 43963.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fe72b78b98614c61724cc7c12aae3c1fc91373bd8682613dfb7c97e8fca91fe9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w13__Live_FullHegel/c0009_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fcc5f310d78f7552cff52468b9e9ff25a04e46513a6fb6ed199e32e3c8205a57",
+  "mode": "live",
+  "prompt_tokens": 13285,
+  "uncached_prompt_tokens": 5221,
+  "cached_tokens": 8064,
+  "completion_tokens": 9484,
+  "total_tokens": 22769,
+  "proxy_v1_u_025c_1o": 16721,
+  "proxy_v2_u_010c_4o": 43963,
+  "scope1_v2_cost_units": 43963.4,
+  "wall_ms": 210253.84,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new data agree with the historical curve where they overlap but extend into a steep negative-x0 branch and a shallow minimum followed by a rising tail. The response near x0 = 0 is about 2.95, so the symbolic alternatives retain an affine offset. The curve is smooth and nonoscillatory. Refit the shared law first; if that fails, the two extensions distinguish baseline curvature from a second decay rate by predicting different slopes beyond the measured tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "eae86e5d851b9232cc38c1f56b6d767a0d910326ed652b25fc7faa7fb2a4f860",
+      "operation": "AncestorReweight",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w13_d2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Recalibrate the shared exponential-plus-linear law before adding a new mechanism. The wider driver range better constrains both the decay rate and the linear tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The refit reproduces the steep negative-x0 branch and the minimum near x0 = 3.2 with RMSE at most 0.0018.",
+          "regime": "Expanded driver range"
+        },
+        {
+          "expected_behavior": "The same recalibration preserves each previously validated observation within its original tolerance of 0.0012.",
+          "regime": "Historical observations across all four domains"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "eae86e5d851b9232cc38c1f56b6d767a0d910326ed652b25fc7faa7fb2a4f860",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w13_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + c0 + slope_b * x0 + curve_b * x0**2",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b",
+        "curve_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Add weak curvature to the baseline to test whether the late upturn reflects a changing background slope rather than another decaying component.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One smooth curve retains the observed response near 2.95 at x0 = 0 and fits both the historical and expanded ranges within their respective tolerances.",
+          "regime": "Historical overlap and expanded driver range"
+        },
+        {
+          "expected_behavior": "After the exponential contribution becomes negligible, equal increments in x0 produce a steady change in the local slope rather than convergence to a fixed slope.",
+          "regime": "Measurements beyond the present positive-x0 tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "eae86e5d851b9232cc38c1f56b6d767a0d910326ed652b25fc7faa7fb2a4f860",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_10"
+      ],
+      "domain": "c3b_w13_d2",
+      "proposed_expression": "A * exp(-k_rate * x0) + A_fast * exp(-(k_rate + rate_gap) * x0) + c0 + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "A_fast",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "rate_gap"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "rate_gap": [
+          0.03,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a second decay rate while retaining the affine tail. The faster component can correct the negative-x0 branch without imposing curvature on the far positive tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two-rate law removes systematic residuals on the negative branch without degrading the previously validated near-origin response.",
+          "regime": "Negative x0 and historical overlap"
+        },
+        {
+          "expected_behavior": "The faster component becomes negligible first, and the slope tends to a constant as both exponential components decay.",
+          "regime": "Measurements beyond the present positive-x0 tail"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "02378723e103a474974c1bfea7c00fe204a8ec7721347f57311921595b24b1db",
+  "started_at_utc": "2026-11-29T23:18:06.070137+00:00",
+  "ended_at_utc": "2026-11-29T23:21:24.226776+00:00"
+}

@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "efef4200ab49469780b810bd22b67967",
+  "run_id": "5f09b4c836fbf364",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w23_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w23_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5f09b4c836fbf364_c0001_u9vbrer6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "efef4200ab49469780b810bd22b67967",
+      "attempt_uuid": "ae55ab36884b4945a46d1c399f2b1156",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w23_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "745739e91c87e6766fc192cb8d769f69b6334e90ba7509a99efd8a6b513221cc",
+      "known_usage": {
+        "input_tokens": 9923,
+        "cached_input_tokens": 5504,
+        "output_tokens": 2460,
+        "scope1_v2_cost_units": 14809.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14809.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4f2679271660eb0f51bf9ca68ed6e04f2c6e5061a3192cb07a0f73ef3e03b85d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w23__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "451cfe5574c713082f6628aa020a917a97ee26d80fdd67f9fac66f925dc9bfed",
+  "mode": "live",
+  "prompt_tokens": 9923,
+  "uncached_prompt_tokens": 4419,
+  "cached_tokens": 5504,
+  "completion_tokens": 2460,
+  "total_tokens": 12383,
+  "proxy_v1_u_025c_1o": 8255,
+  "proxy_v2_u_010c_4o": 14809,
+  "scope1_v2_cost_units": 14809.4,
+  "wall_ms": 58474.81,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or donor, so the candidates specialize locally. The reported initial linear RMSE of 0.004912 is already below the 0.025 tolerance, favoring a simple law. Rows with nearly equal x0 but opposite x1 differ in response by about 0.56, supporting an x1 term. Because x1 varies in the near-origin rows and no large-x0 tail is observed, neither a nonzero joint-origin baseline nor oscillation is established. The harmonic forms are alternatives to test for curvature, not evidence of periodicity.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-feature linear law through the joint origin is the simplest candidate for the observed window.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Holding either feature fixed, equal increments in the other produce equal increments in the response.",
+          "regime": "Within the sampled feature ranges"
+        },
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "x0 and x1 approaching zero together"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline may improve the fit without invoking curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0, which may differ from zero.",
+          "regime": "x1 held at zero and x0 approaching zero"
+        },
+        {
+          "expected_behavior": "After removing the fitted x1 contribution, the response has constant slope in x0.",
+          "regime": "A denser or wider x0 sweep"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A * sin(omega * x0) + slope_b * x1",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-phase sine can explain a decreasing x0 slope while retaining the joint-origin constraint.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For a fit with positive A, the response is increasing and concave down on the initial rising branch.",
+          "regime": "x1 fixed and 0 < omega * x0 < pi/2"
+        },
+        {
+          "expected_behavior": "The response reaches a first maximum at omega * x0 = pi/2 rather than continuing to rise linearly.",
+          "regime": "An extended positive x0 sweep at fixed x1, for a fit with positive A"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sine-cosine pair permits both a shifted phase and an independent baseline if a wider sweep supports a harmonic mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to A_c + c0; this need not be zero.",
+          "regime": "x1 held at zero and x0 approaching zero"
+        },
+        {
+          "expected_behavior": "The response repeats after an x0 increment of 2*pi/omega, with a cycle mean of c0 + slope_b * x1.",
+          "regime": "A sweep spanning a full fitted period at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "745739e91c87e6766fc192cb8d769f69b6334e90ba7509a99efd8a6b513221cc",
+  "started_at_utc": "2026-11-29T20:32:22.409154+00:00",
+  "ended_at_utc": "2026-11-29T20:33:18.076216+00:00"
+}

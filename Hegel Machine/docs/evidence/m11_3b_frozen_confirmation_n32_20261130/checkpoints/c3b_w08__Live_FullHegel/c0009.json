@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 9,
+  "call_uuid": "cc7185581eb9412eab02fd2391ab98ee",
+  "run_id": "d6ada4c059205785",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w08_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w08_d2",
+  "base_theory_sha256": "9603eb98285c924e23a0036ab2d59abb7d079389ee79085f75cfeb016c441b6a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d6ada4c059205785_c0009_aqyvdmgu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cc7185581eb9412eab02fd2391ab98ee",
+      "attempt_uuid": "ca0b879454d649cba2762d055e02a2cd",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w08_obs_05",
+      "base_theory_sha256": "9603eb98285c924e23a0036ab2d59abb7d079389ee79085f75cfeb016c441b6a",
+      "request_sha256": "42117ede7e214e27db809e88c58038a81a781b24867c3f7bdf2efa9e11321090",
+      "known_usage": {
+        "input_tokens": 13302,
+        "cached_input_tokens": 8064,
+        "output_tokens": 6627,
+        "scope1_v2_cost_units": 32552.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32552.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea00dc2cfd25517077999ec19b288ff5e8a76a67a8a07a479ac39c2c75b1faf1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w08__Live_FullHegel/c0009_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59eac201b7026cee0e066832a1a996aed07a774afaede1ff1a1664310436fc6f",
+  "mode": "live",
+  "prompt_tokens": 13302,
+  "uncached_prompt_tokens": 5238,
+  "cached_tokens": 8064,
+  "completion_tokens": 6627,
+  "total_tokens": 19929,
+  "proxy_v1_u_025c_1o": 13881,
+  "proxy_v2_u_010c_4o": 32552,
+  "scope1_v2_cost_units": 32552.4,
+  "wall_ms": 151408.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical d2 sweep mainly samples the rising branch. The new sweep adds negative inputs and measures a clear positive plateau near 2.24, below the active sigmoid's asymptote near 2.264. The response remains monotone and crosses x0 = 0 near -0.387, so a zero-intercept law is inappropriate. Test shared recalibration first, then compare nested sigmoid models that retain an offset and a horizontal shift. Any improvement on the new sweep must preserve the previously validated observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9603eb98285c924e23a0036ab2d59abb7d079389ee79085f75cfeb016c441b6a",
+      "operation": "AncestorReweight",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w08_d2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Refit the shared sigmoid before changing its structure. The new sweep may identify the saturation level more precisely than the historical data did.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One shared refit reaches RMSE at most 0.0018 on the new sweep while keeping every previously validated sweep within its own tolerance.",
+          "regime": "All four mapped domains"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "9603eb98285c924e23a0036ab2d59abb7d079389ee79085f75cfeb016c441b6a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w08_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.6
+        ],
+        "phi": [
+          -0.15,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single shifted and offset sigmoid describes both the historical ramp and the expanded sweep in this domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at x0 = 0 is near -0.387, and the positive tail approaches approximately 2.24 without a linear drift.",
+          "regime": "Near the origin and at large positive x0"
+        },
+        {
+          "expected_behavior": "The ramp and its two shoulders are point-symmetric about the fitted inflection point.",
+          "regime": "Matched distances on either side of the inflection"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "9603eb98285c924e23a0036ab2d59abb7d079389ee79085f75cfeb016c441b6a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w08_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + B_cubic * tanh(k_rate * x0 + phi)**3 + c0",
+      "linear_parameters": [
+        "A",
+        "B_cubic",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.6
+        ],
+        "phi": [
+          -0.15,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic term in the sigmoid coordinate adjusts the shoulders and plateau heights without directly changing the slope at the transition center.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The correction vanishes to third order at the transition center, so it changes curvature before it changes the local linear fit.",
+          "regime": "Near the transition center"
+        },
+        {
+          "expected_behavior": "The fitted response remains point-symmetric about the transition center and approaches finite plateaus on both sides.",
+          "regime": "Both shoulders and the tails"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "9603eb98285c924e23a0036ab2d59abb7d079389ee79085f75cfeb016c441b6a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unified_principle_11"
+      ],
+      "domain": "c3b_w08_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + B_cubic * tanh(k_rate * x0 + phi)**3 + B_shoulder * (1.0 + tanh(k_rate * x0 + phi)) * tanh(k_rate * x0 + phi)**4 * (1.0 - tanh(k_rate * x0 + phi)**2) + c0",
+      "linear_parameters": [
+        "A",
+        "B_cubic",
+        "B_shoulder",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.5,
+          1.6
+        ],
+        "phi": [
+          -0.15,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A tapered correction can adjust the positive shoulder more than the negative shoulder without shifting either asymptote.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for the symmetric cubic term, any remaining systematic deviation is larger on the positive shoulder than at matched points on the negative shoulder.",
+          "regime": "Matched shoulder points"
+        },
+        {
+          "expected_behavior": "The additional correction vanishes at the transition center and in both tails. The fitted response stays monotone on the measured sweep and flattens near 2.24.",
+          "regime": "Transition center and approach to saturation"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "42117ede7e214e27db809e88c58038a81a781b24867c3f7bdf2efa9e11321090",
+  "started_at_utc": "2026-11-29T23:16:41.414289+00:00",
+  "ended_at_utc": "2026-11-29T23:19:04.149378+00:00"
+}

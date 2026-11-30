@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "535ddbdc5fba4060aacada4ebff773b4",
+  "run_id": "81228705bd7b98ac",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w06_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w06_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_81228705bd7b98ac_c0004_3z37ihm9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "535ddbdc5fba4060aacada4ebff773b4",
+      "attempt_uuid": "9cee489ed83743039c723cb50c8b9f8d",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "6edf6e5c5c712ad02cf2a08f7e6e45068f8a7ee8c94f19f2c0052d03434b4c7b",
+      "known_usage": {
+        "input_tokens": 10702,
+        "cached_input_tokens": 8064,
+        "output_tokens": 5933,
+        "scope1_v2_cost_units": 27176.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27176.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "61e9d493ecea04151de2b379c696f0c82c06a402ec4c4cb916761186574eca04",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w06__Live_IndependentSymbolic/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7a639992d09199210f9c7f2e94129be83a6d4b944f2e663b8458b779f4eec449",
+  "mode": "live",
+  "prompt_tokens": 10702,
+  "uncached_prompt_tokens": 2638,
+  "cached_tokens": 8064,
+  "completion_tokens": 5933,
+  "total_tokens": 16635,
+  "proxy_v1_u_025c_1o": 10587,
+  "proxy_v2_u_010c_4o": 27176,
+  "scope1_v2_cost_units": 27176.4,
+  "wall_ms": 135195.47,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 48 observations show a steep rise with x0, one broad maximum near x0 = 3.4, and a shallow decline to about 3.85. They do not show repeated oscillations or an obvious response to the row-to-row variation in x1. The first sample is at x0 = 0.146, so its positive response does not establish a nonzero intercept; the portfolio tests both origin-anchored and affine laws. A single saturation plus drift is the simplest turnover mechanism. Two rise rates test whether the early and intermediate curvature require distinct scales, while a slow opposing saturation tests whether the declining tail eventually flattens.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating response opposed by a weak linear drift can explain the rise and turnover without a free intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as x0 approaches zero.",
+          "regime": "Near-origin measurements"
+        },
+        {
+          "expected_behavior": "After a single maximum, the slope approaches a negative constant from above.",
+          "regime": "Extended x0 sweep beyond the observed maximum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.25,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same single-rate response may require a baseline offset because the observations do not pin down the intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted c0; measurements consistent with zero weaken the case for the extra parameter.",
+          "regime": "Measurements closer to x0 = 0"
+        },
+        {
+          "expected_behavior": "The offset changes the response level but not the shape of its slope; the declining tail does not turn upward.",
+          "regime": "Dense sampling on both sides of the maximum"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + A_fast * (1.0 - exp(-k_fast * x0)) + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "A_fast",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_fast"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.55,
+          1.6
+        ],
+        "k_fast": [
+          1.65,
+          4.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two saturation rates can account for the steep initial rise and the slower approach to the maximum while retaining a zero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fast component contributes most strongly to the early curvature; adding it should reduce systematic residuals in the rising regime relative to either single-rate model.",
+          "regime": "Held-out rows across the rising regime"
+        },
+        {
+          "expected_behavior": "Once both saturation components level off, the response continues declining at the fitted drift rate, without flattening.",
+          "regime": "Large x0 beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w06_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + A_fast * (1.0 - exp(-k_fast * x0)) + A_tail * (1.0 - exp(-k_tail * x0)) + c0",
+      "linear_parameters": [
+        "A",
+        "A_fast",
+        "A_tail",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "k_fast",
+        "k_tail"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.55,
+          1.6
+        ],
+        "k_fast": [
+          1.65,
+          4.5
+        ],
+        "k_tail": [
+          0.005,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A slow opposing saturation can produce the observed turnover and allow the decline to ease instead of persisting indefinitely.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the slow component drives the decline, the slope eventually becomes less negative and tends to zero as the response approaches a finite plateau.",
+          "regime": "Large x0 with enough range to resolve tail curvature"
+        },
+        {
+          "expected_behavior": "Changing x1 at fixed x0 does not systematically change the response.",
+          "regime": "Matched measurements at fixed x0 and varied x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6edf6e5c5c712ad02cf2a08f7e6e45068f8a7ee8c94f19f2c0052d03434b4c7b",
+  "started_at_utc": "2026-11-29T23:16:41.350629+00:00",
+  "ended_at_utc": "2026-11-29T23:18:49.630822+00:00"
+}

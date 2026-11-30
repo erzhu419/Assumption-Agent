@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7a5f033c3156441fa87d373336751822",
+  "run_id": "faf4348def39c412",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w14_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w14_d1",
+  "base_theory_sha256": "409cb7a7e1ece600670af6e6a783baeaab990a76d6ff66be595984e748676dd6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_faf4348def39c412_c0003_08qmyx2x",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7a5f033c3156441fa87d373336751822",
+      "attempt_uuid": "4fa40bfb80024be0890bf0ea2fc36055",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w14_obs_02",
+      "base_theory_sha256": "409cb7a7e1ece600670af6e6a783baeaab990a76d6ff66be595984e748676dd6",
+      "request_sha256": "1df0b79f3ba2c9daee0250b0b1183bd21a1daa3646800f0664950c71aa0e87bf",
+      "known_usage": {
+        "input_tokens": 11193,
+        "cached_input_tokens": 0,
+        "output_tokens": 2261,
+        "scope1_v2_cost_units": 20237.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20237.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e24931d2c5a7cc7c90990fe499f0c1e331fc407f51ae63c82fdfef14014fbc4c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w14__Live_IndependentSymbolic/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d94c04930969faa7bf121afe8dc0d249bf6441a150fa48f3ac72243e1dbbfa91",
+  "mode": "live",
+  "prompt_tokens": 11193,
+  "uncached_prompt_tokens": 11193,
+  "cached_tokens": 0,
+  "completion_tokens": 2261,
+  "total_tokens": 13454,
+  "proxy_v1_u_025c_1o": 13454,
+  "proxy_v2_u_010c_4o": 20237,
+  "scope1_v2_cost_units": 20237.0,
+  "wall_ms": 54760.06,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical near-origin response is well above zero, and the new domain continues the smooth, slowing decline seen in c3b_w14_d0. No wave is evident, so phase_x is a horizontal shift of the exponential, not an oscillatory phase. The largest observed x0 still has a negative slope, so the data do not establish a plateau or an upturn. With 16 observations, no active node in the new domain, and Unify unavailable, the portfolio compares a fixed baseline, the donor's linear-drift structure fitted locally, and a curved baseline without modifying the validated historical nodes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "409cb7a7e1ece600670af6e6a783baeaab990a76d6ff66be595984e748676dd6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w14_d1",
+      "proposed_expression": "exp(k_rate * (phase_x - x0)) + c0",
+      "linear_parameters": [
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phase_x"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "phase_x": [
+          -2.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a shifted exponential relaxing to a constant baseline is sufficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive drops at equally spaced x0 values have a constant ratio between zero and one.",
+          "regime": "Equally spaced holdout points in the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches c0 from above without turning upward.",
+          "regime": "Large positive x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "409cb7a7e1ece600670af6e6a783baeaab990a76d6ff66be595984e748676dd6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w14_d1",
+      "proposed_expression": "exp(k_rate * (phase_x - x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phase_x"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "phase_x": [
+          -2.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the exponential relaxation with linear baseline drift already seen in c3b_w14_d0 also explains the new domain when fitted locally.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the fitted linear baseline, the positive remainder decays at a constant logarithmic rate.",
+          "regime": "Held-out points across the observed range"
+        },
+        {
+          "expected_behavior": "The slope approaches slope_b as the exponential fades; a positive fitted slope_b predicts one minimum followed by an upturn.",
+          "regime": "Beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "409cb7a7e1ece600670af6e6a783baeaab990a76d6ff66be595984e748676dd6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w14_d1",
+      "proposed_expression": "exp(k_rate * (phase_x - x0)) + slope_b * x0 + curve_b * x0 ** 2 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "curve_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phase_x"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "phase_x": [
+          -2.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the baseline needs curvature beyond linear drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If baseline curvature is needed, the quadratic term reduces systematic holdout residuals relative to the linear-drift model.",
+          "regime": "Holdouts spanning the low and high ends of the observed range"
+        },
+        {
+          "expected_behavior": "Once the exponential is negligible, equally spaced points have a constant second difference of 2 * curve_b times the squared spacing.",
+          "regime": "Equally spaced holdout points beyond the transient"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1df0b79f3ba2c9daee0250b0b1183bd21a1daa3646800f0664950c71aa0e87bf",
+  "started_at_utc": "2026-11-29T20:00:39.796630+00:00",
+  "ended_at_utc": "2026-11-29T20:01:31.946950+00:00"
+}

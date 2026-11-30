@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "97cf8f8c49a24ad78d3c1b561feb0676",
+  "run_id": "23343bb5a0a76231",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w11_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w11_d0",
+  "base_theory_sha256": "a654fc2dd4103585fe158a2868e46924a8fe31973ddbcbb8fe970050a892268c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_23343bb5a0a76231_c0002_tdke5lsx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "97cf8f8c49a24ad78d3c1b561feb0676",
+      "attempt_uuid": "712a03a46e67404581b1e8eadf653240",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w11_obs_01",
+      "base_theory_sha256": "a654fc2dd4103585fe158a2868e46924a8fe31973ddbcbb8fe970050a892268c",
+      "request_sha256": "a9fac26cd86b743042c067c593e81744d04daabc4ed6c5ce5756a818462f7fd6",
+      "known_usage": {
+        "input_tokens": 10881,
+        "cached_input_tokens": 0,
+        "output_tokens": 2493,
+        "scope1_v2_cost_units": 20853.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20853.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3e65c4735f3d8d1e092f1806ae90b6992dcd35d44a77a9a036f428fe19b2edd8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w11__Live_FullHegel/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "57a7f3ef08a8a5087dc4444f04eb62b2edc89fdb4d2286f2fc720fdb78f26f66",
+  "mode": "live",
+  "prompt_tokens": 10881,
+  "uncached_prompt_tokens": 10881,
+  "cached_tokens": 0,
+  "completion_tokens": 2493,
+  "total_tokens": 13374,
+  "proxy_v1_u_025c_1o": 13374,
+  "proxy_v2_u_010c_4o": 20853,
+  "scope1_v2_cost_units": 20853.0,
+  "wall_ms": 62276.15,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical data are nearly affine and extrapolate to about -0.365 at x0 = 0. In the expanded range, the response remains increasing while its slope falls smoothly from about 2.52 to 1.15. This favors a single smooth mechanism over a regime break. Both candidates retain an affine offset and allow the bend to shift. The observed range does not establish whether the slope ultimately vanishes, so the second candidate tests for persistent drift.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a654fc2dd4103585fe158a2868e46924a8fe31973ddbcbb8fe970050a892268c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w11_d0_1"
+      ],
+      "domain": "c3b_w11_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          1.8
+        ],
+        "phi": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted hyperbolic tangent with an affine offset explains both the historical near-linear response and the steady decline in slope across the expanded range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains nearly affine with slope close to 2.55, and its extrapolated value at x0 = 0 is negative.",
+          "regime": "Historical low-x0 range and the approach to x0 = 0"
+        },
+        {
+          "expected_behavior": "The response keeps increasing, but its slope tends to zero as it approaches the finite plateau c0 + A.",
+          "regime": "Positive x0 beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "a654fc2dd4103585fe158a2868e46924a8fe31973ddbcbb8fe970050a892268c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w11_d0_1"
+      ],
+      "domain": "c3b_w11_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          2.5
+        ],
+        "phi": [
+          -0.6,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted saturating response plus an independent linear term allows the observed decrease in slope without requiring the total response to reach a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The sum of the local saturating slope and the linear slope reproduces the historical near-linear trend while retaining a negative intercept at x0 = 0.",
+          "regime": "Historical low-x0 range and the approach to x0 = 0"
+        },
+        {
+          "expected_behavior": "The slope tends to slope_b; a reproducible nonzero tail slope distinguishes this model from pure saturation.",
+          "regime": "Positive x0 beyond the saturation scale"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a9fac26cd86b743042c067c593e81744d04daabc4ed6c5ce5756a818462f7fd6",
+  "started_at_utc": "2026-11-29T19:31:18.402639+00:00",
+  "ended_at_utc": "2026-11-29T19:32:18.181680+00:00"
+}

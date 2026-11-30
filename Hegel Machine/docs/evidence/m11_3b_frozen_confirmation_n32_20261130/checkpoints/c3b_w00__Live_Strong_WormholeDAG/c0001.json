@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c7eb113d4fc941a78075e0f0a408a182",
+  "run_id": "0559cec38e904e12",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w00_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w00_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0559cec38e904e12_c0001_23pbv672",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c7eb113d4fc941a78075e0f0a408a182",
+      "attempt_uuid": "cff48c84c703468285aef33aefab0aa2",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "aad34d9b906dc238fafc5956735387be36b41c2cdb0207026dfac2ae0ca5f65a",
+      "known_usage": {
+        "input_tokens": 10712,
+        "cached_input_tokens": 5504,
+        "output_tokens": 4699,
+        "scope1_v2_cost_units": 24554.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24554.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f7c5831d0ee747b73af6b5ca3267a2495841b0ffd41b09eb5fc459e1d0b138cb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w00__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2f9b660ad33df4d29ac114806843046390cc9ba900bcfd2a407067b495b4a048",
+  "mode": "live",
+  "prompt_tokens": 10712,
+  "uncached_prompt_tokens": 5208,
+  "cached_tokens": 5504,
+  "completion_tokens": 4699,
+  "total_tokens": 15411,
+  "proxy_v1_u_025c_1o": 11283,
+  "proxy_v2_u_010c_4o": 24554,
+  "scope1_v2_cost_units": 24554.4,
+  "wall_ms": 103306.44,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or transfer donor. The observations show repeated sign changes, a period of roughly 2.5 x0 units, and declining peak magnitudes. Nearby x0 values with contrasting x1 suggest an additive covariate effect. The earliest responses are well above zero, and the tail still oscillates, so neither a zero-phase condition nor a zero baseline is imposed. The ranked alternatives test baseline drift and frequency drift separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          1.0
+        ],
+        "omega": [
+          1.9,
+          3.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant-frequency, exponentially damped oscillation in x0 accounts for the main pattern, while x1 contributes an additive shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive maxima remain approximately 2.5 x0 units apart, and their heights above the baseline decrease by a constant ratio per cycle.",
+          "regime": "Increasing x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "Changing x1 by a fixed amount shifts y by the same amount at every x0 and does not change the oscillation phase.",
+          "regime": "Paired measurements at the same x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + slope_x1 * x1 + c0 + slope_x0 * x0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_x1",
+        "c0",
+        "slope_x0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          1.0
+        ],
+        "omega": [
+          1.9,
+          3.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The oscillation retains a constant period but is centered on a baseline that drifts linearly with x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, averages over complete late cycles shift systematically with x0 rather than settling to a constant.",
+          "regime": "Later cycles after the oscillation has substantially decayed"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted baseline, successive cycles have the same period.",
+          "regime": "Comparison of early and late cycles"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0 + chirp * x0 ** 2) + A_c * cos(omega * x0 + chirp * x0 ** 2)) + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "chirp"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          1.0
+        ],
+        "omega": [
+          1.9,
+          3.15
+        ],
+        "chirp": [
+          -0.06,
+          0.06
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline is constant at fixed x1, but the oscillation frequency changes gradually with x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the baseline, successive zero-crossing intervals shorten for a positive fitted chirp and lengthen for a negative one.",
+          "regime": "Early versus late cycles over the sampled x0 range"
+        },
+        {
+          "expected_behavior": "The oscillation amplitude decreases without a corresponding drift in its baseline at fixed x1.",
+          "regime": "Late cycles at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "aad34d9b906dc238fafc5956735387be36b41c2cdb0207026dfac2ae0ca5f65a",
+  "started_at_utc": "2026-11-29T19:01:18.416684+00:00",
+  "ended_at_utc": "2026-11-29T19:02:57.015579+00:00"
+}

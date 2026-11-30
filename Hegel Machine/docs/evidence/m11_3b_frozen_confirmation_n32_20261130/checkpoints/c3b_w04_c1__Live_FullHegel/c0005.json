@@ -1,0 +1,310 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "8cf2b810d6bd4c0c856ac8de1f9b128c",
+  "run_id": "044734e18cc6df55",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w04_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w04_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_044734e18cc6df55_c0005_muquhrz3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8cf2b810d6bd4c0c856ac8de1f9b128c",
+      "attempt_uuid": "5be405c988714ab494d569817fae56f4",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w04_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8d7261b0119d841005550cfe30e54abb79b074f75c795b47f7bb301c3d71e07e",
+      "known_usage": {
+        "input_tokens": 10768,
+        "cached_input_tokens": 8064,
+        "output_tokens": 16480,
+        "scope1_v2_cost_units": 69430.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 69430.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b5d26c99eb7f191c94da678024b8602117a4358519768b2c92c61946a5a731a6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w04_c1__Live_FullHegel/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "22493f0a01722b7bc2c950dd31798e01deaa95fc6d5d76733a6b378f0449a46a",
+  "mode": "live",
+  "prompt_tokens": 10768,
+  "uncached_prompt_tokens": 2704,
+  "cached_tokens": 8064,
+  "completion_tokens": 16480,
+  "total_tokens": 27248,
+  "proxy_v1_u_025c_1o": 21200,
+  "proxy_v2_u_010c_4o": 69430,
+  "scope1_v2_cost_units": 69430.4,
+  "wall_ms": 358464.93,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node, donor, or historical prefix for this domain. The first measured response is already near 4.01, and the large-x0 observations return repeatedly to an upper level near 4.08, with substantial troughs still present late in the scan. This favors testing a nonzero baseline and freely phased troughs rather than forcing a zero intercept or a decaying envelope. Nearby x0 values can produce very different responses at different x1 values, so all candidates use both features. The portfolio distinguishes parallel troughs, a curved trough, x1-dependent spacing, and two crossing trough families. The current scan does not identify which geometry is correct; fixed-feature sweeps would distinguish them.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_c1_d0",
+      "proposed_expression": "c0 + A * tanh(k_rate * sin(omega * x0 + beta * x1 + phi)**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          30.0
+        ],
+        "omega": [
+          0.25,
+          16.0
+        ],
+        "beta": [
+          -20.0,
+          20.0
+        ],
+        "phi": [
+          -1.571,
+          1.571
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single mixed-input periodic phase produces recurrent troughs below a common saturation level.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Troughs repeat at a fixed spacing in x0, and their centers shift linearly with x1.",
+          "regime": "Dense x0 sweeps at several fixed x1 values"
+        },
+        {
+          "expected_behavior": "Away from trough centers, the response approaches the same upper level in every sweep.",
+          "regime": "Between adjacent troughs"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_c1_d0",
+      "proposed_expression": "c0 + A * exp(-k_rate * (sin(omega * x0 + phi) + mix * x1 + shift)**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "phi",
+        "mix",
+        "shift"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          60.0
+        ],
+        "omega": [
+          0.25,
+          16.0
+        ],
+        "phi": [
+          -3.142,
+          3.142
+        ],
+        "mix": [
+          -5.0,
+          5.0
+        ],
+        "shift": [
+          -3.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The troughs follow a sinusoidal curve in the two-feature plane rather than a set of parallel phase lines.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For fixed x0, the response has at most one interior trough as x1 varies, with its center tracing a sinusoid as x0 changes.",
+          "regime": "Dense x1 sweeps at several fixed x0 values"
+        },
+        {
+          "expected_behavior": "The deficit below the plateau decreases approximately as a Gaussian in x1 about the trough center.",
+          "regime": "Both sides of an interior trough at fixed x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_c1_d0",
+      "proposed_expression": "c0 + A * tanh(k_rate * sin(omega * x0 + beta * x1 + mix * x0 * x1 + phi)**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "beta",
+        "mix",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          30.0
+        ],
+        "omega": [
+          0.25,
+          16.0
+        ],
+        "beta": [
+          -35.0,
+          35.0
+        ],
+        "mix": [
+          -16.0,
+          16.0
+        ],
+        "phi": [
+          -1.571,
+          1.571
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single periodic mechanism produces the troughs, but x1 changes their spacing as well as their position.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Trough spacing is constant within each fixed-x1 sweep, but the signed phase advance per unit x0 varies linearly with x1.",
+          "regime": "Dense x0 sweeps at several fixed x1 values"
+        },
+        {
+          "expected_behavior": "The spacing can change without a corresponding change in the plateau level.",
+          "regime": "Comparison of sweeps with different x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_c1_d0",
+      "proposed_expression": "c0 + A * tanh(k_rate * (sin(omega * x0 + phi) * sin(omega_aux * x0 + beta * x1 + phi_aux))**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega",
+        "phi",
+        "omega_aux",
+        "beta",
+        "phi_aux"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          120.0
+        ],
+        "omega": [
+          0.25,
+          16.0
+        ],
+        "phi": [
+          -1.571,
+          1.571
+        ],
+        "omega_aux": [
+          0.25,
+          16.0
+        ],
+        "beta": [
+          -20.0,
+          20.0
+        ],
+        "phi_aux": [
+          -1.571,
+          1.571
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two periodic factors produce distinct trough families while sharing one plateau and one trough floor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One trough family stays at fixed x0 positions as x1 varies; the other shifts with x1.",
+          "regime": "A dense two-feature scan across successive troughs"
+        },
+        {
+          "expected_behavior": "Where the families cross, the trough broadens locally rather than reaching a lower floor.",
+          "regime": "Neighborhood of a crossing between trough families"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8d7261b0119d841005550cfe30e54abb79b074f75c795b47f7bb301c3d71e07e",
+  "started_at_utc": "2026-11-29T23:47:45.055684+00:00",
+  "ended_at_utc": "2026-11-29T23:53:23.729363+00:00"
+}

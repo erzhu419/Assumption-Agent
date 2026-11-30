@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fecfe0bd6d814654af8766d481b17f22",
+  "run_id": "fd4dbb7f6725b67d",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w21_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w21_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fd4dbb7f6725b67d_c0001_1xxjn3rs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fecfe0bd6d814654af8766d481b17f22",
+      "attempt_uuid": "4a06e753914346ceb5fabec3dcc5fe02",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w21_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "be603136eefba52be3237253c68024b8cfb1c94859db95d1cfc11daf3a2c9d74",
+      "known_usage": {
+        "input_tokens": 9926,
+        "cached_input_tokens": 0,
+        "output_tokens": 2391,
+        "scope1_v2_cost_units": 19490.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19490.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3f490c39bd2bc7b2eb8cb5e20c36f74ba7aa34940e15aeef7edaf611d3e1f8e7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w21__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1cfe830d5701f2383d81755314fba81c83c24eb27cb85b4b7b8ad095b5c6b3b5",
+  "mode": "live",
+  "prompt_tokens": 9926,
+  "uncached_prompt_tokens": 9926,
+  "cached_tokens": 0,
+  "completion_tokens": 2391,
+  "total_tokens": 12317,
+  "proxy_v1_u_025c_1o": 12317,
+  "proxy_v2_u_010c_4o": 19490,
+  "scope1_v2_cost_units": 19490.0,
+  "wall_ms": 57400.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node or compatible donor to reuse. The reported linear-fit RMSE of 0.002862 is well below the 0.025 tolerance, so additive linear laws rank first. Accounting for x1 reveals a smooth rise with x0 and some evidence of diminishing gains, not oscillation. The data do not reach the joint origin or a large-x0 tail: the smallest x0 is about 0.023 and the largest is about 0.093. A zero joint intercept is plausible but unverified, and saturation and persistent drift are competing extrapolations rather than established behavior.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive linear law through the joint origin is the simplest candidate for this narrow range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero.",
+          "regime": "x0 and x1 both approach zero"
+        },
+        {
+          "expected_behavior": "Equal increments in x0 produce equal response increments.",
+          "regime": "x0 is swept at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine plane tests whether the near-origin data require a baseline correction without introducing curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0.",
+          "regime": "x0 and x1 both approach zero"
+        },
+        {
+          "expected_behavior": "The x0 slope is constant across the sampled range, independently of x1.",
+          "regime": "Matched x0 sweeps at different fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x1",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating term models diminishing x0 gains while preserving the joint zero and an additive x1 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With positive fitted A, equal x0 increments produce progressively smaller response increments.",
+          "regime": "Increasing x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "The response approaches A + slope_b * x1, with vanishing x0 slope.",
+          "regime": "x0 is large compared with the fitted saturation scale at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_a * x0 + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_a",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine saturation-plus-drift law tests whether the baseline is nonzero and whether an x0 trend persists after the curved component saturates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0.",
+          "regime": "x0 and x1 both approach zero"
+        },
+        {
+          "expected_behavior": "The x0 slope approaches slope_a; a reproducibly nonzero tail slope would distinguish this law from pure saturation.",
+          "regime": "x0 extends well above the observed range at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "be603136eefba52be3237253c68024b8cfb1c94859db95d1cfc11daf3a2c9d74",
+  "started_at_utc": "2026-11-29T20:21:37.298075+00:00",
+  "ended_at_utc": "2026-11-29T20:22:33.356747+00:00"
+}

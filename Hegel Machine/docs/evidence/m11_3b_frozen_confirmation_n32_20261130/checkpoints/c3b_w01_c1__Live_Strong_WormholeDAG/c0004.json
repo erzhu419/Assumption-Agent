@@ -1,0 +1,272 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "2b6c59cd29eb4a23a3599aaae96fa85d",
+  "run_id": "75bd819fd47eaa6f",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w01_c1_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w01_c1_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_75bd819fd47eaa6f_c0004_pvm_o__v",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2b6c59cd29eb4a23a3599aaae96fa85d",
+      "attempt_uuid": "d546114956e14ecc93996f683723c277",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w01_c1_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f134233eb1bd39b91cf8262c7c49ef0294aaa8c302f34388cfb95524cb3f4d59",
+      "known_usage": {
+        "input_tokens": 10721,
+        "cached_input_tokens": 8064,
+        "output_tokens": 12178,
+        "scope1_v2_cost_units": 52175.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 52175.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aebebf435aacd368191b42ea1be0779b124b8dc75be83db9cfeae820a414ba4a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w01_c1__Live_Strong_WormholeDAG/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "349facb2bb6fa5c6fde9c7f8634d51f5bdbd280337e9db02a954a6ee1ebbdc0c",
+  "mode": "live",
+  "prompt_tokens": 10721,
+  "uncached_prompt_tokens": 2657,
+  "cached_tokens": 8064,
+  "completion_tokens": 12178,
+  "total_tokens": 22899,
+  "proxy_v1_u_025c_1o": 16851,
+  "proxy_v2_u_010c_4o": 52175,
+  "scope1_v2_cost_units": 52175.4,
+  "wall_ms": 268384.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no active node, historical prefix, or donor, so all candidates are local specializations. The smallest-x0 observations are already away from zero, and the final 12 outputs average about 0.58 while spanning both signs. Because x1 varies in both regimes, these observations do not establish an intercept or an asymptote; they do argue against imposing zero offset or zero phase. A response reversal from about 0.73 to -1.24 occurs while both features change, so it cannot be attributed to a high x0 frequency alone. The ranked candidates test additive oscillations, a covariate-dependent phase, a covariate-dependent frequency, and finally a second mode with drift.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c1_d0",
+      "proposed_expression": "A_s * sin(omega_0 * x0) + A_c * cos(omega_0 * x0) + B_s * sin(omega_1 * x1) + B_c * cos(omega_1 * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_0",
+        "omega_1"
+      ],
+      "parameter_constraints": {
+        "omega_0": [
+          0.1,
+          80.0
+        ],
+        "omega_1": [
+          0.1,
+          40.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is the sum of independent oscillations in x0 and x1, with a free baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Sweeps of x0 at different fixed x1 values have the same peak locations and amplitudes; only their vertical levels differ.",
+          "regime": "Matched x0 sweeps at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c1_d0",
+      "proposed_expression": "A_s * sin(omega_0 * x0 + phase_b * x1) + A_c * cos(omega_0 * x0 + phase_b * x1) + slope_b * x1 + quad_b * x1 ** 2 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "quad_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_0",
+        "phase_b"
+      ],
+      "parameter_constraints": {
+        "omega_0": [
+          0.1,
+          80.0
+        ],
+        "phase_b": [
+          -45.0,
+          45.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single oscillation has an x1-dependent phase and a smooth x1-dependent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the fitted baseline, varying x1 shifts the peaks along x0 without changing their spacing or amplitude.",
+          "regime": "Matched x0 sweeps across x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c1_d0",
+      "proposed_expression": "A_s * sin(omega_0 * x0 + phase_b * x1 + mix_b * x0 * x1) + A_c * cos(omega_0 * x0 + phase_b * x1 + mix_b * x0 * x1) + B_s * sin(omega_1 * x1) + B_c * cos(omega_1 * x1) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_0",
+        "phase_b",
+        "mix_b",
+        "omega_1"
+      ],
+      "parameter_constraints": {
+        "omega_0": [
+          0.1,
+          80.0
+        ],
+        "phase_b": [
+          -45.0,
+          45.0
+        ],
+        "mix_b": [
+          -25.0,
+          25.0
+        ],
+        "omega_1": [
+          0.1,
+          40.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The covariate changes both the phase and the x0 frequency of the main oscillation, in addition to contributing a periodic baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each fixed x1, peak spacing is constant along x0, but the spacing changes between slices according to the magnitude of omega_0 + mix_b * x1.",
+          "regime": "Dense x0 sweeps at several fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w01_c1_d0",
+      "proposed_expression": "A_s * sin(omega_0 * x0 + phase_b * x1 + mix_b * x0 * x1) + A_c * cos(omega_0 * x0 + phase_b * x1 + mix_b * x0 * x1) + B_s * sin(omega_2 * x0 + phase_d * x1) + B_c * cos(omega_2 * x0 + phase_d * x1) + drift_b * x0 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "B_s",
+        "B_c",
+        "drift_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega_0",
+        "phase_b",
+        "mix_b",
+        "omega_2",
+        "phase_d"
+      ],
+      "parameter_constraints": {
+        "omega_0": [
+          0.1,
+          80.0
+        ],
+        "phase_b": [
+          -45.0,
+          45.0
+        ],
+        "mix_b": [
+          -25.0,
+          25.0
+        ],
+        "omega_2": [
+          0.0,
+          80.0
+        ],
+        "phase_d": [
+          -45.0,
+          45.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two oscillatory modes respond to both features, with a possible linear drift along x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If both fitted modes have nonzero amplitudes and distinct x0 frequencies on the slice, a detrended dense sweep resolves two repeatable frequencies rather than one.",
+          "regime": "Dense x0 sweep at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f134233eb1bd39b91cf8262c7c49ef0294aaa8c302f34388cfb95524cb3f4d59",
+  "started_at_utc": "2026-11-29T23:16:41.358979+00:00",
+  "ended_at_utc": "2026-11-29T23:20:54.140060+00:00"
+}

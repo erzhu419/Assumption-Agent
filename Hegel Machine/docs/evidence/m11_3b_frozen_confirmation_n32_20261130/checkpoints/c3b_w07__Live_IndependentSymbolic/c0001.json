@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "00e990c5e0814c0f8046710dd58d8605",
+  "run_id": "d90e5ddbb3d3a1e4",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w07_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w07_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d90e5ddbb3d3a1e4_c0001_5bvfnhe6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "00e990c5e0814c0f8046710dd58d8605",
+      "attempt_uuid": "0b5627930cd64febb1193c491f13c1ef",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0e2a1e6aa1834dd4a0792dc8aa4e64ae7bdc1e29c9b77ada85fed0e1621a5873",
+      "known_usage": {
+        "input_tokens": 10710,
+        "cached_input_tokens": 0,
+        "output_tokens": 5136,
+        "scope1_v2_cost_units": 31254.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31254.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6a7035513b4cb7148539b1527ba035e3564f335ef2c161b984884887cf2557a1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w07__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b669157cce9d83372c3f1e890d89be42b443a51e9a59704df36dbb12a39d8972",
+  "mode": "live",
+  "prompt_tokens": 10710,
+  "uncached_prompt_tokens": 10710,
+  "cached_tokens": 0,
+  "completion_tokens": 5136,
+  "total_tokens": 15846,
+  "proxy_v1_u_025c_1o": 15846,
+  "proxy_v2_u_010c_4o": 31254,
+  "scope1_v2_cost_units": 31254.0,
+  "wall_ms": 117355.59,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor node. The response rises steeply, peaks near x0 = 3.6, then falls with a tail slope near -0.084. It varies smoothly with x0 despite large changes in x1, so the candidates use x0 alone. The first observation is at x0 = 0.169, leaving the intercept unmeasured: zero is a parsimonious hypothesis, not an observed boundary condition. The affine, two-rate, and phase-flexible alternatives test departures from the simplest law without treating the single observed turnover as evidence of oscillation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to x0, combined with negative linear drift, explains the turnover without requiring an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and has a finite positive initial slope.",
+          "regime": "x0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum near x0 = 3.6, then declines toward a constant negative slope.",
+          "regime": "From the observed turnover into the upper tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free intercept tests whether the unobserved boundary response differs from zero while retaining a single relaxation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements approach the fitted intercept c0, which can be tested directly with observations below the current minimum x0.",
+          "regime": "x0 between 0 and 0.17"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted linear drift, the remaining gap to the asymptote decays at a single exponential rate.",
+          "regime": "Across the rise and into the tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d0",
+      "proposed_expression": "A_slow * (1.0 - exp(-k_slow * x0)) + A_fast * (1.0 - exp(-k_fast * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_slow",
+        "k_fast"
+      ],
+      "parameter_constraints": {
+        "k_slow": [
+          0.1,
+          1.4
+        ],
+        "k_fast": [
+          1.4,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two relaxation rates test whether the early rise and the approach to the turnover require different timescales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If both terms matter, the drift-corrected gap departs systematically from a single exponential, with the faster term contributing most at small x0.",
+          "regime": "From the initial rise through the turnover"
+        },
+        {
+          "expected_behavior": "After the faster term decays, the slower term controls the remaining curvature and the slope approaches slope_b.",
+          "regime": "Beyond the observed turnover"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w07_d0",
+      "proposed_expression": "A_s * exp(-k_rate * x0) * sin(omega * x0) + A_c * exp(-k_rate * x0) * cos(omega * x0) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          5.0
+        ],
+        "omega": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-free fit in the sense of an unconstrained initial phase tests whether a damped transient explains the curvature better than nonoscillatory relaxation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 + A_c, and the independent sine coefficient allows a different initial slope at the same boundary value.",
+          "regime": "x0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "After removing the affine trend, any sign changes attributable to the fitted transient recur at intervals of pi divided by omega, with exponentially decreasing amplitude.",
+          "regime": "A scan spanning multiple half-periods of the fitted transient"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0e2a1e6aa1834dd4a0792dc8aa4e64ae7bdc1e29c9b77ada85fed0e1621a5873",
+  "started_at_utc": "2026-11-29T19:16:33.256118+00:00",
+  "ended_at_utc": "2026-11-29T19:18:26.934643+00:00"
+}

@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "44754ad7240b4da6b8abaa2689fd4b06",
+  "run_id": "278b67686672e3a8",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w08_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w08_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_278b67686672e3a8_c0001_iov6msia",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "44754ad7240b4da6b8abaa2689fd4b06",
+      "attempt_uuid": "1048bb91a53d45f5a290f6dd9f2655fb",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w08_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "16bbc25cfac8363472f666d74bf06805acdceaf8d4ffea42be8205b5b07d174c",
+      "known_usage": {
+        "input_tokens": 9823,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1624,
+        "scope1_v2_cost_units": 9061.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9061.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3b2ec51c811e2ff106d60ca1ec340d87bc48ffdfa8677d04b90dc3f28df4054a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w08__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ba11d532e70410ce2cc5dab7dd9e9043b1587043567c629ceeacf8fe24c6a6e8",
+  "mode": "live",
+  "prompt_tokens": 9823,
+  "uncached_prompt_tokens": 1759,
+  "cached_tokens": 8064,
+  "completion_tokens": 1624,
+  "total_tokens": 11447,
+  "proxy_v1_u_025c_1o": 5399,
+  "proxy_v2_u_010c_4o": 9061,
+  "scope1_v2_cost_units": 9061.4,
+  "wall_ms": 41153.08,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no active node or donor. Over x0 = 0.0212\u20130.0530, the response is negative and nearly linear. The reported affine RMSE of 0.000007 is far below the 0.0025 tolerance, and the near-origin trend does not support forcing the fit through zero. Neither the origin nor a large-x tail was observed. Rank the affine law first, then test local curvature and an offset, phase-flexible periodic alternative without treating either as established.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w08_d0",
+      "proposed_expression": "slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law with a nonzero intercept is the simplest model consistent with the observed window.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Held-out points have RMSE below 0.0025 without a systematic residual trend.",
+          "regime": "New observations within the sampled x0 interval"
+        },
+        {
+          "expected_behavior": "Equal increments in x0 produce equal increments in the fitted response.",
+          "regime": "Equally spaced measurements in or just beyond the sampled interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w08_d0",
+      "proposed_expression": "slope_b * x0 + curv_b * x0**2 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "curv_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction tests whether the slight apparent decrease in slope is reproducible.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Second differences at equal spacing are constant; if the apparent flattening persists, they are negative.",
+          "regime": "Equally spaced measurements across a modestly wider x0 interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w08_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset sinusoid with free phase tests whether the observed rise is a short segment of a periodic response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns over rather than continuing to rise, and repeats with period 2*pi/omega about the baseline c0.",
+          "regime": "Measurements spanning at least one fitted period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "16bbc25cfac8363472f666d74bf06805acdceaf8d4ffea42be8205b5b07d174c",
+  "started_at_utc": "2026-11-29T19:19:36.211210+00:00",
+  "ended_at_utc": "2026-11-29T19:20:16.147741+00:00"
+}

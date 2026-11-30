@@ -1,0 +1,144 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "053d7b568bb64b33932bdbb7cd259b4d",
+  "run_id": "795859a318bdbfd3",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w28_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w28_d1",
+  "base_theory_sha256": "07dbf32299a2764746a4e4beb577843e6c5a25d7fc13ad2b7b66fec30acca915",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_795859a318bdbfd3_c0002_b_gkv0zr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "053d7b568bb64b33932bdbb7cd259b4d",
+      "attempt_uuid": "133d38a6a5eb47258d5a4dc5674ff99a",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w28_obs_01",
+      "base_theory_sha256": "07dbf32299a2764746a4e4beb577843e6c5a25d7fc13ad2b7b66fec30acca915",
+      "request_sha256": "77db9e5990146b2ee7b4ff7c7e23b198287b6924c51053ac1e986dda3e9444ca",
+      "known_usage": {
+        "input_tokens": 11535,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1596,
+        "scope1_v2_cost_units": 10661.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10661.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f48a549618cea730adc79a01be80abd55ddb85d158a05c064524f8b57d2b4e0b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w28__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "79bc19b9f23b80ed0cb7a23289d0bf2289dc9247fb40ecc3716ff65f4f271467",
+  "mode": "live",
+  "prompt_tokens": 11535,
+  "uncached_prompt_tokens": 3471,
+  "cached_tokens": 8064,
+  "completion_tokens": 1596,
+  "total_tokens": 13131,
+  "proxy_v1_u_025c_1o": 7083,
+  "proxy_v2_u_010c_4o": 10661,
+  "scope1_v2_cost_units": 10661.4,
+  "wall_ms": 41477.35,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near x0 = 0, the response varies with x1 but implies a positive baseline at x1 = 0. After accounting for that baseline and the decreasing x1 contribution, the sampled negative and positive tails have opposite signs and grow roughly cubically. That pattern is incompatible with the historical branch's even quadratic, so the new domain gets its own branch and the validated branch stays untouched. The data show no oscillation or leveling off over the sampled range; the backup tests a shift in the cubic's center and a linear drift rather than adding an oscillatory phase.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "07dbf32299a2764746a4e4beb577843e6c5a25d7fc13ad2b7b66fec30acca915",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w28_d1",
+      "proposed_expression": "A * x0**3 + B * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "After accounting for the additive effect of x1 and a nonzero baseline, the new domain follows an odd cubic in x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is linear and decreasing in x1, with a positive intercept at x1 = 0.",
+          "regime": "Sweep x1 at x0 = 0."
+        },
+        {
+          "expected_behavior": "Deviations from the x0 = 0 response are equal and opposite. Doubling the distance from zero multiplies the deviation by eight.",
+          "regime": "Compare matched positive and negative x0 values at fixed x1 within the sampled range."
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "07dbf32299a2764746a4e4beb577843e6c5a25d7fc13ad2b7b66fec30acca915",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w28_d1",
+      "proposed_expression": "A * (x0 - x_shift)**3 + slope_b * (x0 - x_shift) + B * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "x_shift"
+      ],
+      "parameter_constraints": {
+        "x_shift": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted cubic with independent linear drift tests whether the inflection is displaced from zero or has a nonzero slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curvature changes sign at the same x0 for every x1, and the slope there equals the fitted linear drift.",
+          "regime": "Sweep x0 through the fitted center at several fixed x1 values."
+        },
+        {
+          "expected_behavior": "The difference between responses at two x1 values is constant across x0.",
+          "regime": "Repeat an x1 contrast at the center and in both sampled tails."
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "77db9e5990146b2ee7b4ff7c7e23b198287b6924c51053ac1e986dda3e9444ca",
+  "started_at_utc": "2026-11-29T20:59:34.771884+00:00",
+  "ended_at_utc": "2026-11-29T21:00:14.768604+00:00"
+}

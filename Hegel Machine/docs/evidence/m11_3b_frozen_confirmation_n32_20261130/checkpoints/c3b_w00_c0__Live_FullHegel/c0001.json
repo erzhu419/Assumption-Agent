@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4894aff7a9b445d1b70beaa66e5e83b7",
+  "run_id": "8e0712716fe00d62",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w00_c0_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w00_c0_d1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8e0712716fe00d62_c0001_20kybmhb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4894aff7a9b445d1b70beaa66e5e83b7",
+      "attempt_uuid": "af6b00cfb1464974944e03c6caf7933b",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w00_c0_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "6bf5ccec03978d4e040d34b27bc724eb03d867ef65aac9781fc434ffb8b297c4",
+      "known_usage": {
+        "input_tokens": 9540,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4140,
+        "scope1_v2_cost_units": 18842.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18842.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0194b463355c5df53583184204ae18f4b0bf97e10bf1cf8c90b42110fed2f653",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w00_c0__Live_FullHegel/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "86a098f0d2956b86dadff9a4df132cd9529e80abadaf0b3b6498899cbf881e83",
+  "mode": "live",
+  "prompt_tokens": 9540,
+  "uncached_prompt_tokens": 1476,
+  "cached_tokens": 8064,
+  "completion_tokens": 4140,
+  "total_tokens": 13680,
+  "proxy_v1_u_025c_1o": 7632,
+  "proxy_v2_u_010c_4o": 18842,
+  "scope1_v2_cost_units": 18842.4,
+  "wall_ms": 94166.27,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There are no active nodes, donors, or historical observations. The two rows closest in x3 differ substantially in x2 and y, motivating a separate x2 term. Accounting for an x2 contribution suggested by that pair leaves an x3 response that drops and then flattens over the sampled range. This supports testing saturation but does not establish an asymptote. Neither the joint origin nor a far tail is sampled, and there is no evidence of periodicity. The portfolio therefore tests two zero-intercept laws with different tails and an affine-baseline alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c0_d1",
+      "proposed_expression": "A * x2 + B * (1.0 - exp(-k_rate * x3**3))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive linear response in x2 and a cubic-onset saturation in x3 can explain the observed curvature without an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting A * x2, the response starts at zero and changes to leading order as x3**3.",
+          "regime": "At fixed x2, as x3 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A * x2 + B, with the remaining gap proportional to exp(-k_rate * x3**3).",
+          "regime": "At fixed x2, beyond the sampled x3 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c0_d1",
+      "proposed_expression": "A * x2 + B * x3**4 / (half_scale + x3**4)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "half_scale"
+      ],
+      "parameter_constraints": {
+        "half_scale": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A Hill-type response offers an equally low-parameter alternative with a slower approach to saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting A * x2, the response starts at zero and changes to leading order as x3**4.",
+          "regime": "At fixed x2, as x3 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap from A * x2 + B decreases as x3**(-4), rather than exponentially.",
+          "regime": "At fixed x2, beyond the sampled x3 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w00_c0_d1",
+      "proposed_expression": "A * x2 + B * (1.0 - exp(-k_rate * x3**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline with quadratic-onset saturation tests whether the apparent steep onset comes from assuming a zero intercept outside the sampled range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting A * x2, the response extrapolates to c0 and departs from that baseline to leading order as x3**2.",
+          "regime": "At fixed x2, as x3 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A * x2 + B + c0, with the remaining gap proportional to exp(-k_rate * x3**2).",
+          "regime": "At fixed x2, beyond the sampled x3 range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6bf5ccec03978d4e040d34b27bc724eb03d867ef65aac9781fc434ffb8b297c4",
+  "started_at_utc": "2026-11-29T20:49:04.387566+00:00",
+  "ended_at_utc": "2026-11-29T20:50:34.250793+00:00"
+}

@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e2259fe99ca14e5bbc32d28a5d70fdad",
+  "run_id": "925acac80d25126d",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w10_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w10_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_925acac80d25126d_c0001_3t4wmvuf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e2259fe99ca14e5bbc32d28a5d70fdad",
+      "attempt_uuid": "3f3a18fb4d9244e59ce331826459a7d6",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w10_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "6f93e93322138c17902dafecdd83071ba3f6b8f21b5b96759ff9d892a51e7684",
+      "known_usage": {
+        "input_tokens": 9826,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2468,
+        "scope1_v2_cost_units": 12440.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12440.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "39bb936a2ea4f220b52dcd711992c267af2e45855674a0ad4710ce838765e0b6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w10__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2bd353999dedb7e45d3b3f505dee83077a195f81afe025f50e5a3ceff15df9bd",
+  "mode": "live",
+  "prompt_tokens": 9826,
+  "uncached_prompt_tokens": 1762,
+  "cached_tokens": 8064,
+  "completion_tokens": 2468,
+  "total_tokens": 12294,
+  "proxy_v1_u_025c_1o": 6246,
+  "proxy_v2_u_010c_4o": 12440,
+  "scope1_v2_cost_units": 12440.4,
+  "wall_ms": 60786.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor or historical observations. Across the narrow sampled interval, the response rises almost linearly. The affine fit extrapolates to about 0.222 at x0 = 0 and has a reported RMSE of 0.000005, well below the 0.0025 tolerance. The slight decline in slope motivates nonlinear alternatives, but there are no large-x observations to distinguish continued growth, saturation, or a turning point.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w10_d0",
+      "proposed_expression": "slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law with a nonzero baseline suffices at the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 rather than zero.",
+          "regime": "x0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in x0 produce equal increments in the response to within the measurement tolerance.",
+          "regime": "held-out points within or just beyond the observed interval"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w10_d0",
+      "proposed_expression": "slope_b * x0 + curve_c * x0 ** 3 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "curve_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic correction tests whether the small decline in slope is reproducible without assuming saturation or periodicity.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted slope decreases approximately linearly with x0 squared, with no quadratic term in the response about zero.",
+          "regime": "an expanded positive interval near zero"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w10_d0",
+      "proposed_expression": "A * tanh(k_rate * x0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth saturating response is an alternative explanation for the slight decrease in slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise but flattens toward c0 + A without reversing direction.",
+          "regime": "positive x0 comparable to or larger than the fitted scale 1 / k_rate"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w10_d0",
+      "proposed_expression": "A_s * sin(omega * x0) + A_c * cos(omega * x0) + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "omega"
+      ],
+      "parameter_constraints": {
+        "omega": [
+          0.3,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A phase-flexible sinusoid tests whether the observed rise is a short segment of a periodic response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope reverses sign at the fitted turning point, and the response repeats about c0 with period 2*pi/omega.",
+          "regime": "a wider sweep that spans the fitted turning point and period"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6f93e93322138c17902dafecdd83071ba3f6b8f21b5b96759ff9d892a51e7684",
+  "started_at_utc": "2026-11-29T19:31:19.806115+00:00",
+  "ended_at_utc": "2026-11-29T19:32:18.095505+00:00"
+}

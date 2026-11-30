@@ -1,0 +1,195 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "40ce9ca16a6d46d5be4608470ec5978e",
+  "run_id": "b9969c0f48e25fbc",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w21_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w21_d0",
+  "base_theory_sha256": "db51e67c241a689e9ff03aceebb541461ba5b49e11649e953c860f475536d68b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9969c0f48e25fbc_c0003_1kp_lg1p",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "40ce9ca16a6d46d5be4608470ec5978e",
+      "attempt_uuid": "ddeeb9d0268c47cc84ae22fff597d35b",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w21_obs_02",
+      "base_theory_sha256": "db51e67c241a689e9ff03aceebb541461ba5b49e11649e953c860f475536d68b",
+      "request_sha256": "55cb90aef78383a2df4ddaf4c7d5b256ceb31783a0434960b0dfd60f72368cbe",
+      "known_usage": {
+        "input_tokens": 12313,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3754,
+        "scope1_v2_cost_units": 20071.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20071.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6bf4f779d20764cae8debc40c89e3824b9a33eb0144272ca8850ade76b57cceb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w21__Live_FullHegel/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfcf358583651576de0619bfe95fdbaed7a98a745bb20f37a70cbcb2cbf0c7ce",
+  "mode": "live",
+  "prompt_tokens": 12313,
+  "uncached_prompt_tokens": 4249,
+  "cached_tokens": 8064,
+  "completion_tokens": 3754,
+  "total_tokens": 16067,
+  "proxy_v1_u_025c_1o": 10019,
+  "proxy_v2_u_010c_4o": 20071,
+  "scope1_v2_cost_units": 20071.4,
+  "wall_ms": 83230.0,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After accounting for the approximately linear x1 contribution, the historical points sample the rising limb near x0 = 0. The expanded data show a single maximum around x0 = 1.2\u20131.4 and a decline that slows toward the tail, consistent with relaxation rather than constant negative drift. No measurement fixes the adjusted response exactly at x0 = 0 or establishes the far-tail baseline, so the portfolio tests zero, shared nonzero, and distinct initial and late levels in order of increasing complexity. Each candidate is a single law for both batches and must preserve the historical fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "db51e67c241a689e9ff03aceebb541461ba5b49e11649e953c860f475536d68b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w21_d0_1"
+      ],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x0)) * exp(-k_decay * x0) + slope_b * x1",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.5,
+          3.5
+        ],
+        "k_decay": [
+          0.05,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rise-and-relaxation law explains both the historical near-linear segment and the later turnover, with no constant offset after accounting for x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response initially rises approximately linearly from slope_b * x1 and then reaches a single maximum.",
+          "regime": "Near x0 = 0 through the observed turnover"
+        },
+        {
+          "expected_behavior": "After subtracting slope_b * x1, the positive tail decays exponentially toward zero rather than continuing downward at a constant slope.",
+          "regime": "Beyond the turnover at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "db51e67c241a689e9ff03aceebb541461ba5b49e11649e953c860f475536d68b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w21_d0_1"
+      ],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x0)) * exp(-k_decay * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.5,
+          3.5
+        ],
+        "k_decay": [
+          0.05,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same transient mechanism can accommodate a constant background without changing the location or shape of the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting slope_b * x1, extrapolations toward x0 = 0 and toward large x0 converge to the same level c0.",
+          "regime": "Near-origin and far-tail measurements"
+        },
+        {
+          "expected_behavior": "Changing x1 shifts the response vertically without moving the maximum in x0.",
+          "regime": "Repeated x0 sweeps at different fixed x1 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "db51e67c241a689e9ff03aceebb541461ba5b49e11649e953c860f475536d68b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w21_d0_1"
+      ],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "A_slow * exp(-k_decay * x0) - A_fast * exp(-(k_decay + k_rise) * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.5,
+          3.5
+        ],
+        "k_decay": [
+          0.05,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fast opposing transient and a slower decaying transient may have unequal amplitudes, allowing the initial level to differ from the late baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting slope_b * x1, the initial level differs from the late baseline by A_slow - A_fast; equal amplitudes recover the shared-baseline model.",
+          "regime": "Near-origin and far-tail measurements"
+        },
+        {
+          "expected_behavior": "The faster component becomes negligible, leaving a single exponential approach to c0 + slope_b * x1.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "55cb90aef78383a2df4ddaf4c7d5b256ceb31783a0434960b0dfd60f72368cbe",
+  "started_at_utc": "2026-11-29T20:21:13.008326+00:00",
+  "ended_at_utc": "2026-11-29T20:22:33.554264+00:00"
+}

@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "3b0792fd1b134178b516e8161ac1aadd",
+  "run_id": "5476c3a39453265a",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w22_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w22_d1",
+  "base_theory_sha256": "f8029f8cb65702cabd2ea0376af99a98fb98cc040d1a81e1048b31680842b304",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5476c3a39453265a_c0004_9_nam45a",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3b0792fd1b134178b516e8161ac1aadd",
+      "attempt_uuid": "2b6bf46b82074b22ad2b658822d5fa7b",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w22_obs_03",
+      "base_theory_sha256": "f8029f8cb65702cabd2ea0376af99a98fb98cc040d1a81e1048b31680842b304",
+      "request_sha256": "fbd69f1995e828f90396c3fb60ac3db7c2f2b04ca5eae9709a47bbf250261da0",
+      "known_usage": {
+        "input_tokens": 12067,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3560,
+        "scope1_v2_cost_units": 19049.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19049.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cf92525661831760bf6cd1da03e2d7b81cff701aaf3698a8e83dd5c606aef0c6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w22__Live_IndependentSymbolic/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c9bd83ca6752dfdcbdb8f599328bf4f43db9dbea1a48d0e8d8ed9532afbc8be8",
+  "mode": "live",
+  "prompt_tokens": 12067,
+  "uncached_prompt_tokens": 4003,
+  "cached_tokens": 8064,
+  "completion_tokens": 3560,
+  "total_tokens": 15627,
+  "proxy_v1_u_025c_1o": 9579,
+  "proxy_v2_u_010c_4o": 19049,
+  "scope1_v2_cost_units": 19049.4,
+  "wall_ms": 81725.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new observations rise and then fall with x3, preserving the qualitative turnover seen at historical x2 = 0.15 but at a higher response level. The x2 guard covers all four new rows without covering the validated historical rows. The historical response is small near x3 = 0 and lower at the largest sampled x3, but the new branch samples neither limit. The candidates therefore test a zero baseline first, then a constant baseline, then an x2-dependent baseline. With only four new rows, the x2 slope remains a hypothesis to test at matched x3 values, not an established effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f8029f8cb65702cabd2ea0376af99a98fb98cc040d1a81e1048b31680842b304",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w22_d1_7"
+      ],
+      "domain": "c3b_w22_d1",
+      "proposed_expression": "A * x3 / (1.0 + k_scale * x3**shape_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_scale",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_scale": [
+          0.02,
+          6.0
+        ],
+        "shape_p": [
+          1.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x2",
+          "op": ">=",
+          "value": 0.72868354
+        },
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The high-x2 regime has a single turnover in x3. A change in the shape of that response may explain the discrepancy without introducing a background offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and rises approximately linearly with x3.",
+          "regime": "Within the high-x2 branch as x3 approaches zero"
+        },
+        {
+          "expected_behavior": "The response falls toward zero by a power law after a single maximum.",
+          "regime": "Within the high-x2 branch at x3 well beyond the observed peak"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "f8029f8cb65702cabd2ea0376af99a98fb98cc040d1a81e1048b31680842b304",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w22_d1_7"
+      ],
+      "domain": "c3b_w22_d1",
+      "proposed_expression": "A * x3 / (1.0 + k_scale * x3**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_scale"
+      ],
+      "parameter_constraints": {
+        "k_scale": [
+          0.02,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x2",
+          "op": ">=",
+          "value": 0.72868354
+        },
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background plus a quadratic turnover can explain the elevated response without a freely fitted tail exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach the same fitted background c0; the excess above background decays approximately as 1/x3 on the tail.",
+          "regime": "Within the high-x2 branch at very small and very large x3"
+        },
+        {
+          "expected_behavior": "At matched x3, changing x2 within the branch does not systematically change the response.",
+          "regime": "Matched-x3 measurements at different high x2 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "f8029f8cb65702cabd2ea0376af99a98fb98cc040d1a81e1048b31680842b304",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "ext_c3b_w22_d1_7"
+      ],
+      "domain": "c3b_w22_d1",
+      "proposed_expression": "A * x3 / (1.0 + k_scale * x3**2) + slope_b * x2 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_scale"
+      ],
+      "parameter_constraints": {
+        "k_scale": [
+          0.02,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x2",
+          "op": ">=",
+          "value": 0.72868354
+        },
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Within the high-x2 branch, x2 may shift the background as well as distinguish the regime. That shift can account for part of the difference between the two observations near x3 = 1.2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes approximately linearly with x2, with the same slope at different matched x3 values.",
+          "regime": "Matched-x3 measurements at different high x2 values"
+        },
+        {
+          "expected_behavior": "Changing x2 shifts the curve vertically without moving its peak in x3.",
+          "regime": "x3 sweeps at several fixed high x2 values"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fbd69f1995e828f90396c3fb60ac3db7c2f2b04ca5eae9709a47bbf250261da0",
+  "started_at_utc": "2026-11-29T20:43:41.055819+00:00",
+  "ended_at_utc": "2026-11-29T20:44:58.576300+00:00"
+}

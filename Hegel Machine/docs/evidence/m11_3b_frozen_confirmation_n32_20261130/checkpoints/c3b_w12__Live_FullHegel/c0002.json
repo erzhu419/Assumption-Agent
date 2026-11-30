@@ -1,0 +1,142 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7d9d6c1ada75446bac9958a4d2536188",
+  "run_id": "09151d6d1a8095b0",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w12_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w12_d0",
+  "base_theory_sha256": "ed0f7e116c0b478fe1a7ce8e5111eb3a4966ffe79f651954d99b0a9a47c45e18",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_09151d6d1a8095b0_c0002_o0yeq_y9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7d9d6c1ada75446bac9958a4d2536188",
+      "attempt_uuid": "3db714fe37a5456ab1e77a56f8cf7a3b",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w12_obs_01",
+      "base_theory_sha256": "ed0f7e116c0b478fe1a7ce8e5111eb3a4966ffe79f651954d99b0a9a47c45e18",
+      "request_sha256": "952f66a75e8f79e566a6b17960debc09444efdaab7ef4b927c5066e020c7685e",
+      "known_usage": {
+        "input_tokens": 10899,
+        "cached_input_tokens": 0,
+        "output_tokens": 3084,
+        "scope1_v2_cost_units": 23235.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23235.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4b9d28f59070bc2697d75b7bb8ab288dec76e517f73b64f036855a30e5bb0602",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w12__Live_FullHegel/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "26396de8fc05ea6bcd7f041782010cee87eb44c2a86433f35586545e42845b23",
+  "mode": "live",
+  "prompt_tokens": 10899,
+  "uncached_prompt_tokens": 10899,
+  "cached_tokens": 0,
+  "completion_tokens": 3084,
+  "total_tokens": 13983,
+  "proxy_v1_u_025c_1o": 13983,
+  "proxy_v2_u_010c_4o": 23235,
+  "scope1_v2_cost_units": 23235.0,
+  "wall_ms": 73252.76,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical line extrapolates to a nonzero intercept near 3.2. In the current data, the decline steadily flattens: secant slopes change from about -2.07 near x0 = 0.17 to -0.81 near x0 = 0.98. The estimated positive curvature itself decreases, favoring a smooth relaxation over a new linear branch. Both candidates preserve an affine offset and are to be tested against both batches. The observed range does not establish the far-tail law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ed0f7e116c0b478fe1a7ce8e5111eb3a4966ffe79f651954d99b0a9a47c45e18",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w12_d0_1"
+      ],
+      "domain": "c3b_w12_d0",
+      "proposed_expression": "c0 + A * (1.0 - exp(-k_rate * x0)) + slope_b * x0",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation superposed on linear drift explains both the historical near-origin line and the slower decline at larger x0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve extrapolates to a nonzero intercept near 3.2 and reproduces the historical slope near -2.4 over the narrow sampled interval.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "The response remains decreasing and convex across the observed interval. Its curvature decays exponentially, and its slope approaches slope_b beyond that interval.",
+          "regime": "Current and extended x0 range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "ed0f7e116c0b478fe1a7ce8e5111eb3a4966ffe79f651954d99b0a9a47c45e18",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w12_d0_1"
+      ],
+      "domain": "c3b_w12_d0",
+      "proposed_expression": "c0 + A * x0 / (1.0 + k_rate * x0 / 2.0 + (k_rate * x0)**2 / 12.0) + slope_b * x0",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational transient with linear drift can reproduce the same smooth crossover while predicting a different tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One smooth curve preserves the historical intercept and local slope while reproducing the flattening in the current observations.",
+          "regime": "Historical and current x0 ranges"
+        },
+        {
+          "expected_behavior": "After removing the fitted linear drift, the response approaches c0 with a leading correction proportional to 1/x0, rather than approaching its baseline exponentially.",
+          "regime": "Large positive x0 beyond the observed interval"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "952f66a75e8f79e566a6b17960debc09444efdaab7ef4b927c5066e020c7685e",
+  "started_at_utc": "2026-11-29T19:35:51.009962+00:00",
+  "ended_at_utc": "2026-11-29T19:37:01.773224+00:00"
+}

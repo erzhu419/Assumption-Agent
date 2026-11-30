@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e12940c8de85432cb6a59d0ff66603aa",
+  "run_id": "07c4f1dfe7441d0f",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w05_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w05_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_07c4f1dfe7441d0f_c0001_746fefm_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e12940c8de85432cb6a59d0ff66603aa",
+      "attempt_uuid": "4a876518911042b49c935023a59c0c97",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "24a691c8379b3d71cd295cf2536e2c60785b83ff010ebd9b83ed37b82ea69631",
+      "known_usage": {
+        "input_tokens": 10710,
+        "cached_input_tokens": 8064,
+        "output_tokens": 5113,
+        "scope1_v2_cost_units": 23904.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23904.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0ee58f0200e3e990a23503beaf83b49f1e3189f9dd862e77d29666e24c2dc873",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w05__Live_IndependentSymbolic/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "26cd6972a3ba2375499f24ff3aa16a0d82e8617070d0247078163bd578a10623",
+  "mode": "live",
+  "prompt_tokens": 10710,
+  "uncached_prompt_tokens": 2646,
+  "cached_tokens": 8064,
+  "completion_tokens": 5113,
+  "total_tokens": 15823,
+  "proxy_v1_u_025c_1o": 9775,
+  "proxy_v2_u_010c_4o": 23904,
+  "scope1_v2_cost_units": 23904.4,
+  "wall_ms": 113916.69,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donor or historical observations. The response rises steeply and then flattens near 4 as x0 increases, without a visible response to the irregular changes in x1. The two smallest x0 values give a negative secant intercept, so the data do not justify forcing the curve through the origin. The tail still rises slightly, but the observed range cannot distinguish a finite plateau from persistent drift. The candidates test a single plateau first, then two distinct tail behaviors, and finally a second relaxation rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single relaxation rate and an affine offset explain the rise and apparent plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to c0 rather than being forced through zero.",
+          "regime": "x0 near zero"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0, and the remaining gap shrinks by a constant factor over equal increments of x0.",
+          "regime": "x0 beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset exponential captures the main rise, while a weak linear term accounts for the residual tail growth.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the exponential has decayed, equal increments of x0 produce equal increments in the response at the fitted slope.",
+          "regime": "x0 well above the main transition"
+        },
+        {
+          "expected_behavior": "After subtracting the linear drift, the gap to A + c0 decays at one exponential rate.",
+          "regime": "Across the transition and tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + drift_b * log1p(x0) + c0",
+      "linear_parameters": [
+        "A",
+        "drift_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic correction accounts for continued tail growth without requiring a constant late slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With a positive fitted drift, response increments over equal x0 intervals stay positive but shrink; the late slope scales as drift_b / (1 + x0).",
+          "regime": "x0 well above the main transition"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w05_d0",
+      "proposed_expression": "A_slow * (1.0 - exp(-k_slow * x0)) + A_fast * (1.0 - exp(-k_fast * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_slow",
+        "k_fast"
+      ],
+      "parameter_constraints": {
+        "k_slow": [
+          0.1,
+          1.5
+        ],
+        "k_fast": [
+          1.5,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two relaxation rates separate the steep initial rise from the slower approach to the tail, with a linear drift allowed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If both relaxation amplitudes are positive and the rates differ, the fractional decay rate of the detrended gap is larger early and tends to the slower rate late.",
+          "regime": "Early versus late x0 after subtracting the fitted drift"
+        },
+        {
+          "expected_behavior": "At fixed x0, changing x1 does not systematically change the response.",
+          "regime": "Replicates spanning the observed x1 range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "24a691c8379b3d71cd295cf2536e2c60785b83ff010ebd9b83ed37b82ea69631",
+  "started_at_utc": "2026-11-29T19:11:58.016494+00:00",
+  "ended_at_utc": "2026-11-29T19:13:48.381362+00:00"
+}

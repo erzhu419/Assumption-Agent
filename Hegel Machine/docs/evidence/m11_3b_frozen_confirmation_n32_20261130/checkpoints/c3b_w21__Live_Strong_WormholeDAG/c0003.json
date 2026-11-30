@@ -1,0 +1,163 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ab2b6aa4a82d43329a84f90abf0788ec",
+  "run_id": "fd4dbb7f6725b67d",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w21_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w21_d0",
+  "base_theory_sha256": "181ca78db31ade9dc6bb39c4b0c79e6dc5fc1056e3d3e0cdca5f307247bd9648",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fd4dbb7f6725b67d_c0003_2cxe5mrq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ab2b6aa4a82d43329a84f90abf0788ec",
+      "attempt_uuid": "6be8b8d0ea0b4b17a6b3e6f8b7ca3403",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w21_obs_02",
+      "base_theory_sha256": "181ca78db31ade9dc6bb39c4b0c79e6dc5fc1056e3d3e0cdca5f307247bd9648",
+      "request_sha256": "672c0f00bc862388051b9194007e71e2b090c7469e3491517a0399a360a67b98",
+      "known_usage": {
+        "input_tokens": 12265,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3285,
+        "scope1_v2_cost_units": 18147.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18147.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9e7f112d1bb7b313e3b3068ed365f36aa3860a5cd9f78ed0d958e28646aef20b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w21__Live_Strong_WormholeDAG/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfcf358583651576de0619bfe95fdbaed7a98a745bb20f37a70cbcb2cbf0c7ce",
+  "mode": "live",
+  "prompt_tokens": 12265,
+  "uncached_prompt_tokens": 4201,
+  "cached_tokens": 8064,
+  "completion_tokens": 3285,
+  "total_tokens": 15550,
+  "proxy_v1_u_025c_1o": 9502,
+  "proxy_v2_u_010c_4o": 18147,
+  "scope1_v2_cost_units": 18147.4,
+  "wall_ms": 110334.97,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Accounting for x1 reveals a steep rise, one maximum, and a positive tail whose decline slows. This favors exponential buildup and decay over a constant negative drift and gives no evidence for oscillation. The historical low-x0 data support a steep local rise but do not directly measure the intercept at x0 = 0; the observed tail is still declining and does not establish a nonzero asymptote. Rank the zero-offset branch first and the affine alternative second. Both guards cover the new observations while preserving the validated low-x0 linear mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "181ca78db31ade9dc6bb39c4b0c79e6dc5fc1056e3d3e0cdca5f307247bd9648",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w21_d0_1"
+      ],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) * exp(-d_rate * x0) + coef_x1 * x1",
+      "linear_parameters": [
+        "A",
+        "coef_x1"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ],
+        "d_rate": [
+          0.02,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.14
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "After accounting for the additive x1 contribution, an exponential buildup followed by exponential decay explains the single turnover without requiring a constant offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response rises to one maximum near x0 = 1.2 and then falls without another reversal.",
+          "regime": "Within the new branch, across the observed turnover"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted x1 contribution, the positive tail is approximately log-linear and tends toward zero.",
+          "regime": "At large x0, after the buildup has saturated"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "181ca78db31ade9dc6bb39c4b0c79e6dc5fc1056e3d3e0cdca5f307247bd9648",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w21_d0_1"
+      ],
+      "domain": "c3b_w21_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) * exp(-d_rate * x0) + coef_x1 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "coef_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ],
+        "d_rate": [
+          0.02,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.14
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same buildup and decay can coexist with a constant background if the tail retains a nonzero level after accounting for x1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the constant background changes the response level but neither adds a turning point nor alters the location of the peak for given rates.",
+          "regime": "Within the new branch, across the observed turnover"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted x1 contribution, the tail approaches the fitted constant c0 rather than zero; a tail consistent with zero favors the simpler branch.",
+          "regime": "New observations beyond the measured tail"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "672c0f00bc862388051b9194007e71e2b090c7469e3491517a0399a360a67b98",
+  "started_at_utc": "2026-11-29T20:23:56.326140+00:00",
+  "ended_at_utc": "2026-11-29T20:25:42.592857+00:00"
+}

@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0b31e4f009d0412b9dcf68edc2481c20",
+  "run_id": "efcfdec3ee681830",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w22_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w22_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_efcfdec3ee681830_c0001_fynmyb_l",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0b31e4f009d0412b9dcf68edc2481c20",
+      "attempt_uuid": "0d57217e0a4843a9993c8876c59bd5d2",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4689426177cd9169b57662e09bf6c714137c85f1a041eda56b3a1aa1796dff35",
+      "known_usage": {
+        "input_tokens": 9916,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2849,
+        "scope1_v2_cost_units": 14054.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14054.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ad525bcf01b1b93e76beeb738d23c8ca7a36f99c56cfb0efff7482c22a0ec10d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w22__Live_Strong_WormholeDAG/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ecd6042f868f257540fd6799d66771c1d814d393443be5f68847c1c3bf0ed32b",
+  "mode": "live",
+  "prompt_tokens": 9916,
+  "uncached_prompt_tokens": 1852,
+  "cached_tokens": 8064,
+  "completion_tokens": 2849,
+  "total_tokens": 12765,
+  "proxy_v1_u_025c_1o": 6717,
+  "proxy_v2_u_010c_4o": 14054,
+  "scope1_v2_cost_units": 14054.4,
+  "wall_ms": 67314.1,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active node or donor is available, so the domain needs a local model. Over x0 from 0.021 to 0.093, accounting for the approximately linear x1 contribution leaves a rising response with mild flattening and an extrapolated nonzero intercept. The reported affine fit is already well within tolerance, so it ranks first. There are no observations at the origin or in the tail, and no observed oscillation; broader sweeps at fixed x1 would distinguish a plateau, a persistent drift, and an oscillatory reversal.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "slope_b * x0 + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine model is sufficient on the measured interval. The reported linear-fit RMSE of 0.00373 is below the 0.025 tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in x0 produce equal response increments.",
+          "regime": "Held-out x0 values near the measured interval, with x1 fixed"
+        },
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "x0 approaches zero with x1 set to zero"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The mild flattening in x0 after accounting for x1 may reflect exponential saturation toward a fixed plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive fitted A, the x0 slope remains positive and decreases toward zero.",
+          "regime": "Increasing x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "The response tends to c0 + A + slope_x1 * x1.",
+          "regime": "Large x0 at fixed x1"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating component may explain the local curvature without requiring the total response to level off.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The x0 slope approaches slope_b, so a nonzero fitted drift gives a persistent trend rather than a plateau.",
+          "regime": "Large x0 at fixed x1"
+        },
+        {
+          "expected_behavior": "Equal x1 increments produce equal response increments regardless of x0.",
+          "regime": "Vary x1 at several fixed x0 values"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w22_d0",
+      "proposed_expression": "exp(-k_rate * x0) * (A_s * sin(omega * x0) + A_c * cos(omega * x0)) + slope_x1 * x1 + c0",
+      "linear_parameters": [
+        "A_s",
+        "A_c",
+        "slope_x1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "omega"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.0,
+          8.0
+        ],
+        "omega": [
+          0.3,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The short rising segment could be part of a damped oscillation. The sine and cosine coefficients allow a free phase without forcing the oscillatory contribution to vanish at x0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For nonzero fitted oscillation amplitude, the response eventually reverses direction and crosses the x1-adjusted baseline.",
+          "regime": "An x0 sweep spanning at least one fitted period, at fixed x1"
+        },
+        {
+          "expected_behavior": "With positive damping, the oscillation envelope shrinks exponentially around c0 + slope_x1 * x1.",
+          "regime": "Successive cycles at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4689426177cd9169b57662e09bf6c714137c85f1a041eda56b3a1aa1796dff35",
+  "started_at_utc": "2026-11-29T20:27:37.751317+00:00",
+  "ended_at_utc": "2026-11-29T20:28:42.312521+00:00"
+}

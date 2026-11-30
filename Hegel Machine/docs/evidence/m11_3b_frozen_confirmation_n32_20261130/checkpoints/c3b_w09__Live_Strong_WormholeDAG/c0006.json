@@ -1,0 +1,167 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "5b5493805d044fa48b69ab76b9febf1c",
+  "run_id": "a0e0c7ac9bf6410d",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w09_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w09_d2",
+  "base_theory_sha256": "7b3c17b07c0c13adca798bff1330181fe2f018d0616ec14272d7a84259f3c39c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a0e0c7ac9bf6410d_c0006_1zfid064",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5b5493805d044fa48b69ab76b9febf1c",
+      "attempt_uuid": "23358ba4a283426dbcd5f7c10cb976e9",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w09_obs_05",
+      "base_theory_sha256": "7b3c17b07c0c13adca798bff1330181fe2f018d0616ec14272d7a84259f3c39c",
+      "request_sha256": "7611019e7ba2747654bda9096b521506ebff2d60bd09c1c4b5e9cbd360e3353e",
+      "known_usage": {
+        "input_tokens": 13241,
+        "cached_input_tokens": 0,
+        "output_tokens": 3543,
+        "scope1_v2_cost_units": 27413.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27413.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a0a2d7ce7a30d39ce73c6073dd8557345e331ebe3cee82ffe8856871d2be8171",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w09__Live_Strong_WormholeDAG/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "851408f3920b67fdcfb5345c10e609ad770700bae043e6ab904d768f775703ba",
+  "mode": "live",
+  "prompt_tokens": 13241,
+  "uncached_prompt_tokens": 13241,
+  "cached_tokens": 0,
+  "completion_tokens": 3543,
+  "total_tokens": 16784,
+  "proxy_v1_u_025c_1o": 16784,
+  "proxy_v2_u_010c_4o": 27413,
+  "scope1_v2_cost_units": 27413.0,
+  "wall_ms": 84551.51,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier c3b_w09_d2 observations track the rising part of the current curve. The 48 new rows also resolve a nonzero response near the origin and a positive tail leveling near 2.920. The donor has the right sigmoid shape, but its fitted plateau is about 2.944 and its guard excludes the negative and near-zero observations. The new data support a local fit: test the shifted tanh first and add asymmetry only if it improves the fit enough to justify the extra parameter.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7b3c17b07c0c13adca798bff1330181fe2f018d0616ec14272d7a84259f3c39c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w09_d2",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.15,
+          3.0
+        ],
+        "phi": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A locally fitted shifted tanh explains the nonzero response near the origin and the flattening positive tail with one saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Held-out measurements near x0 = 0 should remain near 0.39 and rise with a local slope of about 2.16.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "The response should approach an upper plateau near 2.920 from below, with an exponentially shrinking gap.",
+          "regime": "Large positive x0"
+        },
+        {
+          "expected_behavior": "The two tails should approach their plateaus at the same exponential rate, with point symmetry about the fitted inflection point.",
+          "regime": "Matched measurements on both sides of the inflection point"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7b3c17b07c0c13adca798bff1330181fe2f018d0616ec14272d7a84259f3c39c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w09_d2",
+      "proposed_expression": "A * (0.5 + 0.5 * tanh(k_rate * x0 + phi))**shape_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.15,
+          3.0
+        ],
+        "phi": [
+          -0.5,
+          0.5
+        ],
+        "shape_p": [
+          0.6,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized sigmoid retains the offset and horizontal shift but allows asymmetric saturation if the shifted tanh leaves systematic residuals.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted curve should remain monotone, reproduce the nonzero response near the origin, and approach a finite upper plateau near 2.920.",
+          "regime": "Near the origin through the positive tail"
+        },
+        {
+          "expected_behavior": "The ratio of the negative-tail to positive-tail exponential rates should equal shape_p. If the rates agree within uncertainty, shape_p should be consistent with 1 and the simpler shifted tanh should suffice.",
+          "regime": "Held-out measurements in both tails"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7611019e7ba2747654bda9096b521506ebff2d60bd09c1c4b5e9cbd360e3353e",
+  "started_at_utc": "2026-11-29T19:25:59.013262+00:00",
+  "ended_at_utc": "2026-11-29T19:27:19.886699+00:00"
+}

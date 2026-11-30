@@ -1,0 +1,391 @@
+{
+  "parsed_response": {
+    "fallback_ir_kinds": [],
+    "included_batch_case_ids": [],
+    "scientific_rationale": "T0 failed on trace_case_1, but the best channel-permutation RMSE (0.00286) was below tolerance (0.08). No candidate IR family jointly fit the historical and new traces within tolerance. The case is excluded, so the active diagonal calibration is retained.",
+    "selected_ir_kind": "diagonal_calibration",
+    "update_shared_model": false
+  },
+  "raw_interactions": [
+    {
+      "arm": "Live_Ordinary_Shared_IR_Selector",
+      "attempt_index": 1,
+      "cached_tokens": 4992,
+      "call_seq": 119,
+      "call_uuid": "2447c44656a74393bf49d7352d9e8e46",
+      "completion_tokens": 114,
+      "ended_at_utc": "2026-11-29T19:09:11.521414+00:00",
+      "error_message": "",
+      "exit_code": 0,
+      "instructions_txt": "You are a strong ordinary shared calibration model selector (`M11.4B` Baseline: `Ordinary_Shared_IR_Selector`).\nYou operate inside an OS-level `bwrap` read-only sandbox containing ONLY `public_program_traces.json`.\n\nTASK:\nInspect `diagnostic_trace_cases`, `independent_t0_ir_diagnostics`, and `joint_p1_p2_plus_case_ir_family_preview`.\n- Include ONLY trace cases in `included_batch_case_ids` where `t0_ir_prediction_passed == false`, NOT a pure\n  channel-permutation artifact (`best_channel_permutation_rmse > tolerance`), AND at least one IR family in\n  `joint_p1_p2_plus_case_ir_family_preview` has `both_historical_and_case_within_tolerance == true`!\n- If `included_batch_case_ids` is empty, set `update_shared_model: false` and keep `active_t0_summary.ir_kind`.\n- Otherwise set `update_shared_model: true` and pick `selected_ir_kind` minimizing `mdl_objective_score`\n  among families with `both_historical_and_case_within_tolerance == true`.\nReturn strict JSON matching `output_schema.json`.",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "fallback_ir_kinds": {
+            "items": {
+              "enum": [
+                "diagonal_calibration",
+                "coupled_rank1_calibration",
+                "full_linear_calibration",
+                "nonlinear_warp_calibration"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "included_batch_case_ids": {
+            "items": {
+              "enum": [
+                "trace_case_1"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scientific_rationale": {
+            "type": "string"
+          },
+          "selected_ir_kind": {
+            "enum": [
+              "diagonal_calibration",
+              "coupled_rank1_calibration",
+              "full_linear_calibration",
+              "nonlinear_warp_calibration"
+            ],
+            "type": "string"
+          },
+          "update_shared_model": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "update_shared_model",
+          "included_batch_case_ids",
+          "selected_ir_kind",
+          "fallback_ir_kinds",
+          "scientific_rationale"
+        ],
+        "type": "object"
+      },
+      "prompt_tokens": 8870,
+      "proxy_v2_u_010c_4o": 4833,
+      "public_program_traces": {
+        "active_t0_summary": {
+          "ir_complexity_surrogate": 17.5,
+          "ir_kind": "diagonal_calibration",
+          "n_channels": 3,
+          "theory_node_id": "ordinary_shared_T0"
+        },
+        "diagnostic_trace_cases": [
+          {
+            "c_values_summary": {
+              "max_abs_c": 0.844863,
+              "max_c": 0.826904,
+              "mean_abs_c": 0.470397,
+              "min_c": -0.844863
+            },
+            "case_id": "trace_case_1",
+            "executed_program_trace": {
+              "execution_ok": true,
+              "exit_code": 0,
+              "in_t0_guard_scope": true,
+              "max_cond_number_2": 1.32016,
+              "numerical_constraints_ok": true,
+              "passed": false,
+              "program_rmse_vs_target": 1.232503,
+              "timed_out": false
+            },
+            "independent_t0_ir_diagnostics": {
+              "best_channel_permutation_rmse": 0.00286,
+              "coupled_jacobian_singular_values": [
+                6.074752,
+                0.003805,
+                0.000361
+              ],
+              "in_scope_row_pass_fraction": 0.0357,
+              "in_t0_guard_scope": true,
+              "program_vs_t0_ir_output_discrepancy_rmse": 0.0,
+              "t0_ir_prediction_passed": false,
+              "t0_ir_rmse_vs_target": 1.232503,
+              "tail_spike_max_over_median": 2.4279
+            },
+            "joint_p1_p2_plus_case_ir_family_preview": {
+              "coupled_rank1_calibration": {
+                "both_historical_and_case_within_tolerance": false,
+                "case_ir_rmse": 1.354688,
+                "complexity_surrogate": 32.25,
+                "historical_p1_p2_max_rmse": 0.285382,
+                "mdl_objective_score": 20.810806
+              },
+              "diagonal_calibration": {
+                "both_historical_and_case_within_tolerance": false,
+                "case_ir_rmse": 2.020171,
+                "complexity_surrogate": 17.5,
+                "historical_p1_p2_max_rmse": 1.347707,
+                "mdl_objective_score": 39.970052
+              },
+              "full_linear_calibration": {
+                "both_historical_and_case_within_tolerance": false,
+                "case_ir_rmse": 1.354788,
+                "complexity_surrogate": 45.75,
+                "historical_p1_p2_max_rmse": 0.285537,
+                "mdl_objective_score": 21.01714
+              },
+              "nonlinear_warp_calibration": {
+                "both_historical_and_case_within_tolerance": false,
+                "case_ir_rmse": 1.007993,
+                "complexity_surrogate": 59.0,
+                "historical_p1_p2_max_rmse": 0.365955,
+                "mdl_objective_score": 17.555851
+              }
+            },
+            "sample_rows": [
+              {
+                "c": 0.81344,
+                "program_output": [
+                  -0.57132,
+                  -2.05374,
+                  0.29887,
+                  3.94626
+                ],
+                "s": [
+                  -1.52486,
+                  2.24038,
+                  -1.49771
+                ],
+                "t0_ir_output": [
+                  -0.57132,
+                  -2.05374,
+                  0.29887,
+                  3.94626
+                ],
+                "y_target": [
+                  1.10517,
+                  0.0512,
+                  -1.13155,
+                  4.86845
+                ]
+              },
+              {
+                "c": -0.08937,
+                "program_output": [
+                  -1.43728,
+                  -1.90535,
+                  1.05379,
+                  4.09465
+                ],
+                "s": [
+                  -2.39776,
+                  3.17917,
+                  -0.42082
+                ],
+                "t0_ir_output": [
+                  -1.43728,
+                  -1.90535,
+                  1.05379,
+                  4.09465
+                ],
+                "y_target": [
+                  1.05321,
+                  1.20743,
+                  -1.07009,
+                  4.79257
+                ]
+              },
+              {
+                "c": 0.61842,
+                "program_output": [
+                  -1.33865,
+                  -1.67198,
+                  0.38165,
+                  4.32802
+                ],
+                "s": [
+                  -1.27484,
+                  3.1523,
+                  -0.66335
+                ],
+                "t0_ir_output": [
+                  -1.33865,
+                  -1.67198,
+                  0.38165,
+                  4.32802
+                ],
+                "y_target": [
+                  0.63759,
+                  0.8018,
+                  -1.30444,
+                  4.69556
+                ]
+              },
+              {
+                "c": -0.79954,
+                "program_output": [
+                  0.19577,
+                  -0.99286,
+                  0.98358,
+                  5.00714
+                ],
+                "s": [
+                  -1.54948,
+                  -0.20381,
+                  -0.6406
+                ],
+                "t0_ir_output": [
+                  0.19577,
+                  -0.99286,
+                  0.98358,
+                  5.00714
+                ],
+                "y_target": [
+                  0.79708,
+                  -0.24091,
+                  0.47098,
+                  5.20292
+                ]
+              },
+              {
+                "c": -0.4934,
+                "program_output": [
+                  0.13174,
+                  -0.6504,
+                  0.33994,
+                  5.3496
+                ],
+                "s": [
+                  -0.36363,
+                  -0.06533,
+                  -0.67557
+                ],
+                "t0_ir_output": [
+                  0.13174,
+                  -0.6504,
+                  0.33994,
+                  5.3496
+                ],
+                "y_target": [
+                  0.2683,
+                  -0.47825,
+                  0.22294,
+                  5.52175
+                ]
+              },
+              {
+                "c": 0.54945,
+                "program_output": [
+                  -1.90316,
+                  -1.2093,
+                  1.55408,
+                  4.09684
+                ],
+                "s": [
+                  -2.45129,
+                  3.14194,
+                  0.74671
+                ],
+                "t0_ir_output": [
+                  -1.90316,
+                  -1.2093,
+                  1.55408,
+                  4.09684
+                ],
+                "y_target": [
+                  0.59645,
+                  1.90916,
+                  -0.57766,
+                  4.09084
+                ]
+              }
+            ],
+            "task_kind": "monitor",
+            "tolerance": 0.08
+          }
+        ],
+        "ir_catalog": [
+          {
+            "complexity_surrogate": 17.5,
+            "formula": "s - b = diag(d) @ z   (independent per-channel gain+bias)",
+            "ir_kind": "diagonal_calibration",
+            "parameter_count": 6
+          },
+          {
+            "complexity_surrogate": 32.25,
+            "formula": "s - b = (diag(d) + gamma * c * outer(u, v)) @ z   (rank-1 coupled Jacobian; 4K - 1 params)",
+            "ir_kind": "coupled_rank1_calibration",
+            "parameter_count": 11
+          },
+          {
+            "complexity_surrogate": 45.75,
+            "formula": "s - b = (diag(d) + c * M) @ z   (higher-rank KxK linear coupling matrix M; 2K + K^2 params)",
+            "ir_kind": "full_linear_calibration",
+            "parameter_count": 15
+          },
+          {
+            "complexity_surrogate": 59.0,
+            "formula": "z = solve(diag(d) + c * M, s - b) + c^2 * q * (s - b)^2   (linear coupling + quadratic sensor warp; 3K + K^2 params)",
+            "ir_kind": "nonlinear_warp_calibration",
+            "parameter_count": 18
+          }
+        ],
+        "lambda_ir_mdl": 0.015,
+        "stage": "ordinary_shared_selector"
+      },
+      "raw_interaction_sha256": "3c14889e0acb51d56a7f98fed4a1a4fc78a8a2d6f7988f568fc402b63e45983b",
+      "raw_last_message": "{\n  \"fallback_ir_kinds\": [],\n  \"included_batch_case_ids\": [],\n  \"scientific_rationale\": \"T0 failed on trace_case_1, but the best channel-permutation RMSE (0.00286) was below tolerance (0.08). No candidate IR family jointly fit the historical and new traces within tolerance. The case is excluded, so the active diagonal calibration is retained.\",\n  \"selected_ir_kind\": \"diagonal_calibration\",\n  \"update_shared_model\": false\n}",
+      "raw_stderr": "[codex-router][ALERT] zl701465: DRAIN_URGENT_VOUCHER: 1 voucher(s) expiring within 4d (earliest 12-02 06:22)\n[codex-router] routed to zl701465 (zl701465@gmail.com) | wave 0 VOUCHER_UNLOCK (12-02 06:22), sunk=17% (rem 82% to unlock 100% reset), chain=38.4%/d, reset=12-05 16:20 [reserved=1%]\n[hegel-isolation] routed profile mount verified\n",
+      "raw_stdout": "{\"type\":\"thread.started\",\"thread_id\":\"01a228b5-fa4b-7c33-bb23-07ac53af9846\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Under-development features enabled: skip_host_skill_discovery. Under-development features are incomplete and may behave unpredictably. To suppress this warning, set `suppress_unstable_features_warning = true` in /run/hegel-codex-profile/config.toml.\"}}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"error\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"}}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_2\",\"type\":\"agent_message\",\"text\":\"{\\n  \\\"fallback_ir_kinds\\\": [],\\n  \\\"included_batch_case_ids\\\": [],\\n  \\\"scientific_rationale\\\": \\\"T0 failed on trace_case_1, but the best channel-permutation RMSE (0.00286) was below tolerance (0.08). No candidate IR family jointly fit the historical and new traces within tolerance. The case is excluded, so the active diagonal calibration is retained.\\\",\\n  \\\"selected_ir_kind\\\": \\\"diagonal_calibration\\\",\\n  \\\"update_shared_model\\\": false\\n}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":8870,\"cached_input_tokens\":4992,\"cache_write_input_tokens\":0,\"output_tokens\":114,\"reasoning_output_tokens\":0}}\n",
+      "request_sha256": "6ce6edec27d81b7a2c08f7234e92efbb5196ce119374c7ae3ebc747e6bf8886e",
+      "response_sha256": "93541e9984a0457e37c4c27baa054d518e8a877d8c5cf9935b38bd407fc7f55d",
+      "run_id": "6e8e63d3a9",
+      "scope1_v2_cost_units": 4833.2,
+      "stage": "ordinary_shared_selector",
+      "started_at_utc": "2026-11-29T19:09:00.897877+00:00",
+      "status": "ok",
+      "usage_known": true,
+      "world_id": "m11_4b_conf_w28_s20272653"
+    }
+  ],
+  "receipts": [
+    {
+      "arm": "Live_Ordinary_Shared_IR_Selector",
+      "attempt_index": 1,
+      "attempt_uuid": "2447c44656a74393bf49d7352d9e8e46",
+      "bwrap_isolated": true,
+      "cached_tokens": 4992,
+      "call_count": 1,
+      "call_seq": 119,
+      "call_uuid": "2447c44656a74393bf49d7352d9e8e46",
+      "completion_tokens": 114,
+      "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+      "ended_at_utc": "2026-11-29T19:09:11.521414+00:00",
+      "error_message": "",
+      "known_usage": {
+        "cached_tokens": 4992,
+        "completion_tokens": 114,
+        "prompt_tokens": 8870,
+        "proxy_v2_u_010c_4o": 4833,
+        "scope1_v2_cost_units": 4833.2
+      },
+      "model": "gpt-6.2-sol",
+      "prompt_tokens": 8870,
+      "proxy_v1_u_025c_1o": 5240,
+      "proxy_v2_u_010c_4o": 4833,
+      "raw_interaction_sha256": "3c14889e0acb51d56a7f98fed4a1a4fc78a8a2d6f7988f568fc402b63e45983b",
+      "reasoning_effort": "high",
+      "request_sha256": "6ce6edec27d81b7a2c08f7234e92efbb5196ce119374c7ae3ebc747e6bf8886e",
+      "response_sha256": "93541e9984a0457e37c4c27baa054d518e8a877d8c5cf9935b38bd407fc7f55d",
+      "run_id": "6e8e63d3a9",
+      "sandbox_dir_digest": "8586703452f9d3af",
+      "scope1_v2_cost_units": 4833.2,
+      "stage": "ordinary_shared_selector",
+      "started_at_utc": "2026-11-29T19:09:00.897877+00:00",
+      "status": "ok",
+      "total_tokens": 8984,
+      "uncached_prompt_tokens": 3878,
+      "usage_known": true,
+      "usage_unknown_attempt_count": 0,
+      "wall_ms": 11785.01,
+      "world_id": "m11_4b_conf_w28_s20272653"
+    }
+  ]
+}

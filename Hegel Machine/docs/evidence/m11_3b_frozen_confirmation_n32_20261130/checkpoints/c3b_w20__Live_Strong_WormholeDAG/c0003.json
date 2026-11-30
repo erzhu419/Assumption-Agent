@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3cb975794393440da657325cffeb460d",
+  "run_id": "e2ebb650c5b9a518",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w20_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w20_d0",
+  "base_theory_sha256": "3f4cb38dceba7e772505886b034b42556873ae8cbf4222b2e9dd123ce87ec7b1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e2ebb650c5b9a518_c0003_3qgkpdxj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3cb975794393440da657325cffeb460d",
+      "attempt_uuid": "1c3c522a8db74a6e8280de53d79ecb73",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w20_obs_02",
+      "base_theory_sha256": "3f4cb38dceba7e772505886b034b42556873ae8cbf4222b2e9dd123ce87ec7b1",
+      "request_sha256": "5dfcfae036bb8b59b45702da55e348096aeba01fce13f769e59545ca04ffc8f1",
+      "known_usage": {
+        "input_tokens": 12282,
+        "cached_input_tokens": 8064,
+        "output_tokens": 4032,
+        "scope1_v2_cost_units": 21152.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21152.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9896c96ca46ce817684110762f6b7cea56688ac1f14969640f15674df338b39a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w20__Live_Strong_WormholeDAG/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "370d5034efae2cc0c490bf8d0c1fbaf2c460b83d7d0e04b07d21608fd41b38a6",
+  "mode": "live",
+  "prompt_tokens": 12282,
+  "uncached_prompt_tokens": 4218,
+  "cached_tokens": 8064,
+  "completion_tokens": 4032,
+  "total_tokens": 16314,
+  "proxy_v1_u_025c_1o": 10266,
+  "proxy_v2_u_010c_4o": 21152,
+  "scope1_v2_cost_units": 21152.4,
+  "wall_ms": 94976.92,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After accounting for the apparent additive x1 contribution, the new response rises to one peak near x0 = 1 and then decays approximately exponentially; it does not oscillate. The historical near-origin trend suggests a small nonzero baseline, while the measured tail is still falling and does not establish its limiting value. The activation\u2013decay pulse is the simplest candidate; independent transient amplitudes and baseline drift test distinct departures from it. The shared lower guard keeps the historical low-x0 regime under its validated linear node.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3f4cb38dceba7e772505886b034b42556873ae8cbf4222b2e9dd123ce87ec7b1",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w20_d0_1"
+      ],
+      "domain": "c3b_w20_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_on * x0)) * exp(-k_decay * x0) + slope_aux * x1 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_aux",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_on",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_on": [
+          0.8,
+          4.0
+        ],
+        "k_decay": [
+          0.12,
+          0.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15631221
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new regime is consistent with first-order activation followed by exponential decay, with a constant baseline and an additive x1 contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response has a single maximum near x0 = 1.",
+          "regime": "Held-out observations bracketing the peak"
+        },
+        {
+          "expected_behavior": "At fixed x1, the response approaches c0 + slope_aux * x1 exponentially from above.",
+          "regime": "Held-out observations beyond the measured tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "3f4cb38dceba7e772505886b034b42556873ae8cbf4222b2e9dd123ce87ec7b1",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w20_d0_1"
+      ],
+      "domain": "c3b_w20_d0",
+      "proposed_expression": "A_slow * exp(-k_decay * x0) - A_fast * exp(-(k_decay + k_on) * x0) + slope_aux * x1 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_aux",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_on",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_on": [
+          0.8,
+          4.0
+        ],
+        "k_decay": [
+          0.12,
+          0.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15631221
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Independent amplitudes for the slow decay and fast transient allow an effective onset shift without introducing an oscillation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If an onset shift is needed, unequal transient amplitudes improve held-out rising-limb predictions over the equal-amplitude model.",
+          "regime": "Held-out observations on the rising limb"
+        },
+        {
+          "expected_behavior": "After subtracting the x1 contribution and the constant baseline, the logarithm of the positive tail approaches a straight line with slope -k_decay.",
+          "regime": "Late decay after the fast transient has subsided"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "3f4cb38dceba7e772505886b034b42556873ae8cbf4222b2e9dd123ce87ec7b1",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w20_d0_1"
+      ],
+      "domain": "c3b_w20_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_on * x0)) * exp(-k_decay * x0) + slope_aux * x1 + c0 + drift_b * x0",
+      "linear_parameters": [
+        "A",
+        "slope_aux",
+        "c0",
+        "drift_b"
+      ],
+      "nonlinear_parameters": [
+        "k_on",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_on": [
+          0.8,
+          4.0
+        ],
+        "k_decay": [
+          0.12,
+          0.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.15631221
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A drifting baseline is an alternative if the constant-baseline pulse leaves a systematic trend in the tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If baseline drift is present, tail residuals from the constant-baseline pulse trend with x0, and a fitted drift reduces that trend on held-out rows.",
+          "regime": "Held-out observations at the end of the measured tail and just beyond"
+        },
+        {
+          "expected_behavior": "Subtracting the fitted baseline and x1 contribution leaves a single positive pulse rather than a second peak.",
+          "regime": "Held-out observations spanning the rise and fall"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5dfcfae036bb8b59b45702da55e348096aeba01fce13f769e59545ca04ffc8f1",
+  "started_at_utc": "2026-11-29T20:18:57.158253+00:00",
+  "ended_at_utc": "2026-11-29T20:20:28.110888+00:00"
+}

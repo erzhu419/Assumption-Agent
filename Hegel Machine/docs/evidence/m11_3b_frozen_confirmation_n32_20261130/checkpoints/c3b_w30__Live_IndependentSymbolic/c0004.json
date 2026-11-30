@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "1748a619c98d44b09d7dcf3e1fd15346",
+  "run_id": "42e2de025df52496",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w30_obs_03",
+  "step_index": 3,
+  "domain": "c3b_w30_d1",
+  "base_theory_sha256": "5ca70f18996e85e63009088d0f97ccc4ab56c1fc8cacdf8f4e608763a01f59a5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_42e2de025df52496_c0004_hcylfmw5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1748a619c98d44b09d7dcf3e1fd15346",
+      "attempt_uuid": "b3b96409d9fa4781b99a8742f6ff1435",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w30_obs_03",
+      "base_theory_sha256": "5ca70f18996e85e63009088d0f97ccc4ab56c1fc8cacdf8f4e608763a01f59a5",
+      "request_sha256": "899081a63e6af433cae4b972a5e15eeca3b8cdb4648449e74b5d5f2cb88a6738",
+      "known_usage": {
+        "input_tokens": 12534,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2447,
+        "scope1_v2_cost_units": 15064.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15064.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2d7ccf404c18a552e6c9047842ef6975d4a40132b0e5b70cdf53b7f571047322",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w30__Live_IndependentSymbolic/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0c0d65363a87dc89eb521628692784415f3a6e132f73408a8693358414b6e115",
+  "mode": "live",
+  "prompt_tokens": 12534,
+  "uncached_prompt_tokens": 4470,
+  "cached_tokens": 8064,
+  "completion_tokens": 2447,
+  "total_tokens": 14981,
+  "proxy_v1_u_025c_1o": 8933,
+  "proxy_v2_u_010c_4o": 15064,
+  "scope1_v2_cost_units": 15064.4,
+  "wall_ms": 58509.45,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical low-x0 data support an intercept near 0.11, not a zero-intercept law. In the new, disjoint range, the response rises from 1.51 to 2.76 while its slope steadily decreases, so extending the linear law is inappropriate. The sibling domain motivates testing a tanh shape, but its fitted coefficients are not transferred. Each candidate allows a baseline and horizontal shift and starts at the first new observation, preserving the historical predictions without treating the guard as a measured transition point.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5ca70f18996e85e63009088d0f97ccc4ab56c1fc8cacdf8f4e608763a01f59a5",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w30_d1_7"
+      ],
+      "domain": "c3b_w30_d1",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "phi": [
+          -1.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.58497057
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted, offset tanh captures the monotone saturation in the new regime without replacing the validated low-x0 linear law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues rising toward a plateau near 2.78, with the gap to the plateau decaying approximately as exp(-2*k_rate*x0).",
+          "regime": "Held-out x0 above 3.084"
+        },
+        {
+          "expected_behavior": "The existing linear predictions are unchanged on the historical low-x0 rows.",
+          "regime": "Historical x0 between 0.020 and 0.092"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "5ca70f18996e85e63009088d0f97ccc4ab56c1fc8cacdf8f4e608763a01f59a5",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w30_d1_7"
+      ],
+      "domain": "c3b_w30_d1",
+      "proposed_expression": "A * (k_rate * x0 + phi) / sqrt(1.0 + (k_rate * x0 + phi) ** 2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ],
+        "phi": [
+          -2.5,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.58497057
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted algebraic sigmoid tests whether the response approaches its plateau more slowly than the tanh predicts.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The gap to the fitted plateau scales as x0**(-2) at large x0, rather than decaying exponentially.",
+          "regime": "Held-out x0 well beyond the observed range"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "5ca70f18996e85e63009088d0f97ccc4ab56c1fc8cacdf8f4e608763a01f59a5",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w30_d1_7"
+      ],
+      "domain": "c3b_w30_d1",
+      "proposed_expression": "A * (2.0 / (1.0 + exp(-2.0 * (k_rate * x0 + phi))) ** shape_p - 1.0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ],
+        "phi": [
+          -1.5,
+          1.5
+        ],
+        "shape_p": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.58497057
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized logistic retains exponential saturation but allows the shoulder to depart from the tanh shape, which it recovers at shape_p = 1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If shape_p differs meaningfully from 1, the added curvature should reduce systematic residuals relative to the tanh on independent measurements.",
+          "regime": "Held-out measurements on the rising shoulder within the guard"
+        },
+        {
+          "expected_behavior": "The response still approaches a finite plateau exponentially, even if the shoulder differs from that of a tanh.",
+          "regime": "Held-out x0 above 3.084"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "899081a63e6af433cae4b972a5e15eeca3b8cdb4648449e74b5d5f2cb88a6738",
+  "started_at_utc": "2026-11-29T21:03:23.995728+00:00",
+  "ended_at_utc": "2026-11-29T21:04:21.021465+00:00"
+}

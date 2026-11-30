@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5cb98e04886842e2bf3d6dabad571b21",
+  "run_id": "9718289c8301d67c",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w20_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w20_d1",
+  "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9718289c8301d67c_c0002_5z1l0cu0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5cb98e04886842e2bf3d6dabad571b21",
+      "attempt_uuid": "9f136e75d6eb4e44b7461e88a6820f57",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w20_obs_01",
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "request_sha256": "088b0883b3e5e4a0baaf316cb9cbbd1c773f57850c21c9e5f071ae5891932e2b",
+      "known_usage": {
+        "input_tokens": 10286,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3642,
+        "scope1_v2_cost_units": 17596.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17596.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "152debde328a5de3598cb3d390580901babf94177f6b367ab077a2c219cfea11",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w20__Live_IndependentSymbolic/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "76a470e116c298f3d3ad61a9b9a39798fbb7eabdc37f4be83ef071c57ab14773",
+  "mode": "live",
+  "prompt_tokens": 10286,
+  "uncached_prompt_tokens": 2222,
+  "cached_tokens": 8064,
+  "completion_tokens": 3642,
+  "total_tokens": 13928,
+  "proxy_v1_u_025c_1o": 7880,
+  "proxy_v2_u_010c_4o": 17596,
+  "scope1_v2_cost_units": 17596.4,
+  "wall_ms": 83168.22,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At fixed x2, the response rises from 0.0177 at x3 = 0.0486 to 1.758 at x3 = 1.499, then falls to 0.471 at x3 = 4.853. That turnover is incompatible with the donor's affine mechanism, so the proposals specialize the new domain without changing the validated historical node. The smallest response is consistent with a zero onset but does not establish it, and a single tail point cannot distinguish exponential decay from algebraic decay or identify a baseline. The three candidates test those alternatives in increasing order of flexibility. The data do not identify any dependence on x2 or establish oscillation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3**2)) * exp(-d_rate * x3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          22.0
+        ],
+        "d_rate": [
+          0.06,
+          1.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic onset followed by exponential decay produces a single peak without requiring a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x2, y tends to zero quadratically as x3 approaches zero from above.",
+          "regime": "Near x3 = 0"
+        },
+        {
+          "expected_behavior": "Once activation saturates, log(y) decreases linearly with x3.",
+          "regime": "Beyond the observed tail point at x3 = 4.85"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3**onset_p)) * exp(-d_rate * x3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate",
+        "onset_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          30.0
+        ],
+        "d_rate": [
+          0.06,
+          1.4
+        ],
+        "onset_p": [
+          1.5,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The onset is superlinear but need not be quadratic; a fitted exponent tests whether the smallest response requires a steeper onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Near-origin measurements follow a power law with the fitted exponent: halving x3 reduces y by approximately 2 raised to that exponent.",
+          "regime": "Positive x3 below the smallest observed value"
+        },
+        {
+          "expected_behavior": "Changing the onset exponent does not change the asymptotic exponential decay rate.",
+          "regime": "Large x3 after activation saturates"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "2be45c8b3d3b16e8074f02eeb966cfedf6e3a2e5d7831bc00571f6e79d400deb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w20_d1",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x3**2)) / (1.0 + d_rate * x3)**2 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "d_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.3,
+          22.0
+        ],
+        "d_rate": [
+          0.05,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x3",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic activation with algebraic decay provides a slower-tail alternative and allows a constant background.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at x3 = 0 equals c0, which is also the limiting response at large x3.",
+          "regime": "Zero and very large x3"
+        },
+        {
+          "expected_behavior": "Once activation saturates and d_rate times x3 is large, doubling x3 reduces the excess above c0 by approximately a factor of four.",
+          "regime": "Far tail"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "088b0883b3e5e4a0baaf316cb9cbbd1c773f57850c21c9e5f071ae5891932e2b",
+  "started_at_utc": "2026-11-29T20:31:39.116156+00:00",
+  "ended_at_utc": "2026-11-29T20:32:58.106192+00:00"
+}

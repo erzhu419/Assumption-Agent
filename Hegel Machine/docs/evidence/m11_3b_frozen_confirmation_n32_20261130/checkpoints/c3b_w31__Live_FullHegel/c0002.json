@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "eea21c8d56454bed8ce353b64d345ed9",
+  "run_id": "3fa3da6e6d226be2",
+  "arm": "FullHegel",
+  "evidence_id": "c3b_w31_obs_01",
+  "step_index": 1,
+  "domain": "c3b_w31_d0",
+  "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3fa3da6e6d226be2_c0002_wrr_c2fn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eea21c8d56454bed8ce353b64d345ed9",
+      "attempt_uuid": "9e6ddc35a7574c02a18265d35741279f",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w31_obs_01",
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "request_sha256": "a3d00928f62e7973e6023e3e750151f4a9fe22554634e1f7b0d7049a60a76199",
+      "known_usage": {
+        "input_tokens": 11122,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2453,
+        "scope1_v2_cost_units": 13676.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13676.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "14d5662ba8600f205adc4eb2a6d7a306ccf248bf71710f81772b6489153e5d96",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w31__Live_FullHegel/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfd73f9d0385ca4587e43534a140ec6507ced375f8a7429faa6eed007c37c040",
+  "mode": "live",
+  "prompt_tokens": 11122,
+  "uncached_prompt_tokens": 3058,
+  "cached_tokens": 8064,
+  "completion_tokens": 2453,
+  "total_tokens": 13575,
+  "proxy_v1_u_025c_1o": 7527,
+  "proxy_v2_u_010c_4o": 13676,
+  "scope1_v2_cost_units": 13676.4,
+  "wall_ms": 55957.46,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical data are nearly linear close to zero and extrapolate to about 0.25. The new data rise monotonically and flatten near 2.65, contradicting continued linear growth. A single shifted saturating curve can treat the historical line as a local approximation. The two extensions test distinct departures: persistent tail drift and asymmetric curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w31_d0_1"
+      ],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ],
+        "phi": [
+          -1.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted tanh with an affine baseline accounts for both the nearly linear historical regime and the observed saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements closer to zero continue toward a nonzero intercept near 0.25 with a positive initial slope.",
+          "regime": "Near x0 = 0"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau near 2.65, with the remaining gap shrinking exponentially.",
+          "regime": "Beyond x0 = 3.04"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w31_d0_1"
+      ],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          6.0
+        ],
+        "phi": [
+          -1.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine drift term tests whether the observed flattening is a true plateau or a saturating response superimposed on a weak trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the tanh contribution has saturated, the local slope approaches slope_b. If the fitted drift is nonzero, extended measurements should resolve a persistent slope rather than continued flattening.",
+          "regime": "Well beyond the observed tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "646101bab296d1f0139542a3e63b83ce97cb5dffe3282cf41fc50ce7d35294fe",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_c3b_w31_d0_1"
+      ],
+      "domain": "c3b_w31_d0",
+      "proposed_expression": "A * (1.0 + exp(-k_rate * x0 - phi)) ** (-shape_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi",
+        "shape_p"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          8.0
+        ],
+        "phi": [
+          -3.0,
+          3.0
+        ],
+        "shape_p": [
+          0.3,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted generalized logistic retains a finite plateau while allowing the bend to be asymmetric; shape_p = 1 recovers the ordinary logistic, equivalent to a rescaled and shifted tanh.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If shape_p differs materially from 1, held-out measurements around the bend should show unequal slopes at matched response levels above and below the inflection.",
+          "regime": "On both sides of the inflection"
+        },
+        {
+          "expected_behavior": "The slope tends to zero rather than persisting as a linear drift.",
+          "regime": "Well beyond the observed tail"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a3d00928f62e7973e6023e3e750151f4a9fe22554634e1f7b0d7049a60a76199",
+  "started_at_utc": "2026-11-29T20:46:51.253436+00:00",
+  "ended_at_utc": "2026-11-29T20:47:44.368334+00:00"
+}

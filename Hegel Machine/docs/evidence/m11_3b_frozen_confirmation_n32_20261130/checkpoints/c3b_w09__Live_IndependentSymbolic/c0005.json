@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "a2bf54cff4c147179e036df727957da5",
+  "run_id": "57f377177eb34de1",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w09_obs_04",
+  "step_index": 4,
+  "domain": "c3b_w09_d3",
+  "base_theory_sha256": "a6565c8407f0ae6af6798b43a079cb6a039c48b08128176c9987381fffc7d4df",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_57f377177eb34de1_c0005_qpd9fi8f",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a2bf54cff4c147179e036df727957da5",
+      "attempt_uuid": "2db096926c8d4a2496c6478e25231da6",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w09_obs_04",
+      "base_theory_sha256": "a6565c8407f0ae6af6798b43a079cb6a039c48b08128176c9987381fffc7d4df",
+      "request_sha256": "209ef8748c13bcea447f78d2c8f9c94b5396bbaecde162414dcccf414005fb98",
+      "known_usage": {
+        "input_tokens": 12898,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1098,
+        "scope1_v2_cost_units": 10032.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10032.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b6b84e1d1f9e5490a2a46e81289997293cc6b4f193357e7f172a9740e4739671",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w09__Live_IndependentSymbolic/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3bb803015f98c9c8a02d9560d15e44a4f3798c05106f80062cd68be3183e7e1a",
+  "mode": "live",
+  "prompt_tokens": 12898,
+  "uncached_prompt_tokens": 4834,
+  "cached_tokens": 8064,
+  "completion_tokens": 1098,
+  "total_tokens": 13996,
+  "proxy_v1_u_025c_1o": 7948,
+  "proxy_v2_u_010c_4o": 10032,
+  "scope1_v2_cost_units": 10032.4,
+  "wall_ms": 29568.82,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Historical measurements near zero imply a baseline around 0.394. The new response is monotone, but its secant slope falls from about 2.14 over the first interval to 1.13 over the last, consistent with the shifted tanh already validated in neighboring domains. The observed range does not establish a plateau, so linear drift is a backup hypothesis that can be distinguished with higher-x measurements. Cross-domain unification is unavailable, so both candidates are local to the new domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a6565c8407f0ae6af6798b43a079cb6a039c48b08128176c9987381fffc7d4df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w09_d3",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          2.5
+        ],
+        "phi": [
+          -0.3,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted tanh with a free baseline explains the new domain's declining slope without changing any validated branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to approximately 0.394 at x0 = 0, with a local slope near 2.16.",
+          "regime": "Held-out measurements near x0 = 0"
+        },
+        {
+          "expected_behavior": "The response continues increasing with diminishing slope and approaches a finite plateau near 2.94 if the locally fitted parameters agree with the historical fits.",
+          "regime": "Held-out measurements well above x0 = 1.03"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "a6565c8407f0ae6af6798b43a079cb6a039c48b08128176c9987381fffc7d4df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w09_d3",
+      "proposed_expression": "A * tanh(k_rate * x0 + phi) + c0 + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          2.5
+        ],
+        "phi": [
+          -0.3,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -1000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted tanh plus linear drift tests whether the response retains a nonzero slope after the saturating component levels off.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Local slopes decline across the sampled range, while the extrapolated response at x0 = 0 remains nonzero.",
+          "regime": "Held-out measurements near and within the observed range"
+        },
+        {
+          "expected_behavior": "Slopes over successive equal-width intervals converge to the fitted slope_b; a reproducible nonzero limiting slope distinguishes this model from pure saturation.",
+          "regime": "Held-out measurements well above the fitted saturation scale"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "209ef8748c13bcea447f78d2c8f9c94b5396bbaecde162414dcccf414005fb98",
+  "started_at_utc": "2026-11-29T19:28:54.563011+00:00",
+  "ended_at_utc": "2026-11-29T19:29:22.927913+00:00"
+}

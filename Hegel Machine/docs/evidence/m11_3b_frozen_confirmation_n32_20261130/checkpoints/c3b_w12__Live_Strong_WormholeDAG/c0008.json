@@ -1,0 +1,168 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 8,
+  "call_uuid": "d6aad207ffc942be9e1529fbef6e1fcb",
+  "run_id": "be18132ed74277bf",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w12_obs_05",
+  "step_index": 5,
+  "domain": "c3b_w12_d2",
+  "base_theory_sha256": "276d7e038414577c1e2f2ab5ef4d20aab0a298b6dc800c22a8eddb6586e24b84",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_be18132ed74277bf_c0008_r07oag96",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d6aad207ffc942be9e1529fbef6e1fcb",
+      "attempt_uuid": "35ce8ffb382245689934588ddc7975cf",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w12_obs_05",
+      "base_theory_sha256": "276d7e038414577c1e2f2ab5ef4d20aab0a298b6dc800c22a8eddb6586e24b84",
+      "request_sha256": "7c571196fae7dc0c0acffca378b0f72cb71cb9b2c35f5eca76f2e9fca5803b16",
+      "known_usage": {
+        "input_tokens": 14249,
+        "cached_input_tokens": 0,
+        "output_tokens": 4763,
+        "scope1_v2_cost_units": 33301.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33301.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f16bc07f9ce1c3c129c77b79c27451e448875825c2fa22062cf80393e0ce4615",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w12__Live_Strong_WormholeDAG/c0008_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "70abbe3e827a990eba87b46927d216d24a5b79d07d68562759f6371842145d7a",
+  "mode": "live",
+  "prompt_tokens": 14249,
+  "uncached_prompt_tokens": 14249,
+  "cached_tokens": 0,
+  "completion_tokens": 4763,
+  "total_tokens": 19012,
+  "proxy_v1_u_025c_1o": 19012,
+  "proxy_v2_u_010c_4o": 33301,
+  "scope1_v2_cost_units": 33301.0,
+  "wall_ms": 110922.65,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The old guard excludes all observations below x0 = 0.11, and the inherited fit also overshoots the far positive tail. The expanded data show a steep nonoscillatory decline, a nonzero level near the origin, and one minimum followed by a gradual rise. This favors refitting the existing exponential with a free log-amplitude and affine baseline before adding drift curvature. Both candidates cover the historical overlap, where agreement must be reverified.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "276d7e038414577c1e2f2ab5ef4d20aab0a298b6dc800c22a8eddb6586e24b84",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "unify_c3b_w12_d2_11"
+      ],
+      "domain": "c3b_w12_d2",
+      "proposed_expression": "exp(-k_rate * x0 + phi) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "phi": [
+          -1.0,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -2.30381683
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A wider guard and a domain-local refit of the existing exponential-plus-affine law can explain the expanded range without changing the donor or sibling branches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases steeply on the negative side, passes near 3.2 at zero, and agrees with the previously validated positive-range observations within their tolerance.",
+          "regime": "Negative inputs and historical overlap"
+        },
+        {
+          "expected_behavior": "The response has one minimum near x0 = 2.5, then rises with a slope that approaches a positive constant from below.",
+          "regime": "Minimum and positive tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "276d7e038414577c1e2f2ab5ef4d20aab0a298b6dc800c22a8eddb6586e24b84",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "unify_c3b_w12_d2_11"
+      ],
+      "domain": "c3b_w12_d2",
+      "proposed_expression": "exp(-k_rate * x0 + phi) + slope_b * x0 + c0 + curve_b * x0**2",
+      "linear_parameters": [
+        "slope_b",
+        "c0",
+        "curve_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate",
+        "phi"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.2,
+          3.0
+        ],
+        "phi": [
+          -1.0,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": -2.30381683
+        },
+        {
+          "field": "x0",
+          "op": "<=",
+          "value": 5.3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A weak quadratic drift is a finite-range alternative if the affine-tail model leaves systematic curvature after refitting.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The added drift term preserves agreement with the validated positive-range data and retains a single minimum near x0 = 2.5.",
+          "regime": "Historical overlap and turning region"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted exponential, the tail slope changes linearly with x0. If that slope is constant within measurement precision, the extra term is unsupported.",
+          "regime": "Upper observed range"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7c571196fae7dc0c0acffca378b0f72cb71cb9b2c35f5eca76f2e9fca5803b16",
+  "started_at_utc": "2026-11-29T23:01:37.394625+00:00",
+  "ended_at_utc": "2026-11-29T23:03:22.497056+00:00"
+}

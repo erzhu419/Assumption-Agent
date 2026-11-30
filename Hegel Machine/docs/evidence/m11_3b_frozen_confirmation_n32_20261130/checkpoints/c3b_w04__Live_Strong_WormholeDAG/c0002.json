@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a94117d5b074453e83370f3d98e644a1",
+  "run_id": "6f7f07645482b543",
+  "arm": "WormholeDAG",
+  "evidence_id": "c3b_w04_obs_00",
+  "step_index": 0,
+  "domain": "c3b_w04_d0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6f7f07645482b543_c0002_h_00cgmw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a94117d5b074453e83370f3d98e644a1",
+      "attempt_uuid": "839cefc85fd4454c8261c2e7c77ebeda",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "733bb0d9602649f5968777eeaaf0d1ce0440b7463ba438c74558d99f8e753aa9",
+      "known_usage": {
+        "input_tokens": 10718,
+        "cached_input_tokens": 8064,
+        "output_tokens": 5141,
+        "scope1_v2_cost_units": 24024.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24024.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "60659d50580f87bb91e6ae70969815e9ec0f474dd1b3d3ad0d978bd36c571fd7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w04__Live_Strong_WormholeDAG/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "618f771f02ac3d8c05ccf01aa1c0793fd0a48306a2f225c559480fe678316476",
+  "mode": "live",
+  "prompt_tokens": 10718,
+  "uncached_prompt_tokens": 2654,
+  "cached_tokens": 8064,
+  "completion_tokens": 5141,
+  "total_tokens": 15859,
+  "proxy_v1_u_025c_1o": 9811,
+  "proxy_v2_u_010c_4o": 24024,
+  "scope1_v2_cost_units": 24024.4,
+  "wall_ms": 113262.63,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises rapidly with x0, peaks near x0 = 4.1 at about 4.078, then declines to about 4.002. There is no visible oscillation or consistent response to the changes in x1. The smallest x0 is about 0.133, so a zero intercept is plausible but unverified. With no prior node or donor, the candidates test one-rate saturation first, then a free baseline, a second rise rate, and a bounded alternative to linear drift. The observed tail alone does not establish the large-x0 asymptote.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating rise and a weak negative linear drift can account for the peak without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as x0 approaches zero from above.",
+          "regime": "Below the smallest observed x0"
+        },
+        {
+          "expected_behavior": "After the peak, the slope approaches a negative constant rather than flattening to zero.",
+          "regime": "Beyond the observed tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rate * x0)) + slope_b * x0 + c0",
+      "linear_parameters": [
+        "A",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_rate"
+      ],
+      "parameter_constraints": {
+        "k_rate": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine baseline tests whether the apparent rise from the origin hides a nonzero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements at the origin approach the fitted c0, which need not be zero.",
+          "regime": "x0 near zero"
+        },
+        {
+          "expected_behavior": "Beyond the peak, the slope approaches the same constant drift regardless of the baseline.",
+          "regime": "Beyond the observed tail"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A_fast * (1.0 - exp(-k_fast * x0)) + A_slow * (1.0 - exp(-k_slow * x0)) + slope_b * x0",
+      "linear_parameters": [
+        "A_fast",
+        "A_slow",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_fast",
+        "k_slow"
+      ],
+      "parameter_constraints": {
+        "k_fast": [
+          1.0,
+          6.0
+        ],
+        "k_slow": [
+          0.15,
+          1.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two saturation rates may explain why the rise bends more sharply early on while retaining a zero intercept and a linear tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If both rates are identifiable, the slope after subtracting the linear drift initially decays faster than it does farther along the rise.",
+          "regime": "Dense sampling from the onset through the shoulder"
+        },
+        {
+          "expected_behavior": "Once both saturation terms have leveled off, the response declines approximately linearly.",
+          "regime": "Large x0"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "c3b_w04_d0",
+      "proposed_expression": "A_fast * (1.0 - exp(-k_fast * x0)) + A_slow * (1.0 - exp(-k_slow * x0)) + A_tail * (1.0 - exp(-k_tail * x0)) + c0",
+      "linear_parameters": [
+        "A_fast",
+        "A_slow",
+        "A_tail",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_fast",
+        "k_slow",
+        "k_tail"
+      ],
+      "parameter_constraints": {
+        "k_fast": [
+          1.0,
+          6.0
+        ],
+        "k_slow": [
+          0.3,
+          1.8
+        ],
+        "k_tail": [
+          0.002,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The falling tail may be the onset of a slow, bounded adjustment rather than an indefinitely accumulating linear drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slow term can look nearly linear over the observed tail if its fitted rate is small.",
+          "regime": "Near and just beyond the observed peak"
+        },
+        {
+          "expected_behavior": "The decline eventually flattens toward the finite level c0 + A_fast + A_slow + A_tail.",
+          "regime": "x0 much larger than the inverse of the fitted tail rate"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "733bb0d9602649f5968777eeaaf0d1ce0440b7463ba438c74558d99f8e753aa9",
+  "started_at_utc": "2026-11-29T21:35:30.533150+00:00",
+  "ended_at_utc": "2026-11-29T21:37:17.685830+00:00"
+}

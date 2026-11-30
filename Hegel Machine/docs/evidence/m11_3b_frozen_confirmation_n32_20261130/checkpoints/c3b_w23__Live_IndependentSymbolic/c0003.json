@@ -1,0 +1,164 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1769536740da4e8ea2f0ac38d720c398",
+  "run_id": "91871230ca4b7863",
+  "arm": "EqualExprLocal",
+  "evidence_id": "c3b_w23_obs_02",
+  "step_index": 2,
+  "domain": "c3b_w23_d0",
+  "base_theory_sha256": "b0cee34d054cac39e8f6762da4c885c669d0c57621b399b594a5c24757823f74",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_91871230ca4b7863_c0003_iyampmii",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1769536740da4e8ea2f0ac38d720c398",
+      "attempt_uuid": "f7e08cf1631d4e1fa4878ba7756234da",
+      "attempt_index": 1,
+      "evidence_id": "c3b_w23_obs_02",
+      "base_theory_sha256": "b0cee34d054cac39e8f6762da4c885c669d0c57621b399b594a5c24757823f74",
+      "request_sha256": "12a9dc9651b5e466869e612d3f8c575a6a18c008b402f10b1133ca513859b9c8",
+      "known_usage": {
+        "input_tokens": 12222,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3050,
+        "scope1_v2_cost_units": 17164.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17164.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1a2ce118ad1f3c78788f93cfc049599f7981a3ec17804f56c9a2abf3ca23738f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/m11-global-dialectical-theory/Hegel Machine/docs/evidence/m11_3b_frozen_confirmation_n32_20261130/raw_events/c3b_w23__Live_IndependentSymbolic/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1936a366faa8d489bb0f884a2bd92c8d45385936ba71d51d71777605d402a669",
+  "mode": "live",
+  "prompt_tokens": 12222,
+  "uncached_prompt_tokens": 4158,
+  "cached_tokens": 8064,
+  "completion_tokens": 3050,
+  "total_tokens": 15272,
+  "proxy_v1_u_025c_1o": 9224,
+  "proxy_v2_u_010c_4o": 17164,
+  "scope1_v2_cost_units": 17164.4,
+  "wall_ms": 70718.55,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical linear law is accurate at small x0, but the new observations occupy a disjoint x0 range and show a systematic rise, peak near x0 = 0.9, and long decline. After accounting for the additive x1 contribution, the historical response trends toward zero near the origin and the new tail continues to fall without a second upswing. This favors a pulse without a constant offset over a periodic law. The second candidate tests whether independent transient amplitudes or a nonzero baseline are needed. Both guards begin at the first new observation and leave the validated historical regime to the existing node.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b0cee34d054cac39e8f6762da4c885c669d0c57621b399b594a5c24757823f74",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w23_d0_1"
+      ],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A * (1.0 - exp(-k_rise * x0)) * exp(-k_decay * x0) + slope_b * x1",
+      "linear_parameters": [
+        "A",
+        "slope_b"
+      ],
+      "nonlinear_parameters": [
+        "k_rise",
+        "k_decay"
+      ],
+      "parameter_constraints": {
+        "k_rise": [
+          0.4,
+          6.0
+        ],
+        "k_decay": [
+          0.08,
+          1.1
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.18444134
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rise-and-decay pulse in x0 plus an additive x1 contribution explains the new regime without a constant offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed x1, the response rises to a single maximum and then falls. After subtracting the x1 contribution, the late tail decays exponentially toward zero.",
+          "regime": "Within the new branch at fixed x1"
+        },
+        {
+          "expected_behavior": "A given change in x1 shifts the response by the same amount on the rising and falling sides of the peak.",
+          "regime": "Paired measurements at different x1 values on both sides of the peak"
+        }
+      ]
+    },
+    {
+      "base_theory_sha256": "b0cee34d054cac39e8f6762da4c885c669d0c57621b399b594a5c24757823f74",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_c3b_w23_d0_1"
+      ],
+      "domain": "c3b_w23_d0",
+      "proposed_expression": "A_slow * exp(-k_decay * x0) + A_fast * exp(-k_fast * x0) + slope_b * x1 + c0",
+      "linear_parameters": [
+        "A_slow",
+        "A_fast",
+        "slope_b",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k_decay",
+        "k_fast"
+      ],
+      "parameter_constraints": {
+        "k_decay": [
+          0.08,
+          1.1
+        ],
+        "k_fast": [
+          1.15,
+          7.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "x0",
+          "op": ">=",
+          "value": 0.18444134
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two relaxation modes with independent amplitudes allow the fast transient and slow tail to vary separately, while a constant offset tests for a nonzero late baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With x1 held fixed, the early rise requires a negative fast-mode amplitude and a positive slow-mode amplitude.",
+          "regime": "Rising part of the new branch"
+        },
+        {
+          "expected_behavior": "Once the fast mode is negligible, the response approaches slope_b * x1 + c0 exponentially. Extended-tail measurements can determine whether c0 differs from zero.",
+          "regime": "Late tail at fixed x1"
+        }
+      ]
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "12a9dc9651b5e466869e612d3f8c575a6a18c008b402f10b1133ca513859b9c8",
+  "started_at_utc": "2026-11-29T20:47:06.380486+00:00",
+  "ended_at_utc": "2026-11-29T20:48:14.254651+00:00"
+}
