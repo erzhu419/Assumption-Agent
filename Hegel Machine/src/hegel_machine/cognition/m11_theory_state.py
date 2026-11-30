@@ -701,6 +701,232 @@ def _scope_guard_matches(
     return mask, invalid
 
 
+def canonical_node_source_roles(node: TheoryNode) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Derive deterministic `(source_vars, canonical_roles)` purely from AST order (`G1` — zero dict-order dependence)."""
+    symbolic = node.metadata.get("symbolic_mechanism")
+    if symbolic is not None:
+        mech = symbolic if isinstance(symbolic, SymbolicMechanism) else SymbolicMechanism.from_dict(symbolic)
+        params = set(mech.linear_parameters) | set(mech.nonlinear_parameters)
+        s_vars = tuple(v for v in extract_basis_variables([mech.expression]) if v not in params)
+        canon_roles = tuple(
+            f"__r{idx}" for idx in range(len(s_vars) + len(params)) if f"__r{idx}" not in params
+        )[: len(s_vars)]
+        return s_vars, canon_roles
+    if node.basis_terms:
+        s_vars_list, _, _ = canonicalize_basis_skeleton(node.basis_terms)
+        s_vars = tuple(s_vars_list)
+        canon_roles = tuple(f"__r{idx}" for idx in range(len(s_vars)))
+        return s_vars, canon_roles
+    return (), ()
+
+
+def resolve_canonical_wormhole_bindings(
+    s_vars: tuple[str, ...] | list[str],
+    canon_roles: tuple[str, ...] | list[str],
+    input_mapping: dict[str, Any] | None,
+    *,
+    source_feature_map: dict[str, str] | None = None,
+    node_id: str = "",
+) -> tuple[dict[str, str], dict[str, str], dict[str, float], dict[str, float]]:
+    """Deterministically resolve `(donor_var_to_target, canon_role_to_target, donor_scales, donor_shifts)` (`G1`).
+
+    Never relies on Python/JSON dict key insertion order or naive lexicographic string sorting (`__r10` vs `__r2`).
+    Fails closed (`ValueError`) whenever non-canonical role keys cannot be unambiguously paired with `s_vars`.
+    """
+    sv_tuple = tuple(str(v) for v in s_vars)
+    cr_tuple = tuple(str(r) for r in canon_roles)
+    if len(sv_tuple) != len(cr_tuple):
+        raise ValueError(f"Mismatched source_vars {sv_tuple!r} and canonical roles {cr_tuple!r} on {node_id!r}")
+    if not input_mapping:
+        ident_d = {sv: sv for sv in sv_tuple}
+        ident_r = {cr: sv for cr, sv in zip(cr_tuple, sv_tuple)}
+        return ident_d, ident_r, {sv: 1.0 for sv in sv_tuple}, {sv: 0.0 for sv in sv_tuple}
+    if not isinstance(input_mapping, dict):
+        raise ValueError(f"Invalid wormhole_input_mapping on {node_id!r}")
+
+    rmap = input_mapping.get("role_map") or {}
+    scales = input_mapping.get("scales") or {}
+    shifts = input_mapping.get("shifts") or {}
+    explicit_src_roles = input_mapping.get("source_variable_roles")
+    explicit_tgt_binds = input_mapping.get("target_role_bindings")
+    if not isinstance(rmap, dict) or not isinstance(scales, dict) or not isinstance(shifts, dict):
+        raise ValueError(f"Malformed wormhole_input_mapping components on {node_id!r}")
+
+    for k_sc, v_sc in scales.items():
+        if isinstance(v_sc, bool) or not isinstance(v_sc, (int, float)) or not math.isfinite(float(v_sc)) or abs(float(v_sc)) < 1e-12:
+            raise ValueError(f"Invalid wormhole input scale {v_sc!r} for {k_sc!r} on {node_id!r}")
+    for k_sh, v_sh in shifts.items():
+        if isinstance(v_sh, bool) or not isinstance(v_sh, (int, float)) or not math.isfinite(float(v_sh)):
+            raise ValueError(f"Invalid wormhole input shift {v_sh!r} for {k_sh!r} on {node_id!r}")
+
+    if not sv_tuple:
+        if rmap or scales or shifts:
+            raise ValueError(f"Cannot resolve wormhole input_mapping without source variables on {node_id!r}")
+        return {}, {}, {}, {}
+
+    # Unambiguous declared slot aliases from `source_feature_map` (e.g. intermediate node `feature_role_map={'r': 'q'}`)
+    alias_slots: dict[str, list[int]] = {}
+    if isinstance(source_feature_map, dict) and source_feature_map:
+        for idx, (sv, cr) in enumerate(zip(sv_tuple, cr_tuple)):
+            for cand_k in (sv, cr):
+                if cand_k in source_feature_map:
+                    alias_name = str(source_feature_map[cand_k])
+                    if alias_name not in sv_tuple and alias_name not in cr_tuple:
+                        alias_slots.setdefault(alias_name, []).append(idx)
+    alias_to_slot: dict[str, int] = {
+        a_name: sorted(set(slot_list))[0]
+        for a_name, slot_list in alias_slots.items()
+        if len(set(slot_list)) == 1
+    }
+
+    donor_var_to_target: dict[str, str] = {}
+    if isinstance(explicit_tgt_binds, dict) and explicit_tgt_binds:
+        if explicit_src_roles is not None and tuple(str(x) for x in explicit_src_roles) != sv_tuple:
+            raise ValueError(
+                f"Explicit source_variable_roles {explicit_src_roles!r} != donor canonical {sv_tuple!r} on {node_id!r}"
+            )
+        if set(str(k) for k in explicit_tgt_binds.keys()) != set(sv_tuple):
+            raise ValueError(
+                f"Explicit target_role_bindings keys {sorted(explicit_tgt_binds)!r} != {sv_tuple!r} on {node_id!r}"
+            )
+        donor_var_to_target = {sv: str(explicit_tgt_binds[sv]) for sv in sv_tuple}
+        # Verify `rmap` if non-empty does not contradict `donor_var_to_target`
+        for rk, rv in rmap.items():
+            rk_s, rv_s = str(rk), str(rv)
+            if rk_s in sv_tuple and donor_var_to_target[rk_s] != rv_s:
+                raise ValueError(f"role_map[{rk_s!r}]={rv_s!r} contradicts target_role_bindings on {node_id!r}")
+            if rk_s in cr_tuple and donor_var_to_target[sv_tuple[cr_tuple.index(rk_s)]] != rv_s:
+                raise ValueError(f"role_map[{rk_s!r}]={rv_s!r} contradicts target_role_bindings on {node_id!r}")
+            if rk_s in alias_to_slot and donor_var_to_target[sv_tuple[alias_to_slot[rk_s]]] != rv_s:
+                raise ValueError(f"role_map[{rk_s!r}]={rv_s!r} contradicts target_role_bindings on {node_id!r}")
+    elif rmap:
+        if len(rmap) != len(sv_tuple):
+            raise ValueError(
+                f"Wormhole role_map arity {len(rmap)} != donor variable count {len(sv_tuple)} on {node_id!r}"
+            )
+        by_idx: dict[int, str] = {}
+        for rk, rv in rmap.items():
+            rk_s, rv_s = str(rk), str(rv)
+            slot_idx: int | None = None
+            if rk_s in sv_tuple:
+                slot_idx = sv_tuple.index(rk_s)
+            elif rk_s in cr_tuple:
+                slot_idx = cr_tuple.index(rk_s)
+            elif rk_s in alias_to_slot:
+                slot_idx = alias_to_slot[rk_s]
+            else:
+                raise ValueError(
+                    f"Ambiguous non-canonical wormhole role key {rk_s!r} for donor vars {sv_tuple!r} on {node_id!r}"
+                )
+            if slot_idx in by_idx and by_idx[slot_idx] != rv_s:
+                raise ValueError(f"Conflicting role_map bindings for slot {slot_idx} on {node_id!r}")
+            by_idx[slot_idx] = rv_s
+        if len(by_idx) != len(sv_tuple):
+            raise ValueError(f"Incomplete wormhole role_map bindings for {sv_tuple!r} on {node_id!r}")
+        donor_var_to_target = {sv_tuple[i]: by_idx[i] for i in range(len(sv_tuple))}
+    else:
+        # Implicit same-name transform (`role_map == {}`): every referenced scale/shift key must match `sv_tuple`, `cr_tuple`, or `alias_to_slot`
+        allowed_implicit = set(sv_tuple) | set(cr_tuple) | set(alias_to_slot.keys())
+        stray = (set(str(k) for k in scales) | set(str(k) for k in shifts)) - allowed_implicit
+        if stray:
+            raise ValueError(
+                f"Implicit wormhole transform references unknown variable(s) {sorted(stray)!r} vs {sv_tuple!r} on {node_id!r}"
+            )
+        slot_to_alias = {s_idx: a_key for a_key, s_idx in alias_to_slot.items()}
+        for i, (sv, cr) in enumerate(zip(sv_tuple, cr_tuple)):
+            if sv in scales or sv in shifts or cr in scales or cr in shifts or i not in slot_to_alias:
+                donor_var_to_target[sv] = sv
+            else:
+                donor_var_to_target[sv] = slot_to_alias[i]
+
+    canon_role_to_target = {cr_tuple[i]: donor_var_to_target[sv_tuple[i]] for i in range(len(sv_tuple))}
+    target_counts = {tf: list(donor_var_to_target.values()).count(tf) for tf in set(donor_var_to_target.values())}
+
+    # Build reverse lookup for any unambiguous slot key -> slot index
+    key_to_slot: dict[str, int] = {}
+    for i, (sv, cr) in enumerate(zip(sv_tuple, cr_tuple)):
+        key_to_slot[sv] = i
+        key_to_slot[cr] = i
+        tf = donor_var_to_target[sv]
+        if target_counts[tf] == 1 and tf not in key_to_slot:
+            key_to_slot[tf] = i
+    for a_key, s_idx in alias_to_slot.items():
+        key_to_slot.setdefault(a_key, s_idx)
+
+    donor_scales = {sv: 1.0 for sv in sv_tuple}
+    seen_sc_slot: dict[int, float] = {}
+    for k_sc, v_sc in scales.items():
+        ks = str(k_sc)
+        if ks not in key_to_slot:
+            raise ValueError(f"Unmapped wormhole scale key {ks!r} on {node_id!r}")
+        slot = key_to_slot[ks]
+        fv = float(v_sc)
+        if slot in seen_sc_slot and not math.isclose(seen_sc_slot[slot], fv, rel_tol=1e-12, abs_tol=1e-12):
+            raise ValueError(f"Conflicting wormhole scales for slot {slot} on {node_id!r}")
+        seen_sc_slot[slot] = fv
+        donor_scales[sv_tuple[slot]] = fv
+
+    donor_shifts = {sv: 0.0 for sv in sv_tuple}
+    seen_sh_slot: dict[int, float] = {}
+    for k_sh, v_sh in shifts.items():
+        ks = str(k_sh)
+        if ks not in key_to_slot:
+            raise ValueError(f"Unmapped wormhole shift key {ks!r} on {node_id!r}")
+        slot = key_to_slot[ks]
+        fv = float(v_sh)
+        if slot in seen_sh_slot and not math.isclose(seen_sh_slot[slot], fv, rel_tol=1e-12, abs_tol=1e-12):
+            raise ValueError(f"Conflicting wormhole shifts for slot {slot} on {node_id!r}")
+        seen_sh_slot[slot] = fv
+        donor_shifts[sv_tuple[slot]] = fv
+
+    return donor_var_to_target, canon_role_to_target, donor_scales, donor_shifts
+
+
+def pullback_scope_guard_affine(
+    guards: list[dict[str, Any]],
+    var_to_affine: dict[str, tuple[str, float, float]],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Pull back guard predicates `G_AB` along `b_var = scale * c_feat + shift` (`G2` — flips `<`/`<=`/`>`/`>=` when `scale < 0`)."""
+    if not guards:
+        return [], True
+    supported_ops = {"<", "<=", ">", ">=", "==", "!="}
+    flip_ops = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+    pulled: list[dict[str, Any]] = []
+    for rule in guards:
+        if not isinstance(rule, dict) or "field" not in rule or "op" not in rule:
+            return [], False
+        f_raw = str(rule["field"]).strip()
+        op = str(rule.get("op", ""))
+        val = rule.get("value")
+        if op not in supported_ops or isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+            return [], False
+        if f_raw in var_to_affine:
+            c_feat, sc, sh = var_to_affine[f_raw]
+            if not math.isfinite(sc) or abs(sc) < 1e-12 or not math.isfinite(sh):
+                return [], False
+            new_val = (float(val) - sh) / sc
+            new_op = flip_ops[op] if sc < 0.0 else op
+            pulled.append({**rule, "field": c_feat, "op": new_op, "value": float(new_val)})
+        else:
+            try:
+                parsed = ast.parse(f_raw, mode="eval")
+                vars_in_f = extract_basis_variables([f_raw])
+            except (SyntaxError, ValueError):
+                return [], False
+            if not vars_in_f or not set(vars_in_f) <= set(var_to_affine.keys()):
+                return [], False
+            # Substitute each upstream variable `v -> (sc * c_feat + sh)` via AST rewrite
+            placeholder_map = {v: f"__pb_var_{idx}__" for idx, v in enumerate(vars_in_f)}
+            rewritten = ast.unparse(_rewrite_ast_names(parsed, placeholder_map))
+            for idx, v in enumerate(vars_in_f):
+                c_feat, sc, sh = var_to_affine[v]
+                if not math.isfinite(sc) or abs(sc) < 1e-12 or not math.isfinite(sh):
+                    return [], False
+                rewritten = rewritten.replace(f"__pb_var_{idx}__", f"({sc} * {c_feat} + {sh})")
+            pulled.append({**rule, "field": rewritten, "op": op, "value": float(val)})
+    return pulled, True
+
+
 def _apply_wormhole_input_mapping_to_env(
     env: dict[str, np.ndarray],
     input_mapping: dict[str, Any] | None,
@@ -893,6 +1119,67 @@ class GlobalTheoryState:
         self.theory_version: int = 0
         self.next_candidate_seq: int = next_candidate_seq
         self.verification_receipts = VerificationReceiptStore()
+        self.active_query_ledger: dict[str, dict[str, Any]] = {}
+
+    def active_query_attempts_used(self) -> int:
+        """Count all reserved external measurement attempts in this episode (`G3` — includes failed attempts)."""
+        return len(self.active_query_ledger)
+
+    def active_query_rows_used(self) -> int:
+        """Count all requested external measurement rows in this episode (`G3` — includes failed attempts)."""
+        return sum(int(rec.get("requested_rows", 0)) for rec in self.active_query_ledger.values())
+
+    def _effective_wormhole_status(
+        self,
+        wh: GeneralizedWormhole,
+        _seen: frozenset[str] = frozenset(),
+    ) -> str:
+        """Resolve effective wormhole lifecycle status including transitive `composed_from_ids` (`G2`)."""
+        if wh.wormhole_id in _seen:
+            return "revoked"
+        if wh.epistemic_status == "revoked":
+            return "revoked"
+        next_seen = _seen | {wh.wormhole_id}
+        has_stale_or_cand = wh.epistemic_status != "validated"
+        comp_digests = (wh.structure_mapping or {}).get("component_digests") or {}
+        for cid in wh.composed_from_ids:
+            comp = self.wormholes.get(cid)
+            if comp is None:
+                return "revoked"
+            c_status = self._effective_wormhole_status(comp, next_seen)
+            if c_status == "revoked":
+                return "revoked"
+            if c_status != "validated":
+                has_stale_or_cand = True
+            elif cid in comp_digests and comp.semantic_digest() != comp_digests[cid]:
+                has_stale_or_cand = True
+        if has_stale_or_cand and wh.epistemic_status == "validated":
+            return "stale_requires_reverify"
+        return wh.epistemic_status
+
+    def _cascade_wormhole_dependencies(self) -> None:
+        """Propagate component updates/revocations transitively to composed wormholes (`G2`)."""
+        changed = True
+        while changed:
+            changed = False
+            for wid, wh in list(self.wormholes.items()):
+                if not wh.composed_from_ids or wh.epistemic_status == "revoked":
+                    continue
+                eff = self._effective_wormhole_status(wh)
+                if eff != wh.epistemic_status:
+                    self.wormholes[wid] = replace(wh, epistemic_status=eff, version=wh.version + 1)
+                    changed = True
+
+    def revoke_wormhole(self, wormhole_id: str) -> GeneralizedWormhole:
+        """Explicitly revoke `wormhole_id` and cascade revocation to any composed chains (`G2`)."""
+        if wormhole_id not in self.wormholes:
+            raise KeyError(f"Unknown wormhole_id {wormhole_id!r}")
+        wh = self.wormholes[wormhole_id]
+        if wh.epistemic_status != "revoked":
+            wh = replace(wh, epistemic_status="revoked", version=wh.version + 1)
+            self.wormholes[wormhole_id] = wh
+        self._cascade_wormhole_dependencies()
+        return wh
 
     # ------------------------------------------------------------------
     # Node & Forest Registry Management
@@ -928,6 +1215,7 @@ class GlobalTheoryState:
                         self.wormholes[wid] = replace(
                             wh, epistemic_status="stale_requires_reverify", version=wh.version + 1
                         )
+        self._cascade_wormhole_dependencies()
         if sync_forest:
             self._sync_node_to_forest(stored)
         return stored
@@ -1051,6 +1339,22 @@ class GlobalTheoryState:
             if node.limiting_case_of is not None:
                 check_reference(node.limiting_case_of, self.nodes)
                 edges[node.limiting_case_of].add(node_id)
+            bound_wid = node.metadata.get("bound_wormhole_id")
+            if bound_wid is not None and node.epistemic_status == "active":
+                wid_str = str(bound_wid)
+                if wid_str not in self.wormholes:
+                    raise ValueError(
+                        f"Active node {node_id!r} references missing bound_wormhole_id {wid_str!r}"
+                    )
+                wh_bound = self.wormholes[wid_str]
+                if wh_bound.target_node_id != node_id:
+                    raise ValueError(
+                        f"Active node {node_id!r} bound_wormhole_id {wid_str!r} targets {wh_bound.target_node_id!r} instead of {node_id!r}"
+                    )
+                if self._effective_wormhole_status(wh_bound) == "revoked":
+                    raise ValueError(
+                        f"Active node {node_id!r} bound to revoked wormhole {wid_str!r}"
+                    )
 
         for records, source, target in (
             (self.forest.local_implication_edges, "stronger_node_id", "weaker_node_id"),
@@ -1086,6 +1390,14 @@ class GlobalTheoryState:
             src_nd = self.nodes[wh.source_node_id]
             tgt_nd = self.nodes[wh.target_node_id]
             if wh.epistemic_status == "validated":
+                if self._effective_wormhole_status(wh) != "validated":
+                    raise ValueError(
+                        f"Wormhole {wid!r} claims validated status while a component in composed_from_ids={wh.composed_from_ids!r} is stale or revoked"
+                    )
+                if bool((wh.structure_mapping or {}).get("unresolved_upstream_guard", False)):
+                    raise ValueError(
+                        f"Wormhole {wid!r} cannot be validated with unresolved_upstream_guard"
+                    )
                 if src_nd.version != wh.source_node_version:
                     raise ValueError(
                         f"Validated wormhole {wid!r} source_node_version {wh.source_node_version} != live {src_nd.version}"
@@ -1177,6 +1489,44 @@ class GlobalTheoryState:
             )
         return wid
 
+    def _infer_wormhole_source_roles(
+        self,
+        src_nd: TheoryNode,
+        input_mapping: dict[str, Any] | None = None,
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        s_vars, canon_roles = canonical_node_source_roles(src_nd)
+        if s_vars:
+            return s_vars, canon_roles
+        # Relay node fallback: check incoming wormhole targeting `src_nd` or `src_nd.feature_role_map`
+        in_wid = src_nd.metadata.get("bound_wormhole_id")
+        in_wh = self.wormholes.get(str(in_wid)) if in_wid is not None else None
+        if in_wh is None:
+            for cand_wh in self.wormholes.values():
+                if cand_wh.target_node_id == src_nd.node_id and cand_wh.epistemic_status != "revoked":
+                    in_wh = cand_wh
+                    break
+        if in_wh is not None:
+            in_binds = in_wh.input_mapping.get("target_role_bindings") or in_wh.input_mapping.get("role_map") or {}
+            in_src_order = in_wh.input_mapping.get("source_variable_roles") or sorted(in_binds.keys())
+            relay_vars = tuple(dict.fromkeys(str(in_binds[k]) for k in in_src_order if k in in_binds))
+            if relay_vars:
+                return relay_vars, tuple(f"__r{idx}" for idx in range(len(relay_vars)))
+        if src_nd.feature_role_map:
+            f_vars = tuple(dict.fromkeys(str(v) for v in src_nd.feature_role_map.values()))
+            return f_vars, tuple(f"__r{idx}" for idx in range(len(f_vars)))
+        if isinstance(input_mapping, dict):
+            explicit_src = input_mapping.get("source_variable_roles")
+            if isinstance(explicit_src, (list, tuple)) and explicit_src:
+                sv = tuple(str(x) for x in explicit_src)
+                return sv, tuple(f"__r{idx}" for idx in range(len(sv)))
+            rmap = input_mapping.get("role_map") or {}
+            sc = input_mapping.get("scales") or {}
+            sh = input_mapping.get("shifts") or {}
+            if not rmap and len(set(sc) | set(sh)) == 1:
+                only_var = str(next(iter(set(sc) | set(sh))))
+                return (only_var,), ("__r0",)
+        return (), ()
+
     def register_wormhole(
         self,
         edge: GeneralizedWormhole,
@@ -1184,7 +1534,7 @@ class GlobalTheoryState:
         sync_forest: bool = True,
         sync_peer_lists: bool = True,
     ) -> GeneralizedWormhole:
-        """Register or update a first-class `GeneralizedWormhole` in `self.wormholes` (`U1.1`)."""
+        """Register or update a first-class `GeneralizedWormhole` in `self.wormholes` (`U1.1` / `G1` / `G2`)."""
         stored = GeneralizedWormhole.from_dict(edge.to_dict())
         if stored.source_node_id not in self.nodes:
             raise ValueError(f"Unknown wormhole source_node_id {stored.source_node_id!r}")
@@ -1192,7 +1542,58 @@ class GlobalTheoryState:
             raise ValueError(f"Unknown wormhole target_node_id {stored.target_node_id!r}")
         src_nd = self.nodes[stored.source_node_id]
         tgt_nd = self.nodes[stored.target_node_id]
+        for comp_id in stored.composed_from_ids:
+            if comp_id == stored.wormhole_id or comp_id not in self.wormholes:
+                raise ValueError(f"Unknown or self-referential composed_from_id {comp_id!r}")
+
+        # Canonicalize input_mapping against `src_nd`'s AST variable order (`G1` + `G2` implicit scale normalization)
+        s_vars, canon_roles = self._infer_wormhole_source_roles(src_nd, stored.input_mapping)
+        if s_vars:
+            donor_to_tgt, canon_to_tgt, donor_sc, donor_sh = resolve_canonical_wormhole_bindings(
+                s_vars,
+                canon_roles,
+                stored.input_mapping,
+                source_feature_map=src_nd.feature_role_map,
+                node_id=stored.target_node_id,
+            )
+            orig_rmap = stored.input_mapping.get("role_map") or {}
+            uses_canon_keys = bool(orig_rmap) and all(str(k) in canon_roles for k in orig_rmap.keys())
+            norm_rmap = (
+                dict(sorted(canon_to_tgt.items(), key=lambda kv: kv[0]))
+                if uses_canon_keys
+                else dict(sorted(donor_to_tgt.items(), key=lambda kv: kv[0]))
+            )
+            key_for_sv = {sv: (cr if uses_canon_keys else sv) for sv, cr in zip(s_vars, canon_roles)}
+            norm_scales = {
+                key_for_sv[sv]: float(donor_sc[sv])
+                for sv in sorted(s_vars, key=lambda v: key_for_sv[v])
+                if abs(float(donor_sc[sv]) - 1.0) > 1e-12
+            }
+            norm_shifts = {
+                key_for_sv[sv]: float(donor_sh[sv])
+                for sv in sorted(s_vars, key=lambda v: key_for_sv[v])
+                if abs(float(donor_sh[sv])) > 1e-12
+            }
+            stored = replace(
+                stored,
+                input_mapping={
+                    "role_map": norm_rmap,
+                    "scales": norm_scales,
+                    "shifts": norm_shifts,
+                    "source_variable_roles": list(s_vars),
+                    "target_role_bindings": dict(sorted(donor_to_tgt.items(), key=lambda kv: kv[0])),
+                },
+            )
+
         if stored.epistemic_status == "validated":
+            if self._effective_wormhole_status(stored) != "validated":
+                raise ValueError(
+                    f"Cannot register validated wormhole {stored.wormhole_id!r}: component in {stored.composed_from_ids!r} is not validated"
+                )
+            if bool((stored.structure_mapping or {}).get("unresolved_upstream_guard", False)):
+                raise ValueError(
+                    f"Cannot register validated wormhole {stored.wormhole_id!r} with unresolved_upstream_guard"
+                )
             if src_nd.version != stored.source_node_version:
                 raise ValueError(
                     f"Cannot register validated wormhole {stored.wormhole_id!r}: source version {stored.source_node_version} != {src_nd.version}"
@@ -1201,11 +1602,10 @@ class GlobalTheoryState:
                 raise ValueError(
                     f"Cannot register validated wormhole {stored.wormhole_id!r}: target {stored.target_node_id!r} version/status mismatch"
                 )
-        for comp_id in stored.composed_from_ids:
-            if comp_id == stored.wormhole_id or comp_id not in self.wormholes:
-                raise ValueError(f"Unknown or self-referential composed_from_id {comp_id!r}")
 
         self.wormholes[stored.wormhole_id] = stored
+        self._cascade_wormhole_dependencies()
+        stored = self.wormholes[stored.wormhole_id]
         if sync_peer_lists and stored.epistemic_status != "revoked":
             if stored.target_node_id not in src_nd.wormhole_peer_ids:
                 src_nd.wormhole_peer_ids.append(stored.target_node_id)
@@ -1265,12 +1665,14 @@ class GlobalTheoryState:
         new_wormhole_id: str | None = None,
         sync_forest: bool = True,
     ) -> GeneralizedWormhole:
-        """Compose 2-hop wormhole `A -> B -> C` via `.wormhole_forest.compose_wormhole_chain` (`e_total = L_bc*e_ab + e_bc`)."""
+        """Compose 2-hop wormhole `A -> B -> C` with canonical binding normalization & guard pullback (`G2`)."""
         if w_ab_id not in self.wormholes or w_bc_id not in self.wormholes:
             raise KeyError(f"Cannot compose unknown wormhole IDs: {w_ab_id!r}, {w_bc_id!r}")
         w_ab = self.wormholes[w_ab_id]
         w_bc = self.wormholes[w_bc_id]
-        if w_ab.epistemic_status == "revoked" or w_bc.epistemic_status == "revoked":
+        eff_ab = self._effective_wormhole_status(w_ab)
+        eff_bc = self._effective_wormhole_status(w_bc)
+        if eff_ab == "revoked" or eff_bc == "revoked":
             raise ValueError("Cannot compose revoked GeneralizedWormhole edges")
         if w_ab.target_node_id != w_bc.source_node_id:
             raise ValueError(
@@ -1297,35 +1699,73 @@ class GlobalTheoryState:
             target_tolerance=float(target_tolerance),
         )
 
-        rmap_ab = w_ab.input_mapping.get("role_map") or {}
-        sc_ab = w_ab.input_mapping.get("scales") or {}
-        sh_ab = w_ab.input_mapping.get("shifts") or {}
-        rmap_bc = w_bc.input_mapping.get("role_map") or {}
-        sc_bc = w_bc.input_mapping.get("scales") or {}
-        sh_bc = w_bc.input_mapping.get("shifts") or {}
+        node_a = self.nodes[w_ab.source_node_id]
+        node_b = self.nodes[w_ab.target_node_id]
+        tgt_nd = self.nodes[w_bc.target_node_id]
 
-        # Let node_B's feature_role_map bridge `B` abstract roles (`__r0`) <-> `B` physical columns if needed!
-        node_b = self.nodes.get(w_ab.target_node_id)
-        b_feat_to_role: dict[str, str] = {}
-        if node_b is not None:
-            for r_b, f_b in node_b.feature_role_map.items():
-                b_feat_to_role[str(f_b)] = str(r_b)
+        # Normalize hop 1 (`A -> B`) and hop 2 (`B -> C`) bindings explicitly before composing (`G2`)
+        s_vars_a, canon_roles_a = self._infer_wormhole_source_roles(node_a, w_ab.input_mapping)
+        if not s_vars_a:
+            raise ValueError(f"Cannot compose wormhole chain from {node_a.node_id!r}: empty source variable roles")
+        d_ab, _, sc_ab, sh_ab = resolve_canonical_wormhole_bindings(
+            s_vars_a,
+            canon_roles_a,
+            w_ab.input_mapping,
+            source_feature_map=node_a.feature_role_map,
+            node_id=node_b.node_id,
+        )
 
+        s_vars_b, canon_roles_b = self._infer_wormhole_source_roles(node_b, w_bc.input_mapping)
+        if not s_vars_b:
+            s_vars_b = tuple(dict.fromkeys(d_ab.values()))
+            canon_roles_b = tuple(f"__r{idx}" for idx in range(len(s_vars_b)))
+        d_bc, _, sc_bc, sh_bc = resolve_canonical_wormhole_bindings(
+            s_vars_b,
+            canon_roles_b,
+            w_bc.input_mapping,
+            source_feature_map=node_b.feature_role_map,
+            node_id=tgt_nd.node_id,
+        )
+
+        # Build `B`-feature -> `(C-feature, scale_bc, shift_bc)` lookup (including `node_b.feature_role_map` aliases)
+        b_to_c_affine: dict[str, tuple[str, float, float]] = {}
+        for sv_b in s_vars_b:
+            b_to_c_affine[sv_b] = (d_bc[sv_b], float(sc_bc[sv_b]), float(sh_bc[sv_b]))
+        for role_b, feat_b in node_b.feature_role_map.items():
+            rb_s, fb_s = str(role_b), str(feat_b)
+            if rb_s in b_to_c_affine and fb_s not in b_to_c_affine:
+                b_to_c_affine[fb_s] = b_to_c_affine[rb_s]
+            elif fb_s in b_to_c_affine and rb_s not in b_to_c_affine:
+                b_to_c_affine[rb_s] = b_to_c_affine[fb_s]
+
+        # Compose `I_AC = I_AB ∘ I_BC`
+        uses_canon_a = bool(w_ab.input_mapping.get("role_map")) and all(
+            str(k) in canon_roles_a for k in (w_ab.input_mapping.get("role_map") or {}).keys()
+        )
         composed_rmap: dict[str, str] = {}
         composed_scales: dict[str, float] = {}
         composed_shifts: dict[str, float] = {}
-        for r_a, b_col in rmap_ab.items():
-            b_key = str(b_col)
-            lookup_bc = b_key if b_key in rmap_bc else b_feat_to_role.get(b_key, b_key)
-            c_col = str(rmap_bc.get(lookup_bc, b_key))
-            s_1 = float(sc_ab.get(r_a, sc_ab.get(b_key, 1.0)))
-            t_1 = float(sh_ab.get(r_a, sh_ab.get(b_key, 0.0)))
-            s_2 = float(sc_bc.get(lookup_bc, sc_bc.get(c_col, 1.0)))
-            t_2 = float(sh_bc.get(lookup_bc, sh_bc.get(c_col, 0.0)))
-            composed_rmap[str(r_a)] = c_col
-            composed_scales[str(r_a)] = s_1 * s_2
-            composed_shifts[str(r_a)] = s_1 * t_2 + t_1
+        composed_tgt_binds: dict[str, str] = {}
+        for sv_a, cr_a in zip(s_vars_a, canon_roles_a):
+            b_col = d_ab[sv_a]
+            if b_col not in b_to_c_affine:
+                raise ValueError(
+                    f"Cannot compose {w_ab_id} -> {w_bc_id}: intermediate coordinate {b_col!r} unmapped in {b_to_c_affine!r}"
+                )
+            c_col, s_2, t_2 = b_to_c_affine[b_col]
+            s_1 = float(sc_ab[sv_a])
+            t_1 = float(sh_ab[sv_a])
+            out_key = cr_a if uses_canon_a else sv_a
+            composed_rmap[out_key] = c_col
+            composed_tgt_binds[sv_a] = c_col
+            s_tot = s_1 * s_2
+            t_tot = s_1 * t_2 + t_1
+            if abs(s_tot - 1.0) > 1e-12:
+                composed_scales[out_key] = s_tot
+            if abs(t_tot) > 1e-12:
+                composed_shifts[out_key] = t_tot
 
+        # Compose `O_AC = O_BC ∘ O_AB`
         sy_ab = float(w_ab.output_mapping.get("scale", 1.0))
         ty_ab = float(w_ab.output_mapping.get("shift", 0.0))
         sy_bc = float(w_bc.output_mapping.get("scale", 1.0))
@@ -1333,23 +1773,51 @@ class GlobalTheoryState:
         composed_sy = sy_bc * sy_ab
         composed_ty = sy_bc * ty_ab + ty_bc
 
+        # Pull back upstream guards (`node_a.scope_guard` via I_AB -> B, union `w_ab.applicability_guard` & `node_b.scope_guard`, then via I_BC -> C)
+        a_to_b_affine: dict[str, tuple[str, float, float]] = {
+            sv_a: (d_ab[sv_a], float(sc_ab[sv_a]), float(sh_ab[sv_a])) for sv_a in s_vars_a
+        }
+        for r_a, f_a in node_a.feature_role_map.items():
+            if str(r_a) in a_to_b_affine and str(f_a) not in a_to_b_affine:
+                a_to_b_affine[str(f_a)] = a_to_b_affine[str(r_a)]
+        pulled_from_a, ok_a = pullback_scope_guard_affine(list(node_a.scope_guard), a_to_b_affine)
+        upstream_b_guards = [*pulled_from_a, *deepcopy(w_ab.applicability_guard), *deepcopy(node_b.scope_guard)]
+        pulled_to_c, ok_b = pullback_scope_guard_affine(upstream_b_guards, b_to_c_affine)
+        guard_pullback_exact = ok_a and ok_b
+
+        combined_guards: list[dict[str, Any]] = []
+        seen_guard_hashes: set[str] = set()
+        for g_rule in [*pulled_to_c, *deepcopy(w_bc.applicability_guard)]:
+            gh = canonical_json_hash(g_rule)
+            if gh not in seen_guard_hashes:
+                seen_guard_hashes.add(gh)
+                combined_guards.append(g_rule)
+        if not guard_pullback_exact:
+            combined_guards.append({"field": "__unresolved_upstream_guard__", "op": "==", "value": None})
+
         lip_ab = float(w_ab.preservation_contract["lipschitz_factor"])
         lip_bc = float(w_bc.preservation_contract["lipschitz_factor"])
         e_total = float(chain_report["cumulative_error_budget"])
         within_tol = bool(chain_report["within_tolerance"])
         eff_tier = str(chain_report["effective_permission_tier"])
-        if not within_tol:
+        if not within_tol or not guard_pullback_exact:
             eff_tier = "bounded_trial"
 
-        donor_rows = int(w_ab.preservation_contract.get("donor_support_rows", 0)) + int(
-            w_bc.preservation_contract.get("donor_support_rows", 0)
+        donor_rows = max(
+            int(w_ab.preservation_contract.get("donor_support_rows", 0)),
+            int(w_bc.preservation_contract.get("donor_support_rows", 0)),
         )
-        src_nd = self.nodes[w_ab.source_node_id]
-        tgt_nd = self.nodes[w_bc.target_node_id]
-        both_val = w_ab.epistemic_status == "validated" and w_bc.epistemic_status == "validated"
+        both_val = eff_ab == "validated" and eff_bc == "validated"
         status = (
             "validated"
-            if (within_tol and both_val and src_nd.version == w_ab.source_node_version and tgt_nd.version == w_bc.target_node_version and tgt_nd.epistemic_status == "active")
+            if (
+                within_tol
+                and guard_pullback_exact
+                and both_val
+                and node_a.version == w_ab.source_node_version
+                and tgt_nd.version == w_bc.target_node_version
+                and tgt_nd.epistemic_status == "active"
+            )
             else "candidate"
         )
         wid_out = new_wormhole_id or f"wh_chain:{w_ab.source_node_id}->{w_ab.target_node_id}->{w_bc.target_node_id}"
@@ -1357,17 +1825,32 @@ class GlobalTheoryState:
             wormhole_id=wid_out,
             version=1,
             source_node_id=w_ab.source_node_id,
-            source_node_version=src_nd.version if status == "validated" else w_ab.source_node_version,
+            source_node_version=node_a.version if status == "validated" else w_ab.source_node_version,
             target_node_id=w_bc.target_node_id,
             target_node_version=tgt_nd.version if status == "validated" else w_bc.target_node_version,
             morphism_kind="composed_chain",
-            input_mapping={"role_map": composed_rmap, "scales": composed_scales, "shifts": composed_shifts},
+            input_mapping={
+                "role_map": composed_rmap,
+                "scales": composed_scales,
+                "shifts": composed_shifts,
+                "source_variable_roles": list(s_vars_a),
+                "target_role_bindings": composed_tgt_binds,
+            },
             output_mapping={"scale": composed_sy, "shift": composed_ty},
             structure_mapping={
                 "via_intermediate_node_id": w_ab.target_node_id,
                 "chain_report": chain_report,
+                "component_digests": {
+                    w_ab_id: w_ab.semantic_digest(),
+                    w_bc_id: w_bc.semantic_digest(),
+                },
+                **(
+                    {"unresolved_upstream_guard": True}
+                    if not guard_pullback_exact
+                    else {}
+                ),
             },
-            applicability_guard=deepcopy(w_bc.applicability_guard),
+            applicability_guard=combined_guards,
             preservation_contract={
                 "hop_error_budget": e_total,
                 "lipschitz_factor": max(1.0, lip_ab * lip_bc),
@@ -1404,6 +1887,47 @@ class GlobalTheoryState:
     def total_mdl_bits(self) -> float:
         return float(sum(self.nodes[nid].mdl_bits() for nid in sorted(self.nodes.keys())))
 
+    def effective_graph_mdl_bits(self) -> float:
+        """Action-invariant state-pure graph MDL (`G5` / `P1-02`): counts shared donor laws once and wormholes as morphism bindings."""
+        total = 0.0
+        for nid in sorted(self.nodes.keys()):
+            nd = self.nodes[nid]
+            if nd.epistemic_status != "active":
+                total += nd.mdl_bits()
+                continue
+            b_wid = nd.metadata.get("bound_wormhole_id")
+            wh = self.wormholes.get(str(b_wid)) if b_wid is not None else None
+            if (
+                wh is not None
+                and wh.target_node_id == nd.node_id
+                and self._effective_wormhole_status(wh) != "revoked"
+                and wh.source_node_id in self.nodes
+                and self.nodes[wh.source_node_id].epistemic_status == "active"
+            ):
+                if nd.metadata.get("wormhole_sync_donor"):
+                    total += wh.mdl_bits()
+                else:
+                    # Calibrated target parameters on shared donor skeleton: pay morphism + free target weights once
+                    sym = nd.metadata.get("symbolic_mechanism")
+                    if isinstance(sym, dict) and sym.get("expression"):
+                        mech = SymbolicMechanism.from_dict(sym)
+                        constraints = mech.parameter_constraints or {}
+                        param_bits = 0.0
+                        for pname in (*mech.linear_parameters, *mech.nonlinear_parameters):
+                            bounds = constraints.get(pname)
+                            if bounds is not None and bounds[0] == bounds[1]:
+                                continue
+                            pval = mech.parameter_values.get(pname)
+                            if pval is not None:
+                                param_bits += float(TheoryNode("_w", "_", "mid_mechanism", "", weights=[float(pval)]).mdl_bits() - 2.0)
+                        total += wh.mdl_bits() + max(0.0, param_bits)
+                    else:
+                        w_only = TheoryNode("_w", "_", "mid_mechanism", "", weights=list(nd.weights)).mdl_bits() - 2.0
+                        total += wh.mdl_bits() + max(0.0, w_only)
+            else:
+                total += nd.mdl_bits()
+        return float(total)
+
     def routing_candidates_for_domain(self, domain: str) -> list[TheoryNode]:
         """Return active nodes eligible to route/predict in `domain` (local domain + mapped global principles)."""
         candidates: list[TheoryNode] = []
@@ -1436,25 +1960,49 @@ class GlobalTheoryState:
             node for node in self.routing_candidates_for_domain(domain)
             if not node.metadata.get("is_router_only", False) and (
                 node.basis_terms or node.metadata.get("symbolic_mechanism") or node.metadata.get("structural_equations")
-                or "invalid_structural_equations" in node.metadata
+                or "invalid_structural_equations" in node.metadata or "bound_wormhole_id" in node.metadata
             )
         ]
 
     def _resolve_node_wormhole_binding(
-        self, node: TheoryNode
+        self,
+        node: TheoryNode,
+        *,
+        strict: bool = False,
     ) -> tuple[GeneralizedWormhole | None, dict[str, Any] | None, dict[str, Any] | None]:
         wid = node.metadata.get("bound_wormhole_id")
-        wh = self.wormholes.get(str(wid)) if wid is not None else None
-        if wid is not None and wh is not None:
+        if wid is not None:
+            wid_str = str(wid)
+            wh = self.wormholes.get(wid_str)
+            if wh is None:
+                if strict:
+                    raise ValueError(
+                        f"Node {node.node_id!r} references missing bound_wormhole_id {wid_str!r}"
+                    )
+                return None, None, None
+            if wh.target_node_id != node.node_id:
+                if strict:
+                    raise ValueError(
+                        f"Node {node.node_id!r} bound to wormhole {wid_str!r} whose target_node_id is {wh.target_node_id!r}"
+                    )
+                return None, None, None
+            if strict and self._effective_wormhole_status(wh) == "revoked":
+                raise ValueError(
+                    f"Bound GeneralizedWormhole {wid_str!r} on {node.node_id!r} (or a composed component) is revoked"
+                )
             return wh, wh.input_mapping, wh.output_mapping
         return None, node.metadata.get("wormhole_input_mapping"), node.metadata.get("wormhole_output_mapping")
 
     def node_routing_digest(self, node: TheoryNode) -> str:
         equations = node.metadata.get("invalid_structural_equations", node.metadata.get("structural_equations"))
-        wh, wh_in, wh_out = self._resolve_node_wormhole_binding(node)
+        wid = node.metadata.get("bound_wormhole_id")
+        wh, wh_in, wh_out = self._resolve_node_wormhole_binding(node, strict=False)
         extra_wh: dict[str, Any] = {}
-        if wh is not None:
+        if wid is not None and wh is None:
+            extra_wh["invalid_bound_wormhole_id"] = str(wid)
+        elif wh is not None:
             extra_wh["bound_wormhole_digest"] = wh.semantic_digest()
+            extra_wh["effective_wormhole_status"] = self._effective_wormhole_status(wh)
             if node.metadata.get("wormhole_sync_donor") and wh.source_node_id in self.nodes:
                 src = self.nodes[wh.source_node_id]
                 extra_wh["bound_donor_state"] = {
@@ -1597,9 +2145,7 @@ class GlobalTheoryState:
     ) -> tuple[np.ndarray, np.ndarray]:
         if node.node_id in active_path or node.epistemic_status in _INACTIVE_NODE_STATUSES:
             raise ValueError(f"Invalid routing dependency on {node.node_id!r}")
-        wh, _, _ = self._resolve_node_wormhole_binding(node)
-        if wh is not None and wh.epistemic_status == "revoked":
-            return np.zeros(x_arr.shape[0], dtype=bool), np.zeros(x_arr.shape[0], dtype=bool)
+        wh, _, _ = self._resolve_node_wormhole_binding(node, strict=False)
         eff_guard = list(node.scope_guard)
         if wh is not None and wh.applicability_guard:
             eff_guard = [*eff_guard, *wh.applicability_guard]
@@ -1636,7 +2182,7 @@ class GlobalTheoryState:
         strict: bool = True,
         _evaluating: frozenset[str] = frozenset(),
     ) -> np.ndarray:
-        """Evaluate one `TheoryNode`'s prediction on `x_arr` (including wormhole morphisms, ancestors & Pearl `do()`)."""
+        """Evaluate one `TheoryNode`'s prediction on `x_arr` (including canonical wormhole morphisms & Pearl `do()`)."""
         if node.epistemic_status in _INACTIVE_NODE_STATUSES:
             raise ValueError(f"Inactive node {node.node_id!r} cannot execute")
         if node.node_id in _evaluating:
@@ -1646,41 +2192,99 @@ class GlobalTheoryState:
         if n_rows == 0:
             return np.zeros(0, dtype=float)
 
-        wh, wh_in, wh_out = self._resolve_node_wormhole_binding(node)
-        if wh is not None and wh.epistemic_status == "revoked":
-            raise ValueError(f"Bound GeneralizedWormhole {wh.wormhole_id!r} on {node.node_id!r} is revoked")
-
+        wh, wh_in, wh_out = self._resolve_node_wormhole_binding(node, strict=True)
         role_map = self._effective_role_map(node, domain)
-        if wh is not None and isinstance(wh.input_mapping.get("role_map"), dict):
-            role_map = {**role_map, **wh.input_mapping["role_map"]}
         work_x = x_arr
         work_names = tuple(feature_names)
 
         mech_node = node
-        donor_var_to_role: dict[str, str] | None = None
         if wh is not None and node.metadata.get("wormhole_sync_donor") and wh.source_node_id in self.nodes:
             src_candidate = self.nodes[wh.source_node_id]
             if src_candidate.epistemic_status == "active" and (
                 src_candidate.basis_terms or src_candidate.metadata.get("symbolic_mechanism")
             ):
                 mech_node = src_candidate
-                sym_src = src_candidate.metadata.get("symbolic_mechanism")
-                if sym_src is not None:
-                    m_src = sym_src if isinstance(sym_src, SymbolicMechanism) else SymbolicMechanism.from_dict(sym_src)
-                    p_src = set(m_src.linear_parameters) | set(m_src.nonlinear_parameters)
-                    s_vars = [v for v in extract_basis_variables([m_src.expression]) if v not in p_src]
-                else:
-                    s_vars, _, _ = canonicalize_basis_skeleton(src_candidate.basis_terms)
-                rmap_keys = list((wh.input_mapping.get("role_map") or {}).keys())
-                if len(s_vars) == len(rmap_keys):
-                    donor_var_to_role = dict(zip(s_vars, rmap_keys))
+
+        # Support optional explicit structural equations (`X -> M -> Y` under `do(M)` or `do(X)`)
+        scm_eqs = node.metadata.get("invalid_structural_equations", node.metadata.get("structural_equations"))
+
+        # Resolve canonical AST-ordered wormhole bindings (`G1`: zero dict-order dependence, fail-closed on ambiguity)
+        canonical_binding_spec: tuple[dict[str, str], dict[str, str], dict[str, float], dict[str, float]] | None = None
+        ref_src_node = (
+            self.nodes[wh.source_node_id]
+            if (wh is not None and wh.source_node_id in self.nodes)
+            else mech_node
+        )
+        s_vars_m: tuple[str, ...] = ()
+        canon_roles_m: tuple[str, ...] = ()
+        if wh_in is not None and scm_eqs is None:
+            s_vars_m, canon_roles_m = self._infer_wormhole_source_roles(ref_src_node, wh_in)
+            if not s_vars_m:
+                s_vars_m, canon_roles_m = canonical_node_source_roles(mech_node)
+            if s_vars_m:
+                canonical_binding_spec = resolve_canonical_wormhole_bindings(
+                    s_vars_m,
+                    canon_roles_m,
+                    wh_in,
+                    source_feature_map=ref_src_node.feature_role_map,
+                    node_id=node.node_id,
+                )
+
+        # If `ref_src_node` itself executes through a wormhole morphism, evaluate sequentially through `ref_src_node`!
+        if (
+            wh is not None
+            and node.metadata.get("wormhole_sync_donor")
+            and ref_src_node.node_id != node.node_id
+            and ("bound_wormhole_id" in ref_src_node.metadata or "wormhole_input_mapping" in ref_src_node.metadata)
+            and canonical_binding_spec is not None
+            and scm_eqs is None
+        ):
+            env_seq = build_feature_env(work_names, work_x, role_map)
+            d_to_tgt, _, d_scales, d_shifts = canonical_binding_spec
+            src_col_names: list[str] = []
+            src_cols: list[np.ndarray] = []
+            for d_var in s_vars_m:
+                tgt_feat = d_to_tgt[d_var]
+                if tgt_feat not in env_seq:
+                    raise KeyError(f"Wormhole role {d_var!r} maps to missing feature {tgt_feat!r} on {node.node_id!r}")
+                z_col = _require_finite(
+                    float(d_scales[d_var]) * np.asarray(env_seq[tgt_feat], dtype=float) + float(d_shifts[d_var]),
+                    node.node_id,
+                )
+                pub_col = str(ref_src_node.feature_role_map.get(d_var, d_var))
+                src_col_names.append(pub_col)
+                src_cols.append(z_col)
+            z_mat_src = np.column_stack(src_cols) if src_cols else np.zeros((n_rows, 0), dtype=float)
+            out_seq = self.evaluate_single_node(
+                ref_src_node,
+                ref_src_node.domain,
+                tuple(src_col_names),
+                z_mat_src,
+                is_interventional=False,
+                strict=strict,
+                _evaluating=_evaluating,
+            )
+            if isinstance(wh_out, dict) and wh_out:
+                scale_y = float(wh_out.get("scale", 1.0))
+                shift_y = float(wh_out.get("shift", 0.0))
+                out_seq = scale_y * out_seq + shift_y
+            return _require_finite(out_seq, node.node_id)
 
         def evaluate_mechanism(env: dict[str, Any]) -> np.ndarray:
             eval_env = dict(env)
-            if donor_var_to_role:
-                for d_var, r_alias in donor_var_to_role.items():
-                    if r_alias in eval_env:
-                        eval_env[d_var] = eval_env[r_alias]
+            if canonical_binding_spec is not None:
+                d_to_tgt, _, d_scales, d_shifts = canonical_binding_spec
+                c_keys_by_sv = dict(zip(s_vars_m, canon_roles_m))
+                for d_var, tgt_feat in d_to_tgt.items():
+                    if tgt_feat not in env:
+                        raise KeyError(f"Wormhole role {d_var!r} maps to missing feature {tgt_feat!r} on {node.node_id!r}")
+                    z_vec = _require_finite(
+                        float(d_scales[d_var]) * np.asarray(env[tgt_feat], dtype=float) + float(d_shifts[d_var]),
+                        node.node_id,
+                    )
+                    eval_env[d_var] = z_vec
+                    if d_var in c_keys_by_sv:
+                        eval_env[c_keys_by_sv[d_var]] = z_vec
             symbolic = mech_node.metadata.get("symbolic_mechanism")
             if symbolic is not None:
                 mechanism = symbolic if isinstance(symbolic, SymbolicMechanism) else SymbolicMechanism.from_dict(symbolic)
@@ -1697,10 +2301,8 @@ class GlobalTheoryState:
             ]
             return np.column_stack(cols) @ np.asarray(mech_node.weights, dtype=float)
 
-        # Support optional explicit structural equations (`X -> M -> Y` under `do(M)` or `do(X)`)
-        scm_eqs = node.metadata.get("invalid_structural_equations", node.metadata.get("structural_equations"))
         env = build_feature_env(work_names, work_x, feature_role_map=role_map if scm_eqs is None else None)
-        if scm_eqs is None:
+        if scm_eqs is None and canonical_binding_spec is None:
             env = _apply_wormhole_input_mapping_to_env(env, wh_in, node.node_id)
         with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
             base_pred = None
@@ -2117,11 +2719,14 @@ class GlobalTheoryState:
         return snap
 
     def _snapshot_for_revision(self) -> dict[str, Any]:
-        return {
+        snap = {
             **self._structure_snapshot(),
             "obligations": {eid: obligation.to_dict() for eid, obligation in self.obligations.items()},
             "obligation_order": list(self.obligations),
         }
+        if self.active_query_ledger:
+            snap["active_query_ledger"] = deepcopy(self.active_query_ledger)
+        return snap
 
     def to_dict(self) -> dict[str, Any]:
         events = self.verification_receipts.events
@@ -2150,6 +2755,9 @@ class GlobalTheoryState:
             str(wid): GeneralizedWormhole.from_dict(raw_wormholes[wid])
             for wid in data.get("wormhole_order", raw_wormholes)
         }
+        raw_aq_ledger = data.get("active_query_ledger") or {}
+        if isinstance(raw_aq_ledger, dict) and raw_aq_ledger:
+            state.active_query_ledger = {str(k): deepcopy(v) for k, v in raw_aq_ledger.items()}
         state.obligations = {
             str(eid): ExplanationObligation.from_dict(obligations[eid])
             for eid in data.get("obligation_order", obligations)
@@ -2177,6 +2785,7 @@ class GlobalTheoryState:
 
     def restore(self, snapshot_data: dict[str, Any]) -> None:
         recovered = GlobalTheoryState.from_dict(snapshot_data)
+        merged_aq_ledger = {**recovered.active_query_ledger, **deepcopy(self.active_query_ledger)}
         bindings = dict(recovered.obligations)
         for evidence_id, live in self.obligations.items():
             from_snapshot = bindings.get(evidence_id)
@@ -2189,10 +2798,13 @@ class GlobalTheoryState:
             if live.ever_validated and live.first_validated_at is not None:
                 bindings[evidence_id].first_validated_at = live.first_validated_at
         self._apply_structure(recovered)
+        self.active_query_ledger = merged_aq_ledger
         self.obligations.update(bindings)
 
     def _restore_structure(self, structure_snapshot: dict[str, Any]) -> None:
+        preserved_aq = deepcopy(self.active_query_ledger)
         self._apply_structure(GlobalTheoryState.from_dict(structure_snapshot))
+        self.active_query_ledger = preserved_aq
 
     def _apply_structure(self, recovered: "GlobalTheoryState") -> None:
         vars(self.forest).update(vars(recovered.forest))
@@ -2206,6 +2818,7 @@ class GlobalTheoryState:
     def clone(self) -> "GlobalTheoryState":
         state = GlobalTheoryState.from_dict(self._snapshot_for_revision())
         state.verification_receipts = self.verification_receipts
+        state.active_query_ledger = self.active_query_ledger
         return state
 
     def transaction(self) -> RevisionTransaction:

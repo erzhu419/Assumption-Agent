@@ -46,6 +46,7 @@ from .m11_benchmark_worlds import (
     _make_probe,
     assert_world_zero_leakage,
     build_blind_multiworld_suite,
+    evaluate_theory_on_world,
 )
 from .m11_contracts import (
     EvaluationProbe,
@@ -67,11 +68,15 @@ from .m12_replay_kernel import (
     ExactCounterfactualReplayKernel,
     RevisionTrajectoryStep,
     TrajectoryRecorder,
+    _deserialize_rng_state_json,
+    _serialize_rng_state_json,
     build_single_action_replay_config,
     configure_single_action_engine,
     compute_decision_state_digest,
     compute_evidence_prefix_digest,
     execute_single_action_counterfactual,
+    extract_dynamic_decision_context,
+    extract_engine_replay_config,
 )
 
 
@@ -351,6 +356,67 @@ def _fit_l2_ridge(psi: np.ndarray, y_target: np.ndarray, l2_reg: float = 1.0) ->
     return np.linalg.solve(psi.T @ psi + reg_mat, psi.T @ y_target)
 
 
+def _fit_l2_quasi_poisson_irls(
+    psi: np.ndarray,
+    y_nonneg: np.ndarray,
+    *,
+    l2_reg: float = 1.0,
+    max_iter: int = 30,
+) -> np.ndarray:
+    """Fit nonnegative Quasi-Poisson IRLS (`mu = exp(psi @ w)`) over ALL attempts including `V = 0` (`P1-04`).
+
+    Minimizes strictly convex Bregman loss `sum_i (exp(eta_i) - y_i * eta_i) + 0.5 * l2_reg * ||w[:-1]||_2^2`
+    with an UNPENALIZED intercept `w[-1]` (`reg_mat[-1, -1] = 0.0`). First-order optimality guarantees
+    exact arithmetic mean conservation `(1/N) * sum_i exp(psi_i @ w) == mean(y_nonneg)` (e.g., `50xV9 + 50xV0 -> 4.5`
+    to machine precision, zero `exp(E[log1p(V)]) - 1` Jensen distortion, and strict nonnegativity everywhere).
+    """
+    n, d = psi.shape
+    if n == 0:
+        return np.zeros(d, dtype=float)
+    y_clean = np.maximum(0.0, np.asarray(y_nonneg, dtype=float))
+    mean_y = float(np.mean(y_clean))
+    w = np.zeros(d, dtype=float)
+    if mean_y <= 1e-12:
+        w[-1] = -25.0
+        return w
+
+    w[-1] = math.log(mean_y)
+    reg_mat = l2_reg * np.eye(d, dtype=float)
+    reg_mat[-1, -1] = 0.0  # unpenalized intercept preserves exact unconditional arithmetic mean!
+
+    def _obj(w_vec: np.ndarray) -> float:
+        eta_v = np.clip(psi @ w_vec, -25.0, 12.0)
+        mu_v = np.exp(eta_v)
+        return float(np.sum(mu_v - y_clean * eta_v) + 0.5 * float(w_vec[:-1] @ (l2_reg * w_vec[:-1])))
+
+    curr_loss = _obj(w)
+    for _ in range(max_iter):
+        eta = np.clip(psi @ w, -25.0, 12.0)
+        mu = np.exp(eta)
+        grad = psi.T @ (mu - y_clean) + reg_mat @ w
+        if float(np.max(np.abs(grad))) < 1e-9:
+            break
+        w_diag = np.maximum(mu, 1e-6)
+        hess = (psi.T * w_diag[None, :]) @ psi + reg_mat + 1e-9 * np.eye(d, dtype=float)
+        raw_step = np.linalg.solve(hess, grad)
+        # Backtracking line search ensures monotone Bregman descent
+        alpha = 1.0
+        accepted = False
+        while alpha >= 1e-4:
+            cand_w = w - alpha * raw_step
+            cand_w[-1] = float(np.clip(cand_w[-1], -25.0, 12.0))
+            cand_loss = _obj(cand_w)
+            if cand_loss <= curr_loss + 1e-12:
+                w = cand_w
+                curr_loss = cand_loss
+                accepted = True
+                break
+            alpha *= 0.5
+        if not accepted or float(np.max(np.abs(alpha * raw_step))) < 1e-8:
+            break
+    return w
+
+
 def compute_file_bytes_sha256(path: str | Path) -> str:
     """Exact raw-file byte SHA-256 (distinct from `canonical_weights_sha256`)."""
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -405,6 +471,52 @@ def generate_proposals_for_family(
     raise ValueError(f"Unknown operator family {family!r}")
 
 
+def _prepare_post_intake_decision_view(
+    engine: DialecticalRevisionEngine,
+    theory: GlobalTheoryState,
+    obs: WorldObservation,
+) -> tuple[str, GlobalTheoryState, WorldObservation, Any, ConflictDiagnosis, RevisionBlanketResult]:
+    """Construct unified post-intake `DecisionView` (`G6` / `P1-03`) matching `hegel_step` 30/30 bit-for-bit.
+
+    Preserves true pre-intake `pre_transition_theory_sha256` separately while computing `initial_obligation`,
+    `diagnosis`, and `blanket` on a post-intake clone (`append_observation(obs)` applied once, zero mutation
+    to `theory` or `theory.verification_receipts`).
+    """
+    pre_sha = theory.theory_sha256()
+    if hasattr(engine, "prepare_revision_context"):
+        # Clone first with isolated receipt store so dataset inspection adds zero phantom receipts to `theory`
+        work_base = theory.clone()
+        work_base.verification_receipts = type(theory.verification_receipts)()
+        ctx = engine.prepare_revision_context(work_base, obs)
+        if isinstance(ctx, dict):
+            post_th = ctx["post_intake_theory"]
+            init_obl = ctx["initial_obligation"]
+            diag = ctx["diagnosis"]
+            blanket = ctx["blanket"]
+            pre_sha = str(ctx.get("pre_transition_theory_sha256", pre_sha))
+        else:
+            post_th = getattr(ctx, "post_intake_theory")
+            init_obl = getattr(ctx, "initial_obligation")
+            diag = getattr(ctx, "diagnosis")
+            blanket = getattr(ctx, "blanket")
+            pre_sha = str(getattr(ctx, "pre_transition_theory_sha256", pre_sha))
+        obs_bound = post_th.obligations[obs.evidence_id].observation if obs.evidence_id in post_th.obligations else obs
+        return pre_sha, post_th, obs_bound, init_obl, diag, blanket
+
+    post_th = theory.clone()
+    post_th.verification_receipts = type(theory.verification_receipts)()
+    obs_bound = post_th.append_observation(obs).observation
+    init_obl = post_th.explain_obligation(obs_bound, update_ledger=False, step_index=obs_bound.step_index)
+    diag = ContradictionEngine.diagnose(post_th, obs_bound, prediction=init_obl.prediction_result)
+    blanket = DynamicRevisionBlanket.discover_blanket(
+        post_th,
+        obs_bound,
+        explanation_path=diag.explanation_path,
+        diagnosis=diag,
+    )
+    return pre_sha, post_th, obs_bound, init_obl, diag, blanket
+
+
 def collect_policy_training_dataset(
     train_worlds: list[Any],
     *,
@@ -413,7 +525,8 @@ def collect_policy_training_dataset(
     verifier_version: str = DEFAULT_VERIFIER_VERSION,
     engine_kwargs: dict[str, Any] | None = None,
 ) -> tuple[list[CounterfactualDecisionSnapshot], list[RevisionTrajectoryStep], ExactCounterfactualReplayKernel]:
-    """Collect conflict-free M12.0–M12.1 branching trajectories & decision snapshots strictly from `train_worlds`."""
+    """Collect conflict-free M12.0–M12.1 branching trajectories & post-intake `DecisionView` snapshots (`G6`)."""
+    t_collect0 = time.perf_counter()
     recorder = TrajectoryRecorder(
         jsonl_path=jsonl_path,
         verifier_version=verifier_version,
@@ -421,6 +534,11 @@ def collect_policy_training_dataset(
     )
     snapshots: list[CounterfactualDecisionSnapshot] = []
     extra_eng_kwargs = dict(engine_kwargs or {})
+
+    total_collect_explain_calls = 0
+    total_collect_cand_evals = 0
+    total_collect_active_queries = 0
+    total_collect_active_rows = 0
 
     for world_idx, world in enumerate(train_worlds):
         w_id = str(getattr(world, "world_id", f"train_world_{world_idx:02d}"))
@@ -438,62 +556,80 @@ def collect_policy_training_dataset(
 
         for obs in observations:
             pre_clone = theory.clone()
-            init_obl = pre_clone.explain_obligation(obs, update_ledger=False, step_index=obs.step_index)
-            init_rmse = init_obl.residual_rmse if init_obl.execution_status == "VALID_IN_SCOPE" else float("inf")
-            diag = ContradictionEngine.diagnose(pre_clone, obs, prediction=init_obl.prediction_result)
-            pre_blanket = DynamicRevisionBlanket.discover_blanket(
+            pre_dyn_ctx = extract_dynamic_decision_context(primary_engine, pre_clone)
+            pre_dec_dig = compute_decision_state_digest(
                 pre_clone,
                 obs,
-                explanation_path=diag.explanation_path,
-                diagnosis=diag,
+                extra_decision_context=pre_dyn_ctx,
             )
+            pref_dig = compute_evidence_prefix_digest(pre_clone, obs)
+
+            # Build unified post-intake `DecisionView` (`G6` / `P1-03`): matches online `_guided_collect_all_proposals`!
+            pre_sha, post_intake_th, obs_bound, init_obl, diag, post_blanket = _prepare_post_intake_decision_view(
+                primary_engine,
+                pre_clone,
+                obs,
+            )
+            total_collect_explain_calls += sum(
+                1 for e in post_intake_th.verification_receipts.events if e["kind"] == "explain_obligation"
+            )
+            init_rmse = init_obl.residual_rmse if init_obl.execution_status == "VALID_IN_SCOPE" else float("inf")
 
             is_contradiction = (
-                (not math.isfinite(init_rmse) or init_rmse > obs.tolerance)
+                (not math.isfinite(init_rmse) or init_rmse > obs_bound.tolerance)
                 and not (diag.conflict_kind == "noise_only" and bool(diag.explanation_path))
             )
 
             # Advance primary exhaustive trajectory (`config_digest` binds full action space -> zero key collision!)
-            recorder.run_step(primary_engine, theory, obs, is_counterfactual_branch=False)
+            ev_prim_start = len(theory.verification_receipts.events)
+            pre_prim_aq_rows = int(theory.active_query_rows_used()) if hasattr(theory, "active_query_rows_used") else 0
+            prim_rep = recorder.run_step(primary_engine, theory, obs, is_counterfactual_branch=False)
+            prim_events = theory.verification_receipts.events[ev_prim_start:]
+            total_collect_explain_calls += sum(1 for e in prim_events if e["kind"] == "explain_obligation")
+            total_collect_cand_evals += sum(1 for e in prim_events if e["kind"] == "candidate_eval")
+            total_collect_active_queries += int(getattr(prim_rep, "queries_used", prim_rep.active_queries_issued))
+            post_prim_aq_rows = int(theory.active_query_rows_used()) if hasattr(theory, "active_query_rows_used") else 0
+            total_collect_active_rows += max(
+                0,
+                post_prim_aq_rows - pre_prim_aq_rows,
+                sum(int((e.get("details") or {}).get("compared_rows", e.get("compared_rows", 0))) for e in prim_events if e["kind"] == "active_query"),
+            )
 
             if is_contradiction and snap_count < max_snapshots_per_world:
                 snap_count += 1
                 phi_vec = extract_policy_state_features(
-                    pre_clone,
-                    obs,
+                    post_intake_th,
+                    obs_bound,
                     diag,
-                    pre_blanket,
+                    post_blanket,
                     feature_names=PUBLIC_BASE_FEATURE_NAMES,
                 )
                 u1_phi_vec = extract_policy_state_features(
-                    pre_clone,
-                    obs,
+                    post_intake_th,
+                    obs_bound,
                     diag,
-                    pre_blanket,
+                    post_blanket,
                     feature_names=U1_POLICY_FEATURE_NAMES,
                 )
-                pre_sha = pre_clone.theory_sha256()
-                pre_dec_dig = compute_decision_state_digest(pre_clone, obs)
-                pref_dig = compute_evidence_prefix_digest(pre_clone, obs)
 
                 outcomes: dict[str, dict[str, Any]] = {}
                 for fam in POLICY_OPERATOR_FAMILIES:
-                    cf_th = pre_clone.clone()
-                    cf_th.verification_receipts = deepcopy(pre_clone.verification_receipts)
-                    ev_gen_start = len(cf_th.verification_receipts.events)
+                    # 1. Measure TRUE incremental family cost (`V_incremental >= 0`, excluding shared step-entry overhead!)
+                    inc_th = post_intake_th.clone()
+                    inc_th.verification_receipts = type(post_intake_th.verification_receipts)()
                     cf_eng = DialecticalRevisionEngine(
                         arm="FullHegel",
                         active_query_oracle=oracle,
                         **extra_eng_kwargs,
                     )
-                    obs_bound = cf_th.append_observation(obs).observation
-                    fam_props = generate_proposals_for_family(cf_eng, fam, cf_th, obs_bound, diag, init_rmse)
+                    if hasattr(cf_eng, "active_queries_used") and pre_dyn_ctx:
+                        cf_eng.active_queries_used = int(pre_dyn_ctx.get("active_queries_used", 0))
+                    fam_props = generate_proposals_for_family(cf_eng, fam, inc_th, obs_bound, diag, init_rmse)
                     gen_ver_calls = sum(
-                        1
-                        for e in cf_th.verification_receipts.events[ev_gen_start:]
-                        if e["kind"] == "explain_obligation"
+                        1 for e in inc_th.verification_receipts.events if e["kind"] == "explain_obligation"
                     )
                     if not fam_props:
+                        total_collect_explain_calls += int(gen_ver_calls)
                         outcomes[fam] = {
                             "emitted": False,
                             "gate_passed": False,
@@ -502,15 +638,33 @@ def collect_policy_training_dataset(
                             "mdl_bits": None,
                             "verifier_calls": 0,
                             "attempt_verifier_calls": int(gen_ver_calls),
+                            "incremental_verifier_calls": int(gen_ver_calls),
                             "candidate_eval_calls": 0,
                             "rejected_work_calls": 0,
                         }
                         continue
 
+                    # Evaluate incremental family proposals with online intra-family stopping semantics
+                    ev_eval_start = len(inc_th.verification_receipts.events)
+                    evaluated_inc: list[CandidateProposal] = []
+                    for p_cand in fam_props:
+                        ev_p = cf_eng.evaluate_candidate(inc_th, obs_bound, p_cand, diagnosis=diag)
+                        evaluated_inc.append(ev_p)
+                        if ev_p.gate_passed and ev_p.new_loss <= 0.85 and ev_p.history_loss <= 0.85:
+                            break
+                    eval_events = inc_th.verification_receipts.events[ev_eval_start:]
+                    inc_eval_ver = sum(1 for e in eval_events if e["kind"] == "explain_obligation")
+                    inc_cand_calls = sum(1 for e in eval_events if e["kind"] == "candidate_eval")
+                    inc_rej_calls = sum(1 for e in eval_events if e["kind"] == "rejected_candidate_work")
+                    incremental_total_v = int(gen_ver_calls + inc_eval_ver)
+                    total_collect_explain_calls += incremental_total_v
+                    total_collect_cand_evals += int(inc_cand_calls)
+
                     if fam != "LocalExpr":
-                        # Record exact single-action counterfactual step (`config_digest` binds `allowed_actions=[fam]`)
+                        # Also record exact single-action counterfactual step in `recorder` (`K_new` binds `allowed_actions=[fam]`)
                         br_th = pre_clone.clone()
                         br_th.verification_receipts = deepcopy(pre_clone.verification_receipts)
+                        ev_br_start = len(br_th.verification_receipts.events)
                         br_eng = configure_single_action_engine(
                             DialecticalRevisionEngine(
                                 arm="FullHegel",
@@ -519,13 +673,27 @@ def collect_policy_training_dataset(
                             ),
                             fam,
                         )
-                        recorder.run_step(
+                        if hasattr(br_eng, "active_queries_used") and pre_dyn_ctx:
+                            br_eng.active_queries_used = int(pre_dyn_ctx.get("active_queries_used", 0))
+                        pre_br_aq_rows = int(br_th.active_query_rows_used()) if hasattr(br_th, "active_query_rows_used") else 0
+                        br_rep = recorder.run_step(
                             br_eng,
                             br_th,
                             obs,
                             action_key_override=fam,
                             is_counterfactual_branch=True,
                         )
+                        br_events = br_th.verification_receipts.events[ev_br_start:]
+                        total_collect_explain_calls += sum(1 for e in br_events if e["kind"] == "explain_obligation")
+                        total_collect_cand_evals += sum(1 for e in br_events if e["kind"] == "candidate_eval")
+                        total_collect_active_queries += int(getattr(br_rep, "queries_used", br_rep.active_queries_issued))
+                        post_br_aq_rows = int(br_th.active_query_rows_used()) if hasattr(br_th, "active_query_rows_used") else 0
+                        total_collect_active_rows += max(
+                            0,
+                            post_br_aq_rows - pre_br_aq_rows,
+                            sum(int((e.get("details") or {}).get("compared_rows", e.get("compared_rows", 0))) for e in br_events if e["kind"] == "active_query"),
+                        )
+
                         last_step = recorder.steps[-1]
                         ver_calls = int(last_step.historical_cost.get("explain_obligation_calls", 0))
                         cand_calls = int(last_step.historical_cost.get("candidate_eval_calls", 0))
@@ -544,6 +712,7 @@ def collect_policy_training_dataset(
                                 "mdl_bits": float(best_c["mdl_bits"]),
                                 "verifier_calls": ver_calls,
                                 "attempt_verifier_calls": ver_calls,
+                                "incremental_verifier_calls": incremental_total_v,
                                 "candidate_eval_calls": cand_calls,
                                 "rejected_work_calls": rej_calls,
                             }
@@ -556,18 +725,12 @@ def collect_policy_training_dataset(
                                 "mdl_bits": None,
                                 "verifier_calls": ver_calls,
                                 "attempt_verifier_calls": ver_calls,
+                                "incremental_verifier_calls": incremental_total_v,
                                 "candidate_eval_calls": cand_calls,
                                 "rejected_work_calls": rej_calls,
                             }
                     else:
-                        ev_before = len(cf_th.verification_receipts.events)
-                        evaluated_fam = [cf_eng.evaluate_candidate(cf_th, obs_bound, p, diagnosis=diag) for p in fam_props]
-                        new_ev = cf_th.verification_receipts.events[ev_before:]
-                        ver_calls = sum(1 for e in new_ev if e["kind"] == "explain_obligation")
-                        cand_calls = sum(1 for e in new_ev if e["kind"] == "candidate_eval")
-                        rej_calls = sum(1 for e in new_ev if e["kind"] == "rejected_candidate_work")
-                        total_local_ver = int(gen_ver_calls + ver_calls)
-                        valid_fam = [p for p in evaluated_fam if p.gate_passed]
+                        valid_fam = [p for p in evaluated_inc if p.gate_passed]
                         if valid_fam:
                             best_p = min(valid_fam, key=cf_eng._winner_key)
                             outcomes[fam] = {
@@ -576,10 +739,11 @@ def collect_policy_training_dataset(
                                 "objective_score": float(best_p.objective_score),
                                 "new_loss": float(best_p.new_loss),
                                 "mdl_bits": float(best_p.mdl_bits),
-                                "verifier_calls": int(ver_calls),
-                                "attempt_verifier_calls": total_local_ver,
-                                "candidate_eval_calls": int(cand_calls),
-                                "rejected_work_calls": int(rej_calls),
+                                "verifier_calls": int(inc_eval_ver),
+                                "attempt_verifier_calls": incremental_total_v,
+                                "incremental_verifier_calls": incremental_total_v,
+                                "candidate_eval_calls": int(inc_cand_calls),
+                                "rejected_work_calls": int(inc_rej_calls),
                             }
                         else:
                             outcomes[fam] = {
@@ -588,10 +752,11 @@ def collect_policy_training_dataset(
                                 "objective_score": None,
                                 "new_loss": None,
                                 "mdl_bits": None,
-                                "verifier_calls": int(ver_calls),
-                                "attempt_verifier_calls": total_local_ver,
-                                "candidate_eval_calls": int(cand_calls),
-                                "rejected_work_calls": int(rej_calls),
+                                "verifier_calls": int(inc_eval_ver),
+                                "attempt_verifier_calls": incremental_total_v,
+                                "incremental_verifier_calls": incremental_total_v,
+                                "candidate_eval_calls": int(inc_cand_calls),
+                                "rejected_work_calls": int(inc_rej_calls),
                             }
 
                 snapshots.append(
@@ -607,7 +772,18 @@ def collect_policy_training_dataset(
                     )
                 )
 
+    collect_wall_ms = (time.perf_counter() - t_collect0) * 1000.0
     kernel = ExactCounterfactualReplayKernel(steps=recorder.steps, verifier_version=verifier_version)
+    kernel.collection_cost_ledger = {  # type: ignore[attr-defined]
+        "train_worlds": len(train_worlds),
+        "snapshots_collected": len(snapshots),
+        "recorded_transitions": kernel.recorded_transition_count(),
+        "explain_obligation_calls": int(total_collect_explain_calls),
+        "candidate_eval_calls": int(total_collect_cand_evals),
+        "active_query_calls": int(total_collect_active_queries),
+        "active_query_rows": int(total_collect_active_rows),
+        "wall_clock_ms": round(float(collect_wall_ms), 3),
+    }
     return snapshots, recorder.steps, kernel
 
 
@@ -619,6 +795,25 @@ def collect_policy_training_dataset(
 POLICY_OBJECTIVE_MODES: frozenset[str] = frozenset({"legacy_log_cost", "cost_normalized_roi"})
 LEGACY_POLICY_SCHEMA_V2: str = "m12_2_learned_revision_policy_v2_r3"
 U1_POLICY_SCHEMA_V3: str = "m12_u1_cost_normalized_policy_v3"
+COST_HEAD_LEGACY_LOG1P: str = "legacy_ridge_log1p"
+COST_HEAD_QUASI_POISSON_INC: str = "unconditional_quasi_poisson_arithmetic_mean"
+U1_CV_BETA_GRID: tuple[float, ...] = (0.75, 1.0, 1.25)
+U1_CV_MARGIN_GRID: tuple[float, ...] = (0.0, 0.03, 0.06)
+
+
+def _predict_expected_v_from_weights(
+    wc: np.ndarray,
+    psi: np.ndarray,
+    *,
+    cost_head_mode: str,
+) -> tuple[float, float]:
+    """Return `(expected_v, raw_eta_or_clog)` from `wc @ psi` according to `cost_head_mode`."""
+    if cost_head_mode == COST_HEAD_QUASI_POISSON_INC:
+        eta = float(np.clip(float(np.dot(wc, psi)), -25.0, 9.5))
+        expected_v = 0.0 if eta <= -20.0 else float(math.exp(eta))
+        return max(0.0, expected_v), eta
+    c_log_hat = float(np.clip(float(np.dot(wc, psi)), 0.0, 8.0))
+    return max(0.0, math.exp(c_log_hat) - 1.0), c_log_hat
 
 
 def _fit_heads_on_design(
@@ -661,8 +856,11 @@ def _fit_heads_on_design(
                         0.0,
                         float(
                             s.family_outcomes.get(fam, {}).get(
-                                "attempt_verifier_calls",
-                                s.family_outcomes.get(fam, {}).get("verifier_calls", 0),
+                                "incremental_verifier_calls",
+                                s.family_outcomes.get(fam, {}).get(
+                                    "attempt_verifier_calls",
+                                    s.family_outcomes.get(fam, {}).get("verifier_calls", 0),
+                                ),
                             )
                         ),
                     )
@@ -684,12 +882,12 @@ def _fit_heads_on_design(
         def _u1_epistemic_gain(out_f: dict[str, Any], j_min_val: float, fam_name: str) -> float:
             j_gap = max(0.0, float(out_f["objective_score"]) - j_min_val)
             n_loss = float(out_f.get("new_loss") if out_f.get("new_loss") is not None else 0.5)
-            fit_gain = max(0.10, 1.0 - 0.30 * min(1.0, n_loss))
-            mdl_gain = math.exp(-1.25 * j_gap)
-            base_u = 0.55 * fit_gain + 0.45 * mdl_gain
+            fit_gain = max(0.20, 1.0 - 0.25 * min(1.0, n_loss))
+            mdl_gain = math.exp(-3.2 * j_gap)
+            base_u = fit_gain * mdl_gain
             # Penalize piecewise `Specialize` when a non-fragmenting mechanism also passes at lower J
-            if fam_name == "Specialize" and j_gap > 0.05:
-                return 0.35 * base_u
+            if fam_name == "Specialize" and j_gap > 0.03:
+                return 0.30 * base_u
             return base_u
 
         fam_static_vals: list[float] = []
@@ -698,7 +896,7 @@ def _fit_heads_on_design(
             if out_f.get("gate_passed") and out_f.get("objective_score") is not None and math.isfinite(j_mins[i]):
                 if policy_objective_mode == "cost_normalized_roi":
                     u_val = _u1_epistemic_gain(out_f, float(j_mins[i]), fam)
-                    fam_static_vals.append(u_val / ((max(0.5, float(raw_v_arr[i])) + 0.5) ** 0.70))
+                    fam_static_vals.append(u_val / ((float(raw_v_arr[i]) + 0.5) ** 0.85))
                 else:
                     u_val = math.exp(-u_temp * max(0.0, float(out_f["objective_score"]) - j_mins[i]))
                     fam_static_vals.append(u_val / (1.0 + float(cost_penalty_alpha) * float(y_log_cost[i])))
@@ -743,11 +941,8 @@ def _fit_heads_on_design(
             w_a = _fit_l2_ridge(psi_mat[pass_mask], y_opt_sub, l2_reg=l2_reg)
 
         if policy_objective_mode == "cost_normalized_roi":
-            cost_mask = (y_emitted > 0.5) | (raw_v_arr > 0.0)
-            if np.any(cost_mask):
-                w_c = _fit_l2_ridge(psi_mat[cost_mask], y_log_cost[cost_mask], l2_reg=l2_reg)
-            else:
-                w_c = np.zeros(d_psi, dtype=float)
+            # `P1-04`: Include ALL zero-cost attempts (`V = 0`) and fit Quasi-Poisson arithmetic mean `E[V_inc | s, a]`!
+            w_c = _fit_l2_quasi_poisson_irls(psi_mat, raw_v_arr, l2_reg=l2_reg)
         else:
             emit_mask = y_emitted > 0.5
             if np.any(emit_mask):
@@ -774,8 +969,8 @@ def _simulate_snapshot_guided_step(
     early_accept_new_loss: float = 0.85,
     guided_family_budget: int = 2,
 ) -> tuple[float, float]:
-    """Simulate 2-family guided search on a recorded training snapshot, returning `(verifier_calls, utility)`."""
-    total_v = 1.0
+    """Evaluate incremental verifier calls (`0` duplicated step-entry overhead!) on synthetic snapshot-only inputs."""
+    total_v = 0.0
     non_empty = 0
     best_j: float | None = None
     best_loss: float = float("inf")
@@ -783,8 +978,13 @@ def _simulate_snapshot_guided_step(
 
     for idx, fam in enumerate(ranked_families):
         out = snap.family_outcomes.get(fam, {})
-        att_v = float(out.get("attempt_verifier_calls", out.get("verifier_calls", 0)))
-        total_v += att_v
+        inc_v = float(
+            out.get(
+                "incremental_verifier_calls",
+                out.get("attempt_verifier_calls", out.get("verifier_calls", 0)),
+            )
+        )
+        total_v += inc_v
         if not out.get("emitted", False):
             continue
         non_empty += 1
@@ -804,11 +1004,11 @@ def _simulate_snapshot_guided_step(
                 break
             nf = next_fams[0]
             comp = fam_components[nf]
-            u_curr = (
-                0.22 * max(0.05, 1.0 - 0.35 * best_loss)
-                if best_fam == "Specialize"
-                else max(0.15, 1.0 - 0.25 * best_loss)
-            )
+            j_gap_curr = max(0.0, best_j - j_min) if math.isfinite(j_min) else 0.0
+            fit_curr = max(0.20, 1.0 - 0.25 * min(1.0, best_loss))
+            u_curr = fit_curr * math.exp(-3.2 * j_gap_curr)
+            if best_fam == "Specialize" and j_gap_curr > 0.03:
+                u_curr *= 0.30
             marg_roi = max(0.0, comp["p_pass"] * comp["delta_u"] - u_curr) / (comp["expected_v"] + cost_eps)
             if marg_roi <= selective_stop_margin:
                 break
@@ -819,12 +1019,74 @@ def _simulate_snapshot_guided_step(
     if best_j is None or not math.isfinite(j_min):
         return total_v, 0.0
     j_gap = max(0.0, best_j - j_min)
-    fit_g = max(0.10, 1.0 - 0.30 * min(1.0, best_loss))
-    mdl_g = math.exp(-1.25 * j_gap)
-    u_sim = 0.55 * fit_g + 0.45 * mdl_g
-    if best_fam == "Specialize" and j_gap > 0.05:
-        u_sim *= 0.35
+    fit_g = max(0.20, 1.0 - 0.25 * min(1.0, best_loss))
+    mdl_g = math.exp(-3.2 * j_gap)
+    u_sim = fit_g * mdl_g
+    if best_fam == "Specialize" and j_gap > 0.03:
+        u_sim *= 0.30
     return total_v, u_sim
+
+
+def _run_cv_guided_world_rollout(
+    world: Any,
+    *,
+    mode: str,
+    learned_policy: "LearnedRevisionPolicy | None",
+    selective_stop_loss: bool | None,
+    random_seed: int = 40401,
+    engine_kwargs: dict[str, Any] | None = None,
+) -> dict[str, float]:
+    """Execute one real `PolicyGuidedRevisionEngine` rollout on `world` for train-only fold validation (`G6`)."""
+    th = GlobalTheoryState()
+    oracle = getattr(world, "active_query_oracle", None)
+    eng = DialecticalRevisionEngine(
+        arm="FullHegel",
+        use_blanket=True,
+        active_query_oracle=oracle,
+        **(engine_kwargs or {}),
+    )
+    guided = PolicyGuidedRevisionEngine(
+        eng,
+        mode=mode,
+        learned_policy=learned_policy,
+        guided_family_budget=2,
+        selective_stop_loss=selective_stop_loss,
+        max_candidate_evals_per_step=24,
+        random_seed=random_seed,
+    )
+    reports: list[M11StepReport] = []
+    step_theories: dict[int, GlobalTheoryState] = {}
+    for obs in world.observations:
+        rep = guided.hegel_step(th, obs)
+        reports.append(rep)
+        step_theories[obs.step_index] = th.clone()
+
+    ev = evaluate_theory_on_world(
+        th,
+        world,
+        reports,
+        step_theories=step_theories,
+        require_activation_snapshots=True,
+    )
+    rc = th.verification_receipts.counts()
+    aq_calls = (
+        eng.effective_active_queries_used(th)
+        if hasattr(eng, "effective_active_queries_used")
+        else sum(int(getattr(r, "queries_used", r.active_queries_issued)) for r in reports)
+    )
+    aq_rows = (
+        eng.effective_active_query_rows_used(th)
+        if hasattr(eng, "effective_active_query_rows_used")
+        else sum(int((e.get("details") or {}).get("compared_rows", e.get("compared_rows", 0))) for e in th.verification_receipts.events if e["kind"] == "active_query")
+    )
+    return {
+        "v_calls": float(rc.get("explain_obligation", 0)),
+        "cand_evals": float(rc.get("candidate_eval", 0)),
+        "aq_calls": float(aq_calls),
+        "aq_rows": float(aq_rows),
+        "ood_pass": float(ev["novel_prediction_pass_rate"]),
+        "retention": float(ev["historical_explanation_retention"]),
+    }
 
 
 def _calibrate_u1_roi_hyperparameters(
@@ -836,13 +1098,224 @@ def _calibrate_u1_roi_hyperparameters(
     l2_reg: float,
     cost_penalty_alpha: float,
     cost_eps: float = 0.5,
-) -> tuple[float, float, dict[str, Any]]:
-    """Calibrate `(cost_exponent_beta, selective_stop_margin)` strictly via train-only K-fold CV (`0` test peeking!)."""
+    train_worlds: list[Any] | None = None,
+    cv_engine_kwargs: dict[str, Any] | None = None,
+    cv_quality_max_drop: float = 0.025,
+) -> tuple[float, float, bool, dict[str, Any]]:
+    """Calibrate `(beta, selective_stop_margin, stop_enabled)` via 5-fold train-only real guided rollouts (`G6`)."""
+    t_cv0 = time.perf_counter()
     n_snaps = len(snapshots)
     if n_snaps < 4:
-        return 0.55, 0.04, {"cv_folds": 0, "selected_beta": 0.55, "selected_stop_margin": 0.04, "fallback": "small_sample"}
+        return (
+            1.0,
+            0.03,
+            True,
+            {
+                "cv_evaluation_mode": "small_sample_default",
+                "cv_folds": 0,
+                "selected_beta": 1.0,
+                "selected_stop_margin": 0.03,
+                "selected_selective_stop_loss": True,
+                "cv_explain_obligation_calls": 0,
+                "cv_candidate_eval_calls": 0,
+                "cv_active_query_calls": 0,
+                "cv_active_query_rows": 0,
+                "cv_wall_clock_ms": 0.0,
+            },
+        )
+
+    world_by_id: dict[str, Any] = {}
+    if train_worlds:
+        for idx_w, w in enumerate(train_worlds):
+            wid = str(getattr(w, "world_id", f"train_world_{idx_w:02d}"))
+            if hasattr(w, "observations") and hasattr(w, "heldout_probes"):
+                world_by_id[wid] = w
 
     distinct_worlds = list(dict.fromkeys(s.world_id for s in snapshots if s.world_id))
+    rollout_worlds = [wid for wid in distinct_worlds if wid in world_by_id]
+
+    # Pre-specified small grid (`G6`): `beta in (0.75, 1.0, 1.25)` x `margin in (0.0, 0.03, 0.06)` + no-stop control!
+    candidate_grid: list[tuple[float, float, bool]] = [
+        *((float(b), float(m), True) for b in U1_CV_BETA_GRID for m in U1_CV_MARGIN_GRID),
+        (1.0, 0.0, False),
+    ]
+
+    # Path A (Primary): 100% Real `PolicyGuidedRevisionEngine` Rollouts on Disjoint Validation-Fold Worlds!
+    if len(rollout_worlds) >= 2:
+        n_folds = min(5, len(rollout_worlds))
+        world_buckets = [rollout_worlds[k::n_folds] for k in range(n_folds)]
+        real_folds: list[tuple[np.ndarray, list[str]]] = []
+        for bucket in world_buckets:
+            bset = set(bucket)
+            tr_idx = np.asarray([i for i, s in enumerate(snapshots) if s.world_id not in bset], dtype=int)
+            if bucket and tr_idx.size > 0:
+                real_folds.append((tr_idx, list(bucket)))
+
+        if real_folds:
+            cv_explain_calls = 0
+            cv_cand_evals = 0
+            cv_aq_calls = 0
+            cv_aq_rows = 0
+
+            # Precompute fold-validation Random_Order_Budgeted baselines (`3`-seed world mean on train folds)
+            rand_baseline: dict[str, dict[str, float]] = {}
+            for _, val_wids in real_folds:
+                for wid in val_wids:
+                    w_obj = world_by_id[wid]
+                    r_runs = [
+                        _run_cv_guided_world_rollout(
+                            w_obj,
+                            mode="random",
+                            learned_policy=None,
+                            selective_stop_loss=False,
+                            random_seed=rs,
+                            engine_kwargs=cv_engine_kwargs,
+                        )
+                        for rs in (40401, 40402, 40403)
+                    ]
+                    for rr in r_runs:
+                        cv_explain_calls += int(rr["v_calls"])
+                        cv_cand_evals += int(rr["cand_evals"])
+                        cv_aq_calls += int(rr["aq_calls"])
+                        cv_aq_rows += int(rr["aq_rows"])
+                    rand_baseline[wid] = {
+                        "v_calls": float(np.mean([r["v_calls"] for r in r_runs])),
+                        "ood_pass": float(np.mean([r["ood_pass"] for r in r_runs])),
+                    }
+
+            # Fit fold head parameters strictly on `tr_idx` once per fold
+            fold_fitted: list[tuple[list[str], list[float], list[float], dict[str, list[float]], dict[str, list[float]], dict[str, list[float]], tuple[str, ...]]] = []
+            for tr_idx, val_wids in real_folds:
+                tr_snaps = [snapshots[int(i)] for i in tr_idx]
+                f_mean = np.mean(raw_phi_mat[tr_idx], axis=0)
+                f_std = np.std(raw_phi_mat[tr_idx], axis=0)
+                f_std_safe = np.where(f_std < 1e-6, 1.0, f_std)
+                psi_tr = _expand_contextual_design(
+                    (raw_phi_mat[tr_idx] - f_mean[None, :]) / f_std_safe[None, :],
+                    feature_names,
+                )
+                pw, aw, cw, _, u_priors = _fit_heads_on_design(
+                    tr_snaps,
+                    psi_tr,
+                    j_mins[tr_idx],
+                    l2_reg=l2_reg,
+                    cost_penalty_alpha=cost_penalty_alpha,
+                    policy_objective_mode="cost_normalized_roi",
+                )
+                f_static = tuple(
+                    sorted(
+                        POLICY_OPERATOR_FAMILIES,
+                        key=lambda f: (-u_priors[f], STATIC_HEURISTIC_FAMILY_ORDER.index(f)),
+                    )
+                )
+                fold_fitted.append(
+                    (
+                        val_wids,
+                        [float(v) for v in f_mean],
+                        [float(v) for v in f_std_safe],
+                        pw,
+                        aw,
+                        cw,
+                        f_static,
+                    )
+                )
+
+            grid_records: list[dict[str, Any]] = []
+            for beta, stop_margin, stop_enabled in candidate_grid:
+                rel_savs: list[float] = []
+                oods: list[float] = []
+                rets: list[float] = []
+                for val_wids, fm_l, fs_l, pw_d, aw_d, cw_d, st_ord in fold_fitted:
+                    fold_pol = LearnedRevisionPolicy(
+                        operator_families=POLICY_OPERATOR_FAMILIES,
+                        feature_names=feature_names,
+                        feature_mean=fm_l,
+                        feature_std=fs_l,
+                        pass_weights=pw_d,
+                        advantage_weights=aw_d,
+                        cost_weights=cw_d,
+                        train_only_static_order=st_ord,
+                        cost_penalty_alpha=cost_penalty_alpha,
+                        policy_objective_mode="cost_normalized_roi",
+                        cost_head_mode=COST_HEAD_QUASI_POISSON_INC,
+                        cost_exponent_beta=float(beta),
+                        selective_stop_margin=float(stop_margin),
+                        selective_stop_enabled_default=bool(stop_enabled),
+                        cost_eps=cost_eps,
+                    )
+                    for wid in val_wids:
+                        res = _run_cv_guided_world_rollout(
+                            world_by_id[wid],
+                            mode="learned",
+                            learned_policy=fold_pol,
+                            selective_stop_loss=bool(stop_enabled),
+                            engine_kwargs=cv_engine_kwargs,
+                        )
+                        cv_explain_calls += int(res["v_calls"])
+                        cv_cand_evals += int(res["cand_evals"])
+                        cv_aq_calls += int(res["aq_calls"])
+                        cv_aq_rows += int(res["aq_rows"])
+                        rv = rand_baseline[wid]["v_calls"]
+                        rel_savs.append((rv - res["v_calls"]) / max(1.0, rv))
+                        oods.append(res["ood_pass"])
+                        rets.append(res["retention"])
+
+                grid_records.append(
+                    {
+                        "beta": float(beta),
+                        "stop_margin": float(stop_margin),
+                        "selective_stop_loss": bool(stop_enabled),
+                        "cv_mean_delta_12": round(float(np.mean(rel_savs)), 6),
+                        "cv_mean_ood_pass_rate": round(float(np.mean(oods)), 6),
+                        "cv_mean_retention": round(float(np.mean(rets)), 6),
+                    }
+                )
+
+            max_cv_ood = max(float(r["cv_mean_ood_pass_rate"]) for r in grid_records)
+            rand_cv_ood = float(np.mean([b["ood_pass"] for b in rand_baseline.values()]))
+            quality_floor = max(rand_cv_ood, max_cv_ood - float(cv_quality_max_drop))
+            eligible = [
+                r
+                for r in grid_records
+                if float(r["cv_mean_retention"]) >= 1.0 - 1e-9
+                and float(r["cv_mean_ood_pass_rate"]) >= quality_floor - 1e-9
+            ]
+            if not eligible:
+                eligible = [
+                    r
+                    for r in grid_records
+                    if float(r["cv_mean_ood_pass_rate"]) >= max_cv_ood - float(cv_quality_max_drop) - 1e-9
+                ]
+            best_rec = max(
+                eligible or grid_records,
+                key=lambda r: (float(r["cv_mean_delta_12"]), float(r["cv_mean_ood_pass_rate"])),
+            )
+            cv_wall_ms = (time.perf_counter() - t_cv0) * 1000.0
+            return (
+                float(best_rec["beta"]),
+                float(best_rec["stop_margin"]),
+                bool(best_rec["selective_stop_loss"]),
+                {
+                    "cv_evaluation_mode": "real_guided_world_rollout",
+                    "cv_folds": len(real_folds),
+                    "grid_configs_evaluated": len(grid_records),
+                    "random_cv_ood_pass_rate": round(rand_cv_ood, 6),
+                    "max_cv_ood_pass_rate": round(max_cv_ood, 6),
+                    "quality_floor_ood_pass_rate": round(quality_floor, 6),
+                    "selected_beta": float(best_rec["beta"]),
+                    "selected_stop_margin": float(best_rec["stop_margin"]),
+                    "selected_selective_stop_loss": bool(best_rec["selective_stop_loss"]),
+                    "selected_cv_mean_delta_12": float(best_rec["cv_mean_delta_12"]),
+                    "selected_cv_mean_ood_pass_rate": float(best_rec["cv_mean_ood_pass_rate"]),
+                    "cv_explain_obligation_calls": int(cv_explain_calls),
+                    "cv_candidate_eval_calls": int(cv_cand_evals),
+                    "cv_active_query_calls": int(cv_aq_calls),
+                    "cv_active_query_rows": int(cv_aq_rows),
+                    "cv_wall_clock_ms": round(float(cv_wall_ms), 3),
+                },
+            )
+
+    # Path B (Fallback ONLY when synthetic snapshots are passed without `train_worlds` episode objects):
     folds: list[tuple[np.ndarray, np.ndarray]] = []
     if len(distinct_worlds) >= 2:
         n_folds = min(5, len(distinct_worlds))
@@ -908,70 +1381,81 @@ def _calibrate_u1_roi_hyperparameters(
             )
         )
 
-    beta_grid = (0.35, 0.55, 0.75, 0.95, 1.15)
-    margin_grid = (0.015, 0.035, 0.060, 0.095, 0.140)
-    grid_records: list[dict[str, float]] = []
-
-    for beta in beta_grid:
-        for stop_margin in margin_grid:
-            rel_savings_all: list[float] = []
-            utils_all: list[float] = []
-            for val_idx, psi_val, pw_np, aw_np, cw_np in fold_models:
-                for row_pos, snap_i in enumerate(val_idx):
-                    psi_row = psi_val[row_pos]
-                    comps: dict[str, dict[str, float]] = {}
-                    for fam in POLICY_OPERATOR_FAMILIES:
-                        p_hat = float(_sigmoid(np.asarray(float(np.dot(pw_np[fam], psi_row)))).item())
-                        u_hat = float(np.clip(float(np.dot(aw_np[fam], psi_row)), 0.05, 1.50))
-                        c_log = float(np.clip(float(np.dot(cw_np[fam], psi_row)), 0.0, 8.0))
-                        e_v = max(0.5, math.exp(c_log) - 1.0)
-                        prio = (p_hat * u_hat) / ((e_v + cost_eps) ** beta)
-                        comps[fam] = {
-                            "p_pass": p_hat,
-                            "delta_u": u_hat,
-                            "expected_v": e_v,
-                            "priority": prio,
-                        }
-                    ranked = sorted(
-                        POLICY_OPERATOR_FAMILIES,
-                        key=lambda f: (-comps[f]["priority"], POLICY_OPERATOR_FAMILIES.index(f)),
+    snap_grid_records: list[dict[str, Any]] = []
+    snap_only_grid = [(float(b), float(m), True) for b in U1_CV_BETA_GRID for m in U1_CV_MARGIN_GRID]
+    for beta, stop_margin, stop_enabled in snap_only_grid:
+        rel_savings_all: list[float] = []
+        utils_all: list[float] = []
+        for val_idx, psi_val, pw_np, aw_np, cw_np in fold_models:
+            for row_pos, snap_i in enumerate(val_idx):
+                psi_row = psi_val[row_pos]
+                comps: dict[str, dict[str, float]] = {}
+                for fam in POLICY_OPERATOR_FAMILIES:
+                    p_hat = float(_sigmoid(np.asarray(float(np.dot(pw_np[fam], psi_row)))).item())
+                    u_hat = float(np.clip(float(np.dot(aw_np[fam], psi_row)), 0.05, 1.50))
+                    e_v, _ = _predict_expected_v_from_weights(
+                        cw_np[fam],
+                        psi_row,
+                        cost_head_mode=COST_HEAD_QUASI_POISSON_INC,
                     )
-                    lv, lu = _simulate_snapshot_guided_step(
-                        snapshots[int(snap_i)],
-                        ranked,
-                        j_min=float(j_mins[int(snap_i)]),
-                        fam_components=comps,
-                        selective_stop_loss=True,
-                        selective_stop_margin=stop_margin,
-                        cost_eps=cost_eps,
-                        early_accept_new_loss=0.85,
-                    )
-                    rv = random_v_by_snap[int(snap_i)]
-                    rel_savings_all.append((rv - lv) / max(1.0, rv))
-                    utils_all.append(lu)
+                    prio = (p_hat * u_hat) / ((e_v + cost_eps) ** beta)
+                    comps[fam] = {
+                        "p_pass": p_hat,
+                        "delta_u": u_hat,
+                        "expected_v": e_v,
+                        "priority": prio,
+                    }
+                ranked = sorted(
+                    POLICY_OPERATOR_FAMILIES,
+                    key=lambda f: (-comps[f]["priority"], POLICY_OPERATOR_FAMILIES.index(f)),
+                )
+                lv, lu = _simulate_snapshot_guided_step(
+                    snapshots[int(snap_i)],
+                    ranked,
+                    j_min=float(j_mins[int(snap_i)]),
+                    fam_components=comps if stop_enabled else None,
+                    selective_stop_loss=bool(stop_enabled),
+                    selective_stop_margin=stop_margin,
+                    cost_eps=cost_eps,
+                    early_accept_new_loss=0.85 if stop_enabled else 0.65,
+                )
+                rv = random_v_by_snap[int(snap_i)]
+                rel_savings_all.append((rv - lv) / max(1.0, rv))
+                utils_all.append(lu)
 
-            grid_records.append(
-                {
-                    "beta": float(beta),
-                    "stop_margin": float(stop_margin),
-                    "cv_mean_delta_12": round(float(np.mean(rel_savings_all)), 6),
-                    "cv_mean_utility": round(float(np.mean(utils_all)), 6),
-                }
-            )
+        snap_grid_records.append(
+            {
+                "beta": float(beta),
+                "stop_margin": float(stop_margin),
+                "selective_stop_loss": bool(stop_enabled),
+                "cv_mean_delta_12": round(float(np.mean(rel_savings_all)), 6),
+                "cv_mean_utility": round(float(np.mean(utils_all)), 6),
+            }
+        )
 
-    max_cv_util = max(r["cv_mean_utility"] for r in grid_records)
-    eligible = [r for r in grid_records if r["cv_mean_utility"] >= max_cv_util - 0.06]
-    best_rec = max(eligible or grid_records, key=lambda r: (r["cv_mean_delta_12"], r["cv_mean_utility"]))
+    max_cv_util = max(float(r["cv_mean_utility"]) for r in snap_grid_records)
+    eligible_s = [r for r in snap_grid_records if float(r["cv_mean_utility"]) >= max_cv_util - 0.03]
+    best_s = max(eligible_s or snap_grid_records, key=lambda r: (float(r["cv_mean_delta_12"]), float(r["cv_mean_utility"])))
+    cv_wall_ms = (time.perf_counter() - t_cv0) * 1000.0
     return (
-        float(best_rec["beta"]),
-        float(best_rec["stop_margin"]),
+        float(best_s["beta"]),
+        float(best_s["stop_margin"]),
+        bool(best_s["selective_stop_loss"]),
         {
+            "cv_evaluation_mode": "snapshot_incremental_fallback",
             "cv_folds": len(folds),
+            "grid_configs_evaluated": len(snap_grid_records),
             "max_cv_utility": round(float(max_cv_util), 6),
-            "selected_beta": float(best_rec["beta"]),
-            "selected_stop_margin": float(best_rec["stop_margin"]),
-            "selected_cv_mean_delta_12": float(best_rec["cv_mean_delta_12"]),
-            "selected_cv_mean_utility": float(best_rec["cv_mean_utility"]),
+            "selected_beta": float(best_s["beta"]),
+            "selected_stop_margin": float(best_s["stop_margin"]),
+            "selected_selective_stop_loss": bool(best_s["selective_stop_loss"]),
+            "selected_cv_mean_delta_12": float(best_s["cv_mean_delta_12"]),
+            "selected_cv_mean_utility": float(best_s["cv_mean_utility"]),
+            "cv_explain_obligation_calls": 0,
+            "cv_candidate_eval_calls": 0,
+            "cv_active_query_calls": 0,
+            "cv_active_query_rows": 0,
+            "cv_wall_clock_ms": round(float(cv_wall_ms), 3),
         },
     )
 
@@ -992,10 +1476,13 @@ class LearnedRevisionPolicy:
     train_only_static_order: tuple[str, ...] = STATIC_HEURISTIC_FAMILY_ORDER
     cost_penalty_alpha: float = 0.12
     policy_objective_mode: str = "legacy_log_cost"
-    cost_exponent_beta: float = 0.55
-    selective_stop_margin: float = 0.04
+    cost_head_mode: str = COST_HEAD_LEGACY_LOG1P
+    cost_exponent_beta: float = 0.75
+    selective_stop_margin: float = 0.03
+    selective_stop_enabled_default: bool = True
     cost_eps: float = 0.5
     inner_cv_summary: dict[str, Any] = field(default_factory=dict)
+    fit_cpu_ms: float = 0.0
     train_snapshot_count: int = 0
     training_seed_tag: str = ""
     weights_sha256: str = ""
@@ -1011,6 +1498,22 @@ class LearnedRevisionPolicy:
             if self.policy_objective_mode == "cost_normalized_roi"
             else LEGACY_POLICY_SCHEMA_V2
         )
+
+    def export_exact_weights_payload(self) -> dict[str, Any]:
+        """Export full unrounded IEEE-754 parameter payload for `m12_replay_config_v4` (`G4`)."""
+        return {
+            "schema_version": self.schema_version,
+            "policy_objective_mode": self.policy_objective_mode,
+            "cost_head_mode": self.cost_head_mode,
+            "operator_families": list(self.operator_families),
+            "feature_names": list(self.feature_names),
+            "train_only_static_order": list(self.train_only_static_order),
+            "feature_mean": [float(v) for v in self.feature_mean],
+            "feature_std": [float(v) for v in self.feature_std],
+            "pass_weights": {k: [float(v) for v in vals] for k, vals in sorted(self.pass_weights.items())},
+            "advantage_weights": {k: [float(v) for v in vals] for k, vals in sorted(self.advantage_weights.items())},
+            "cost_weights": {k: [float(v) for v in vals] for k, vals in sorted(self.cost_weights.items())},
+        }
 
     def compute_weights_sha256(self) -> str:
         """Compute canonical rounded-parameter SHA-256 (`v2` legacy exact or `v3` U1 ROI)."""
@@ -1041,11 +1544,13 @@ class LearnedRevisionPolicy:
             {
                 "schema_version": U1_POLICY_SCHEMA_V3,
                 "policy_objective_mode": self.policy_objective_mode,
+                "cost_head_mode": self.cost_head_mode,
                 "operator_families": list(self.operator_families),
                 "feature_names": list(self.feature_names),
                 "train_only_static_order": list(self.train_only_static_order),
                 "cost_exponent_beta": round(float(self.cost_exponent_beta), 8),
                 "selective_stop_margin": round(float(self.selective_stop_margin), 8),
+                "selective_stop_enabled_default": bool(self.selective_stop_enabled_default),
                 "cost_eps": round(float(self.cost_eps), 8),
                 "feature_mean": [round(v, 10) for v in self.feature_mean],
                 "feature_std": [round(v, 10) for v in self.feature_std],
@@ -1071,12 +1576,16 @@ class LearnedRevisionPolicy:
         l2_reg: float = 1.0,
         cost_penalty_alpha: float = 0.12,
         policy_objective_mode: str = "legacy_log_cost",
+        train_worlds: list[Any] | None = None,
+        cv_engine_kwargs: dict[str, Any] | None = None,
+        cv_quality_max_drop: float = 0.025,
     ) -> "LearnedRevisionPolicy":
         if not snapshots:
             raise ValueError("LearnedRevisionPolicy.fit requires non-empty CounterfactualDecisionSnapshots")
         if policy_objective_mode not in POLICY_OBJECTIVE_MODES:
             raise ValueError(f"Unsupported policy_objective_mode: {policy_objective_mode!r}")
 
+        t_fit0 = time.process_time()
         use_u1_feats = (
             policy_objective_mode == "cost_normalized_roi"
             and all(len(s.u1_state_features) == len(U1_POLICY_FEATURE_NAMES) for s in snapshots)
@@ -1118,12 +1627,19 @@ class LearnedRevisionPolicy:
                 key=lambda f: (-util_cost_priors[f], STATIC_HEURISTIC_FAMILY_ORDER.index(f)),
             )
         )
+        head_fit_cpu_ms = (time.process_time() - t_fit0) * 1000.0
 
-        cal_beta = 0.55
-        cal_margin = 0.04
+        cal_beta = 0.75
+        cal_margin = 0.03
+        cal_stop_enabled = True
         cv_summary: dict[str, Any] = {}
+        resolved_cost_head = (
+            COST_HEAD_QUASI_POISSON_INC
+            if policy_objective_mode == "cost_normalized_roi"
+            else COST_HEAD_LEGACY_LOG1P
+        )
         if policy_objective_mode == "cost_normalized_roi":
-            cal_beta, cal_margin, cv_summary = _calibrate_u1_roi_hyperparameters(
+            cal_beta, cal_margin, cal_stop_enabled, cv_summary = _calibrate_u1_roi_hyperparameters(
                 snapshots,
                 phi_mat,
                 j_mins,
@@ -1131,6 +1647,9 @@ class LearnedRevisionPolicy:
                 l2_reg=l2_reg,
                 cost_penalty_alpha=cost_penalty_alpha,
                 cost_eps=0.5,
+                train_worlds=train_worlds,
+                cv_engine_kwargs=cv_engine_kwargs,
+                cv_quality_max_drop=cv_quality_max_drop,
             )
 
         policy = cls(
@@ -1146,10 +1665,13 @@ class LearnedRevisionPolicy:
             train_only_static_order=train_static_order,
             cost_penalty_alpha=float(cost_penalty_alpha),
             policy_objective_mode=policy_objective_mode,
+            cost_head_mode=resolved_cost_head,
             cost_exponent_beta=float(cal_beta),
             selective_stop_margin=float(cal_margin),
+            selective_stop_enabled_default=bool(cal_stop_enabled),
             cost_eps=0.5,
             inner_cv_summary=cv_summary,
+            fit_cpu_ms=round(float(head_fit_cpu_ms), 4),
             train_snapshot_count=n_snaps,
             training_seed_tag=training_seed_tag,
         )
@@ -1186,15 +1708,19 @@ class LearnedRevisionPolicy:
             r_hat = float(np.clip(float(np.dot(wa, psi)), 0.05, 1.50))
             if fam in self.cost_weights and len(self.cost_weights[fam]) == len(psi):
                 wc = np.asarray(self.cost_weights[fam], dtype=float)
-                c_log_hat = float(np.clip(float(np.dot(wc, psi)), 0.0, 8.0))
+                expected_v, raw_cost_signal = _predict_expected_v_from_weights(
+                    wc,
+                    psi,
+                    cost_head_mode=self.cost_head_mode,
+                )
             else:
-                c_log_hat = 0.0
+                expected_v, raw_cost_signal = 0.0, 0.0
 
             if self.policy_objective_mode == "cost_normalized_roi":
-                expected_v = max(0.5, math.exp(c_log_hat) - 1.0)
                 prio = (p_hat * r_hat) / ((expected_v + float(self.cost_eps)) ** float(self.cost_exponent_beta))
+                c_log_hat = math.log1p(expected_v)
             else:
-                expected_v = max(0.0, math.exp(c_log_hat) - 1.0)
+                c_log_hat = raw_cost_signal
                 prio = (p_hat * r_hat) / (1.0 + float(self.cost_penalty_alpha) * c_log_hat)
 
             comps[fam] = {
@@ -1256,9 +1782,12 @@ class LearnedRevisionPolicy:
         if self.policy_objective_mode == "cost_normalized_roi":
             payload.update(
                 {
+                    "cost_head_mode": self.cost_head_mode,
                     "cost_exponent_beta": float(self.cost_exponent_beta),
                     "selective_stop_margin": float(self.selective_stop_margin),
+                    "selective_stop_enabled_default": bool(self.selective_stop_enabled_default),
                     "cost_eps": float(self.cost_eps),
+                    "fit_cpu_ms": float(self.fit_cpu_ms),
                     "inner_cv_summary": deepcopy(self.inner_cv_summary),
                 }
             )
@@ -1283,6 +1812,11 @@ class LearnedRevisionPolicy:
                 "cost_normalized_roi" if schema_ver == U1_POLICY_SCHEMA_V3 else "legacy_log_cost",
             )
         )
+        default_cost_head = (
+            COST_HEAD_QUASI_POISSON_INC
+            if obj_mode == "cost_normalized_roi"
+            else COST_HEAD_LEGACY_LOG1P
+        )
         pol = cls(
             operator_families=tuple(str(x) for x in data["operator_families"]),
             feature_names=tuple(str(x) for x in data.get("feature_names", PUBLIC_BASE_FEATURE_NAMES)),
@@ -1300,10 +1834,13 @@ class LearnedRevisionPolicy:
             ),
             cost_penalty_alpha=float(data.get("cost_penalty_alpha", 0.12)),
             policy_objective_mode=obj_mode,
-            cost_exponent_beta=float(data.get("cost_exponent_beta", 0.55)),
-            selective_stop_margin=float(data.get("selective_stop_margin", 0.04)),
+            cost_head_mode=str(data.get("cost_head_mode", default_cost_head)),
+            cost_exponent_beta=float(data.get("cost_exponent_beta", 0.75)),
+            selective_stop_margin=float(data.get("selective_stop_margin", 0.03)),
+            selective_stop_enabled_default=bool(data.get("selective_stop_enabled_default", True)),
             cost_eps=float(data.get("cost_eps", 0.5)),
             inner_cv_summary=deepcopy(data.get("inner_cv_summary") or {}),
+            fit_cpu_ms=float(data.get("fit_cpu_ms", 0.0)),
             train_snapshot_count=int(data["train_snapshot_count"]),
             training_seed_tag=str(data.get("training_seed_tag", "")),
             weights_sha256=saved_sha,
@@ -1356,6 +1893,7 @@ class PolicyGuidedRevisionEngine:
             mode == "learned"
             and learned_policy is not None
             and learned_policy.policy_objective_mode == "cost_normalized_roi"
+            and bool(getattr(learned_policy, "selective_stop_enabled_default", True))
         )
         resolved_stop_loss = bool(auto_stop_loss if selective_stop_loss is None else selective_stop_loss)
         resolved_early_loss = (
@@ -1374,6 +1912,7 @@ class PolicyGuidedRevisionEngine:
         self.selective_stop_loss = resolved_stop_loss
         self.max_candidate_evals_per_step = max(2, int(max_candidate_evals_per_step))
         self.random_seed = int(random_seed)
+        self._rng = np.random.default_rng(self.random_seed)
         self.static_family_order = (
             tuple(static_family_order)
             if static_family_order is not None
@@ -1383,7 +1922,8 @@ class PolicyGuidedRevisionEngine:
                 else STATIC_HEURISTIC_FAMILY_ORDER
             )
         )
-        if mode == "learned" and learned_policy is not None and learned_policy.policy_objective_mode != "legacy_log_cost":
+        setattr(self.engine, "_m12_policy_wrapper_ref", self)
+        if mode == "learned" and learned_policy is not None:
             setattr(self.engine, "_m12_policy_objective_mode", learned_policy.policy_objective_mode)
             setattr(self.engine, "_m12_selective_stop_loss", self.selective_stop_loss)
 
@@ -1392,6 +1932,111 @@ class PolicyGuidedRevisionEngine:
         self.fit_eval_cpu_ms_total: float = 0.0
         self.telemetry_log: list[dict[str, Any]] = []
         self._install_hooks()
+
+    def export_replay_config(
+        self,
+        *,
+        verifier_version: str = DEFAULT_VERIFIER_VERSION,
+        extra_config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Export complete `m12_replay_config_v4` binding unrounded policy weights & wrapper params (`G4`)."""
+        pol = self.learned_policy
+        pol_obj = (
+            str(pol.policy_objective_mode)
+            if (self.mode == "learned" and pol is not None)
+            else "none"
+        )
+        pg_cfg = {
+            "mode": self.mode,
+            "guided_family_budget": int(self.guided_family_budget),
+            "early_accept_new_loss": float(self.early_accept_new_loss),
+            "max_candidate_evals_per_step": int(self.max_candidate_evals_per_step),
+            "selective_stop_loss": bool(self.selective_stop_loss),
+            "random_seed": int(self.random_seed),
+            "static_family_order": list(self.static_family_order),
+            "cost_exponent_beta": float(pol.cost_exponent_beta) if pol is not None else None,
+            "selective_stop_margin": float(pol.selective_stop_margin) if pol is not None else None,
+            "cost_eps": float(pol.cost_eps) if pol is not None else None,
+            "cost_penalty_alpha": float(pol.cost_penalty_alpha) if pol is not None else None,
+            "policy_weights_payload": pol.export_exact_weights_payload() if pol is not None else None,
+        }
+        # Avoid recursion when `extract_engine_replay_config` inspects `self.engine`
+        prev_ref = getattr(self.engine, "_m12_policy_wrapper_ref", None)
+        try:
+            delattr(self.engine, "_m12_policy_wrapper_ref")
+        except AttributeError:
+            pass
+        try:
+            base_cfg = extract_engine_replay_config(
+                self.engine,
+                verifier_version=verifier_version,
+                extra_config=extra_config,
+            )
+        finally:
+            if prev_ref is not None:
+                setattr(self.engine, "_m12_policy_wrapper_ref", prev_ref)
+
+        from .m12_replay_kernel import REPLAY_CONFIG_SCHEMA_VERSION_V4, normalize_replay_execution_config
+
+        merged_raw = {
+            **base_cfg,
+            "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION_V4,
+            "policy_objective_mode": pol_obj,
+            "policy_guided_enabled": True,
+            "policy_guided_config": pg_cfg,
+        }
+        return normalize_replay_execution_config(merged_raw, default_verifier_version=verifier_version)
+
+    def export_decision_context(self, theory: GlobalTheoryState | None = None) -> dict[str, Any]:
+        """Export dynamic step counter, stateful RNG state, and active query balances (`G4`)."""
+        base_ctx: dict[str, Any] = {}
+        if hasattr(self.engine, "export_decision_context"):
+            try:
+                raw_b = (
+                    self.engine.export_decision_context(theory)
+                    if theory is not None
+                    else self.engine.export_decision_context(GlobalTheoryState())
+                )
+                if isinstance(raw_b, dict):
+                    base_ctx = raw_b
+            except TypeError:
+                raw_b = self.engine.export_decision_context()  # type: ignore[call-arg]
+                if isinstance(raw_b, dict):
+                    base_ctx = raw_b
+
+        from .m12_replay_kernel import _ledger_usage_counts, normalize_dynamic_decision_context
+
+        l_att, l_rows = _ledger_usage_counts(theory)
+        q_used = max(int(getattr(self.engine, "active_queries_used", 0)), int(base_ctx.get("active_queries_used", 0)), l_att)
+        r_used = max(
+            int(getattr(self.engine, "active_query_rows_used", 0)),
+            int(base_ctx.get("active_query_rows_used", 0)),
+            l_rows,
+        )
+        eng_step = int(
+            base_ctx.get("engine_step_counter", getattr(self.engine, "engine_step_counter", 0))
+        )
+        return normalize_dynamic_decision_context(
+            {
+                "active_queries_used": q_used,
+                "active_query_rows_used": r_used,
+                "engine_step_counter": eng_step,
+                "engine_rng_state": base_ctx.get(
+                    "active_query_rng_state",
+                    base_ctx.get("engine_rng_state", base_ctx.get("rng_state")),
+                ),
+                "policy_guided_active": True,
+                "policy_step_counter": int(self._step_counter),
+                "policy_rng_state": _serialize_rng_state_json(self._rng),
+            }
+        )
+
+    def restore_decision_context(self, post_context: dict[str, Any]) -> None:
+        """Atomically restore `PolicyGuidedRevisionEngine` dynamic step counter & RNG state (`G4`)."""
+        self._step_counter = int(post_context.get("policy_step_counter", 0))
+        restored_rng = _deserialize_rng_state_json(post_context.get("policy_rng_state"))
+        if restored_rng is not None:
+            self._rng.bit_generator.state = restored_rng
 
     def budget_contract_summary(self) -> dict[str, Any]:
         return {
@@ -1429,9 +2074,8 @@ class PolicyGuidedRevisionEngine:
                 return list(self.static_family_order), {}
             if self.mode == "static_heuristic":
                 return list(STATIC_HEURISTIC_FAMILY_ORDER), {}
-            rng = np.random.default_rng(self.random_seed + 1009 * self._step_counter + int(obs.step_index))
             perm = list(POLICY_OPERATOR_FAMILIES)
-            rng.shuffle(perm)
+            self._rng.shuffle(perm)
             return perm, {}
         finally:
             self.policy_cpu_ms_total += (time.process_time() - t_p0) * 1000.0
@@ -1506,6 +2150,16 @@ class PolicyGuidedRevisionEngine:
                 return proposals
             self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
 
+            online_u1_features = [
+                float(v)
+                for v in extract_policy_state_features(
+                    theory,
+                    obs,
+                    diagnosis,
+                    pre_blanket,
+                    feature_names=U1_POLICY_FEATURE_NAMES,
+                )
+            ]
             ranked_families, fam_components = self._rank_and_components_for_step(
                 theory,
                 obs,
@@ -1543,6 +2197,20 @@ class PolicyGuidedRevisionEngine:
                 visited_families.append(fam)
                 non_empty_evaluated += 1
                 fam_best_passed: CandidateProposal | None = None
+                pending_aq_id = f"{obs.evidence_id}_active_query"
+                has_pending_aq = pending_aq_id in theory.obligations
+                aq_used_now = (
+                    self.engine.effective_active_queries_used(theory)
+                    if hasattr(self.engine, "effective_active_queries_used")
+                    else int(getattr(self.engine, "active_queries_used", 0))
+                )
+                can_check_underdetermination = (
+                    not has_pending_aq
+                    and getattr(self.engine, "active_disambiguation_mode", "score_tie") == "predictive_underdetermination"
+                    and getattr(self.engine, "active_query_oracle", None) is not None
+                    and int(getattr(self.engine, "max_active_queries", 0)) > aq_used_now
+                    and not had_prior_domain_nodes
+                )
 
                 for p in fam_props:
                     if step_cand_evals >= self.max_candidate_evals_per_step:
@@ -1554,28 +2222,55 @@ class PolicyGuidedRevisionEngine:
                     step_cand_evals += 1
                     memo_evaluated[id(ev_p)] = ev_p
                     proposals.append(ev_p)
-                    if ev_p.gate_passed:
+                    really_passed = bool(ev_p.gate_passed) and (
+                        not has_pending_aq
+                        or pending_aq_id not in ev_p.verification_results
+                        or ev_p.verification_results[pending_aq_id].is_currently_validated
+                    )
+                    if really_passed:
                         any_gate_passed = True
                         if fam_best_passed is None or ev_p.objective_score < fam_best_passed.objective_score:
                             fam_best_passed = ev_p
                         if best_overall_passed is None or ev_p.objective_score < best_overall_passed.objective_score:
                             best_overall_passed = ev_p
+                        eff_new_loss = float(ev_p.new_loss) + float(getattr(ev_p, "overfit_penalty", 0.0))
+                        # In `predictive_underdetermination` on initial domain discovery, keep alternative
+                        # collinear linear coordinates inside `LocalRefit` so active falsification can compare them.
+                        if can_check_underdetermination and fam == "LocalRefit" and len(fam_props) <= 3:
+                            continue
                         if self.selective_stop_loss:
                             if (
-                                ev_p.new_loss <= self.early_accept_new_loss
+                                eff_new_loss <= self.early_accept_new_loss
                                 and ev_p.history_loss <= self.early_accept_new_loss
                             ):
                                 break
                         elif (
-                            ev_p.new_loss <= self.early_accept_new_loss
+                            eff_new_loss <= self.early_accept_new_loss
                             and non_empty_evaluated <= self.guided_family_budget
                         ):
                             break
 
+                best_eff_loss = (
+                    float(best_overall_passed.new_loss) + float(getattr(best_overall_passed, "overfit_penalty", 0.0))
+                    if best_overall_passed is not None
+                    else float("inf")
+                )
+                fam_eff_loss = (
+                    float(fam_best_passed.new_loss) + float(getattr(fam_best_passed, "overfit_penalty", 0.0))
+                    if fam_best_passed is not None
+                    else float("inf")
+                )
+                allow_cross_family_stop = not (
+                    can_check_underdetermination
+                    and len(proposals) < 2
+                    and non_empty_evaluated < min(2, self.guided_family_budget)
+                )
+
                 if self.selective_stop_loss:
                     if (
-                        best_overall_passed is not None
-                        and best_overall_passed.new_loss <= self.early_accept_new_loss
+                        allow_cross_family_stop
+                        and best_overall_passed is not None
+                        and best_eff_loss <= self.early_accept_new_loss
                         and best_overall_passed.history_loss <= self.early_accept_new_loss
                         and non_empty_evaluated <= self.guided_family_budget
                     ):
@@ -1588,11 +2283,22 @@ class PolicyGuidedRevisionEngine:
                         if comp_next is None:
                             selective_stop_triggered = True
                             break
-                        u_curr = (
-                            0.22 * max(0.05, 1.0 - 0.35 * best_overall_passed.new_loss)
-                            if (best_overall_passed.action == "Specialize" and had_prior_domain_nodes)
-                            else max(0.15, 1.0 - 0.25 * best_overall_passed.new_loss)
+                        pre_mdl = (
+                            theory.effective_graph_mdl_bits()
+                            if getattr(self.engine, "epistemic_scoring_mode", "legacy_mdl") == "corroboration_aware"
+                            and hasattr(theory, "effective_graph_mdl_bits")
+                            else theory.total_mdl_bits()
                         )
+                        cand_eff_mdl = float(getattr(best_overall_passed, "effective_mdl_bits", best_overall_passed.mdl_bits))
+                        post_mdl = cand_eff_mdl if math.isfinite(cand_eff_mdl) else float(best_overall_passed.mdl_bits)
+                        mdl_excess_j = float(self.engine.lambda_mdl) * max(0.0, post_mdl - pre_mdl)
+                        added_nodes_existing_dom = had_prior_domain_nodes and (
+                            len(best_overall_passed.candidate_theory.nodes) > len(theory.nodes)
+                        )
+                        fit_curr = max(0.20, 1.0 - 0.25 * min(1.0, best_eff_loss))
+                        u_curr = fit_curr * math.exp(-3.2 * mdl_excess_j)
+                        if added_nodes_existing_dom:
+                            u_curr *= 0.30
                         marginal_roi_next = max(0.0, comp_next["p_pass"] * comp_next["delta_u"] - u_curr) / (
                             comp_next["expected_v"] + float(self.learned_policy.cost_eps)
                         )
@@ -1600,8 +2306,9 @@ class PolicyGuidedRevisionEngine:
                             selective_stop_triggered = True
                             break
                 elif (
-                    fam_best_passed is not None
-                    and fam_best_passed.new_loss <= self.early_accept_new_loss
+                    allow_cross_family_stop
+                    and fam_best_passed is not None
+                    and fam_eff_loss <= self.early_accept_new_loss
                     and non_empty_evaluated <= self.guided_family_budget
                 ):
                     break
@@ -1627,6 +2334,7 @@ class PolicyGuidedRevisionEngine:
                     "selective_stop_triggered": selective_stop_triggered,
                     "fallback_triggered": fallback_triggered,
                     "hard_eval_cap_hit": hard_eval_cap_hit,
+                    "decision_state_features_u1": online_u1_features,
                 }
             )
             return proposals
@@ -1679,23 +2387,21 @@ def evaluate_logged_support_transition_consistency(
 
         for obs in observations:
             steps_attempted += 1
-            init_obl = th_offline.explain_obligation(obs, update_ledger=False, step_index=obs.step_index)
-            init_rmse = init_obl.residual_rmse if init_obl.execution_status == "VALID_IN_SCOPE" else float("inf")
-            diag = ContradictionEngine.diagnose(th_offline, obs, prediction=init_obl.prediction_result)
-            blanket = DynamicRevisionBlanket.discover_blanket(
+            inspect_eng = DialecticalRevisionEngine(arm="FullHegel", active_query_oracle=oracle)
+            _, post_view_th, obs_bound, init_obl, diag, blanket = _prepare_post_intake_decision_view(
+                inspect_eng,
                 th_offline,
                 obs,
-                explanation_path=diag.explanation_path,
-                diagnosis=diag,
             )
+            init_rmse = init_obl.residual_rmse if init_obl.execution_status == "VALID_IN_SCOPE" else float("inf")
 
-            if init_rmse <= obs.tolerance and diag.explanation_path:
+            if init_rmse <= obs_bound.tolerance and diag.explanation_path:
                 target_action = "Reuse"
             elif diag.conflict_kind == "noise_only" and diag.explanation_path:
                 target_action = "NoChange"
             else:
-                # Strictly public top-1 ranking — ZERO peeking at `replay_kernel` outcomes!
-                ranked = [f for f in policy.rank_families(th_offline, obs, diag, blanket) if f != "LocalExpr"]
+                # Strictly public top-1 ranking on unified post-intake `DecisionView` — ZERO peeking!
+                ranked = [f for f in policy.rank_families(post_view_th, obs_bound, diag, blanket) if f != "LocalExpr"]
                 target_action = ranked[0]
 
             exec_cfg = build_single_action_replay_config(

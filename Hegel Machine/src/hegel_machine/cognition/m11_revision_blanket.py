@@ -812,9 +812,17 @@ class DynamicRevisionBlanket:
                     b_verify_set.add(pid)
                     queue.append((pid, cur_eps))
 
-            # Inspect children (downward consequence tracing) and wormhole peers (lateral tracing)
+            # Inspect children (downward consequence tracing), wormhole peers, and active GeneralizedWormholes (`G5`)
+            wh_linked_peers: list[str] = list(cur_nd.wormhole_peer_ids)
+            for wh_edge in theory.wormholes.values():
+                if theory._effective_wormhole_status(wh_edge) == "revoked":
+                    continue
+                if wh_edge.source_node_id == cur_id and wh_edge.target_node_id not in wh_linked_peers:
+                    wh_linked_peers.append(wh_edge.target_node_id)
+                elif wh_edge.target_node_id == cur_id and wh_edge.source_node_id not in wh_linked_peers:
+                    wh_linked_peers.append(wh_edge.source_node_id)
             neighbors: list[tuple[str, bool]] = [(cid, False) for cid in cur_nd.child_node_ids] + [
-                (wid, True) for wid in cur_nd.wormhole_peer_ids
+                (wid, True) for wid in wh_linked_peers
             ]
             for nbr_id, is_wormhole in neighbors:
                 if nbr_id not in theory.nodes:
@@ -1023,8 +1031,24 @@ class DynamicRevisionBlanket:
         new_wh_ids = set(candidate_theory.wormholes)
         changed_wh_ids = old_wh_ids ^ new_wh_ids
         for wid in old_wh_ids & new_wh_ids:
-            if theory.wormholes[wid].to_dict() != candidate_theory.wormholes[wid].to_dict():
+            if (
+                theory.wormholes[wid].to_dict() != candidate_theory.wormholes[wid].to_dict()
+                or theory._effective_wormhole_status(theory.wormholes[wid])
+                != candidate_theory._effective_wormhole_status(candidate_theory.wormholes[wid])
+            ):
                 changed_wh_ids.add(wid)
+
+        # Transitive cascade along `composed_from_ids` (`G2`: revoking/updating `wh_ab` affects composed `wh_ac`)
+        wh_cascade_progress = True
+        while wh_cascade_progress:
+            wh_cascade_progress = False
+            for state in states:
+                for wid, wh_obj in state.wormholes.items():
+                    if wid in changed_wh_ids:
+                        continue
+                    if any(comp_id in changed_wh_ids for comp_id in wh_obj.composed_from_ids):
+                        changed_wh_ids.add(wid)
+                        wh_cascade_progress = True
 
         wormhole_affected_targets: set[str] = set()
         for wid in changed_wh_ids:

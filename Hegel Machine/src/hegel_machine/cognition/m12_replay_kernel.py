@@ -66,7 +66,7 @@ DEFAULT_MU_COST: float = 0.005
 DEFAULT_TIE_MARGIN: float = 0.045
 FITTER_SOLVER_VERSION: str = "bounded_lsq_multistart_v2"
 
-# Stage U1 (`U1.2`–`U1.4`) default execution parameters:
+# Stage U1 (`U1.2`–`U1.5`) default execution parameters:
 DEFAULT_EPISTEMIC_SCORING_MODE: str = "legacy_mdl"
 VALID_EPISTEMIC_SCORING_MODES: frozenset[str] = frozenset({"legacy_mdl", "corroboration_aware"})
 DEFAULT_DOF_PENALTY_GAMMA: float = 0.25
@@ -75,8 +75,14 @@ VALID_ACTIVE_DISAMBIGUATION_MODES: frozenset[str] = frozenset({"score_tie", "pre
 DEFAULT_MAX_ACTIVE_QUERIES: int = 2
 DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL: int = 3
 DEFAULT_DISAGREEMENT_TOL_MULTIPLIER: float = 3.0
+DEFAULT_ACTIVE_QUERY_SELECTION_STRATEGY: str = "max_disagreement"
+VALID_ACTIVE_QUERY_SELECTION_STRATEGIES: frozenset[str] = frozenset({"max_disagreement", "matched_random"})
+DEFAULT_ACTIVE_QUERY_RANDOM_SEED: int = 202701
 DEFAULT_POLICY_OBJECTIVE_MODE: str = "none"
 VALID_POLICY_OBJECTIVE_MODES: frozenset[str] = frozenset({"none", "legacy_log_cost", "cost_normalized_roi"})
+VALID_POLICY_WRAPPER_MODES: frozenset[str] = frozenset(
+    {"learned", "static_train_prior", "static_heuristic", "random"}
+)
 
 REQUIRED_V3_CONFIG_KEYS: frozenset[str] = frozenset(
     {
@@ -107,7 +113,11 @@ U1_V4_EXTENSION_KEYS: frozenset[str] = frozenset(
         "max_active_queries",
         "active_query_points_per_call",
         "disagreement_tol_multiplier",
+        "active_query_selection_strategy",
+        "active_query_random_seed",
         "policy_objective_mode",
+        "policy_guided_enabled",
+        "policy_guided_config",
     }
 )
 
@@ -190,13 +200,275 @@ def compute_evidence_prefix_digest(
     )
 
 
+def _serialize_rng_state_json(rng_or_state: Any) -> dict[str, Any] | None:
+    """Convert a `numpy.random.Generator` or `bit_generator.state` dict into canonical JSON primitives."""
+    if rng_or_state is None:
+        return None
+    raw_st = (
+        rng_or_state.bit_generator.state
+        if hasattr(rng_or_state, "bit_generator")
+        else rng_or_state
+    )
+    if not isinstance(raw_st, dict):
+        return None
+
+    def _conv(obj: Any) -> Any:
+        if isinstance(obj, bool) or obj is None:
+            return obj
+        if isinstance(obj, int):
+            # Convert large uint128 integers to decimal strings so JSON / canonical hashing never overflows!
+            return str(obj) if abs(obj) > (1 << 53) else int(obj)
+        if isinstance(obj, str):
+            return obj
+        if isinstance(obj, (list, tuple)):
+            return [_conv(x) for x in obj]
+        if isinstance(obj, dict):
+            return {str(k): _conv(v) for k, v in sorted(obj.items())}
+        return str(obj)
+
+    out = _conv(raw_st)
+    return out if isinstance(out, dict) else None
+
+
+def _deserialize_rng_state_json(serialized_st: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Restore integer fields inside a serialized `PCG64` / `BitGenerator` state dict."""
+    if not isinstance(serialized_st, dict):
+        return None
+
+    def _unconv(key: str, val: Any) -> Any:
+        if key in {"state", "inc", "uinteger", "has_uint32"} and isinstance(val, str) and val.lstrip("-").isdigit():
+            return int(val)
+        if isinstance(val, dict):
+            return {str(k): _unconv(str(k), v) for k, v in val.items()}
+        if isinstance(val, list):
+            return [_unconv(key, x) for x in val]
+        return val
+
+    return {str(k): _unconv(str(k), v) for k, v in serialized_st.items()}
+
+
+def _unwrap_engine_and_policy_wrapper(engine_or_wrapper: Any) -> tuple[DialecticalRevisionEngine | None, Any]:
+    """Return `(base_engine, policy_wrapper)` regardless of whether caller passed engine or wrapper."""
+    if engine_or_wrapper is None:
+        return None, None
+    if isinstance(engine_or_wrapper, DialecticalRevisionEngine):
+        wrapper = getattr(engine_or_wrapper, "_m12_policy_wrapper_ref", None)
+        return engine_or_wrapper, wrapper
+    inner = getattr(engine_or_wrapper, "engine", None)
+    if isinstance(inner, DialecticalRevisionEngine):
+        return inner, engine_or_wrapper
+    return None, None
+
+
+def _ledger_usage_counts(theory: GlobalTheoryState | None) -> tuple[int, int]:
+    """Read `(attempts_used, rows_used)` from `theory.active_query_ledger` when present (`G3`/`G4`)."""
+    if theory is None:
+        return 0, 0
+    ledger = getattr(theory, "active_query_ledger", None)
+    if not isinstance(ledger, dict) or not ledger:
+        return 0, 0
+    if "attempts_used" in ledger or "requested_rows_used" in ledger or "rows_used" in ledger:
+        att = int(ledger.get("attempts_used", 0))
+        rows = int(ledger.get("requested_rows_used", ledger.get("rows_used", 0)))
+        return att, rows
+    att_sum = 0
+    row_sum = 0
+    for entry in ledger.values():
+        if isinstance(entry, dict):
+            att_sum += int(entry.get("attempts", 1))
+            row_sum += int(entry.get("requested_rows", entry.get("rows", 0)))
+    return att_sum, row_sum
+
+
+def _is_legacy_zero_decision_context(ctx: dict[str, Any] | None) -> bool:
+    """Check if dynamic decision context equals unmodified legacy initial defaults (preserving v3 digests)."""
+    if not ctx:
+        return True
+    known_keys = {
+        "active_queries_used",
+        "active_query_rows_used",
+        "engine_step_counter",
+        "engine_rng_state",
+        "policy_guided_active",
+        "policy_step_counter",
+        "policy_rng_state",
+    }
+    if not set(ctx.keys()).issubset(known_keys):
+        return False
+    return (
+        not bool(ctx.get("policy_guided_active", False))
+        and int(ctx.get("active_queries_used", 0)) == 0
+        and int(ctx.get("active_query_rows_used", 0)) == 0
+        and int(ctx.get("engine_step_counter", 0)) == 0
+        and int(ctx.get("policy_step_counter", 0)) == 0
+        and ctx.get("engine_rng_state") is None
+        and ctx.get("policy_rng_state") is None
+    )
+
+
+def normalize_dynamic_decision_context(raw_ctx: dict[str, Any] | None) -> dict[str, Any]:
+    """Normalize a dynamic decision context dict; returns `{}` when at legacy zero defaults."""
+    if not raw_ctx:
+        return {}
+    known_keys = {
+        "active_queries_used",
+        "active_query_rows_used",
+        "engine_step_counter",
+        "engine_rng_state",
+        "policy_guided_active",
+        "policy_step_counter",
+        "policy_rng_state",
+    }
+    extra_custom = {
+        str(k): deepcopy(v)
+        for k, v in sorted(raw_ctx.items())
+        if str(k) not in known_keys
+    }
+    norm = {
+        "active_queries_used": int(raw_ctx.get("active_queries_used", 0)),
+        "active_query_rows_used": int(raw_ctx.get("active_query_rows_used", 0)),
+        "engine_step_counter": int(raw_ctx.get("engine_step_counter", 0)),
+        "engine_rng_state": _serialize_rng_state_json(
+            raw_ctx.get("engine_rng_state", raw_ctx.get("active_query_rng_state"))
+        ),
+        "policy_guided_active": bool(raw_ctx.get("policy_guided_active", False)),
+        "policy_step_counter": int(raw_ctx.get("policy_step_counter", 0)),
+        "policy_rng_state": _serialize_rng_state_json(raw_ctx.get("policy_rng_state")),
+        **extra_custom,
+    }
+    if not extra_custom and _is_legacy_zero_decision_context(norm):
+        return {}
+    return norm
+
+
+def extract_dynamic_decision_context(
+    engine_or_wrapper: Any,
+    theory: GlobalTheoryState | None = None,
+) -> dict[str, Any]:
+    """Extract dynamic decision state (`active_queries_used`, `rows_used`, `step_counter`, RNG states) (`G4`)."""
+    base_eng, wrapper = _unwrap_engine_and_policy_wrapper(engine_or_wrapper)
+    ledger_att, ledger_rows = _ledger_usage_counts(theory)
+
+    eng_exported: dict[str, Any] = {}
+    if base_eng is not None and hasattr(base_eng, "export_decision_context"):
+        try:
+            raw_exp = base_eng.export_decision_context(theory) if theory is not None else base_eng.export_decision_context(GlobalTheoryState())
+            if isinstance(raw_exp, dict):
+                eng_exported = raw_exp
+        except TypeError:
+            raw_exp = base_eng.export_decision_context()  # type: ignore[call-arg]
+            if isinstance(raw_exp, dict):
+                eng_exported = raw_exp
+
+    eng_q = int(getattr(base_eng, "active_queries_used", 0)) if base_eng is not None else 0
+    exp_q = int(eng_exported.get("active_queries_used", 0))
+    active_q_used = max(eng_q, exp_q, ledger_att)
+
+    eng_rows = int(getattr(base_eng, "active_query_rows_used", 0)) if base_eng is not None else 0
+    exp_rows = int(eng_exported.get("active_query_rows_used", 0))
+    active_rows_used = max(eng_rows, exp_rows, ledger_rows)
+
+    eng_step_cnt = int(
+        eng_exported.get(
+            "engine_step_counter",
+            getattr(base_eng, "engine_step_counter", 0) if base_eng is not None else 0,
+        )
+    )
+
+    eng_rng_raw = eng_exported.get(
+        "active_query_rng_state",
+        eng_exported.get("engine_rng_state", eng_exported.get("rng_state")),
+    )
+    if eng_rng_raw is None and base_eng is not None:
+        sel_strat = getattr(base_eng, "active_query_selection_strategy", DEFAULT_ACTIVE_QUERY_SELECTION_STRATEGY)
+        cand_rng = getattr(base_eng, "_active_query_rng", getattr(base_eng, "active_query_rng", None))
+        if sel_strat != DEFAULT_ACTIVE_QUERY_SELECTION_STRATEGY and cand_rng is not None:
+            eng_rng_raw = cand_rng
+
+    wrap_exported: dict[str, Any] = {}
+    if wrapper is not None and hasattr(wrapper, "export_decision_context"):
+        w_exp = wrapper.export_decision_context(theory)
+        if isinstance(w_exp, dict):
+            wrap_exported = w_exp
+
+    pol_active = wrapper is not None or bool(wrap_exported.get("policy_guided_active", False))
+    pol_step = int(
+        wrap_exported.get(
+            "policy_step_counter",
+            getattr(wrapper, "_step_counter", 0) if wrapper is not None else 0,
+        )
+    )
+    pol_rng_raw = wrap_exported.get(
+        "policy_rng_state",
+        getattr(wrapper, "_rng", None) if (wrapper is not None and getattr(wrapper, "mode", "") == "random") else None,
+    )
+
+    return normalize_dynamic_decision_context(
+        {
+            "active_queries_used": active_q_used,
+            "active_query_rows_used": active_rows_used,
+            "engine_step_counter": eng_step_cnt,
+            "engine_rng_state": eng_rng_raw,
+            "policy_guided_active": pol_active,
+            "policy_step_counter": pol_step,
+            "policy_rng_state": pol_rng_raw,
+        }
+    )
+
+
+def restore_dynamic_decision_context(
+    engine_or_wrapper: Any,
+    post_context: dict[str, Any] | None,
+    theory: GlobalTheoryState | None = None,
+) -> None:
+    """Atomically restore dynamic engine & policy wrapper context after verified snapshot restore (`G4`)."""
+    if engine_or_wrapper is None or post_context is None:
+        return
+    base_eng, wrapper = _unwrap_engine_and_policy_wrapper(engine_or_wrapper)
+    q_used = int(post_context.get("active_queries_used", 0))
+    r_used = int(post_context.get("active_query_rows_used", 0))
+    eng_step_cnt = int(post_context.get("engine_step_counter", 0))
+    eng_rng_st = _deserialize_rng_state_json(
+        post_context.get("engine_rng_state", post_context.get("active_query_rng_state"))
+    )
+    if base_eng is not None:
+        if hasattr(base_eng, "restore_decision_context"):
+            eng_ctx = {
+                "active_queries_used": q_used,
+                "active_query_rows_used": r_used,
+                "engine_step_counter": eng_step_cnt,
+                "active_query_rng_state": eng_rng_st,
+            }
+            base_eng.restore_decision_context(theory if theory is not None else GlobalTheoryState(), eng_ctx)
+        else:
+            if hasattr(base_eng, "active_queries_used"):
+                base_eng.active_queries_used = q_used
+            if hasattr(base_eng, "active_query_rows_used"):
+                base_eng.active_query_rows_used = r_used
+            if hasattr(base_eng, "engine_step_counter"):
+                base_eng.engine_step_counter = eng_step_cnt
+            cand_rng = getattr(base_eng, "_active_query_rng", getattr(base_eng, "active_query_rng", None))
+            if eng_rng_st is not None and cand_rng is not None and hasattr(cand_rng, "bit_generator"):
+                cand_rng.bit_generator.state = eng_rng_st
+
+    if wrapper is not None:
+        if hasattr(wrapper, "restore_decision_context"):
+            wrapper.restore_decision_context(post_context)
+        else:
+            wrapper._step_counter = int(post_context.get("policy_step_counter", 0))
+            pol_rng_st = _deserialize_rng_state_json(post_context.get("policy_rng_state"))
+            w_rng = getattr(wrapper, "_rng", None)
+            if pol_rng_st is not None and w_rng is not None and hasattr(w_rng, "bit_generator"):
+                w_rng.bit_generator.state = pol_rng_st
+
+
 def compute_decision_state_digest(
     theory: GlobalTheoryState,
     incoming_obs: WorldObservation | None = None,
     *,
     extra_decision_context: dict[str, Any] | None = None,
 ) -> str:
-    """Compute 64-hex SHA-256 of the FULL decision-relevant state (`H_t`, ledger statuses, allocator, `obs_t`)."""
+    """Compute 64-hex SHA-256 of the FULL decision-relevant state (`H_t`, ledger statuses, allocator, `obs_t`, dynamic ctx)."""
     obligations_payload = {
         str(eid): obl.to_dict()
         for eid, obl in theory.obligations.items()
@@ -211,6 +483,7 @@ def compute_decision_state_digest(
         if incoming_obs is not None
         else None
     )
+    norm_ctx = normalize_dynamic_decision_context(extra_decision_context)
     payload: dict[str, Any] = {
         "schema_version": "m12_decision_state_v2",
         "theory_semantic_digest": theory.theory_sha256(),
@@ -223,15 +496,20 @@ def compute_decision_state_digest(
         "obligation_order": [str(eid) for eid in theory.obligations.keys()],
         "obligations": obligations_payload,
         "incoming_observation": incoming_payload,
-        "extra_decision_context": extra_decision_context or {},
+        "extra_decision_context": norm_ctx,
     }
-    # Preserve exact legacy digest when `wormholes` is empty; bind sorted `GeneralizedWormhole` state when non-empty!
+    # Preserve exact legacy digest when `wormholes` / `active_query_ledger` are empty; bind sorted state when non-empty!
     wormholes_map = getattr(theory, "wormholes", None)
     if isinstance(wormholes_map, dict) and wormholes_map:
         payload["wormholes"] = {
             str(wid): (wh.to_dict() if hasattr(wh, "to_dict") else deepcopy(wh))
             for wid, wh in sorted(wormholes_map.items())
         }
+    aq_ledger = getattr(theory, "active_query_ledger", None)
+    if isinstance(aq_ledger, dict) and aq_ledger:
+        _, norm_ledger = _canonicalize_json_value(aq_ledger)
+        if norm_ledger:
+            payload["active_query_ledger"] = norm_ledger
     return canonical_json_hash(payload, length=64)
 
 
@@ -326,12 +604,23 @@ def _canonicalize_extra_config(extra_config: Any) -> tuple[bool, dict[str, Any],
 
 
 def _identify_replay_callback(callback: Any, role: str) -> tuple[bool, str | None, str]:
-    """Identify a callback deterministically, or fail closed if unidentifiable (`C2`)."""
+    """Identify a callback deterministically, or fail closed if unidentifiable (`C2` / `G4`)."""
     if callback is None:
         return True, None, ""
-    declared = getattr(callback, "replay_callback_id", None) or getattr(callback, "__replay_config_id__", None)
-    if isinstance(declared, str) and declared.strip():
-        return True, f"declared:{declared.strip()}", ""
+    for attr in (
+        "replay_callback_id",
+        "__replay_config_id__",
+        "replay_identity",
+        "__replay_identity__",
+        "config_identity",
+    ):
+        declared = getattr(callback, attr, None)
+        if isinstance(declared, str) and declared.strip():
+            return True, f"declared:{declared.strip()}", ""
+    if callable(getattr(callback, "replay_config_identity", None)):
+        declared_fn = callback.replay_config_identity()
+        if isinstance(declared_fn, str) and declared_fn.strip():
+            return True, f"declared:{declared_fn.strip()}", ""
     if (
         role == "active_query_oracle"
         and callable(callback)
@@ -378,8 +667,201 @@ def is_complete_v3_replay_config(cfg: Any) -> bool:
     return _validate_base_v3_fields(cfg)
 
 
+def _float_ieee754_hex(val: float) -> str:
+    v = 0.0 if val == 0.0 else float(val)
+    return v.hex()
+
+
+def _canonicalize_policy_weights_payload(raw_weights: Any) -> tuple[bool, dict[str, Any] | None, str]:
+    """Validate and canonicalize exact unrounded policy weights with IEEE-754 hex digest (`G4`)."""
+    if raw_weights is None:
+        return True, None, ""
+    if not isinstance(raw_weights, dict):
+        return False, None, "invalid_policy_weights_payload_not_mapping"
+    req_keys = {
+        "schema_version",
+        "policy_objective_mode",
+        "operator_families",
+        "feature_names",
+        "train_only_static_order",
+        "feature_mean",
+        "feature_std",
+        "pass_weights",
+        "advantage_weights",
+        "cost_weights",
+    }
+    if not req_keys.issubset(raw_weights.keys()):
+        return False, None, "incomplete_policy_weights_payload"
+
+    def _norm_float_list(seq: Any) -> tuple[bool, list[float], list[str]]:
+        if not isinstance(seq, (list, tuple)):
+            return False, [], []
+        vals: list[float] = []
+        hexes: list[str] = []
+        for item in seq:
+            if not isinstance(item, (int, float)) or isinstance(item, bool) or not math.isfinite(float(item)):
+                return False, [], []
+            fv = 0.0 if float(item) == 0.0 else float(item)
+            vals.append(fv)
+            hexes.append(_float_ieee754_hex(fv))
+        return True, vals, hexes
+
+    ok_m, f_mean, m_hex = _norm_float_list(raw_weights["feature_mean"])
+    ok_s, f_std, s_hex = _norm_float_list(raw_weights["feature_std"])
+    if not (ok_m and ok_s):
+        return False, None, "invalid_policy_feature_stats"
+
+    heads_norm: dict[str, dict[str, list[float]]] = {}
+    heads_hex: dict[str, dict[str, list[str]]] = {}
+    for head_key in ("pass_weights", "advantage_weights", "cost_weights"):
+        head_map = raw_weights.get(head_key)
+        if not isinstance(head_map, dict):
+            return False, None, f"invalid_{head_key}_not_mapping"
+        h_out: dict[str, list[float]] = {}
+        h_hex: dict[str, list[str]] = {}
+        for fam in sorted(head_map.keys()):
+            ok_h, hv, hh = _norm_float_list(head_map[fam])
+            if not ok_h:
+                return False, None, f"invalid_{head_key}_values:{fam}"
+            h_out[str(fam)] = hv
+            h_hex[str(fam)] = hh
+        heads_norm[head_key] = h_out
+        heads_hex[head_key] = h_hex
+
+    cost_head_mode = str(raw_weights.get("cost_head_mode", "legacy_ridge_log1p"))
+    op_fams = [str(x) for x in raw_weights["operator_families"]]
+    feat_names = [str(x) for x in raw_weights["feature_names"]]
+    static_ord = [str(x) for x in raw_weights["train_only_static_order"]]
+
+    ieee_digest = canonical_json_hash(
+        {
+            "schema_version": str(raw_weights["schema_version"]),
+            "policy_objective_mode": str(raw_weights["policy_objective_mode"]),
+            "cost_head_mode": cost_head_mode,
+            "operator_families": op_fams,
+            "feature_names": feat_names,
+            "train_only_static_order": static_ord,
+            "feature_mean_hex": m_hex,
+            "feature_std_hex": s_hex,
+            "heads_hex": heads_hex,
+        },
+        length=64,
+    )
+    return (
+        True,
+        {
+            "schema_version": str(raw_weights["schema_version"]),
+            "policy_objective_mode": str(raw_weights["policy_objective_mode"]),
+            "cost_head_mode": cost_head_mode,
+            "operator_families": op_fams,
+            "feature_names": feat_names,
+            "train_only_static_order": static_ord,
+            "feature_mean": f_mean,
+            "feature_std": f_std,
+            "pass_weights": heads_norm["pass_weights"],
+            "advantage_weights": heads_norm["advantage_weights"],
+            "cost_weights": heads_norm["cost_weights"],
+            "exact_ieee754_sha256": ieee_digest,
+        },
+        "",
+    )
+
+
+def _canonicalize_policy_guided_config(
+    enabled: Any,
+    raw_pg: Any,
+) -> tuple[bool, bool, dict[str, Any] | None, str]:
+    """Validate and canonicalize `PolicyGuidedRevisionEngine` static config (`G4`)."""
+    if not isinstance(enabled, bool):
+        return False, False, None, "invalid_policy_guided_enabled_not_bool"
+    if not enabled:
+        if raw_pg is not None:
+            return False, False, None, "policy_guided_config_must_be_none_when_disabled"
+        return True, False, None, ""
+    if not isinstance(raw_pg, dict):
+        return False, True, None, "missing_or_invalid_policy_guided_config"
+
+    mode = raw_pg.get("mode")
+    if not isinstance(mode, str) or mode not in VALID_POLICY_WRAPPER_MODES:
+        return False, True, None, f"invalid_policy_wrapper_mode:{mode!r}"
+
+    g_budget = raw_pg.get("guided_family_budget")
+    if not isinstance(g_budget, int) or isinstance(g_budget, bool) or g_budget < 1:
+        return False, True, None, "invalid_guided_family_budget"
+
+    max_evals = raw_pg.get("max_candidate_evals_per_step")
+    if not isinstance(max_evals, int) or isinstance(max_evals, bool) or max_evals < 2:
+        return False, True, None, "invalid_max_candidate_evals_per_step"
+
+    stop_loss = raw_pg.get("selective_stop_loss")
+    if not isinstance(stop_loss, bool):
+        return False, True, None, "invalid_selective_stop_loss"
+
+    r_seed = raw_pg.get("random_seed")
+    if not isinstance(r_seed, int) or isinstance(r_seed, bool):
+        return False, True, None, "invalid_policy_random_seed"
+
+    raw_static_order = raw_pg.get("static_family_order")
+    if not isinstance(raw_static_order, (list, tuple)) or not all(isinstance(x, str) for x in raw_static_order):
+        return False, True, None, "invalid_static_family_order"
+    static_order = [str(x) for x in raw_static_order]
+
+    def _opt_nonneg_float(key: str, *, allow_none: bool) -> tuple[bool, float | None, str | None]:
+        val = raw_pg.get(key)
+        if val is None:
+            return (True, None, None) if allow_none else (False, None, None)
+        if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)) or float(val) < 0.0:
+            return False, None, None
+        fv = 0.0 if float(val) == 0.0 else float(val)
+        return True, fv, _float_ieee754_hex(fv)
+
+    ok_el, early_loss, early_hex = _opt_nonneg_float("early_accept_new_loss", allow_none=False)
+    if not ok_el or early_loss is None or early_hex is None:
+        return False, True, None, "invalid_early_accept_new_loss"
+
+    ok_b, beta_v, beta_hex = _opt_nonneg_float("cost_exponent_beta", allow_none=(mode != "learned"))
+    ok_m, marg_v, marg_hex = _opt_nonneg_float("selective_stop_margin", allow_none=(mode != "learned"))
+    ok_e, eps_v, eps_hex = _opt_nonneg_float("cost_eps", allow_none=(mode != "learned"))
+    ok_a, alpha_v, alpha_hex = _opt_nonneg_float("cost_penalty_alpha", allow_none=(mode != "learned"))
+    if not (ok_b and ok_m and ok_e and ok_a):
+        return False, True, None, "invalid_policy_scalar_hyperparameter"
+    if eps_v is not None and eps_v <= 0.0:
+        return False, True, None, "invalid_nonpositive_cost_eps"
+
+    w_ok, norm_weights, w_reason = _canonicalize_policy_weights_payload(raw_pg.get("policy_weights_payload"))
+    if not w_ok:
+        return False, True, None, w_reason
+    if mode == "learned" and norm_weights is None:
+        return False, True, None, "learned_mode_requires_policy_weights_payload"
+
+    return (
+        True,
+        True,
+        {
+            "mode": mode,
+            "guided_family_budget": int(g_budget),
+            "early_accept_new_loss": early_loss,
+            "early_accept_new_loss_hex": early_hex,
+            "max_candidate_evals_per_step": int(max_evals),
+            "selective_stop_loss": bool(stop_loss),
+            "random_seed": int(r_seed),
+            "static_family_order": static_order,
+            "cost_exponent_beta": beta_v,
+            "cost_exponent_beta_hex": beta_hex,
+            "selective_stop_margin": marg_v,
+            "selective_stop_margin_hex": marg_hex,
+            "cost_eps": eps_v,
+            "cost_eps_hex": eps_hex,
+            "cost_penalty_alpha": alpha_v,
+            "cost_penalty_alpha_hex": alpha_hex,
+            "policy_weights_payload": norm_weights,
+        },
+        "",
+    )
+
+
 def is_complete_v4_replay_config(cfg: Any) -> bool:
-    """Return `True` iff `cfg` is a complete, supported `m12_replay_config_v4` (`U1.4`) dictionary."""
+    """Return `True` iff `cfg` is a complete, supported `m12_replay_config_v4` (`U1.5`) dictionary."""
     if not isinstance(cfg, dict):
         return False
     if cfg.get("config_schema_version") != REPLAY_CONFIG_SCHEMA_VERSION_V4:
@@ -409,9 +891,18 @@ def is_complete_v4_replay_config(cfg: Any) -> bool:
         or float(tol_mult) <= 0.0
     ):
         return False
+    if cfg.get("active_query_selection_strategy") not in VALID_ACTIVE_QUERY_SELECTION_STRATEGIES:
+        return False
+    aq_seed = cfg.get("active_query_random_seed")
+    if not isinstance(aq_seed, int) or isinstance(aq_seed, bool):
+        return False
     if cfg.get("policy_objective_mode") not in VALID_POLICY_OBJECTIVE_MODES:
         return False
-    return True
+    pg_ok, _, _, _ = _canonicalize_policy_guided_config(
+        cfg.get("policy_guided_enabled"),
+        cfg.get("policy_guided_config"),
+    )
+    return pg_ok
 
 
 def is_supported_replay_config(cfg: Any) -> bool:
@@ -427,7 +918,10 @@ def _has_nondefault_u1_values(
     max_active_queries: int,
     active_query_points_per_call: int,
     disagreement_tol_multiplier: float,
-    policy_objective_mode: str,
+    active_query_selection_strategy: str = DEFAULT_ACTIVE_QUERY_SELECTION_STRATEGY,
+    active_query_random_seed: int = DEFAULT_ACTIVE_QUERY_RANDOM_SEED,
+    policy_objective_mode: str = DEFAULT_POLICY_OBJECTIVE_MODE,
+    policy_guided_enabled: bool = False,
 ) -> bool:
     return (
         epistemic_scoring_mode != DEFAULT_EPISTEMIC_SCORING_MODE
@@ -436,25 +930,93 @@ def _has_nondefault_u1_values(
         or int(max_active_queries) != DEFAULT_MAX_ACTIVE_QUERIES
         or int(active_query_points_per_call) != DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL
         or abs(float(disagreement_tol_multiplier) - DEFAULT_DISAGREEMENT_TOL_MULTIPLIER) > 1e-12
+        or active_query_selection_strategy != DEFAULT_ACTIVE_QUERY_SELECTION_STRATEGY
+        or int(active_query_random_seed) != DEFAULT_ACTIVE_QUERY_RANDOM_SEED
         or policy_objective_mode != DEFAULT_POLICY_OBJECTIVE_MODE
+        or bool(policy_guided_enabled)
+    )
+
+
+def _extract_policy_wrapper_raw_config(wrapper: Any) -> tuple[str, dict[str, Any]]:
+    """Extract `(policy_objective_mode, raw_policy_guided_config)` from `PolicyGuidedRevisionEngine`."""
+    if hasattr(wrapper, "export_replay_config"):
+        exported = wrapper.export_replay_config()
+        if isinstance(exported, dict) and isinstance(exported.get("policy_guided_config"), dict):
+            return (
+                str(exported.get("policy_objective_mode", DEFAULT_POLICY_OBJECTIVE_MODE)),
+                deepcopy(exported["policy_guided_config"]),
+            )
+    pol = getattr(wrapper, "learned_policy", None)
+    mode = str(getattr(wrapper, "mode", "learned"))
+    pol_obj = (
+        str(getattr(pol, "policy_objective_mode", DEFAULT_POLICY_OBJECTIVE_MODE))
+        if (mode == "learned" and pol is not None)
+        else DEFAULT_POLICY_OBJECTIVE_MODE
+    )
+    weights_payload: dict[str, Any] | None = None
+    if pol is not None:
+        weights_payload = (
+            pol.export_exact_weights_payload()
+            if hasattr(pol, "export_exact_weights_payload")
+            else {
+                "schema_version": str(pol.schema_version),
+                "policy_objective_mode": str(pol.policy_objective_mode),
+                "cost_head_mode": str(getattr(pol, "cost_head_mode", "legacy_ridge_log1p")),
+                "operator_families": list(pol.operator_families),
+                "feature_names": list(pol.feature_names),
+                "train_only_static_order": list(pol.train_only_static_order),
+                "feature_mean": list(pol.feature_mean),
+                "feature_std": list(pol.feature_std),
+                "pass_weights": deepcopy(pol.pass_weights),
+                "advantage_weights": deepcopy(pol.advantage_weights),
+                "cost_weights": deepcopy(pol.cost_weights),
+            }
+        )
+    return (
+        pol_obj,
+        {
+            "mode": mode,
+            "guided_family_budget": getattr(wrapper, "guided_family_budget", 2),
+            "early_accept_new_loss": getattr(wrapper, "early_accept_new_loss", 0.65),
+            "max_candidate_evals_per_step": getattr(wrapper, "max_candidate_evals_per_step", 24),
+            "selective_stop_loss": getattr(wrapper, "selective_stop_loss", False),
+            "random_seed": getattr(wrapper, "random_seed", 202612),
+            "static_family_order": list(getattr(wrapper, "static_family_order", ())),
+            "cost_exponent_beta": getattr(pol, "cost_exponent_beta", None) if pol is not None else None,
+            "selective_stop_margin": getattr(pol, "selective_stop_margin", None) if pol is not None else None,
+            "cost_eps": getattr(pol, "cost_eps", None) if pol is not None else None,
+            "cost_penalty_alpha": getattr(pol, "cost_penalty_alpha", None) if pol is not None else None,
+            "policy_weights_payload": weights_payload,
+        },
     )
 
 
 def extract_engine_replay_config(
-    engine: DialecticalRevisionEngine,
+    engine: Any,
     *,
     verifier_version: str = DEFAULT_VERIFIER_VERSION,
     extra_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Extract canonical `m12_replay_config_v3` (when U1 defaults hold) or `m12_replay_config_v4` (`U1.4`)."""
+    """Extract canonical `m12_replay_config_v3` (when U1 defaults hold) or `m12_replay_config_v4` (`U1.5`)."""
+    base_eng, wrapper = _unwrap_engine_and_policy_wrapper(engine)
+    if base_eng is None:
+        return normalize_replay_execution_config({}, default_verifier_version=verifier_version)
+    engine = base_eng
+
+    eng_exported: dict[str, Any] = {}
+    if hasattr(engine, "export_replay_config"):
+        raw_exp = engine.export_replay_config()
+        if isinstance(raw_exp, dict):
+            eng_exported = raw_exp
+
     reasons: list[str] = []
-    arm = str(engine.arm)
+    arm = str(eng_exported.get("arm", engine.arm))
     if arm not in M11_ABLATION_ARMS:
         reasons.append(f"unknown_arm:{arm}")
 
-    raw_lambda = getattr(engine, "lambda_mdl", DEFAULT_LAMBDA_MDL)
-    raw_mu = getattr(engine, "mu_cost", DEFAULT_MU_COST)
-    raw_tie = getattr(engine, "tie_margin", DEFAULT_TIE_MARGIN)
+    raw_lambda = eng_exported.get("lambda_mdl", getattr(engine, "lambda_mdl", DEFAULT_LAMBDA_MDL))
+    raw_mu = eng_exported.get("mu_cost", getattr(engine, "mu_cost", DEFAULT_MU_COST))
+    raw_tie = eng_exported.get("tie_margin", getattr(engine, "tie_margin", DEFAULT_TIE_MARGIN))
     numeric_ok = True
     for name, val in (("lambda_mdl", raw_lambda), ("mu_cost", raw_mu), ("tie_margin", raw_tie)):
         if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
@@ -465,9 +1027,12 @@ def extract_engine_replay_config(
     mu_val = round(float(raw_mu), 12) if numeric_ok else 0.0
     tie_val = round(float(raw_tie), 12) if numeric_ok else 0.0
 
-    # Parse and validate Stage U1 (`U1.2`–`U1.4`) engine parameters
+    # Parse and validate Stage U1 (`U1.2`–`U1.5`) engine & policy parameters
     u1_invalid = False
-    raw_scoring = getattr(engine, "epistemic_scoring_mode", DEFAULT_EPISTEMIC_SCORING_MODE)
+    raw_scoring = eng_exported.get(
+        "epistemic_scoring_mode",
+        getattr(engine, "epistemic_scoring_mode", DEFAULT_EPISTEMIC_SCORING_MODE),
+    )
     if not isinstance(raw_scoring, str) or raw_scoring not in VALID_EPISTEMIC_SCORING_MODES:
         reasons.append(f"invalid_epistemic_scoring_mode:{raw_scoring!r}")
         scoring_val = str(raw_scoring)
@@ -475,7 +1040,10 @@ def extract_engine_replay_config(
     else:
         scoring_val = raw_scoring
 
-    raw_gamma = getattr(engine, "dof_penalty_gamma", DEFAULT_DOF_PENALTY_GAMMA)
+    raw_gamma = eng_exported.get(
+        "dof_penalty_gamma",
+        getattr(engine, "dof_penalty_gamma", DEFAULT_DOF_PENALTY_GAMMA),
+    )
     if (
         not isinstance(raw_gamma, (int, float))
         or isinstance(raw_gamma, bool)
@@ -488,7 +1056,10 @@ def extract_engine_replay_config(
     else:
         gamma_val = round(float(raw_gamma), 12)
 
-    raw_disamb = getattr(engine, "active_disambiguation_mode", DEFAULT_ACTIVE_DISAMBIGUATION_MODE)
+    raw_disamb = eng_exported.get(
+        "active_disambiguation_mode",
+        getattr(engine, "active_disambiguation_mode", DEFAULT_ACTIVE_DISAMBIGUATION_MODE),
+    )
     if not isinstance(raw_disamb, str) or raw_disamb not in VALID_ACTIVE_DISAMBIGUATION_MODES:
         reasons.append(f"invalid_active_disambiguation_mode:{raw_disamb!r}")
         disamb_val = str(raw_disamb)
@@ -496,7 +1067,10 @@ def extract_engine_replay_config(
     else:
         disamb_val = raw_disamb
 
-    raw_max_q = getattr(engine, "max_active_queries", DEFAULT_MAX_ACTIVE_QUERIES)
+    raw_max_q = eng_exported.get(
+        "max_active_queries",
+        getattr(engine, "max_active_queries", DEFAULT_MAX_ACTIVE_QUERIES),
+    )
     if not isinstance(raw_max_q, int) or isinstance(raw_max_q, bool) or raw_max_q < 0:
         reasons.append("invalid_max_active_queries")
         max_q_val = 0
@@ -504,7 +1078,10 @@ def extract_engine_replay_config(
     else:
         max_q_val = int(raw_max_q)
 
-    raw_q_pts = getattr(engine, "active_query_points_per_call", DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL)
+    raw_q_pts = eng_exported.get(
+        "active_query_points_per_call",
+        getattr(engine, "active_query_points_per_call", DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL),
+    )
     if not isinstance(raw_q_pts, int) or isinstance(raw_q_pts, bool) or raw_q_pts < 1:
         reasons.append("invalid_active_query_points_per_call")
         q_pts_val = 1
@@ -512,7 +1089,10 @@ def extract_engine_replay_config(
     else:
         q_pts_val = int(raw_q_pts)
 
-    raw_tol_mult = getattr(engine, "disagreement_tol_multiplier", DEFAULT_DISAGREEMENT_TOL_MULTIPLIER)
+    raw_tol_mult = eng_exported.get(
+        "disagreement_tol_multiplier",
+        getattr(engine, "disagreement_tol_multiplier", DEFAULT_DISAGREEMENT_TOL_MULTIPLIER),
+    )
     if (
         not isinstance(raw_tol_mult, (int, float))
         or isinstance(raw_tol_mult, bool)
@@ -525,7 +1105,39 @@ def extract_engine_replay_config(
     else:
         tol_mult_val = round(float(raw_tol_mult), 12)
 
-    raw_pol_obj = getattr(engine, "_m12_policy_objective_mode", DEFAULT_POLICY_OBJECTIVE_MODE)
+    raw_sel_strat = eng_exported.get(
+        "active_query_selection_strategy",
+        getattr(engine, "active_query_selection_strategy", DEFAULT_ACTIVE_QUERY_SELECTION_STRATEGY),
+    )
+    if not isinstance(raw_sel_strat, str) or raw_sel_strat not in VALID_ACTIVE_QUERY_SELECTION_STRATEGIES:
+        reasons.append(f"invalid_active_query_selection_strategy:{raw_sel_strat!r}")
+        sel_strat_val = str(raw_sel_strat)
+        u1_invalid = True
+    else:
+        sel_strat_val = raw_sel_strat
+
+    raw_aq_seed = eng_exported.get(
+        "active_query_random_seed",
+        getattr(engine, "active_query_random_seed", DEFAULT_ACTIVE_QUERY_RANDOM_SEED),
+    )
+    if not isinstance(raw_aq_seed, int) or isinstance(raw_aq_seed, bool):
+        reasons.append("invalid_active_query_random_seed")
+        aq_seed_val = DEFAULT_ACTIVE_QUERY_RANDOM_SEED
+        u1_invalid = True
+    else:
+        aq_seed_val = int(raw_aq_seed)
+
+    if wrapper is not None:
+        raw_pol_obj, raw_pg_cfg = _extract_policy_wrapper_raw_config(wrapper)
+        pg_ok, pg_enabled, norm_pg_cfg, pg_reason = _canonicalize_policy_guided_config(True, raw_pg_cfg)
+        if not pg_ok:
+            reasons.append(pg_reason)
+            u1_invalid = True
+    else:
+        raw_pol_obj = getattr(engine, "_m12_policy_objective_mode", DEFAULT_POLICY_OBJECTIVE_MODE)
+        pg_enabled = False
+        norm_pg_cfg = None
+
     if not isinstance(raw_pol_obj, str) or raw_pol_obj not in VALID_POLICY_OBJECTIVE_MODES:
         reasons.append(f"invalid_policy_objective_mode:{raw_pol_obj!r}")
         pol_obj_val = str(raw_pol_obj)
@@ -585,19 +1197,31 @@ def extract_engine_replay_config(
         "max_active_queries",
         "active_query_points_per_call",
         "disagreement_tol_multiplier",
+        "active_query_selection_strategy",
+        "active_query_random_seed",
         "active_queries_used",
+        "active_query_rows_used",
+        "engine_step_counter",
+        "_engine_step_counter",
+        "_active_query_rng",
+        "active_query_rng",
         "last_disambiguation_telemetry",
         "_last_disambiguation_telemetry",
         "disambiguation_log",
         "_disambiguation_log",
         "_m12_policy_objective_mode",
         "_m12_selective_stop_loss",
+        "_m12_policy_wrapper_ref",
         "_propose_local_expressions",
         "_m12_local_expressions_disabled",
         "replay_extra_config",
         "hegel_step",
         "evaluate_candidate",
         "_collect_all_proposals",
+        "prepare_revision_context",
+        "export_replay_config",
+        "export_decision_context",
+        "restore_decision_context",
     }
     unexpected_attrs = sorted(set(getattr(engine, "__dict__", {}).keys()) - known_engine_attrs)
     if unexpected_attrs:
@@ -610,7 +1234,10 @@ def extract_engine_replay_config(
         max_active_queries=max_q_val,
         active_query_points_per_call=q_pts_val,
         disagreement_tol_multiplier=tol_mult_val,
+        active_query_selection_strategy=sel_strat_val,
+        active_query_random_seed=aq_seed_val,
         policy_objective_mode=pol_obj_val,
+        policy_guided_enabled=pg_enabled,
     )
 
     dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
@@ -643,7 +1270,11 @@ def extract_engine_replay_config(
                 "max_active_queries": max_q_val,
                 "active_query_points_per_call": q_pts_val,
                 "disagreement_tol_multiplier": tol_mult_val,
+                "active_query_selection_strategy": sel_strat_val,
+                "active_query_random_seed": aq_seed_val,
                 "policy_objective_mode": pol_obj_val,
+                "policy_guided_enabled": bool(pg_enabled),
+                "policy_guided_config": norm_pg_cfg,
             }
         )
     return base_cfg
@@ -668,7 +1299,11 @@ def build_single_action_replay_config(
     max_active_queries: int = DEFAULT_MAX_ACTIVE_QUERIES,
     active_query_points_per_call: int = DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL,
     disagreement_tol_multiplier: float = DEFAULT_DISAGREEMENT_TOL_MULTIPLIER,
+    active_query_selection_strategy: str = DEFAULT_ACTIVE_QUERY_SELECTION_STRATEGY,
+    active_query_random_seed: int = DEFAULT_ACTIVE_QUERY_RANDOM_SEED,
     policy_objective_mode: str = DEFAULT_POLICY_OBJECTIVE_MODE,
+    policy_guided_enabled: bool = False,
+    policy_guided_config: dict[str, Any] | None = None,
     extra_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build canonical `m12_replay_config_v3` or `m12_replay_config_v4` dict for single-action execution."""
@@ -681,6 +1316,7 @@ def build_single_action_replay_config(
     use_v4 = (
         epistemic_scoring_mode not in VALID_EPISTEMIC_SCORING_MODES
         or active_disambiguation_mode not in VALID_ACTIVE_DISAMBIGUATION_MODES
+        or active_query_selection_strategy not in VALID_ACTIVE_QUERY_SELECTION_STRATEGIES
         or policy_objective_mode not in VALID_POLICY_OBJECTIVE_MODES
         or not isinstance(dof_penalty_gamma, (int, float))
         or isinstance(dof_penalty_gamma, bool)
@@ -692,10 +1328,14 @@ def build_single_action_replay_config(
         or not isinstance(active_query_points_per_call, int)
         or isinstance(active_query_points_per_call, bool)
         or active_query_points_per_call < 1
+        or not isinstance(active_query_random_seed, int)
+        or isinstance(active_query_random_seed, bool)
         or not isinstance(disagreement_tol_multiplier, (int, float))
         or isinstance(disagreement_tol_multiplier, bool)
         or not math.isfinite(float(disagreement_tol_multiplier))
         or float(disagreement_tol_multiplier) <= 0.0
+        or bool(policy_guided_enabled)
+        or policy_guided_config is not None
         or _has_nondefault_u1_values(
             epistemic_scoring_mode=epistemic_scoring_mode,
             dof_penalty_gamma=float(dof_penalty_gamma),
@@ -703,7 +1343,10 @@ def build_single_action_replay_config(
             max_active_queries=int(max_active_queries),
             active_query_points_per_call=int(active_query_points_per_call),
             disagreement_tol_multiplier=float(disagreement_tol_multiplier),
+            active_query_selection_strategy=active_query_selection_strategy,
+            active_query_random_seed=int(active_query_random_seed),
             policy_objective_mode=policy_objective_mode,
+            policy_guided_enabled=bool(policy_guided_enabled),
         )
     )
     raw: dict[str, Any] = {
@@ -732,20 +1375,25 @@ def build_single_action_replay_config(
                 "max_active_queries": max_active_queries,
                 "active_query_points_per_call": active_query_points_per_call,
                 "disagreement_tol_multiplier": disagreement_tol_multiplier,
+                "active_query_selection_strategy": active_query_selection_strategy,
+                "active_query_random_seed": active_query_random_seed,
                 "policy_objective_mode": policy_objective_mode,
+                "policy_guided_enabled": policy_guided_enabled,
+                "policy_guided_config": policy_guided_config,
             }
         )
     return normalize_replay_execution_config(raw, default_verifier_version=verifier_version)
 
 
 def normalize_replay_execution_config(
-    raw_config: dict[str, Any] | DialecticalRevisionEngine,
+    raw_config: Any,
     *,
     default_verifier_version: str = DEFAULT_VERIFIER_VERSION,
     require_explicit_v3_fields: bool = False,
 ) -> dict[str, Any]:
-    """Normalize an engine or config dict into canonical `m12_replay_config_v3` or `v4` (fail-closed on invalid/legacy)."""
-    if isinstance(raw_config, DialecticalRevisionEngine):
+    """Normalize an engine/wrapper or config dict into canonical `m12_replay_config_v3` or `v4` (fail-closed)."""
+    unwrapped_eng, _ = _unwrap_engine_and_policy_wrapper(raw_config)
+    if unwrapped_eng is not None:
         return extract_engine_replay_config(raw_config, verifier_version=default_verifier_version)
 
     if not isinstance(raw_config, dict):
@@ -912,10 +1560,28 @@ def normalize_replay_execution_config(
             tm_val = 0.0
         else:
             tm_val = round(float(tm), 12)
+        ss = raw_config.get("active_query_selection_strategy", DEFAULT_ACTIVE_QUERY_SELECTION_STRATEGY)
+        if not isinstance(ss, str) or ss not in VALID_ACTIVE_QUERY_SELECTION_STRATEGIES:
+            reasons.append(f"invalid_active_query_selection_strategy:{ss!r}")
+            ss = str(ss)
+        aqs = raw_config.get("active_query_random_seed", DEFAULT_ACTIVE_QUERY_RANDOM_SEED)
+        if not isinstance(aqs, int) or isinstance(aqs, bool):
+            reasons.append("invalid_active_query_random_seed")
+            aqs_val = DEFAULT_ACTIVE_QUERY_RANDOM_SEED
+        else:
+            aqs_val = int(aqs)
         po = raw_config.get("policy_objective_mode", DEFAULT_POLICY_OBJECTIVE_MODE)
         if not isinstance(po, str) or po not in VALID_POLICY_OBJECTIVE_MODES:
             reasons.append(f"invalid_policy_objective_mode:{po!r}")
             po = str(po)
+
+        raw_pg_en = raw_config.get("policy_guided_enabled", raw_config.get("policy_guided_config") is not None)
+        pg_ok, pg_en_val, norm_pg_cfg, pg_reason = _canonicalize_policy_guided_config(
+            raw_pg_en,
+            raw_config.get("policy_guided_config"),
+        )
+        if not pg_ok:
+            reasons.append(pg_reason)
 
         # If caller supplied unversioned dict whose U1 keys are ALL default, canonicalize cleanly to v3 unless v4 was explicit!
         if (
@@ -928,7 +1594,10 @@ def normalize_replay_execution_config(
                 max_active_queries=mq_val,
                 active_query_points_per_call=qp_val,
                 disagreement_tol_multiplier=tm_val,
+                active_query_selection_strategy=ss,
+                active_query_random_seed=aqs_val,
                 policy_objective_mode=po,
+                policy_guided_enabled=pg_en_val,
             )
         ):
             target_v4 = False
@@ -940,7 +1609,11 @@ def normalize_replay_execution_config(
                 "max_active_queries": mq_val,
                 "active_query_points_per_call": qp_val,
                 "disagreement_tol_multiplier": tm_val,
+                "active_query_selection_strategy": ss,
+                "active_query_random_seed": aqs_val,
                 "policy_objective_mode": po,
+                "policy_guided_enabled": bool(pg_en_val),
+                "policy_guided_config": norm_pg_cfg,
             }
 
     dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
@@ -979,7 +1652,7 @@ def normalize_replay_execution_config(
 
 def compute_replay_config_digest(
     *,
-    execution_config: dict[str, Any] | DialecticalRevisionEngine | None = None,
+    execution_config: Any = None,
     verifier_version: str = DEFAULT_VERIFIER_VERSION,
     arm: str = "FullHegel",
     allowed_actions: list[str] | tuple[str, ...] | frozenset[str] | None = None,
@@ -998,7 +1671,11 @@ def compute_replay_config_digest(
     max_active_queries: int = DEFAULT_MAX_ACTIVE_QUERIES,
     active_query_points_per_call: int = DEFAULT_ACTIVE_QUERY_POINTS_PER_CALL,
     disagreement_tol_multiplier: float = DEFAULT_DISAGREEMENT_TOL_MULTIPLIER,
+    active_query_selection_strategy: str = DEFAULT_ACTIVE_QUERY_SELECTION_STRATEGY,
+    active_query_random_seed: int = DEFAULT_ACTIVE_QUERY_RANDOM_SEED,
     policy_objective_mode: str = DEFAULT_POLICY_OBJECTIVE_MODE,
+    policy_guided_enabled: bool = False,
+    policy_guided_config: dict[str, Any] | None = None,
     extra_config: dict[str, Any] | None = None,
 ) -> str:
     """Compute 64-hex SHA-256 of the complete canonical `m12_replay_config_v3` or `v4` execution config."""
@@ -1018,14 +1695,17 @@ def compute_replay_config_digest(
             if local_expressions_enabled is not None
             else ((acts == ["Specialize"] or len(acts) > 1) and str(arm) in {"EqualExprLocal", "FullHegel"})
         )
-        use_v4 = _has_nondefault_u1_values(
+        use_v4 = bool(policy_guided_enabled) or policy_guided_config is not None or _has_nondefault_u1_values(
             epistemic_scoring_mode=epistemic_scoring_mode,
             dof_penalty_gamma=dof_penalty_gamma,
             active_disambiguation_mode=active_disambiguation_mode,
             max_active_queries=max_active_queries,
             active_query_points_per_call=active_query_points_per_call,
             disagreement_tol_multiplier=disagreement_tol_multiplier,
+            active_query_selection_strategy=active_query_selection_strategy,
+            active_query_random_seed=active_query_random_seed,
             policy_objective_mode=policy_objective_mode,
+            policy_guided_enabled=policy_guided_enabled,
         )
         raw: dict[str, Any] = {
             "config_schema_version": REPLAY_CONFIG_SCHEMA_VERSION_V4 if use_v4 else REPLAY_CONFIG_SCHEMA_VERSION,
@@ -1057,7 +1737,11 @@ def compute_replay_config_digest(
                     "max_active_queries": max_active_queries,
                     "active_query_points_per_call": active_query_points_per_call,
                     "disagreement_tol_multiplier": disagreement_tol_multiplier,
+                    "active_query_selection_strategy": active_query_selection_strategy,
+                    "active_query_random_seed": active_query_random_seed,
                     "policy_objective_mode": policy_objective_mode,
+                    "policy_guided_enabled": policy_guided_enabled,
+                    "policy_guided_config": policy_guided_config,
                 }
             )
         norm = normalize_replay_execution_config(raw, default_verifier_version=verifier_version)
@@ -1103,7 +1787,14 @@ def _canonical_step_outcome_projection(step_report: dict[str, Any]) -> dict[str,
         for k, v in step_report.items()
         if k not in {"wall_clock_ms", "elapsed_ms"}
     }
-    for float_key in ("initial_rmse", "final_rmse", "historical_retention_rate", "total_mdl_bits"):
+    for float_key in (
+        "initial_rmse",
+        "final_rmse",
+        "historical_retention_rate",
+        "total_mdl_bits",
+        "pre_disagreement",
+        "post_disagreement",
+    ):
         if float_key in proj and proj[float_key] is not None:
             proj[float_key] = round(float(proj[float_key]), 12)
     return proj
@@ -1180,8 +1871,12 @@ class RevisionTrajectoryStep:
     step_report: dict[str, Any] = field(default_factory=dict)
     post_theory_snapshot: dict[str, Any] | None = None
     is_counterfactual_branch: bool = False
+    pre_decision_context: dict[str, Any] = field(default_factory=dict)
+    post_decision_context: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        self.pre_decision_context = normalize_dynamic_decision_context(self.pre_decision_context)
+        self.post_decision_context = normalize_dynamic_decision_context(self.post_decision_context)
         if not self.action_key:
             self.action_key = self.chosen_action
         if not self.pre_decision_state_digest:
@@ -1195,7 +1890,10 @@ class RevisionTrajectoryStep:
         if not self.post_decision_state_digest:
             if self.post_theory_snapshot is not None:
                 recovered = GlobalTheoryState.from_dict(self.post_theory_snapshot)
-                self.post_decision_state_digest = compute_decision_state_digest(recovered)
+                self.post_decision_state_digest = compute_decision_state_digest(
+                    recovered,
+                    extra_decision_context=self.post_decision_context,
+                )
             else:
                 self.post_decision_state_digest = self.post_theory_sha256
         if not self.execution_config:
@@ -1338,6 +2036,16 @@ class RevisionTrajectoryStep:
             "step_report": deepcopy(self.step_report),
             "post_theory_snapshot": deepcopy(self.post_theory_snapshot),
             "is_counterfactual_branch": bool(self.is_counterfactual_branch),
+            **(
+                {"pre_decision_context": deepcopy(self.pre_decision_context)}
+                if self.pre_decision_context
+                else {}
+            ),
+            **(
+                {"post_decision_context": deepcopy(self.post_decision_context)}
+                if self.post_decision_context
+                else {}
+            ),
         }
 
     @classmethod
@@ -1375,6 +2083,8 @@ class RevisionTrajectoryStep:
             step_report=deepcopy(data.get("step_report") or {}),
             post_theory_snapshot=deepcopy(data.get("post_theory_snapshot")),
             is_counterfactual_branch=bool(data.get("is_counterfactual_branch", False)),
+            pre_decision_context=deepcopy(data.get("pre_decision_context") or {}),
+            post_decision_context=deepcopy(data.get("post_decision_context") or {}),
         )
 
 
@@ -1432,7 +2142,7 @@ class TrajectoryRecorder:
 
     def run_step(
         self,
-        engine: DialecticalRevisionEngine,
+        engine: Any,
         theory: GlobalTheoryState,
         obs: WorldObservation,
         *,
@@ -1441,10 +2151,18 @@ class TrajectoryRecorder:
         is_counterfactual_branch: bool = False,
         extra_config: dict[str, Any] | None = None,
     ) -> M11StepReport:
-        """Execute `engine.hegel_step(theory, obs)` while recording full v3 state/action/config digests."""
+        """Execute `engine.hegel_step(theory, obs)` while recording full v3/v4 state/action/config/context digests."""
+        base_eng, _ = _unwrap_engine_and_policy_wrapper(engine)
+        eval_host: Any = base_eng if base_eng is not None else engine
+
         pre_sha = compute_theory_semantic_digest(theory)
         prefix_digest = compute_evidence_prefix_digest(theory, obs)
-        pre_decision_digest = compute_decision_state_digest(theory, obs)
+        pre_dyn_ctx = extract_dynamic_decision_context(engine, theory)
+        pre_decision_digest = compute_decision_state_digest(
+            theory,
+            obs,
+            extra_decision_context=pre_dyn_ctx,
+        )
 
         merged_extra: dict[str, Any] | None
         if self.extra_config is not None and extra_config is not None:
@@ -1472,7 +2190,7 @@ class TrajectoryRecorder:
         }
 
         candidate_records: list[dict[str, Any]] = []
-        orig_eval_fn = engine.evaluate_candidate
+        orig_eval_fn = eval_host.evaluate_candidate
         step_ev_start = len(theory.verification_receipts.events)
         t_step0 = time.perf_counter()
 
@@ -1517,11 +2235,11 @@ class TrajectoryRecorder:
             )
             return evaluated_prop
 
-        engine.evaluate_candidate = _instrumented_evaluate_candidate  # type: ignore[method-assign]
+        eval_host.evaluate_candidate = _instrumented_evaluate_candidate
         try:
             report = engine.hegel_step(theory, obs)
         finally:
-            engine.evaluate_candidate = orig_eval_fn  # type: ignore[method-assign]
+            eval_host.evaluate_candidate = orig_eval_fn
 
         step_elapsed_ms = (time.perf_counter() - t_step0) * 1000.0
         historical_cost = _compute_receipt_delta_cost(
@@ -1531,7 +2249,11 @@ class TrajectoryRecorder:
         )
 
         post_sha = compute_theory_semantic_digest(theory)
-        post_decision_digest = compute_decision_state_digest(theory)
+        post_dyn_ctx = extract_dynamic_decision_context(engine, theory)
+        post_decision_digest = compute_decision_state_digest(
+            theory,
+            extra_decision_context=post_dyn_ctx,
+        )
         act_key = action_key_override if action_key_override is not None else report.chosen_action
         act_digest = compute_action_spec_digest(
             act_key,
@@ -1581,6 +2303,8 @@ class TrajectoryRecorder:
             step_report=step_rep_dict,
             post_theory_snapshot=snap,
             is_counterfactual_branch=is_counterfactual_branch,
+            pre_decision_context=pre_dyn_ctx,
+            post_decision_context=post_dyn_ctx,
         )
         self._append_step(step_rec)
         return report
@@ -1890,7 +2614,10 @@ class ExactCounterfactualReplayKernel:
                 f"!= advertised post_theory_sha256 ({hit.post_theory_sha256})"
             )
 
-        restored_dec_dig = compute_decision_state_digest(tmp_state)
+        restored_dec_dig = compute_decision_state_digest(
+            tmp_state,
+            extra_decision_context=hit.post_decision_context,
+        )
         if restored_dec_dig != hit.post_decision_state_digest:
             raise ReplayIntegrityError(
                 f"invalid_snapshot_integrity: restored decision_state_digest ({restored_dec_dig}) "
@@ -1937,26 +2664,55 @@ class ExactCounterfactualReplayKernel:
         proposed_action: str,
         *,
         patch_spec: dict[str, Any] | None = None,
-        execution_config: dict[str, Any] | DialecticalRevisionEngine | None = None,
+        execution_config: Any = None,
+        decision_context: dict[str, Any] | None = None,
+        extra_decision_context: dict[str, Any] | None = None,
+        target_engine: Any = None,
+        engine_or_wrapper: Any = None,
         fallback_execute_fn: FallbackCounterfactualFn | None = None,
         verifier_version: str | None = None,
         mutate_theory: bool = True,
         strict_integrity_errors: bool = True,
     ) -> ReplayOutcome:
-        """Replay `(theory, obs, proposed_action)` strictly on v3 `K_new` with `C3` receipt-delta cost accounting."""
+        """Replay `(theory, obs, proposed_action)` strictly on v3/v4 `K_new` with `G4` context & `C3` cost accounting."""
         t0 = time.perf_counter()
         ev_start = len(theory.verification_receipts.events)
         v_ver = self.verifier_version if verifier_version is None else str(verifier_version)
         pre_sha = compute_theory_semantic_digest(theory)
         prefix_dig = compute_evidence_prefix_digest(theory, obs)
-        pre_dec_dig = compute_decision_state_digest(theory, obs)
+
+        chosen_target = target_engine if target_engine is not None else engine_or_wrapper
+        restore_target = (
+            chosen_target
+            if chosen_target is not None
+            else (execution_config if (execution_config is not None and not isinstance(execution_config, dict)) else None)
+        )
+        chosen_ctx = decision_context if decision_context is not None else extra_decision_context
+        if chosen_ctx is not None:
+            resolved_dyn_ctx = normalize_dynamic_decision_context(chosen_ctx)
+        elif restore_target is not None:
+            resolved_dyn_ctx = extract_dynamic_decision_context(restore_target, theory)
+        else:
+            resolved_dyn_ctx = extract_dynamic_decision_context(None, theory)
+
+        pre_dec_dig = compute_decision_state_digest(
+            theory,
+            obs,
+            extra_decision_context=resolved_dyn_ctx,
+        )
+
+        resolved_exec_cfg = (
+            execution_config
+            if execution_config is not None
+            else (extract_engine_replay_config(restore_target, verifier_version=v_ver) if restore_target is not None else None)
+        )
 
         hit, act_dig, cfg_dig, k_new, cfg_supported, unsupported_reason = self._resolve_hit(
             pre_dec_dig=pre_dec_dig,
             proposed_action=str(proposed_action),
             v_ver=v_ver,
             patch_spec=patch_spec,
-            execution_config=execution_config,
+            execution_config=resolved_exec_cfg,
         )
 
         # `C2` fail-closed gate: unidentifiable callbacks, invalid `extra_config`, or legacy pre-v3 config
@@ -2083,6 +2839,8 @@ class ExactCounterfactualReplayKernel:
 
             if mutate_theory:
                 theory.restore(hit.post_theory_snapshot)
+                if restore_target is not None:
+                    restore_dynamic_decision_context(restore_target, hit.post_decision_context, theory)
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             actual_cost = _compute_receipt_delta_cost(theory.verification_receipts, ev_start, elapsed_ms)
@@ -2270,10 +3028,13 @@ __all__ = [
     "compute_transition_record_digest",
     "configure_single_action_engine",
     "execute_single_action_counterfactual",
+    "extract_dynamic_decision_context",
     "extract_engine_replay_config",
     "generate_branching_replay_dataset",
     "is_complete_v3_replay_config",
     "is_complete_v4_replay_config",
     "is_supported_replay_config",
+    "normalize_dynamic_decision_context",
     "normalize_replay_execution_config",
+    "restore_dynamic_decision_context",
 ]

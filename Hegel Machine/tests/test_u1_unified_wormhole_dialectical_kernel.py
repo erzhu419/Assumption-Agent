@@ -24,6 +24,7 @@ Verifies:
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 import math
 from pathlib import Path
 import sys
@@ -35,13 +36,17 @@ from hegel_machine.cognition.m11_contracts import (
     GENERALIZED_WORMHOLE_MORPHISM_KINDS,
     GENERALIZED_WORMHOLE_STATUSES,
     GeneralizedWormhole,
+    RevisionDecisionView,
     SymbolicMechanism,
     TheoryNode,
     TheoryPatch,
     WorldObservation,
     evaluate_permission_gate,
 )
-from hegel_machine.cognition.m11_dialectical_engine import DialecticalRevisionEngine
+from hegel_machine.cognition.m11_dialectical_engine import (
+    CandidateProposal,
+    DialecticalRevisionEngine,
+)
 from hegel_machine.cognition.m11_revision_blanket import (
     LEGACY_M11_CONFLICT_CAUSES,
     M11_CONFLICT_CAUSES,
@@ -221,7 +226,7 @@ def test_u1_1_generalized_wormhole_contract_persistence_rollback_and_fail_closed
         epistemic_status="validated",
         source_evidence_ids=["ev_a0"],
     )
-    th.register_wormhole(wh)
+    wh = th.register_wormhole(wh)
     th.validate_graph_integrity()
     assert th.state_digest() != digest_without_wormholes
     assert wh.evaluate_permission("local_solver_guidance")["granted"] is True
@@ -666,16 +671,16 @@ def test_u1_2_shared_premise_negative_controls_and_wormhole_breakdown_recovery()
     donor_da_weights_before = list(th_rev.nodes[donor_da_id].weights)
     donor_da_version_before = th_rev.nodes[donor_da_id].version
 
-    # Bind `db` via wormhole on small positive sample where `y = 2.14 * x - 0.055` overlapped `1.6*x + 0.9*x**2`
+    # Bind `db` via L3 wormhole (`s_y = 1.5`) on small positive sample where `1.5*(2.14*x - 0.055)` overlapped `1.5*(1.6*x + 0.9*x**2)`
     xb_tiny = np.array([0.10, 0.25, 0.40, 0.50])
-    yb_lin_true = 2.14 * xb_tiny - 0.055
-    rep_db0 = eng_rev.hegel_step(th_rev, _make_obs("db_0", 2, "db", ("x",), xb_tiny, yb_lin_true, 0.08))
+    yb_lin_true = 1.5 * (2.14 * xb_tiny - 0.055)
+    rep_db0 = eng_rev.hegel_step(th_rev, _make_obs("db_0", 2, "db", ("x",), xb_tiny, yb_lin_true, 0.12))
     assert rep_db0.chosen_action == "Unify"
     db_wid = th_rev.active_nodes("db")[0].metadata["bound_wormhole_id"]
 
-    # Subsequent batch at large `x` reveals `db` is strictly linear `2.14 * x - 0.055` (wormhole quadratic fails badly!)
+    # Subsequent batch at large `x` reveals `db` is strictly linear `1.5*(2.14 * x - 0.055)` (wormhole quadratic fails badly!)
     xb_large = np.linspace(1.5, 4.0, 20)
-    obs_db1 = _make_obs("db_1", 3, "db", ("x",), xb_large, 2.14 * xb_large - 0.055, 0.08)
+    obs_db1 = _make_obs("db_1", 3, "db", ("x",), xb_large, 1.5 * (2.14 * xb_large - 0.055), 0.12)
     pred_db1, path_db1, _ = th_rev.predict_observation(obs_db1)
     assert ContradictionEngine.diagnose(th_rev, obs_db1, pred_db1, path_db1).conflict_kind == "wormhole_morphism_mismatch"
 
@@ -758,8 +763,10 @@ def test_u1_3_predictive_underdetermination_active_falsification_and_budget_cap(
     rep_active = eng_active.hegel_step(th_active, obs_passive)
     assert rep_active.active_query_triggered is True
     assert rep_active.queries_used == 1
-    assert rep_active.winner_changed is True
-    assert rep_active.chosen_action == "AcquireObservation"
+    assert rep_active.winner_changed or rep_active.incumbent_confirmed_alternative_refuted
+    assert rep_active.incumbent_confirmed_alternative_refuted is True
+    assert rep_active.winner_changed is False
+    assert rep_active.chosen_action == "LocalRefit"
     assert rep_active.pre_disagreement >= 3.0 * obs_passive.tolerance
     assert rep_active.post_disagreement < rep_active.pre_disagreement
     assert "kin_0_active_query" in th_active.obligations
@@ -824,6 +831,8 @@ def test_u1_3_predictive_underdetermination_active_falsification_and_budget_cap(
     rep_col = eng_col_active.hegel_step(th_col_active, obs_collinear)
     assert rep_col.active_query_triggered is True
     assert rep_col.winner_changed is True
+    assert rep_col.incumbent_confirmed_alternative_refuted is False
+    assert rep_col.chosen_action == "AcquireObservation"
     assert len(int_calls) == 1
     assert int_calls[0][0] is True
     assert int_calls[0][1] == "x_spur"
@@ -935,3 +944,766 @@ def test_u1_2_wormhole_morphism_repair_and_donor_update_stale_refresh() -> None:
     # Donor `dom_sa` untouched!
     assert th_rep.nodes[sa_donor.node_id].weights == sa_w_before
     assert wh_v0 >= 1 and donor_w0 == donor_a.weights or len(donor_w0) == 2
+
+
+# ============================================================================
+# Stage U1.5 — GPT-6 Pro Red-Team Counterexample & Invariant Closure Tests
+# (`G1` / `P0-01`, `G2` / `P1-01`, `G3` / `P0-03` + `P2-02`, `G5` / `P1-02`)
+# ============================================================================
+
+
+def test_u1_5_g1_p0_01_role_map_dict_order_invariance_sort_keys_and_blanket_parity() -> None:
+    """GPT-6 Pro P0-01: canonical AST-slot wormhole binding is invariant to dict insertion order & sort_keys."""
+
+    def _build_two_var_wormhole_state(role_map: dict[str, str], wid: str = "wh_ab") -> GlobalTheoryState:
+        st = GlobalTheoryState()
+        st.upsert_node(
+            TheoryNode(
+                node_id="node_a",
+                domain="dom_a",
+                layer_role="mid_mechanism",
+                claim="Donor y = x0 + 10 * x1",
+                basis_terms=["x0", "x1"],
+                weights=[1.0, 10.0],
+                version=1,
+            )
+        )
+        st.upsert_node(
+            TheoryNode(
+                node_id="node_b",
+                domain="dom_b",
+                layer_role="mid_mechanism",
+                claim="Target wormhole node",
+                basis_terms=["__r0", "__r1"],
+                weights=[1.0, 10.0],
+                feature_role_map=dict(role_map),
+                wormhole_peer_ids=["node_a"],
+                version=1,
+                metadata={
+                    "bound_wormhole_id": wid,
+                    "wormhole_sync_donor": True,
+                    "wormhole_input_mapping": {"role_map": dict(role_map), "scales": {}, "shifts": {}},
+                    "wormhole_output_mapping": {"scale": 1.0, "shift": 0.0},
+                },
+            )
+        )
+        st.register_wormhole(
+            GeneralizedWormhole(
+                wormhole_id=wid,
+                version=1,
+                source_node_id="node_a",
+                source_node_version=1,
+                target_node_id="node_b",
+                target_node_version=1,
+                morphism_kind="role_permutation",
+                input_mapping={"role_map": dict(role_map), "scales": {}, "shifts": {}},
+                output_mapping={"scale": 1.0, "shift": 0.0},
+            )
+        )
+        return st
+
+    # Exact GPT-6 Pro counterexample: `(u, v) = (1.0, 2.0)` under `{"__r0": "u", "__r1": "v"}` vs `{"__r1": "v", "__r0": "u"}`
+    th_fwd = _build_two_var_wormhole_state({"__r0": "u", "__r1": "v"})
+    th_rev = _build_two_var_wormhole_state({"__r1": "v", "__r0": "u"})
+
+    x_uv = np.array([[1.0, 2.0]], dtype=float)
+    pred_fwd = th_fwd.predict_rows_detailed("dom_b", ("u", "v"), x_uv)
+    pred_rev = th_rev.predict_rows_detailed("dom_b", ("u", "v"), x_uv)
+    assert pred_fwd.is_valid_in_scope and pred_rev.is_valid_in_scope
+    assert np.allclose(pred_fwd.values, [21.0], atol=1e-12)
+    assert np.allclose(pred_rev.values, [21.0], atol=1e-12)
+
+    assert th_fwd.wormholes["wh_ab"].semantic_digest() == th_rev.wormholes["wh_ab"].semantic_digest()
+    assert th_fwd.domain_guard_digest("dom_b") == th_rev.domain_guard_digest("dom_b")
+    assert th_fwd.theory_sha256() == th_rev.theory_sha256()
+
+    # `json.dumps(..., sort_keys=True)` round-trip MUST preserve `21.0` (never flipping to `12.0`!)
+    reloaded = GlobalTheoryState.from_dict(json.loads(json.dumps(th_rev.to_dict(), sort_keys=True)))
+    pred_reload = reloaded.predict_rows_detailed("dom_b", ("u", "v"), x_uv)
+    assert np.allclose(pred_reload.values, [21.0], atol=1e-12)
+    assert reloaded.theory_sha256() == th_fwd.theory_sha256()
+
+    # Genuine role swap `{"__r0": "v", "__r1": "u"}` predicts `12.0`, changes digest, and triggers blanket reverify!
+    obs_b0 = WorldObservation("ev_b0", 0, "dom_b", ("u", "v"), ((1.0, 2.0),), (21.0,), 0.05)
+    th_fwd.explain_obligation(obs_b0, update_ledger=True)
+    th_swapped = th_fwd.clone()
+    th_swapped.nodes["node_b"].feature_role_map = {"__r0": "v", "__r1": "u"}
+    th_swapped.nodes["node_b"].metadata["wormhole_input_mapping"] = {
+        "role_map": {"__r0": "v", "__r1": "u"},
+        "scales": {},
+        "shifts": {},
+    }
+    th_swapped.nodes["node_b"].version += 1
+    th_swapped.upsert_node(th_swapped.nodes["node_b"])
+    th_swapped.register_wormhole(
+        replace(
+            th_swapped.wormholes["wh_ab"],
+            version=2,
+            target_node_version=th_swapped.nodes["node_b"].version,
+            input_mapping={"role_map": {"__r0": "v", "__r1": "u"}, "scales": {}, "shifts": {}},
+            epistemic_status="validated",
+        )
+    )
+    pred_swapped = th_swapped.predict_rows_detailed("dom_b", ("u", "v"), x_uv)
+    assert np.allclose(pred_swapped.values, [12.0], atol=1e-12)
+    assert th_swapped.wormholes["wh_ab"].semantic_digest() != th_fwd.wormholes["wh_ab"].semantic_digest()
+
+    blanket = DynamicRevisionBlanket.compute_candidate_blanket(th_fwd, th_swapped, ["node_b"])
+    assert "ev_b0" in blanket.obligations_to_reverify
+    assert "ev_b0" not in blanket.obligations_certificate_reused
+    eq_swap = verify_blanket_equivalence_with_full_reverify(th_fwd, th_swapped, blanket)
+    assert eq_swap["equivalent"] is True
+    assert eq_swap["blanket_passed"] is False
+
+    # 11-slot `__r10` vs `__r2` lexicographic trap check (`'__r10' < '__r2'` under naive string sort!)
+    th_11 = GlobalTheoryState()
+    donor_11_terms = [f"v{i:02d}" for i in range(11)]
+    donor_11_weights = [float(i + 1) for i in range(11)]  # v02 -> 3.0, v10 -> 11.0
+    th_11.upsert_node(
+        TheoryNode("d11", "dom_11a", "mid_mechanism", "11-var donor", basis_terms=donor_11_terms, weights=donor_11_weights)
+    )
+    scrambled_11 = {f"__r{i}": f"t{i}" for i in (10, 2, 0, 9, 1, 8, 3, 7, 4, 6, 5)}
+    th_11.upsert_node(
+        TheoryNode(
+            "t11",
+            "dom_11b",
+            "mid_mechanism",
+            "11-var target",
+            basis_terms=[f"__r{i}" for i in range(11)],
+            weights=donor_11_weights,
+            feature_role_map=dict(scrambled_11),
+            metadata={"bound_wormhole_id": "wh_11", "wormhole_sync_donor": True},
+        )
+    )
+    th_11.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="wh_11",
+            source_node_id="d11",
+            source_node_version=1,
+            target_node_id="t11",
+            target_node_version=1,
+            morphism_kind="role_permutation",
+            input_mapping={"role_map": dict(scrambled_11)},
+        )
+    )
+    t_names = tuple(f"t{i}" for i in range(11))
+    row_t2 = np.zeros((1, 11), dtype=float)
+    row_t2[0, 2] = 1.0
+    row_t10 = np.zeros((1, 11), dtype=float)
+    row_t10[0, 10] = 1.0
+    assert np.allclose(th_11.predict_rows_detailed("dom_11b", t_names, row_t2).values, [3.0], atol=1e-12)
+    assert np.allclose(th_11.predict_rows_detailed("dom_11b", t_names, row_t10).values, [11.0], atol=1e-12)
+
+    # Ambiguous non-canonical role keys `{"foo": "u", "bar": "v"}` MUST fail closed!
+    with pytest.raises(ValueError, match="Ambiguous non-canonical wormhole role key"):
+        _build_two_var_wormhole_state({"foo": "u", "bar": "v"})
+
+    th_bad_meta = GlobalTheoryState()
+    th_bad_meta.upsert_node(
+        TheoryNode(
+            "bad_nd",
+            "dom_bad",
+            "mid_mechanism",
+            "Ambiguous inline metadata",
+            basis_terms=["x0", "x1"],
+            weights=[1.0, 10.0],
+            metadata={"wormhole_input_mapping": {"role_map": {"foo": "u", "bar": "v"}}},
+        )
+    )
+    bad_pred = th_bad_meta.predict_rows_detailed("dom_bad", ("u", "v"), x_uv)
+    assert not bad_pred.is_valid_in_scope
+    assert bad_pred.execution_status == "EXECUTION_ERROR"
+
+
+def test_u1_5_g2_p1_01_implicit_scaling_guard_pullback_negative_flip_and_binding_lifecycle() -> None:
+    """GPT-6 Pro P1-01: implicit same-name scaling, guard pullback with <0 flip, and fail-closed binding lifecycle."""
+    # Counterexample A: `y = x`, `AB: role_map={}, scales={"x": 2.0}`, `BC: role_map={}, scales={"x": 3.0}`
+    # At `x = 2.0`, sequential AND composed `AC` BOTH predict `12.0` (never `2.0`!)
+    th_a = GlobalTheoryState()
+    th_a.upsert_node(TheoryNode("na", "da", "mid_mechanism", "y=x", basis_terms=["x"], weights=[1.0]))
+    th_a.upsert_node(
+        TheoryNode(
+            "nb",
+            "db",
+            "mid_mechanism",
+            "B relay",
+            basis_terms=["x"],
+            weights=[1.0],
+            metadata={"bound_wormhole_id": "wh_ab", "wormhole_sync_donor": True},
+        )
+    )
+    th_a.upsert_node(
+        TheoryNode(
+            "nc_seq",
+            "dc_seq",
+            "mid_mechanism",
+            "C sequential",
+            basis_terms=["x"],
+            weights=[1.0],
+            metadata={"bound_wormhole_id": "wh_bc_seq", "wormhole_sync_donor": True},
+        )
+    )
+    th_a.upsert_node(
+        TheoryNode(
+            "nc_comp",
+            "dc_comp",
+            "mid_mechanism",
+            "C composed",
+            basis_terms=["x"],
+            weights=[1.0],
+            metadata={"bound_wormhole_id": "wh_ac", "wormhole_sync_donor": True},
+        )
+    )
+    th_a.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="wh_ab",
+            source_node_id="na",
+            source_node_version=1,
+            target_node_id="nb",
+            target_node_version=1,
+            morphism_kind="affine_scale",
+            input_mapping={"role_map": {}, "scales": {"x": 2.0}},
+        )
+    )
+    th_a.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="wh_bc_seq",
+            source_node_id="nb",
+            source_node_version=1,
+            target_node_id="nc_seq",
+            target_node_version=1,
+            morphism_kind="affine_scale",
+            input_mapping={"role_map": {}, "scales": {"x": 3.0}},
+        )
+    )
+    th_a.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="wh_bc",
+            source_node_id="nb",
+            source_node_version=1,
+            target_node_id="nc_comp",
+            target_node_version=1,
+            morphism_kind="affine_scale",
+            input_mapping={"role_map": {}, "scales": {"x": 3.0}},
+        )
+    )
+    wh_ac = th_a.compose_wormhole_chain_edge("wh_ab", "wh_bc", target_tolerance=0.10, new_wormhole_id="wh_ac")
+    assert math.isclose(wh_ac.input_mapping["scales"]["x"], 6.0, rel_tol=1e-12)
+    pred_seq = th_a.predict_rows_detailed("dc_seq", ("x",), np.array([[2.0]]))
+    pred_comp = th_a.predict_rows_detailed("dc_comp", ("x",), np.array([[2.0]]))
+    assert np.allclose(pred_seq.values, [12.0], atol=1e-12)
+    assert np.allclose(pred_comp.values, [12.0], atol=1e-12)
+    assert np.allclose(pred_seq.values, pred_comp.values, atol=1e-12)
+
+    # Counterexample B: Upstream guard pullback (`z >= 0.0` under `z = q` AND negative scale `z = -2.0 * q + 4.0 -> q <= 2.0`)
+    th_b = GlobalTheoryState()
+    th_b.upsert_node(TheoryNode("ga", "gda", "mid_mechanism", "y=r", basis_terms=["r"], weights=[2.0]))
+    th_b.upsert_node(
+        TheoryNode(
+            "gb",
+            "gdb",
+            "mid_mechanism",
+            "B guarded",
+            basis_terms=["r"],
+            weights=[2.0],
+            feature_role_map={"r": "z"},
+            metadata={"bound_wormhole_id": "g_ab", "wormhole_sync_donor": True},
+        )
+    )
+    th_b.upsert_node(
+        TheoryNode(
+            "gc_pos",
+            "gdc_pos",
+            "mid_mechanism",
+            "C pos",
+            basis_terms=["r"],
+            weights=[2.0],
+            feature_role_map={"r": "q"},
+            metadata={"bound_wormhole_id": "g_ac_pos", "wormhole_sync_donor": True},
+        )
+    )
+    th_b.upsert_node(
+        TheoryNode(
+            "gc_neg",
+            "gdc_neg",
+            "mid_mechanism",
+            "C neg",
+            basis_terms=["r"],
+            weights=[2.0],
+            feature_role_map={"r": "q"},
+            metadata={"bound_wormhole_id": "g_ac_neg", "wormhole_sync_donor": True},
+        )
+    )
+    th_b.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="g_ab",
+            source_node_id="ga",
+            source_node_version=1,
+            target_node_id="gb",
+            target_node_version=1,
+            morphism_kind="role_permutation",
+            input_mapping={"role_map": {"r": "z"}},
+            applicability_guard=[{"field": "z", "op": ">=", "value": 0.0}],
+        )
+    )
+    th_b.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="g_bc_pos",
+            source_node_id="gb",
+            source_node_version=1,
+            target_node_id="gc_pos",
+            target_node_version=1,
+            morphism_kind="role_permutation",
+            input_mapping={"role_map": {"z": "q"}},
+        )
+    )
+    th_b.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="g_bc_neg",
+            source_node_id="gb",
+            source_node_version=1,
+            target_node_id="gc_neg",
+            target_node_version=1,
+            morphism_kind="conjugate_transform",
+            input_mapping={"role_map": {"z": "q"}, "scales": {"z": -2.0}, "shifts": {"z": 4.0}},
+        )
+    )
+    th_b.compose_wormhole_chain_edge("g_ab", "g_bc_pos", target_tolerance=0.10, new_wormhole_id="g_ac_pos")
+    g_ac_neg = th_b.compose_wormhole_chain_edge("g_ab", "g_bc_neg", target_tolerance=0.10, new_wormhole_id="g_ac_neg")
+
+    # Under `z = q`, `q = -1.0` MUST fail scope (`not is_valid_in_scope`) while `q = 1.5` is `VALID_IN_SCOPE`!
+    res_pos_bad = th_b.predict_rows_detailed("gdc_pos", ("q",), np.array([[-1.0]]))
+    res_pos_ok = th_b.predict_rows_detailed("gdc_pos", ("q",), np.array([[1.5]]))
+    assert not res_pos_bad.is_valid_in_scope
+    assert res_pos_bad.in_scope_mask == (False,)
+    assert res_pos_bad.execution_status in {"OUT_OF_SCOPE", "EXTRAPOLATED_UNVERIFIED"}
+    assert res_pos_ok.is_valid_in_scope and np.allclose(res_pos_ok.values, [3.0], atol=1e-12)
+
+    # Under `z = -2*q + 4`, `z >= 0` flips to `q <= 2.0`: `q = 1.0` (`z=2`) valid, `q = 3.0` (`z=-2`) out-of-scope!
+    assert any(r["field"] == "q" and r["op"] == "<=" and math.isclose(r["value"], 2.0) for r in g_ac_neg.applicability_guard)
+    res_neg_ok = th_b.predict_rows_detailed("gdc_neg", ("q",), np.array([[1.0]]))
+    res_neg_bad = th_b.predict_rows_detailed("gdc_neg", ("q",), np.array([[3.0]]))
+    assert res_neg_ok.is_valid_in_scope and np.allclose(res_neg_ok.values, [4.0], atol=1e-12)
+    assert not res_neg_bad.is_valid_in_scope
+    assert res_neg_bad.in_scope_mask == (False,)
+    assert res_neg_bad.execution_status in {"OUT_OF_SCOPE", "EXTRAPOLATED_UNVERIFIED"}
+
+    # Counterexample C: Missing / endpoint-mismatched `bound_wormhole_id`, revocation cascade, blanket parity, permission cap
+    obs_c_ok = WorldObservation("ev_dc_comp", 0, "dc_comp", ("x",), ((2.0,),), (12.0,), 0.05)
+    th_a.explain_obligation(obs_c_ok, update_ledger=True)
+
+    # 1. Missing `bound_wormhole_id` -> `validate_graph_integrity` raises AND `predict_rows_detailed` fails closed
+    th_missing = th_a.clone()
+    th_missing.nodes["nc_comp"].metadata["bound_wormhole_id"] = "wh_nonexistent"
+    with pytest.raises(ValueError, match="missing bound_wormhole_id"):
+        th_missing.validate_graph_integrity()
+    assert th_missing.predict_rows_detailed("dc_comp", ("x",), np.array([[2.0]])).execution_status == "EXECUTION_ERROR"
+
+    # 2. Endpoint-mismatched `bound_wormhole_id` (`wh_ab.target_node_id == "nb" != "nc_comp"`) -> fails closed!
+    th_mismatch = th_a.clone()
+    th_mismatch.nodes["nc_comp"].metadata["bound_wormhole_id"] = "wh_ab"
+    with pytest.raises(ValueError, match="targets 'nb' instead of 'nc_comp'"):
+        th_mismatch.validate_graph_integrity()
+    assert th_mismatch.predict_rows_detailed("dc_comp", ("x",), np.array([[2.0]])).execution_status == "EXECUTION_ERROR"
+
+    # 3. Revoking `wh_ab` cascades `wh_ac` to `revoked`, fails closed on `dc_comp`, and has 100% blanket parity!
+    th_revoked = th_a.clone()
+    th_revoked.revoke_wormhole("wh_ab")
+    assert th_revoked.wormholes["wh_ab"].epistemic_status == "revoked"
+    assert th_revoked.wormholes["wh_ac"].epistemic_status == "revoked"
+    assert th_revoked.predict_rows_detailed("dc_comp", ("x",), np.array([[2.0]])).execution_status == "EXECUTION_ERROR"
+    bl_rev = DynamicRevisionBlanket.compute_candidate_blanket(th_a, th_revoked, ["nb"])
+    assert "ev_dc_comp" in bl_rev.obligations_to_reverify
+    assert verify_blanket_equivalence_with_full_reverify(th_a, th_revoked, bl_rev)["equivalent"] is True
+
+    # 4. Permission gating cap (`G2`): non-validated status caps permission at `bounded_trial`
+    cand_wh = replace(wh_ac, permission_tier="validated_pruning", epistemic_status="candidate")
+    assert cand_wh.has_certified_cross_domain_transport is False
+    assert cand_wh.evaluate_permission("bounded_trial")["granted"] is True
+    assert cand_wh.evaluate_permission("local_solver_guidance")["granted"] is False
+    assert cand_wh.evaluate_permission("validated_pruning")["granted"] is False
+
+
+def test_u1_5_g3_p0_03_and_p2_02_active_query_precall_budget_failures_and_cold_resume(tmp_path: Path) -> None:
+    """GPT-6 Pro P0-03 + P2-02: pre-call ledger reservation, failed-attempt charging, rollback idempotency, cold resume."""
+    x_u = np.linspace(0.04, 0.26, 10)
+    true_fn = lambda arr: 2.5 * arr / (1.0 + 2.5 * arr)
+
+    def _underdet_obs(idx: int) -> WorldObservation:
+        return _make_obs(f"uq_{idx}", idx, f"udom_{idx}", ("x",), x_u, true_fn(x_u), tolerance=0.025)
+
+    # (a) Oracle raising RuntimeError -> called AT MOST ONCE under `max_active_queries=1`, 0 rows admitted!
+    calls_exc = 0
+
+    def raising_oracle(*_args: object) -> list[float]:
+        nonlocal calls_exc
+        calls_exc += 1
+        raise RuntimeError("instrument failure")
+
+    th_exc = GlobalTheoryState()
+    eng_exc = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode="corroboration_aware",
+        active_disambiguation_mode="predictive_underdetermination",
+        active_query_oracle=raising_oracle,
+        max_active_queries=1,
+        active_query_points_per_call=3,
+    )
+    for step_i in range(3):
+        eng_exc.hegel_step(th_exc, _underdet_obs(step_i))
+    assert calls_exc == 1
+    assert th_exc.active_query_attempts_used() == 1
+    assert th_exc.active_query_rows_used() == 3
+    assert not any(eid.endswith("_active_query") for eid in th_exc.obligations)
+    th_exc.validate_graph_integrity()
+
+    # (b) Oracle returning wrong row count (`[1.0]` for 3 rows) -> called AT MOST ONCE!
+    calls_short = 0
+
+    def short_oracle(*_args: object) -> list[float]:
+        nonlocal calls_short
+        calls_short += 1
+        return [1.0]
+
+    th_short = GlobalTheoryState()
+    eng_short = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode="corroboration_aware",
+        active_disambiguation_mode="predictive_underdetermination",
+        active_query_oracle=short_oracle,
+        max_active_queries=1,
+        active_query_points_per_call=3,
+    )
+    for step_i in range(3):
+        eng_short.hegel_step(th_short, _underdet_obs(step_i))
+    assert calls_short == 1
+    assert th_short.active_query_attempts_used() == 1
+    assert not any(eid.endswith("_active_query") for eid in th_short.obligations)
+
+    # (c) Oracle returning NaN (`[nan, 1.0, 2.0]`) -> called AT MOST ONCE, zero invalid rows admitted!
+    calls_nan = 0
+
+    def nan_oracle(*_args: object) -> list[float]:
+        nonlocal calls_nan
+        calls_nan += 1
+        return [float("nan"), 1.0, 2.0]
+
+    th_nan = GlobalTheoryState()
+    eng_nan = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode="corroboration_aware",
+        active_disambiguation_mode="predictive_underdetermination",
+        active_query_oracle=nan_oracle,
+        max_active_queries=1,
+        active_query_points_per_call=3,
+    )
+    for step_i in range(3):
+        eng_nan.hegel_step(th_nan, _underdet_obs(step_i))
+    assert calls_nan == 1
+    assert th_nan.active_query_attempts_used() == 1
+    assert not any(eid.endswith("_active_query") for eid in th_nan.obligations)
+
+    # (d) Post-query rollback preserves query ledger + idempotent retry reuses `request_id` with 0 extra oracle calls!
+    calls_rb = 0
+
+    def valid_oracle(
+        _domain: str,
+        _fnames: tuple[str, ...],
+        rows: list[tuple[float, ...]],
+        _is_int: bool,
+        _ivar: str | None,
+    ) -> list[float]:
+        nonlocal calls_rb
+        calls_rb += 1
+        return [float(true_fn(np.asarray([r[0]]))[0]) for r in rows]
+
+    th_rb = GlobalTheoryState()
+    sha_before = th_rb.theory_sha256()
+    eng_rb = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode="corroboration_aware",
+        active_disambiguation_mode="predictive_underdetermination",
+        active_query_oracle=valid_oracle,
+        max_active_queries=1,
+        active_query_points_per_call=3,
+    )
+    obs0 = _underdet_obs(0)
+    orig_eval = eng_rb.evaluate_candidate
+    eval_calls = 0
+
+    def crash_post_query(*args: object, **kwargs: object):
+        nonlocal eval_calls
+        eval_calls += 1
+        if calls_rb == 1:
+            raise RuntimeError("injected post-query failure")
+        return orig_eval(*args, **kwargs)  # type: ignore[arg-type]
+
+    eng_rb.evaluate_candidate = crash_post_query  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="injected post-query failure"):
+        eng_rb.hegel_step(th_rb, obs0)
+    # Theory hash rolled back cleanly, while query ledger retained the 1 attempt!
+    assert calls_rb == 1
+    assert th_rb.active_query_attempts_used() == 1
+    eng_rb.evaluate_candidate = orig_eval  # type: ignore[method-assign]
+
+    # Retry on a clean clone with preserved `active_query_ledger`: reuses cached response with 0 extra oracle calls!
+    th_retry = GlobalTheoryState()
+    assert th_retry.theory_sha256() == sha_before
+    th_retry.active_query_ledger = th_rb.active_query_ledger
+    rep_retry = eng_rb.hegel_step(th_retry, obs0)
+    assert calls_rb == 1
+    assert rep_retry.active_query_triggered is True
+
+    # (e) Cold checkpoint save/load enforces `max_active_queries=1` on a brand-new engine instance!
+    ckpt = tmp_path / "u1_5_query_ledger_ckpt.json"
+    th_retry.save_checkpoint(ckpt)
+    reloaded_th = GlobalTheoryState.load_checkpoint(ckpt)
+    fresh_eng = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode="corroboration_aware",
+        active_disambiguation_mode="predictive_underdetermination",
+        active_query_oracle=valid_oracle,
+        max_active_queries=1,
+        active_query_points_per_call=3,
+    )
+    assert fresh_eng.effective_active_queries_used(reloaded_th) == 1
+    rep_after_ckpt = fresh_eng.hegel_step(reloaded_th, _underdet_obs(1))
+    assert rep_after_ckpt.active_query_triggered is False
+    assert calls_rb == 1
+
+    # (f) `P2-02`: `score_tie` mode MUST honor `active_query_points_per_call=1` (never requesting 6 rows!)
+    tie_row_counts: list[int] = []
+
+    def tie_oracle(
+        _domain: str,
+        _fnames: tuple[str, ...],
+        rows: list[tuple[float, ...]],
+        _is_int: bool,
+        _ivar: str | None,
+    ) -> list[float]:
+        tie_row_counts.append(len(rows))
+        return [float(2.0 * r[1]) for r in rows]
+
+    z_tie = np.linspace(0.2, 1.8, 12)
+    obs_tie = _make_obs(
+        "tie_0",
+        0,
+        "tie_dom",
+        ("x_dup", "z_true"),
+        np.column_stack([z_tie, z_tie]),
+        2.0 * z_tie,
+        tolerance=0.05,
+    )
+    th_tie = GlobalTheoryState()
+    th_tie.upsert_node(TheoryNode("seed_tie", "tie_dom", "mid_mechanism", "seed", basis_terms=["1"], weights=[0.0]))
+    eng_tie = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode="legacy_mdl",
+        active_disambiguation_mode="score_tie",
+        tie_margin=0.25,
+        active_query_oracle=tie_oracle,
+        external_proposer=lambda th, ob, _dg, _bl: [
+            TheoryPatch(
+                base_theory_sha256=th.theory_sha256(),
+                operation="Generalize",
+                target_node_ids=("seed_tie",),
+                domain=ob.domain,
+                basis_terms=("x_dup",),
+                claim="Tied candidate 1",
+            ),
+            TheoryPatch(
+                base_theory_sha256=th.theory_sha256(),
+                operation="Generalize",
+                target_node_ids=("seed_tie",),
+                domain=ob.domain,
+                basis_terms=("z_true",),
+                claim="Tied candidate 2",
+            ),
+        ],
+        max_active_queries=1,
+        active_query_points_per_call=1,
+    )
+    rep_tie = eng_tie.hegel_step(th_tie, obs_tie)
+    assert rep_tie.active_query_triggered is True
+    assert tie_row_counts == [1]
+
+
+def test_u1_5_g5_p1_02_sibling_isolation_state_pure_mdl_k_parity_shared_04_active_03_and_hooks() -> None:
+    """GPT-6 Pro P1-02 + G5 + G6: exact donor support, state-pure MDL, k parity, shared_04, active_03, and replay hooks."""
+    eng = DialecticalRevisionEngine(arm="FullHegel", epistemic_scoring_mode="corroboration_aware")
+
+    # 1. `P1-02` (1): Sibling branch isolation — 2-row `scoped_branch` MUST NOT inherit 40 rows from sibling `root_s`!
+    th_sib = GlobalTheoryState()
+    root_s = TheoryNode(
+        node_id="root_s",
+        domain="dom_sib",
+        layer_role="mid_mechanism",
+        claim="y = 2 * x on default negative regime",
+        basis_terms=["x"],
+        weights=[2.0],
+        child_node_ids=["branch_s"],
+    )
+    branch_s = TheoryNode(
+        node_id="branch_s",
+        domain="dom_sib",
+        layer_role="scoped_branch",
+        claim="y = -3 * x on x >= 0",
+        basis_terms=["x"],
+        weights=[-3.0],
+        scope_guard=[{"field": "x", "op": ">=", "value": 0.0}],
+        parent_node_ids=["root_s"],
+    )
+    th_sib.upsert_node(root_s)
+    th_sib.upsert_node(branch_s)
+    x_neg40 = np.linspace(-4.0, -0.2, 40)
+    x_pos2 = np.array([0.5, 1.5])
+    th_sib.explain_obligation(_make_obs("ev_neg40", 0, "dom_sib", ("x",), x_neg40, 2.0 * x_neg40, 0.05), update_ledger=True)
+    th_sib.explain_obligation(_make_obs("ev_pos2", 1, "dom_sib", ("x",), x_pos2, -3.0 * x_pos2, 0.05), update_ledger=True)
+    assert eng._donor_support_info(th_sib, th_sib.nodes["branch_s"])[0] == 2
+    assert eng._donor_support_info(th_sib, th_sib.nodes["root_s"])[0] == 40
+
+    # 2. `P1-02` (2): Action-invariant state-pure graph MDL (`Unify` vs `Reuse` on identical `cand_th`)
+    th_mdl = GlobalTheoryState()
+    th_mdl.upsert_node(TheoryNode("da", "dom_a", "mid_mechanism", "donor", basis_terms=["u", "u**2"], weights=[1.5, 0.8]))
+    th_mdl.upsert_node(
+        TheoryNode(
+            "tb",
+            "dom_b",
+            "mid_mechanism",
+            "target",
+            basis_terms=["__r0", "__r0**2"],
+            weights=[1.5, 0.8],
+            feature_role_map={"__r0": "z"},
+            metadata={"bound_wormhole_id": "wh_m", "wormhole_sync_donor": True},
+        )
+    )
+    th_mdl.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="wh_m",
+            source_node_id="da",
+            source_node_version=1,
+            target_node_id="tb",
+            target_node_version=1,
+            morphism_kind="affine_scale",
+            input_mapping={"role_map": {"__r0": "z"}, "scales": {"__r0": 2.0}},
+        )
+    )
+    obs_m = _make_obs("ev_m", 0, "dom_b", ("z",), np.array([0.5, 1.0]), 1.5 * (2 * np.array([0.5, 1.0])) + 0.8 * (2 * np.array([0.5, 1.0])) ** 2, 0.05)
+    th_mdl_in = th_mdl.clone()
+    th_mdl_in.append_observation(obs_m)
+    ev_as_unify = eng.evaluate_candidate(
+        th_mdl_in, obs_m, CandidateProposal(action="Unify", candidate_theory=th_mdl.clone(), primary_node_id="tb")
+    )
+    ev_as_reuse = eng.evaluate_candidate(
+        th_mdl_in, obs_m, CandidateProposal(action="Reuse", candidate_theory=th_mdl.clone(), primary_node_id="tb")
+    )
+    assert math.isclose(ev_as_unify.effective_mdl_bits, ev_as_reuse.effective_mdl_bits, rel_tol=0.0, abs_tol=1e-12)
+
+    # 3. `P1-02` (3): Representation-consistent free parameter count `k` (`basis_terms` vs `SymbolicMechanism`)
+    xs6 = np.linspace(0.2, 2.0, 6)
+    obs6 = _make_obs("ev_k", 0, "dom_k", ("x",), xs6, 1.5 * xs6 + 0.8 * xs6**2, 0.05)
+    nd_basis = TheoryNode("nb_k", "dom_k", "mid_mechanism", "basis quad", basis_terms=["x", "x**2"], weights=[1.5, 0.8])
+    nd_sym = TheoryNode(
+        "ns_k",
+        "dom_k",
+        "mid_mechanism",
+        "sym quad",
+        metadata={
+            "symbolic_mechanism": SymbolicMechanism(
+                expression="a * x + b * (x ** 2)",
+                linear_parameters=("a", "b"),
+                nonlinear_parameters=(),
+                parameter_values={"a": 1.5, "b": 0.8},
+            ).to_dict()
+        },
+    )
+    th_k = GlobalTheoryState()
+    th_k.upsert_node(nd_basis)
+    th_k.upsert_node(nd_sym)
+    assert eng._effective_node_free_parameters(th_k, nd_basis, [obs6]) == 2
+    assert eng._effective_node_free_parameters(th_k, nd_sym, [obs6]) == 2
+
+    # 4. `G5` (`shared_04`): Wormhole-synced 3-domain cluster `(d0, d1, d2)` revised jointly via `AncestorReweight`!
+    th_cl = GlobalTheoryState()
+    u0 = np.linspace(0.2, 0.85, 20)
+    b_init, b_true = 0.88, 0.92
+    eng.hegel_step(th_cl, _make_obs("d0_0", 0, "d0", ("u",), np.linspace(0.05, 0.25, 16), 1.6 * np.linspace(0.05, 0.25, 16) + b_init * np.linspace(0.05, 0.25, 16) ** 2, 0.08))
+    eng.hegel_step(th_cl, _make_obs("d0_1", 1, "d0", ("u",), u0, 1.6 * u0 + b_init * u0**2, 0.14))
+    # `d1` (`s_y = 1.5`) and `d2` (`s_y = 0.8`) bind via genuine non-identity L3 `GeneralizedWormhole`s (`n = 5` low-x rows)
+    x1_sp = np.array([0.10, 0.25, 0.40, 0.55, 0.70])
+    x2_sp = np.array([0.12, 0.28, 0.44, 0.60, 0.76])
+    assert eng.hegel_step(th_cl, _make_obs("d1_0", 2, "d1", ("x1",), x1_sp, 1.5 * (1.6 * x1_sp + b_init * x1_sp**2), 0.12)).chosen_action == "Unify"
+    assert eng.hegel_step(th_cl, _make_obs("d2_0", 3, "d2", ("x2",), x2_sp, 0.8 * (1.6 * x2_sp + b_init * x2_sp**2), 0.10)).chosen_action == "Unify"
+    assert len(th_cl.wormholes) >= 2
+
+    # High-range batch on `d2` (`x2 in [3.4, 5.0]`) exposes `b_true = 0.92` (`0.8 * 0.04 * 4.2^2 = 0.56 >> 0.08`),
+    # and `AncestorReweight` beats adding an extra `s_x` parameter (`+2.25` MDL bits) on `d2`!
+    x2_hi = np.linspace(3.4, 5.0, 24)
+    rep_cl = eng.hegel_step(th_cl, _make_obs("d2_hi", 4, "d2", ("x2",), x2_hi, 0.8 * (1.6 * x2_hi + b_true * x2_hi**2), 0.08))
+    assert rep_cl.chosen_action == "AncestorReweight"
+    assert th_cl.historical_retention_rate() == 1.0
+    # Unseen high-range OOD probe on `d1` (`x1 in [3.3, 4.8]`) automatically inherits `b_true`!
+    x1_ood = np.linspace(3.3, 4.8, 20)
+    pred_d1_ood = th_cl.predict_rows_detailed("d1", ("x1",), x1_ood.reshape(-1, 1))
+    assert _rmse(pred_d1_ood.values, 1.5 * (1.6 * x1_ood + b_true * x1_ood**2)) < 0.08
+
+    # 5. `G5` (`active_03`): Competitor with `loss_gap > 0.45` (still `<= tol`) enters active competition & flips via `do(g_a)`!
+    z_true = np.linspace(0.3, 2.2, 16)
+    rng_a3 = np.random.default_rng(303)
+    y_obs_a3 = 2.4 * z_true + rng_a3.normal(0.0, 0.042, size=16)  # true `g_b` has RMSE ~0.042 (`loss ~ 0.70`)
+    g_a_spur = y_obs_a3 / 2.4 + rng_a3.normal(0.0, 0.001, size=16)  # spurious downstream proxy fits noise (`loss ~ 0.03`, gap > 0.60!)
+    obs_a3 = _make_obs("a3_0", 0, "dom_a3", ("g_a", "g_b"), np.column_stack([g_a_spur, z_true]), y_obs_a3, tolerance=0.06)
+
+    def a3_oracle(_d: str, _fn: tuple[str, ...], rows: list[tuple[float, ...]], _is_i: bool, _iv: str | None) -> list[float]:
+        return [float(2.4 * r[1]) for r in rows]
+
+    th_a3 = GlobalTheoryState()
+    eng_a3 = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode="corroboration_aware",
+        active_disambiguation_mode="predictive_underdetermination",
+        active_query_oracle=a3_oracle,
+        max_active_queries=1,
+        active_query_points_per_call=3,
+    )
+    rep_a3 = eng_a3.hegel_step(th_a3, obs_a3)
+    assert rep_a3.active_query_triggered is True
+    assert rep_a3.winner_changed is True
+    x_a3_int = np.column_stack([np.full(12, -3.0), np.linspace(0.5, 2.0, 12)])
+    pred_a3_int = th_a3.predict_rows_detailed("dom_a3", ("g_a", "g_b"), x_a3_int, is_interventional=True, intervened_var="g_a")
+    assert _rmse(pred_a3_int.values, 2.4 * x_a3_int[:, 1]) < 0.08
+
+    # 6. `matched_random` + `prepare_revision_context` + `export_replay_config` + `export/restore_decision_context` (`G4` / `G6`)
+    th_mr = GlobalTheoryState()
+    sha_mr0 = th_mr.theory_sha256()
+    d_view = eng_a3.prepare_revision_context(th_mr, obs_a3, mutate_in_place=False)
+    assert isinstance(d_view, RevisionDecisionView)
+    assert th_mr.theory_sha256() == sha_mr0
+    assert d_view.pre_transition_theory_sha256 == sha_mr0
+
+    eng_rand = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode="corroboration_aware",
+        active_disambiguation_mode="predictive_underdetermination",
+        active_query_oracle=a3_oracle,
+        max_active_queries=1,
+        active_query_points_per_call=3,
+        active_query_selection_strategy="matched_random",
+        active_query_random_seed=777,
+    )
+    rcfg = eng_rand.export_replay_config()
+    assert rcfg["active_query_selection_strategy"] == "matched_random"
+    assert rcfg["active_query_random_seed"] == 777
+    assert rcfg["config_supported_for_exact_replay"] is False  # `a3_oracle` has no declared replay_identity
+
+    a3_oracle.replay_identity = "a3_oracle_v1"  # type: ignore[attr-defined]
+    assert eng_rand.export_replay_config()["config_supported_for_exact_replay"] is True
+
+    ctx_before = eng_rand.export_decision_context(th_mr)
+    th_mr_1 = th_mr.clone()
+    th_mr_2 = th_mr.clone()
+    eng_rand.hegel_step(th_mr_1, obs_a3)
+    eng_rand.restore_decision_context(th_mr_2, ctx_before)
+    eng_rand.hegel_step(th_mr_2, obs_a3)
+    assert th_mr_1.obligations["a3_0_active_query"].observation.x_rows == th_mr_2.obligations["a3_0_active_query"].observation.x_rows
+

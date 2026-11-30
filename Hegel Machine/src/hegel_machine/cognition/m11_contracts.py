@@ -905,18 +905,55 @@ class GeneralizedWormhole:
         self.target_node_version = int(self.target_node_version)
 
         raw_in = deepcopy(self.input_mapping) if isinstance(self.input_mapping, dict) else {}
-        role_map = {str(k): str(v) for k, v in (raw_in.get("role_map") or {}).items()}
+        role_map = {str(k): str(v) for k, v in sorted((raw_in.get("role_map") or {}).items(), key=lambda kv: str(kv[0]))}
         scales: dict[str, float] = {}
-        for k, v in (raw_in.get("scales") or {}).items():
+        for k, v in sorted((raw_in.get("scales") or {}).items(), key=lambda kv: str(kv[0])):
             if not _is_finite_number(v) or abs(float(v)) < 1e-12:
                 raise ValueError(f"Invalid wormhole input scale for {k!r}: {v!r}")
             scales[str(k)] = float(v)
         shifts: dict[str, float] = {}
-        for k, v in (raw_in.get("shifts") or {}).items():
+        for k, v in sorted((raw_in.get("shifts") or {}).items(), key=lambda kv: str(kv[0])):
             if not _is_finite_number(v):
                 raise ValueError(f"Invalid wormhole input shift for {k!r}: {v!r}")
             shifts[str(k)] = float(v)
-        self.input_mapping = {"role_map": role_map, "scales": scales, "shifts": shifts}
+
+        raw_src_roles = raw_in.get("source_variable_roles")
+        source_variable_roles: list[str] = []
+        if raw_src_roles is not None:
+            if not isinstance(raw_src_roles, (list, tuple)) or any(
+                not isinstance(x, str) or not x.strip() for x in raw_src_roles
+            ):
+                raise ValueError("source_variable_roles must be a sequence of non-empty strings")
+            source_variable_roles = [str(x) for x in raw_src_roles]
+            if len(set(source_variable_roles)) != len(source_variable_roles):
+                raise ValueError(f"Duplicate entries in source_variable_roles: {source_variable_roles!r}")
+
+        raw_tgt_bindings = raw_in.get("target_role_bindings")
+        target_role_bindings: dict[str, str] = {}
+        if raw_tgt_bindings is not None:
+            if isinstance(raw_tgt_bindings, dict):
+                target_role_bindings = {
+                    str(k): str(v) for k, v in sorted(raw_tgt_bindings.items(), key=lambda kv: str(kv[0]))
+                }
+            elif isinstance(raw_tgt_bindings, (list, tuple)):
+                for pair in raw_tgt_bindings:
+                    if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                        raise ValueError(f"Invalid target_role_bindings entry: {pair!r}")
+                    target_role_bindings[str(pair[0])] = str(pair[1])
+                target_role_bindings = dict(sorted(target_role_bindings.items(), key=lambda kv: kv[0]))
+            else:
+                raise ValueError("target_role_bindings must be a mapping or sequence of pairs")
+            if source_variable_roles and target_role_bindings and set(target_role_bindings.keys()) != set(source_variable_roles):
+                raise ValueError(
+                    f"target_role_bindings keys {sorted(target_role_bindings)!r} do not match source_variable_roles {source_variable_roles!r}"
+                )
+
+        normalized_in: dict[str, Any] = {"role_map": role_map, "scales": scales, "shifts": shifts}
+        if source_variable_roles:
+            normalized_in["source_variable_roles"] = source_variable_roles
+        if target_role_bindings:
+            normalized_in["target_role_bindings"] = target_role_bindings
+        self.input_mapping = normalized_in
 
         raw_out = deepcopy(self.output_mapping) if isinstance(self.output_mapping, dict) else {}
         out_scale = raw_out.get("scale", 1.0)
@@ -964,11 +1001,20 @@ class GeneralizedWormhole:
         self.verification_receipt_ids = [str(x) for x in (self.verification_receipt_ids or ())]
         self.composed_from_ids = [str(x) for x in (self.composed_from_ids or ())]
 
+    @property
+    def has_certified_cross_domain_transport(self) -> bool:
+        """True iff this wormhole carries validated cross-domain transport guarantees (not trial-only)."""
+        return (
+            self.epistemic_status == "validated"
+            and not bool(self.structure_mapping.get("unresolved_upstream_guard", False))
+        )
+
     def mdl_bits(self) -> float:
         """Incremental description length of the wormhole morphism ONLY (excluding corroborated donor AST)."""
         if self.epistemic_status == "revoked":
             return 0.25
-        bits = 1.5 + float(len(self.input_mapping.get("role_map") or {}))
+        eff_binds = self.input_mapping.get("target_role_bindings") or self.input_mapping.get("role_map") or {}
+        bits = 1.5 + float(len(eff_binds))
         for sc in (self.input_mapping.get("scales") or {}).values():
             if abs(float(sc) - 1.0) > 1e-9:
                 bits += _numeric_description_bits(float(sc))
@@ -1004,6 +1050,10 @@ class GeneralizedWormhole:
                 "requested_tier": requested_tier,
                 "reason": "wormhole_revoked",
             }
+        is_certified = self.has_certified_cross_domain_transport
+        eff_tier = self.permission_tier
+        if not is_certified and PERMISSION_ORDER.get(eff_tier, 2) > PERMISSION_ORDER["bounded_trial"]:
+            eff_tier = "bounded_trial"
         claim_contract = {
             "claim_id": f"wh_claim:{self.wormhole_id}",
             "family_plugin": "m11_generalized_wormhole",
@@ -1011,14 +1061,14 @@ class GeneralizedWormhole:
             "conclusion_or_action": {"morphism_kind": self.morphism_kind, "target_node_id": self.target_node_id},
             "protocol_spec": {"node_version": self.target_node_version},
             "tolerance": float(target_tolerance),
-            "evidence_status": "SUPPORTED_IN_SCOPE" if self.epistemic_status == "validated" else "candidate",
-            "permission_tier": self.permission_tier,
+            "evidence_status": "SUPPORTED_IN_SCOPE" if is_certified else "candidate",
+            "permission_tier": eff_tier,
         }
         wh_edge_dict = {
             "wormhole_id": self.wormhole_id,
             "hop_error_budget": float(self.preservation_contract["hop_error_budget"]),
             "lipschitz_factor": float(self.preservation_contract["lipschitz_factor"]),
-            "permission_tier": self.permission_tier,
+            "permission_tier": eff_tier,
             "align_conditions": {"inclusion_predicates": deepcopy(self.applicability_guard), "exclusion_predicates": []},
         }
         return evaluate_permission_gate(
@@ -1028,8 +1078,8 @@ class GeneralizedWormhole:
             claim_contract=claim_contract,
             scale_map=self.scale_map,
             wormhole_edge=wh_edge_dict,
-            heldout_confirmed=heldout_confirmed and (self.epistemic_status == "validated"),
-            implication_verified=(self.epistemic_status == "validated"),
+            heldout_confirmed=heldout_confirmed and is_certified,
+            implication_verified=is_certified,
         )
 
     def semantic_digest(self) -> str:
@@ -1111,3 +1161,19 @@ class M11StepReport:
     queries_used: int = 0
     pre_disagreement: float = 0.0
     post_disagreement: float = 0.0
+    incumbent_confirmed_alternative_refuted: bool = False
+
+
+@dataclass
+class RevisionDecisionView:
+    """Authoritative post-intake, pre-execution decision view shared by online execution & policy training (`G6`)."""
+
+    pre_transition_theory_sha256: str
+    pre_intake_obligations_count: int
+    post_intake_theory: Any
+    observation: WorldObservation
+    initial_obligation: ExplanationObligation
+    initial_rmse: float
+    diagnosis: ConflictDiagnosis
+    blanket: RevisionBlanketResult
+    is_contradiction: bool
