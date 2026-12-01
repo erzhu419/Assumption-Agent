@@ -20,7 +20,7 @@ Covers all Track B `U3.2.1` contracts and adversarial counterexamples:
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import fields, replace
+from dataclasses import asdict, fields, replace
 import hashlib
 import json
 from pathlib import Path
@@ -182,6 +182,85 @@ def _u3_state_and_obs() -> tuple[GlobalTheoryState, Any]:
     return th, spec.explore[0][0]
 
 
+def test_u322_p0_10_post_query_context_change_misses_proposer_cache_while_identical_resume_reuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spec = u3.build_lineage("dev_pilot", 0)
+    obs = spec.explore[0][0]
+    arm = "11_UnifiedCoEvolution"
+    key = f"{spec.lineage_id}__{arm}__g0"
+    protocol = {
+        "run_nonce": "p0_10", "transport_mode": "mock", "model": "mock", "reasoning_effort": "high",
+        "budget_vector": {"max_logical_calls_per_generation_stream": 2},
+    }
+    ctx = u3.StreamContext(transport="mock", out_dir=tmp_path, protocol=protocol)
+    journal_dir = tmp_path / "checkpoints" / key
+    dispatched: list[dict[str, Any]] = []
+    intents: list[dict[str, Any]] = []
+    native_mock = u3.make_u3_mock_response_fn()
+
+    def observe_dispatch(sandbox: Path, public_context: dict[str, Any]) -> Any:
+        dispatched.append(deepcopy(public_context))
+        intent = json.loads((journal_dir / f"c{len(dispatched):04d}.json").read_text())
+        intents.append(intent)
+        serialized = [
+            (sandbox / name).read_text().removesuffix("\n")
+            for name in ("instructions.txt", "patch_schema.json", "public_context.json")
+        ]
+        assert intent["request_sha256"] == hashlib.sha256("\0".join(serialized).encode()).hexdigest()
+        return native_mock(sandbox, public_context)
+
+    monkeypatch.setattr(u3, "make_u3_mock_response_fn", lambda: observe_dispatch)
+
+    def explore() -> dict[str, Any]:
+        rows, cost = u3.run_generation_explore(
+            u3.TrackA.new_state(spec.lineage_id, 0), u3.TrackA.initial_policy(), spec, 0, ctx, arm,
+            observations=[obs],
+        )
+        assert cost["status"] == "completed" and rows[0]["active_queries_issued"] == 1
+        return cost
+
+    first = explore()
+    pre, post = dispatched
+    assert pre["current_observation"] == post["current_observation"]
+    assert pre["base_theory_sha256"] == post["base_theory_sha256"]
+    assert pre["historical_prefix_summary"] == []
+    assert [o["evidence_id"] for o in post["historical_prefix_summary"]] == [f"{obs.evidence_id}_active_query"]
+    assert pre["historical_domain_summary"] != post["historical_domain_summary"]
+    assert pre["epistemic_debt"] != post["epistemic_debt"]
+    assert first["proposer_request_audit"] == {
+        "physical_uuids": 2, "logical_reuses": 0, "post_query_reproposals": 1, "soft_cap_overshoots": 0,
+    }
+    assert len({i["request_sha256"] for i in intents}) == 2
+    receipts = {p: p.read_bytes() for p in journal_dir.glob("c*.json")}
+    resumed = explore()
+    assert len(dispatched) == 2 and resumed["call_ledger"] == first["call_ledger"]
+    assert resumed["proposer_request_audit"] == dict(first["proposer_request_audit"], logical_reuses=2)
+    assert receipts == {p: p.read_bytes() for p in journal_dir.glob("c*.json")}
+
+    # A process can die after flushing the intent but before writing its raw attempt event.
+    for label, journal_type in (("u2", u3.u2r.U2EpisodeJournal), ("u3", u3.U3EpisodeJournal)):
+        journal = journal_type(tmp_path / label, "ep")
+        journal.save_call(1, intents[0])
+        recovered, = journal.saved_calls((*u3.r24._LIVE_BASE_OPS, "InventOperator"), True)
+        assert recovered["usage_unknown_attempt_count"] == 1
+        assert recovered["request_sha256"] == recovered["attempt_receipts"][0]["request_sha256"] == intents[0]["request_sha256"]
+
+    # Even a later untagged legacy receipt cannot revive a superseded pre-query success.
+    journal = u3.U3EpisodeJournal(tmp_path, key)
+    pre_call, post_call = journal.saved_calls((*u3.r24._LIVE_BASE_OPS, "InventOperator"), True)
+    journal.save_call(3, dict(pre_call, call_seq=3, request_sha256=""))
+    journal.save_call(4, dict(pre_call, call_seq=4, status="cli_error"))
+    journal.save_call(5, dict(post_call, call_seq=5, model="other-model"))
+    journal.save_call(6, dict(post_call, call_seq=6, model="other-model", status="cli_error"))
+    proposer = u3.U3JournaledProposer(ctx, key)
+    assert (obs.evidence_id, pre_call["base_theory_sha256"]) not in proposer._completed_calls
+    assert proposer._request_cache_key(pre_call["request_sha256"]) not in proposer._completed_calls_by_request
+    assert proposer._request_cache_key(post_call["request_sha256"]) in proposer._completed_calls_by_request
+    assert all(key[1] != "other-model" for key in proposer._completed_calls_by_request)
+    assert [k[-1] for k in proposer._unresolved_calls] == [pre_call["request_sha256"]]
+
+
 def test_bridge_u3_public_context_v5() -> None:
     th, obs = _u3_state_and_obs()
     diag = ConflictDiagnosis(conflict_kind="missing_domain_theory", residual_rmse=1.0, tolerance=0.05, explanation_path=[])
@@ -199,6 +278,30 @@ def test_bridge_u3_public_context_v5() -> None:
     assert "noise_std_hint" not in json.dumps(v5)
     for key in ("historical_domain_summary", "wormhole_status_summary", "epistemic_debt", "inspection_scope"):
         assert key in v5
+
+
+def test_u322_historical_request_replay_keeps_same_step_query_evidence() -> None:
+    theory, obs = _u3_state_and_obs()
+    diagnosis = ConflictDiagnosis(conflict_kind="missing_domain_theory", residual_rmse=1.0, tolerance=0.05, explanation_path=[])
+    proposer = bridge.IsolatedGPTTheoryProposer(
+        generation_context=True, mock_response_fn=lambda *_: {"patches": [], "usage": {"prompt_tokens": 1}},
+    )
+    proposer(theory, obs, diagnosis)
+    theory.append_observation(replace(obs, evidence_id="later_intake", step_index=obs.step_index + 1))
+    proposer(theory, obs, diagnosis)
+    assert proposer.logical_cache_reuses == 1
+    theory.append_observation(replace(obs, evidence_id=f"{obs.evidence_id}_active_query"))
+    with pytest.raises(ValueError, match="Future leakage blocked"):
+        proposer(theory, obs, diagnosis)
+    assert len(proposer.call_receipts) == 1
+    assert {o.evidence_id for o in theory.obligations.values()} == {"later_intake", f"{obs.evidence_id}_active_query"}
+    legacy = bridge.IsolatedGPTTheoryProposer(
+        generation_context=True, mock_response_fn=lambda *_: pytest.fail("legacy replay dispatched"),
+        prior_call_receipts=[replace(proposer.call_receipts[0], request_sha256="")],
+    )
+    assert legacy(theory, obs, diagnosis) == [] and legacy.logical_cache_reuses == 1
+    with pytest.raises(ValueError, match="Future leakage blocked"):
+        legacy(theory, replace(obs, evidence_id="uncached"), diagnosis)
 
 
 def test_bridge_u3_mock_sandbox_isolation() -> None:
@@ -757,6 +860,96 @@ def test_p1_05_decision_time_features_promotion_pi_discrimination_and_funnel() -
     assert do_h["applicable"] is True and "policy_updated_differently" in do_h
 
 
+def test_u322_p1_18_and_p2_04_fixed_pi_prev_rediscovery_nested_panel_digest_funnel_and_cross_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scipy.stats import spearmanr
+
+    _assert_fixed_pi_rediscovery(monkeypatch)
+    spec = u3.build_lineage("dev_pilot", 0)
+    # Fingerprints of every original calibration, probe, ID and tolerance at 860c15d21.
+    for tasks, expected in (
+        (spec.holdout, "5726328e976629d05e012266d41af1390659e463754013222ef5db946065fee0"),
+        (sum(spec.promotion, []), "5fa185efc71f192804403efcad70983bdae4c31567119b4289a360e2526e8b26"),
+        (sum(spec.promotion_pi, []), "eb727224c6e072169d3f42e0b5b82afc0917ae537393923c75ce65ef1a61aa34"),
+    ):
+        assert hashlib.sha256(json.dumps([asdict(t) for t in tasks], sort_keys=True).encode()).hexdigest() == expected
+    for panel in ("promotion", "promotion_pi"):
+        g0, g1, *rest = getattr(spec, panel)
+        shifted = replace(spec, **{panel: [g0[:-1], [g0[-1], *g1], *rest]})
+        assert u3.panel_protocol_digest([shifted]) != u3.panel_protocol_digest([spec])
+
+    primary = {t.task_id: t for t in spec.holdout}
+    assert [t.task_id for t in spec.secondary_cross_grid_holdout] == ["ho_c", "ho_d", "ho_e"]
+    for t in spec.secondary_cross_grid_holdout:
+        assert t.calibration == primary[t.task_id].calibration
+        p = t.probes[0]
+        assert p.domain == primary[t.task_id].domain and p.feature_names == primary[t.task_id].probes[0].feature_names
+        u, v = zip(*p.x_rows)
+        assert len(set(u)) == 4 and len(set(v)) == 5 and len(set(p.x_rows)) == len(p.y_values) == 20
+        assert abs(spearmanr(u, v).statistic) < 1e-9
+        assert spearmanr(*zip(*primary[t.task_id].probes[0].x_rows)).statistic == pytest.approx(1)
+    th = u3.TrackA.new_state(spec.lineage_id, 0)
+    pi = u3.TrackA.initial_policy()
+    before = u3.TrackA.full_checkpoint_digest(th, pi)
+    ev = u3.evaluate_stream(replace(spec, generations=1), {"states": [(th, pi), (th, pi)]})
+    assert ev["Y_terminal"] == u3.panel_utility(th, pi, spec.holdout)["utility"]
+    assert ev["secondary_cross_grid_utility"] == ev["secondary_cross_grid_details"]["utility"]
+    assert set(ev["secondary_cross_grid_details"]["per_task_loss"]) == {t.probes[0].probe_id for t in spec.secondary_cross_grid_holdout}
+    assert u3.TrackA.full_checkpoint_digest(th, pi) == before
+
+    step = {"generation_index": 1, "evidence_id": "event", "eligible_actions": ["Reuse"],
+            "chosen_action": "Reuse", "selected_meta_action": "VerifyOrReuse", "budget_before": {"remaining_active_queries": 1}}
+    a = {"trajectory": [{**step, "policy_digest": "p0", "pre_state_digest": "A", "post_state_digest": "A"}]}
+    b = {"trajectory": [{**step, "policy_digest": "p1", "pre_state_digest": "B", "post_state_digest": "B"}],
+         "gates": [{"generation_index": g, "pi": {"promoted": True}} for g in range(2)]}
+    funnel = u3.compute_opportunity_funnel(a, b)
+    assert funnel["N1_nominal_opportunities"] == 1 and funnel["N1_actionable_opportunities"] == 0
+    assert funnel["N2_policy_divergences"] == funnel["N3_evidence_or_structure_changes"] == 0
+    assert funnel["pi_promotions_entering_next_gen"] == funnel["terminal_pi_promotion"] == 1
+    b["trajectory"][0].update(initial_rmse=4, tolerance=0.1, candidate_scores={"only": 1})
+    assert u3.compute_opportunity_funnel(a, b)["N1_actionable_opportunities"] == 0
+    b["trajectory"][0].update(verifier_calls=1)
+    funnel = u3.compute_opportunity_funnel(a, b)
+    assert funnel["cost_only_divergences"] == 1 and funnel["N3_evidence_or_structure_changes"] == 0
+    b["trajectory"][0].update(post_state_digest="C", candidate_scores={"x": 1, "y": 2})
+    funnel = u3.compute_opportunity_funnel(a, b)
+    assert funnel["N1_actionable_opportunities"] == funnel["N3_evidence_or_structure_changes"] == 1
+    assert funnel["cost_only_divergences"] == 0
+    a["trajectory"][0].update(chosen_action="Collapse", post_state_digest="D")
+    b["trajectory"][0].update(chosen_action="Specialize")
+    assert u3.compute_opportunity_funnel(a, b)["N3_evidence_or_structure_changes"] == 1
+
+
+def test_u322_query_telemetry_counts_failed_and_successful_oracle_attempts_by_arm() -> None:
+    spec = u3.build_lineage("zero_token", 2)
+    obs = spec.explore[0][0]
+    pi = u3.TrackA.initial_policy()
+    pi.query_trigger_threshold = 0.10
+    pi.weights_sha256 = pi.compute_weights_sha256()
+
+    def failing_oracle(*args):
+        raise ValueError("recorded exploratory oracle failure")
+
+    rows = []
+    for arm, oracle in (("01_PolicyEvolution", failing_oracle), ("11_UnifiedCoEvolution", spec.oracle)):
+        th = u3.TrackA.new_state(spec.lineage_id, 0)
+        recs, cost = u3.run_generation_explore(
+            th, pi, replace(spec, oracle=oracle), 0, u3.StreamContext(), arm, observations=[obs],
+        )
+        counts = cost["query_telemetry"]
+        assert recs[0]["decision_transitions"][0]["discriminating_query_available"] is True
+        assert recs[0]["query_telemetry"] == counts == cost["query_telemetry_by_domain"][obs.domain]
+        assert counts["selected"] == counts["attempted"] == len(th.active_query_ledger) == 1
+        assert counts["succeeded"] == recs[0]["queries_used"] == int(oracle is spec.oracle)
+        assert counts["failed"] == 1 - counts["succeeded"]
+        assert 0 <= counts["winner_changed"] <= counts["discriminative"] <= counts["succeeded"]
+        rows.append({"arm": arm, **u3._stream_telemetry({"costs": [cost]})})
+    summary = u3._summary_telemetry(rows)
+    assert summary["query_telemetry_by_arm"] == {r["arm"]: r["query_telemetry"] for r in rows}
+    assert summary["proposer_request_audit"]["physical_uuids"] == 0
+
+
 def test_u321c_p1_05_matched_state_divergence_stops_counting_after_pre_state_split() -> None:
     spec = u3.build_lineage("zero_token", 0, generations=3)
     stream = u3.run_arm_stream(spec, "01_PolicyEvolution")
@@ -863,6 +1056,8 @@ def test_p1_07_and_p1_08_mock_cli_live_counterfactuals_and_manifest_budgets(tmp_
     assert wd["applicable"] is True and wd["transport"] == "mock"
     assert wd["unrelated_wormholes_preserved_count"] == 1
     assert {"Y_full_prior", "Y_matched_projection", "Y_mechanical_withdrawal", "Y_fair_rediscovery"} <= set(wd)
+    assert wd["terminal_pi_changed"] is False
+    assert wd["Y_with_fixed_pi_prev"] == wd["Y_with_full_state"]
 
     # 3. `P1-07`: `run_cli_suite(..., run_diagnostics_subset=True)` runs live/mock counterfactuals with separated ledger
     cli_dir = tmp_path / "mock_diag_suite"
@@ -1103,6 +1298,7 @@ def test_u321b_p0_04_crash_recovery_normalizer_result_cache_and_unknown_usage(tm
         assert len(recovered) == 1, label
         rec0 = recovered[0]
         assert rec0["status"] == "ok", label
+        assert rec0["request_sha256"] == raw_ev["request_sha256"], label
         assert [p["claim"] for p in rec0["proposed_patches"]] == ["singleton_pos2", "singleton_pos3", "singleton_pos4"], label
         assert rec0["raw_patches_returned"] == 5 and rec0["valid_patches_parsed"] == 3 and rec0["rejected_patches_count"] == 1
 
@@ -1380,6 +1576,99 @@ def test_u321b_p0_06_uuid_deduplicated_scope1_v2_tenths_and_disjoint_partitions(
             named_partition_ledgers={"single": [led]},
             context_label="p006_double_counted",
         )
+
+
+def _assert_fixed_pi_rediscovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = u3.build_lineage("zero_token", 0, generations=2)
+    prior = u3.TrackA.new_state(spec.lineage_id, 1)
+    target = ConceptContract(
+        concept_id="c_target", version=1, input_roles=("__a0",), body_ir="__a0 + 1",
+        introduced_generation=0, epistemic_status="active",
+    )
+    prior.register_concept_node(target)
+    terminal = u3.TrackA.set_generation(prior.clone(purpose="isolated_branch"), 2)
+    pi_prev = u3.TrackA.initial_policy()
+    pi_final = u3.TrackA.clone_policy(pi_prev)
+    pi_final.query_trigger_threshold += 1.0
+    pi_final.weights_sha256 = pi_final.compute_weights_sha256()
+    obs = spec.explore[-1][0]
+
+    def rediscover(th, policy, *args):
+        assert u3.TrackA.policy_digest(policy) == u3.TrackA.policy_digest(pi_prev)
+        th.register_concept_node(replace(target, concept_id="c_again", body_ir="__a0+1", introduced_generation=1))
+        th.upsert_node(TheoryNode(
+            node_id="rediscovered_law", domain=obs.domain, layer_role="mid_mechanism", claim="rediscovery",
+            basis_terms=[f"c_again({obs.feature_names[0]})"], weights=[1.0], epistemic_status="active",
+            metadata={"bound_concept_versions": {"c_again": 1}},
+        ))
+        th.append_observation(obs)
+        th.explain_obligation(obs)
+        return [], {"status": "completed", "call_ledger": {"call_count": 0}, "verification_cost": 0}
+
+    def utility(th, policy, tasks, **kwargs):
+        concepts = th.active_concept_index()
+        if "c_target" in concepts:
+            value = 0.9 if policy is pi_final else 0.6
+        else:
+            value = 0.4 if "c_again" in concepts else 0.0
+        return {"status": "ok", "engine_error_count": 0, "utility": value}
+
+    with monkeypatch.context() as mp:
+        mp.setattr(u3, "run_generation_explore", rediscover)
+        mp.setattr(u3, "panel_utility", utility)
+        wd = u3.concept_withdrawal(spec, {"states": [(prior, pi_prev), (terminal, pi_final)]})
+    assert wd["status"] == "completed"
+    assert wd["rediscovery_policy_protocol"] == "fixed_pi_prev"
+    assert wd["terminal_pi_changed"] is True
+    assert wd["Y_with_full_state"] == 0.9 and wd["Y_with_fixed_pi_prev"] == 0.6
+    assert wd["Y_fair_rediscovery"] == 0.4 and wd["delta_fair_rediscovery_fixed_pi_prev"] == 0.2
+    assert wd["rediscovered_target_body_matched"] is True
+    assert wd["rediscovered_execution_witness_count"] == 1
+
+
+@_needs_track_a
+def test_u322_p1_17_diagnostics_cache_binds_01_and_11_and_reuses_paid_calls_on_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spec = u3.build_lineage("zero_token", 0, generations=2)
+    protocol = u3.build_protocol_manifest(
+        [spec], suite="zero_token", transport="mock", model="gpt-6.2-sol", reasoning_effort="high", workers=1,
+    )
+    protocol["run_nonce"] = "u322_dual_stream"
+    ctx = u3.StreamContext(transport="mock", protocol=protocol, out_dir=tmp_path)
+    job = ("zero_token", 0, protocol, str(tmp_path), 2)
+    assert u3.run_arm_stream(spec, "11_UnifiedCoEvolution", ctx)["status"] == "completed"
+    partial = u3._cli_diagnostic_job(job)
+    ckpt = tmp_path / "checkpoints" / "diagnostics" / f"{spec.lineage_id}__diagnostics.json"
+    saved = json.loads(ckpt.read_text())
+    assert partial["status"] == "incomplete_diagnostics" and partial["reason"] == "missing_completed_01_stream"
+    assert saved["cache_schema"] == "u3_completed_diagnostics_cache_v3"
+    assert saved["stream_01_final_checkpoint_sha256"] is None
+    assert partial["one_shot"]["status"] == "completed" and partial["one_shot"]["call_ledger"]["call_count"] > 0
+    assert partial["withdrawal"]["status"] == "completed" and partial["withdrawal"]["call_ledger"]["call_count"] > 0
+    assert "do_pi_swap_01" not in partial["matched_interventions"]
+
+    assert u3.run_arm_stream(spec, "01_PolicyEvolution", ctx)["status"] == "completed"
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Re-entered a previously completed diagnostic")
+
+    monkeypatch.setattr(u3, "one_shot_batch", unexpected)
+    monkeypatch.setattr(u3, "concept_withdrawal", unexpected)
+    complete = u3._cli_diagnostic_job(job)
+    assert complete["status"] == "completed" and complete["matched_interventions"]["paid_llm_calls"] == 0
+    assert "do_pi_swap_01" in complete["matched_interventions"]
+    assert complete["one_shot"] == partial["one_shot"] and complete["withdrawal"] == partial["withdrawal"]
+    bound = json.loads(ckpt.read_text())
+    for arm, field in (("11_UnifiedCoEvolution", "stream_11_final_checkpoint_sha256"),
+                       ("01_PolicyEvolution", "stream_01_final_checkpoint_sha256")):
+        assert bound[field] == u3.load_persisted_stream(tmp_path, spec, arm, ctx)["final_checkpoint_sha256"]
+        ckpt.write_text(json.dumps({**bound, field: "swapped"}))
+        with pytest.raises(u3.U3ProtocolError, match="diagnostic"):
+            u3._cli_diagnostic_job(job)
+    ckpt.write_text(json.dumps(bound))
+    monkeypatch.setattr(u3, "_run_matched_interventions_on_stream", unexpected)
+    assert u3._cli_diagnostic_job(job) == complete
 
 
 @_needs_track_a

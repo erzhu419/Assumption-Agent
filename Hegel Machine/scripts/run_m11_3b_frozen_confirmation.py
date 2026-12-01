@@ -557,7 +557,7 @@ class JournaledProposer(IsolatedGPTTheoryProposer):
 
     def __call__(self, public_state, obs, diagnosis, blanket=None):
         base_sha = public_state.theory_sha256()
-        if (obs.evidence_id, base_sha) in self._completed_calls:
+        if self.has_completed_call(public_state, obs, diagnosis, blanket):
             return super().__call__(public_state, obs, diagnosis, blanket)
 
         if len(self.call_receipts) >= MAX_LOGICAL_CALLS:

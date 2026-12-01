@@ -1209,6 +1209,7 @@ class DialecticalRevisionEngine:
         max_active_queries_per_step: int | None = None,
         max_active_queries_per_generation: int | None = None,
         max_active_queries_per_lineage: int | None = None,
+        active_query_ledger_baseline_ids: tuple[str, ...] | frozenset[str] = (),
     ) -> None:
         if arm not in M11_ABLATION_ARMS:
             raise ValueError(f"Unknown M11 ablation arm {arm!r}; expected one of {M11_ABLATION_ARMS}")
@@ -1271,6 +1272,8 @@ class DialecticalRevisionEngine:
         self.dof_penalty_gamma = float(dof_penalty_gamma)
         self.active_disambiguation_mode = str(active_disambiguation_mode)
         self.max_active_queries = int(max_active_queries)
+        if active_query_ledger_baseline_ids:
+            self.replay_extra_config = {"active_query_ledger_baseline_ids": sorted(set(active_query_ledger_baseline_ids))}
         self.max_active_queries_per_step: int | None = (
             None if max_active_queries_per_step is None else int(max_active_queries_per_step)
         )
@@ -1296,13 +1299,26 @@ class DialecticalRevisionEngine:
         self.engine_step_counter = 0
         self._active_query_rng = np.random.default_rng(self.active_query_random_seed)
 
+    @property
+    def active_query_ledger_baseline_ids(self) -> frozenset[str]:
+        """The calibration budget origin is part of the canonical replay configuration."""
+        extra = getattr(self, "replay_extra_config", None)
+        return frozenset(extra.get("active_query_ledger_baseline_ids", ())) if isinstance(extra, dict) else frozenset()
+
     def effective_active_queries_used(self, theory: GlobalTheoryState) -> int:
         """Authoritative episode attempts used (`max` of engine counter and persistent `theory.active_query_ledger`)."""
-        return max(int(self.active_queries_used), theory.active_query_attempts_used())
+        baseline_attempts = sum(req_id in theory.active_query_ledger for req_id in self.active_query_ledger_baseline_ids)
+        return max(int(self.active_queries_used), theory.active_query_attempts_used() - baseline_attempts)
 
     def effective_active_query_rows_used(self, theory: GlobalTheoryState) -> int:
         """Authoritative episode requested rows (`max` of engine counter and persistent `theory.active_query_ledger`)."""
-        return max(int(self.active_query_rows_used), theory.active_query_rows_used())
+        baseline_ids = self.active_query_ledger_baseline_ids
+        rows = sum(
+            int(rec.get("requested_rows", 0))
+            for req_id, rec in theory.active_query_ledger.items()
+            if req_id not in baseline_ids
+        )
+        return max(int(self.active_query_rows_used), rows)
 
     def active_query_usage_by_scope(
         self,
@@ -1313,8 +1329,9 @@ class DialecticalRevisionEngine:
         cur_gen = int(getattr(theory, "generation_index", 0))
         step_attempts = 0
         gen_attempts = 0
-        for rec in theory.active_query_ledger.values():
-            if not isinstance(rec, dict):
+        baseline_ids = self.active_query_ledger_baseline_ids
+        for req_id, rec in theory.active_query_ledger.items():
+            if req_id in baseline_ids or not isinstance(rec, dict):
                 continue
             rec_gen = int(rec.get("generation_index", 0))
             if rec_gen == cur_gen:
@@ -1324,7 +1341,7 @@ class DialecticalRevisionEngine:
                     same_step = int(rec.get("step_index", -1)) == int(obs.step_index)
                     if same_eid or same_step:
                         step_attempts += 1
-        lineage_attempts = max(int(self.active_queries_used), theory.active_query_attempts_used())
+        lineage_attempts = self.effective_active_queries_used(theory)
         return {
             "step_attempts": step_attempts,
             "generation_attempts": gen_attempts,
@@ -1468,6 +1485,8 @@ class DialecticalRevisionEngine:
             out_cfg["max_active_queries_per_generation"] = int(self.max_active_queries_per_generation)
         if self.max_active_queries_per_lineage is not None:
             out_cfg["max_active_queries_per_lineage"] = int(self.max_active_queries_per_lineage)
+        if self.active_query_ledger_baseline_ids:
+            out_cfg["active_query_ledger_baseline_ids"] = sorted(self.active_query_ledger_baseline_ids)
         return out_cfg
 
     def export_decision_context(self, theory: GlobalTheoryState) -> dict[str, Any]:
@@ -1486,8 +1505,10 @@ class DialecticalRevisionEngine:
         """Atomically restore dynamic engine & theory query-ledger context on exact replay hit (`G4`)."""
         if "active_query_ledger" in context and isinstance(context["active_query_ledger"], dict):
             theory.active_query_ledger = deepcopy(context["active_query_ledger"])
-        self.active_queries_used = max(int(context.get("active_queries_used", 0)), theory.active_query_attempts_used())
-        self.active_query_rows_used = max(int(context.get("active_query_rows_used", 0)), theory.active_query_rows_used())
+        self.active_queries_used = int(context.get("active_queries_used", 0))
+        self.active_query_rows_used = int(context.get("active_query_rows_used", 0))
+        self.active_queries_used = self.effective_active_queries_used(theory)
+        self.active_query_rows_used = self.effective_active_query_rows_used(theory)
         self.engine_step_counter = int(context.get("engine_step_counter", self.engine_step_counter))
         rng_state = context.get("engine_rng_state", context.get("active_query_rng_state"))
         if rng_state is not None and isinstance(rng_state, dict):
@@ -1721,7 +1742,7 @@ class DialecticalRevisionEngine:
                 and (
                     (
                         self.active_query_oracle is not None
-                        and self.effective_active_queries_used(theory) < self.max_active_queries
+                        and self.remaining_active_query_budget(theory, obs) > 0
                     )
                     or has_cached_aq
                 )
@@ -7053,7 +7074,7 @@ class DialecticalRevisionEngine:
             and (
                 (
                     self.active_query_oracle is not None
-                    and self.effective_active_queries_used(theory) < self.max_active_queries
+                    and self.remaining_active_query_budget(theory, obs) > 0
                 )
                 or aq_present
             )
@@ -8154,6 +8175,8 @@ class DialecticalRevisionEngine:
         theory: GlobalTheoryState,
         obs: WorldObservation,
         valid_proposals: list[CandidateProposal],
+        *,
+        opportunity: dict[str, bool] | None = None,
     ) -> tuple[WorldObservation, ExplanationObligation, float, np.ndarray, CandidateProposal, CandidateProposal] | None:
         """Query maximal disagreement (or matched-random control) with pre-call ledger reservation (`G3` / `P0-03` / `P2-02`)."""
         if (
@@ -8200,6 +8223,8 @@ class DialecticalRevisionEngine:
         scale_s_o = max(float(obs.tolerance), 1e-6)
         norm_dis = float(max_dis) / scale_s_o
         rem_q = self.remaining_active_query_budget(theory, obs)
+        if opportunity is not None:
+            opportunity["discriminating_query_available"] = bool(rem_q > 0 and max_dis > 0)
         m12_wrapper = getattr(self, "_m12_policy_wrapper_ref", None)
         if m12_wrapper is not None and hasattr(m12_wrapper, "should_trigger_active_query"):
             if not m12_wrapper.should_trigger_active_query(
@@ -8323,9 +8348,9 @@ class DialecticalRevisionEngine:
             "y_values": None,
             "error": "",
         }
-        self.active_queries_used = max(int(self.active_queries_used) + 1, theory.active_query_attempts_used())
+        self.active_queries_used = max(self.active_queries_used + 1, self.effective_active_queries_used(theory))
         self.active_query_rows_used = max(
-            int(self.active_query_rows_used) + len(query_x), theory.active_query_rows_used()
+            self.active_query_rows_used + len(query_x), self.effective_active_query_rows_used(theory)
         )
         theory.verification_receipts.record(
             "active_query", evidence_id=obs.evidence_id, compared_rows=len(query_x),
@@ -9640,6 +9665,11 @@ class DialecticalRevisionEngine:
         theory: GlobalTheoryState,
         obs: WorldObservation,
         post_intake_sha: str,
+        post_query_pre_state_sha: str,
+        query_opportunity: dict[str, bool],
+        post_query_receipt_idx: int,
+        pre_query_candidate_ids: list[str],
+        pre_query_elapsed_ms: float,
         pre_concepts: dict[str, int],
         pre_receipt_idx: int,
         evaluated: list[CandidateProposal],
@@ -9662,12 +9692,13 @@ class DialecticalRevisionEngine:
         if not u3_active:
             return []
 
-        pending = None
+        decisions: list[dict[str, Any]] = []
         if m12_wrapper is not None:
             raw_pend = getattr(m12_wrapper, "_pending_step_decision", None)
-            if isinstance(raw_pend, dict) and raw_pend.get("evidence_id") == obs.evidence_id:
-                pending = deepcopy(raw_pend)
-            setattr(m12_wrapper, "_pending_step_decision", None)
+            records = getattr(m12_wrapper, "_pending_step_decisions", ()) or [raw_pend]
+            decisions = [rec for rec in records if isinstance(rec, dict) and rec.get("evidence_id") == obs.evidence_id]
+            m12_wrapper._pending_step_decisions = []
+            m12_wrapper._pending_step_decision = None
 
         final_obl = theory.obligations.get(obs.evidence_id)
         exec_c_vers = dict(final_obl.bound_concept_versions) if final_obl is not None else {}
@@ -9677,71 +9708,72 @@ class DialecticalRevisionEngine:
             for cid, ver in sorted(post_concepts.items())
             if cid not in pre_concepts or int(ver) > int(pre_concepts[cid])
         }
-        new_events = theory.verification_receipts.events[pre_receipt_idx:]
-        explain_calls = sum(1 for e in new_events if e.get("kind") == "explain_obligation")
-        cand_eval_calls = sum(1 for e in new_events if e.get("kind") == "candidate_eval")
         scale_s_o = max(float(obs.tolerance), 1e-6)
         passed = bool(final_obl is not None and _observation_passed(final_obl))
-
-        feat_vec: list[float] = []
-        pol_dig = ""
-        elig_acts: list[str] = sorted(self.allowed_actions)
-        sel_meta = (
-            "AcquireObservation"
-            if active_queries_issued > 0
-            else (
-                "ExploreStructure"
-                if eff_op_out in {"InventOperator", "ConceptLift", "RetrospectiveRelift", "ConceptCompose", "Generalize", "Unify"}
-                else "VerifyOrReuse"
-            )
+        fallback_meta = (
+            "ExploreStructure"
+            if eff_op_out in {"InventOperator", "ConceptLift", "RetrospectiveRelift", "ConceptCompose", "Generalize", "Unify"}
+            else "VerifyOrReuse"
         )
-        bud_before: dict[str, Any] = {
-            "remaining_active_queries": self.remaining_active_query_budget(theory, obs),
-        }
-        if pending is not None:
-            feat_vec = [float(v) for v in (pending.get("executed_feature_vector") or ())]
-            pol_dig = str(pending.get("policy_digest", ""))
-            elig_acts = list(pending.get("eligible_actions") or elig_acts)
-            sel_meta = str(pending.get("selected_meta_action") or sel_meta)
-            bud_before = deepcopy(pending.get("budget_before") or bud_before)
-
-        return [
-            {
-                "decision_id": f"dec:{obs.evidence_id}:{int(obs.step_index)}",
+        final_sha = theory.theory_sha256()
+        receipt_events = theory.verification_receipts.events
+        if not decisions:
+            decisions = [{}, {}] if active_queries_issued else [{}]
+        transitions = []
+        for phase_index, pending in enumerate(decisions):
+            post_query = phase_index > 0
+            acquired = bool(active_queries_issued and not post_query)
+            phase = "post_query" if post_query else "pre_query"
+            start = post_query_receipt_idx if post_query else pre_receipt_idx
+            end = post_query_receipt_idx if acquired else len(receipt_events)
+            events = receipt_events[start:end]
+            duration_ms = elapsed_ms
+            if acquired:
+                duration_ms = pre_query_elapsed_ms
+            elif post_query:
+                duration_ms -= pre_query_elapsed_ms
+            policy_selected = pending.get("policy_selected_meta_action", pending.get("selected_meta_action", fallback_meta))
+            transitions.append({
+                "decision_id": f"dec:{obs.evidence_id}:{int(obs.step_index)}" + (":post_query" if post_query else ""),
+                "decision_phase": phase,
+                **(query_opportunity if not post_query else {}),
                 "step_index": int(obs.step_index),
                 "evidence_id": str(obs.evidence_id),
                 "domain": str(obs.domain),
-                "pre_state_digest": str(post_intake_sha),
-                "policy_digest": pol_dig,
-                "executed_feature_vector": feat_vec,
-                "eligible_actions": elig_acts,
-                "selected_meta_action": sel_meta,
-                "selected_action": str(eff_op_out or reported_action),
+                "pre_state_digest": post_query_pre_state_sha if post_query else post_intake_sha,
+                "policy_digest": str(pending.get("policy_digest", "")),
+                "executed_feature_vector": list(pending.get("executed_feature_vector", ())),
+                "eligible_actions": list(pending.get("eligible_actions", sorted(self.allowed_actions))),
+                "policy_selected_meta_action": policy_selected,
+                "selected_meta_action": "AcquireObservation" if acquired else policy_selected,
+                "selected_action": "AcquireObservation" if acquired else str(eff_op_out or reported_action),
                 "reported_action": str(reported_action),
-                "selected_target": str(primary_node_id),
-                "budget_before": bud_before,
+                "selected_target": str(query_obs.evidence_id) if acquired and query_obs is not None else str(primary_node_id),
+                "budget_before": deepcopy(pending.get("budget_before") or {
+                    "remaining_active_queries": self.remaining_active_query_budget(theory, obs),
+                }),
                 "actual_action_cost": {
-                    "explain_obligation_calls": int(explain_calls),
-                    "candidate_eval_calls": int(cand_eval_calls),
-                    "active_queries_issued": int(active_queries_issued),
-                    "elapsed_ms": round(float(elapsed_ms), 4),
+                    "explain_obligation_calls": sum(e.get("kind") == "explain_obligation" for e in events),
+                    "candidate_eval_calls": sum(e.get("kind") == "candidate_eval" for e in events),
+                    "active_queries_issued": int(acquired),
+                    "elapsed_ms": round(float(duration_ms), 4),
                 },
                 "acquired_evidence_ids": (
-                    [str(query_obs.evidence_id)] if (active_queries_issued > 0 and query_obs is not None) else []
+                    [str(query_obs.evidence_id)] if (acquired and query_obs is not None) else []
                 ),
-                "generated_candidate_ids": [str(p.primary_node_id) for p in evaluated],
-                "executed_concept_versions": exec_c_vers,
-                "minted_concept_versions": minted_c_vers,
-                "accepted_structure_changes": bool(reported_action not in {"Reuse", "NoChange"}),
-                "post_state_digest": theory.theory_sha256(),
+                "generated_candidate_ids": pre_query_candidate_ids if acquired else [str(p.primary_node_id) for p in evaluated],
+                "executed_concept_versions": {} if acquired else exec_c_vers,
+                "minted_concept_versions": {} if acquired else minted_c_vers,
+                "accepted_structure_changes": not acquired and eff_op_out not in {"Reuse", "NoChange"},
+                "post_state_digest": post_query_pre_state_sha if acquired else final_sha,
                 "outcome_status": "validated" if passed else "unresolved",
                 "final_rmse": float(final_obl.residual_rmse) if (final_obl is not None and math.isfinite(final_obl.residual_rmse)) else None,
                 "tolerance": float(obs.tolerance),
                 "pre_disagreement": round(float(pre_disagreement_val), 6),
                 "normalized_pre_disagreement": round(float(pre_disagreement_val) / scale_s_o, 6),
                 "post_disagreement": round(float(post_disagreement_val), 6),
-            }
-        ]
+            })
+        return transitions
 
     def _revise_in_transaction(
         self,
@@ -9753,6 +9785,10 @@ class DialecticalRevisionEngine:
         pre_sha: str = "",
         pre_count: int = 0,
     ) -> M11StepReport:
+        m12_wrapper = getattr(self, "_m12_policy_wrapper_ref", None)
+        if m12_wrapper is not None:
+            m12_wrapper._pending_step_decisions = []
+            m12_wrapper._pending_step_decision = None
         pre_receipt_idx = len(theory.verification_receipts.events)
         pre_concepts_map = {cid: c.version for cid, c in theory.active_concept_index().items()}
         d_view = self._build_decision_view_after_intake(
@@ -9774,15 +9810,24 @@ class DialecticalRevisionEngine:
         existing_query = theory.obligations.get(f"{obs.evidence_id}_active_query")
         query_obs = existing_query.observation if existing_query is not None else None
         active_queries_issued = 0
+        post_query_pre_state_sha = ""
+        post_query_receipt_idx = pre_receipt_idx
+        pre_query_candidate_ids: list[str] = []
+        pre_query_elapsed_ms = 0.0
         pre_disagreement_val = 0.0
         post_disagreement_val = 0.0
         probe_pool_used: np.ndarray | None = None
+        query_opportunity = {"discriminating_query_available": False}
         if query_obs is None:
-            query_bundle = self._maybe_disambiguate_tied_candidates(theory, obs, valid)
+            query_bundle = self._maybe_disambiguate_tied_candidates(theory, obs, valid, opportunity=query_opportunity)
             if query_bundle is not None:
                 query_obs, _, pre_disagreement_val, probe_pool_used, q_c1, q_c2 = query_bundle
                 pre_query_tie = (q_c1, q_c2)
                 theory.append_observation(query_obs)
+                post_query_pre_state_sha = theory.theory_sha256()
+                post_query_receipt_idx = len(theory.verification_receipts.events)
+                pre_query_candidate_ids = [str(p.primary_node_id) for p in evaluated]
+                pre_query_elapsed_ms = (time.perf_counter() - t_start) * 1000.0
                 active_queries_issued = 1
                 for proposed in valid:
                     theory.verification_receipts.record(
@@ -9840,6 +9885,11 @@ class DialecticalRevisionEngine:
                 theory=theory,
                 obs=obs,
                 post_intake_sha=post_intake_sha,
+                post_query_pre_state_sha=post_query_pre_state_sha,
+                query_opportunity=query_opportunity,
+                post_query_receipt_idx=post_query_receipt_idx,
+                pre_query_candidate_ids=pre_query_candidate_ids,
+                pre_query_elapsed_ms=pre_query_elapsed_ms,
                 pre_concepts=pre_concepts_map,
                 pre_receipt_idx=pre_receipt_idx,
                 evaluated=evaluated,
@@ -9996,8 +10046,10 @@ class DialecticalRevisionEngine:
             cert_dict = {"action": "AcquireObservation", "resolved_with_action": winner.action}
 
         reported_action = "AcquireObservation" if query_changed_winner else winner.action
-        req_op_out = winner.requested_operation or reported_action
-        eff_op_out = winner.effective_operation or reported_action
+        # A query can change the winner. Its second decision still executes the winning revision.
+        revision_action = winner.action if getattr(m12_wrapper, "_pending_step_decisions", ()) else reported_action
+        req_op_out = winner.requested_operation or revision_action
+        eff_op_out = winner.effective_operation or revision_action
         if cert_dict is not None and req_op_out != eff_op_out:
             cert_dict["requested_operation"] = req_op_out
             cert_dict["effective_operation"] = eff_op_out
@@ -10079,6 +10131,11 @@ class DialecticalRevisionEngine:
             theory=theory,
             obs=obs,
             post_intake_sha=post_intake_sha,
+            post_query_pre_state_sha=post_query_pre_state_sha,
+            query_opportunity=query_opportunity,
+            post_query_receipt_idx=post_query_receipt_idx,
+            pre_query_candidate_ids=pre_query_candidate_ids,
+            pre_query_elapsed_ms=pre_query_elapsed_ms,
             pre_concepts=pre_concepts_map,
             pre_receipt_idx=pre_receipt_idx,
             evaluated=evaluated,

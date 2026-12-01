@@ -45,7 +45,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
 import numpy as np
@@ -445,6 +445,7 @@ class LineageSpec:
     promotion_pi: list[list[PanelTask]] = field(default_factory=list)
     promotion_pi_oracle: "LineageOracle | None" = None
     meta: dict[str, Any] = field(default_factory=dict)
+    secondary_cross_grid_holdout: tuple[PanelTask, ...] = ()
 
     def explore_evidence_ids(self, upto_generation: int | None = None) -> list[str]:
         gens = self.explore if upto_generation is None else self.explore[:upto_generation]
@@ -729,12 +730,13 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
             panel_task(f"pr{g}_c", "second_mul", base_no + 2, 2, np.array([0.12, 0.40, 0.68, 0.95, 1.15, 1.20]),
                        u2r._jitter_grid(rng, 0.30, 4.50, 16), 0.090, 3 * g + 2),
         ])
+    second_order_domains: dict[str, tuple[str, dict[str, float], tuple[str, ...]]] = {}
     holdout = [
         panel_task("ho_a", "first", 200, 2, sparse_u, u2r._jitter_grid(rng, 0.30, 2.20, 20), 0.070, 40),
         panel_task("ho_b", "first", 201, 2, sparse_u, u2r._jitter_grid(rng, 2.60, 5.80, 20), 0.070, 41),
-        panel_task("ho_c", "second_mul", 202, 2, np.array([0.12, 0.40, 0.68, 0.95, 1.15, 1.20]), u2r._jitter_grid(rng, 0.30, 2.20, 20), 0.090, 42),
-        panel_task("ho_d", "second_mul", 203, 2, np.array([0.12, 0.40, 0.68, 0.95, 1.15, 1.20]), u2r._jitter_grid(rng, 2.60, 5.50, 20), 0.090, 43),
-        panel_task("ho_e", "second_div", 204, 2, np.array([0.15, 0.45, 0.80, 1.10, 1.60, 2.40]), u2r._jitter_grid(rng, 0.30, 4.50, 20), 0.090, 44),
+        panel_task("ho_c", "second_mul", 202, 2, np.array([0.12, 0.40, 0.68, 0.95, 1.15, 1.20]), u2r._jitter_grid(rng, 0.30, 2.20, 20), 0.090, 42, oracle_sink=second_order_domains),
+        panel_task("ho_d", "second_mul", 203, 2, np.array([0.12, 0.40, 0.68, 0.95, 1.15, 1.20]), u2r._jitter_grid(rng, 2.60, 5.50, 20), 0.090, 43, oracle_sink=second_order_domains),
+        panel_task("ho_e", "second_div", 204, 2, np.array([0.15, 0.45, 0.80, 1.10, 1.60, 2.40]), u2r._jitter_grid(rng, 0.30, 4.50, 20), 0.090, 44, oracle_sink=second_order_domains),
         panel_task("ho_f", "trap", 205, 2, u2r._jitter_grid(rng, 0.20, 4.40, 24), u2r._jitter_grid(rng, 4.60, 6.20, 20), 0.065, 45),
     ]
 
@@ -832,6 +834,25 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
         scope_tag="promotion_pi",
     )
 
+    cross_rng = np.random.default_rng(seed + 190007)
+    cross_grid = []
+    for task in holdout:
+        if task.domain not in second_order_domains:
+            continue
+        kind, e, fn = second_order_domains[task.domain]
+        primary = task.probes[0]
+        primary_x = np.asarray(primary.x_rows)
+        u = primary_x[:, e["drv"]]
+        v = primary_x[:, e["mod"]]
+        x = make_x(len(fn), e["drv"], np.repeat(np.linspace(u.min(), u.max(), 4), 5),
+                   e["mod"], np.tile(np.linspace(v.min(), v.max(), 5), 4), local_rng=cross_rng)
+        x = cross_rng.permutation(x)
+        probe = _make_probe(
+            probe_id=f"{primary.probe_id}_cross_grid", probe_kind=kind, domain=task.domain,
+            feature_names=fn, x_arr=x, y_arr=bank.domain_value(kind, e, x), tolerance=primary.tolerance,
+        )
+        cross_grid.append(replace(task, probes=(probe,)))
+
     spec = LineageSpec(
         lineage_id=lid,
         suite=suite,
@@ -843,6 +864,7 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
         oracle=oracle,
         promotion_pi=promotion_pi,
         promotion_pi_oracle=promotion_pi_oracle,
+        secondary_cross_grid_holdout=tuple(cross_grid),
         meta={
             "family": f"u3fam_{family}",
             "family_params": bank.p,
@@ -917,28 +939,22 @@ def lineage_digests(spec: LineageSpec) -> dict[str, list[str]]:
 
 
 def panel_protocol_digest(specs: list[LineageSpec]) -> str:
-    """Bind ordered `explore` inputs + `oracle` protocol digests + `promotion_H` + `promotion_pi` + `holdout` (`P1-03`)."""
+    """Bind the inputs, oracle protocols, and complete panel assignment for each generation."""
+    def _encode_panel_task(t: PanelTask) -> list[Any]:
+        return [
+            t.task_id, t.kind, t.domain, [o.observation_digest() for o in t.calibration],
+            [
+                [p.probe_id, p.domain, list(p.feature_names), list(map(list, p.x_rows)),
+                 list(p.y_values), float(p.tolerance), bool(p.is_interventional), p.intervened_var]
+                for p in t.probes
+            ],
+        ]
+
     payload = []
     for s in specs:
-        d = lineage_digests(s)
         explore_by_gen = [[o.observation_digest() for o in gen] for gen in s.explore]
         oracle_dig = s.oracle.protocol_digest()
         pi_oracle_dig = s.promotion_pi_oracle.protocol_digest() if s.promotion_pi_oracle is not None else ""
-        probes = [
-            [
-                p.probe_id,
-                p.domain,
-                list(p.feature_names),
-                list(map(list, p.x_rows)),
-                list(p.y_values),
-                float(p.tolerance),
-                bool(p.is_interventional),
-                p.intervened_var,
-            ]
-            for tr in (*s.promotion, *s.promotion_pi, s.holdout)
-            for t in tr
-            for p in t.probes
-        ]
         payload.append(
             {
                 "lineage_id": s.lineage_id,
@@ -947,10 +963,10 @@ def panel_protocol_digest(specs: list[LineageSpec]) -> str:
                 "explore_by_generation": explore_by_gen,
                 "oracle_digest": oracle_dig,
                 "promotion_pi_oracle_digest": pi_oracle_dig,
-                "promotion": d["promotion"],
-                "promotion_pi": d["promotion_pi"],
-                "holdout": d["holdout"],
-                "probes_sha256": hashlib.sha256(json.dumps(probes, sort_keys=True).encode("utf-8")).hexdigest(),
+                "promotion_by_gen": [[_encode_panel_task(t) for t in tranche] for tranche in s.promotion],
+                "promotion_pi_by_gen": [[_encode_panel_task(t) for t in tranche] for tranche in s.promotion_pi],
+                "holdout_tasks": [_encode_panel_task(t) for t in s.holdout],
+                "secondary_cross_grid_tasks": [_encode_panel_task(t) for t in s.secondary_cross_grid_holdout],
             }
         )
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
@@ -1012,6 +1028,7 @@ def make_engine(
     max_active_queries_per_step: int | None = None,
     max_active_queries_per_generation: int | None = None,
     max_active_queries_per_lineage: int | None = None,
+    active_query_ledger_baseline_ids: tuple[str, ...] | frozenset[str] = (),
     active_query_points_per_call: int | None = None,
     concept_evolution_enabled: bool = True,
     budget_vector: dict[str, Any] | None = None,
@@ -1027,6 +1044,7 @@ def make_engine(
         max_active_queries_per_step=max_active_queries_per_step,
         max_active_queries_per_generation=max_active_queries_per_generation,
         max_active_queries_per_lineage=max_active_queries_per_lineage,
+        active_query_ledger_baseline_ids=active_query_ledger_baseline_ids,
         active_query_points_per_call=pts,
         active_query_oracle=oracle,
         external_proposer=external_proposer,
@@ -1250,6 +1268,7 @@ def decision_calibration_utility(
     pre_digest = TrackA.full_checkpoint_digest(theory, policy)
 
     losses: list[float] = []
+    task_costs: dict[str, dict[str, int]] = {}
     per_task: dict[str, float] = {}
     task_classifications: dict[str, str] = {}
     selected_meta_actions: list[str] = []
@@ -1267,12 +1286,14 @@ def decision_calibration_utility(
             pol = TrackA.clone_policy(policy)
             before_exp = _receipt_count(th, "explain_obligation")
             before_cand = _receipt_count(th, "candidate_eval")
+            prior_query_ids = set(th.active_query_ledger)
             eng = make_engine(
                 pol,
                 oracle=calibration_oracle,
                 external_proposer=None,
                 concept_proposal_mode="open_dialectical",
                 concept_evolution_enabled=False,
+                active_query_ledger_baseline_ids=frozenset(th.active_query_ledger),
                 max_active_queries=q_per_task,
                 max_active_queries_per_step=min(1, q_per_task),
                 max_active_queries_per_generation=q_per_task,
@@ -1288,8 +1309,7 @@ def decision_calibration_utility(
                     q_step = int(getattr(rep, "active_queries_issued", 0) or 0)
                     queries_issued += q_step
                     dts = getattr(rep, "decision_transitions", None) or ()
-                    if dts and isinstance(dts[0], dict):
-                        selected_meta_actions.append(str(dts[0].get("selected_meta_action", "")))
+                    selected_meta_actions.extend(str(dt.get("selected_meta_action", "")) for dt in dts if isinstance(dt, dict))
                 except (AssertionError, U3ProtocolError, KeyboardInterrupt, SystemExit):
                     raise
                 except Exception as exc:  # noqa: BLE001
@@ -1309,8 +1329,16 @@ def decision_calibration_utility(
                     )
                     break
 
-            explain_cost += _receipt_count(th, "explain_obligation") - before_exp
-            cand_eval_cost += _receipt_count(th, "candidate_eval") - before_cand
+            attempts = [th.active_query_ledger[q] for q in th.active_query_ledger.keys() - prior_query_ids]
+            task_costs[t.task_id] = {
+                "explain": _receipt_count(th, "explain_obligation") - before_exp,
+                "candidate_eval": _receipt_count(th, "candidate_eval") - before_cand,
+                "query_attempts": len(attempts),
+                "query_successes": sum(q["status"] == "succeeded" for q in attempts),
+                "query_rows_requested": sum(int(q["requested_rows"]) for q in attempts),
+            }
+            explain_cost += task_costs[t.task_id]["explain"]
+            cand_eval_cost += task_costs[t.task_id]["candidate_eval"]
             contained_stale_wids = _unvalidated_wormhole_ids(th)
             for pr in t.probes:
                 if step_error:
@@ -1352,6 +1380,7 @@ def decision_calibration_utility(
         "candidate_eval_cost": int(cand_eval_cost),
         "queries_issued": int(queries_issued),
         "decision_cost": decision_cost,
+        "per_task_costs": task_costs,
         "selected_meta_actions": selected_meta_actions,
         "chosen_actions": chosen_actions,
         "scientific_abstention_count": int(scientific_abstention_count),
@@ -1390,6 +1419,18 @@ class StreamContext:
     proposer_factory: Callable[[str, int], Any] | None = None
 
 
+_QUERY_COUNTS = ("selected", "attempted", "failed", "succeeded", "discriminative", "winner_changed")
+_REQUEST_COUNTS = ("physical_uuids", "logical_reuses", "post_query_reproposals", "soft_cap_overshoots")
+
+
+def _sum_counts(rows: Iterable[dict[str, Any]], fields: tuple[str, ...]) -> dict[str, int]:
+    counts = dict.fromkeys(fields, 0)
+    for row in rows:
+        for key in fields:
+            counts[key] += int(row.get(key, 0))
+    return counts
+
+
 def _step_record(
     gen: int,
     obs: WorldObservation,
@@ -1399,6 +1440,7 @@ def _step_record(
     *,
     verifier_calls: int = 0,
     candidate_eval_calls: int = 0,
+    query_attempts: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
     """Build step trajectory record strictly from engine `decision_transitions` (`P1-05`: zero runner feature recomputation)."""
     final_rmse = float(rep.final_rmse) if math.isfinite(rep.final_rmse) else None
@@ -1408,20 +1450,21 @@ def _step_record(
             dt_item["actual_action_cost"].pop("elapsed_ms", None)
     dt0 = dts[0] if dts and isinstance(dts[0], dict) else {}
 
+    dt_final = dts[-1] if dts and isinstance(dts[-1], dict) else {}
     executed_feats = [round(float(v), 6) for v in (dt0.get("executed_feature_vector") or ())]
     final_obl = th.obligations.get(obs.evidence_id)
     exec_concept_versions: dict[str, int] = {
         str(cid): int(ver)
         for cid, ver in dict(
-            dt0.get("executed_concept_versions")
-            if isinstance(dt0.get("executed_concept_versions"), dict)
+            dt_final.get("executed_concept_versions")
+            if isinstance(dt_final.get("executed_concept_versions"), dict)
             else (getattr(final_obl, "bound_concept_versions", None) or {})
         ).items()
     }
     post_concepts = {cid: int(c.version) for cid, c in th.active_concept_index().items()}
     minted_concept_versions: dict[str, int] = (
-        {str(cid): int(ver) for cid, ver in dict(dt0["minted_concept_versions"]).items()}
-        if isinstance(dt0.get("minted_concept_versions"), dict)
+        {str(cid): int(ver) for cid, ver in dict(dt_final["minted_concept_versions"]).items()}
+        if isinstance(dt_final.get("minted_concept_versions"), dict)
         else {
             cid: ver
             for cid, ver in sorted(post_concepts.items())
@@ -1429,6 +1472,10 @@ def _step_record(
         }
     )
     acquired_eids = [str(x) for x in (dt0.get("acquired_evidence_ids") or ())]
+    query_selected = dt0.get("policy_selected_meta_action", dt0.get("selected_meta_action")) == "AcquireObservation"
+    succeeded = sum(q["status"] == "succeeded" for q in query_attempts)
+    winner_changed = bool(getattr(rep, "winner_changed", False))
+    discriminative = winner_changed or bool(getattr(rep, "incumbent_confirmed_alternative_refuted", False))
     rec: dict[str, Any] = {
         "generation_index": int(gen),
         "evidence_id": obs.evidence_id,
@@ -1449,6 +1496,17 @@ def _step_record(
         "active_queries_issued": int(getattr(rep, "active_queries_issued", 0) or 0),
         "queries_used": int(getattr(rep, "queries_used", 0) or 0),
         "acquired_evidence_ids": acquired_eids,
+        "acquired_evidence_digests": {
+            eid: th.obligations[eid].observation_digest for eid in acquired_eids if eid in th.obligations
+        },
+        "query_telemetry": {
+            "selected": int(query_selected or bool(query_attempts) or bool(acquired_eids)),
+            "attempted": len(query_attempts),
+            "failed": sum(str(q["status"]).startswith("failed") for q in query_attempts),
+            "succeeded": succeeded,
+            "discriminative": int(succeeded > 0 and discriminative),
+            "winner_changed": int(succeeded > 0 and winner_changed),
+        },
         "pre_disagreement": round(float(getattr(rep, "pre_disagreement", 0.0) or 0.0), 6),
         "normalized_pre_disagreement": round(
             float(dt0.get("normalized_pre_disagreement", (getattr(rep, "pre_disagreement", 0.0) or 0.0) / max(float(obs.tolerance), 1e-6))),
@@ -1461,9 +1519,9 @@ def _step_record(
         "minted_concept_versions": minted_concept_versions,
         "used_concept_ids": sorted(exec_concept_versions.keys()),
         "executed_concept_versions": exec_concept_versions,
-        "accepted_structure_changes": bool(dt0.get("accepted_structure_changes", rep.chosen_action not in {"Reuse", "NoChange"})),
+        "accepted_structure_changes": bool(dt_final.get("accepted_structure_changes", rep.chosen_action not in {"Reuse", "NoChange"})),
         "pre_state_digest": str(dt0.get("pre_state_digest", "")),
-        "post_state_digest": str(dt0.get("post_state_digest", th.theory_sha256())),
+        "post_state_digest": str(dt_final.get("post_state_digest", th.theory_sha256())),
         "epistemic_debt": json.loads(json.dumps(list(getattr(rep, "epistemic_debt", None) or []), default=str)),
         "initial_rmse": round(float(rep.initial_rmse), 6) if math.isfinite(rep.initial_rmse) else None,
         "final_rmse": round(final_rmse, 6) if final_rmse is not None else None,
@@ -1546,13 +1604,16 @@ def run_generation_explore(
     status = "completed"
     pause_reason = None
     prior_receipts = list(getattr(proposer, "call_receipts", ()))
+    accounted_query_ids = set(state.active_query_ledger)
     if not any(_receipt_has_unknown_usage(r) for r in prior_receipts):
         try:
             for obs in (spec.explore[gen] if observations is None else observations):
                 pre_concepts = {cid: int(c.version) for cid, c in state.active_concept_index().items()}
                 step_before_exp = _receipt_count(state, "explain_obligation")
                 step_before_cand = _receipt_count(state, "candidate_eval")
+                prior_query_ids = set(state.active_query_ledger)
                 rep = eng.hegel_step(state, obs)
+                step_query_ids = state.active_query_ledger.keys() - prior_query_ids
                 records.append(
                     _step_record(
                         gen,
@@ -1562,8 +1623,10 @@ def run_generation_explore(
                         state,
                         verifier_calls=_receipt_count(state, "explain_obligation") - step_before_exp,
                         candidate_eval_calls=_receipt_count(state, "candidate_eval") - step_before_cand,
+                        query_attempts=tuple(state.active_query_ledger[q] for q in step_query_ids),
                     )
                 )
+                accounted_query_ids.update(step_query_ids)
             if isinstance(proposer, U3JournaledProposer):
                 proposer.raise_if_unresolved_failure()
         except InfraExecutionPausedError as exc:
@@ -1577,16 +1640,36 @@ def run_generation_explore(
     ledger = u2r._u2_cost_ledger(raw_calls)
     soft_cap = float(bv["soft_scope1_v2_cap_per_generation_stream"])
     overshoot = max(0.0, round(float(ledger["scope1_v2_known"]) - soft_cap, 4))
+    query_by_domain = {
+        dom: _sum_counts((r["query_telemetry"] for r in records if r["domain"] == dom), _QUERY_COUNTS)
+        for dom in sorted({r["domain"] for r in records})
+    }
+    # A post-query proposer pause can leave a durable oracle attempt without a finished step report.
+    for q in state.active_query_ledger.keys() - accounted_query_ids:
+        attempt = state.active_query_ledger[q]
+        counts = query_by_domain.setdefault(attempt["domain"], dict.fromkeys(_QUERY_COUNTS, 0))
+        counts["selected"] += 1
+        counts["attempted"] += 1
+        counts["failed"] += int(str(attempt["status"]).startswith("failed"))
+        counts["succeeded"] += int(attempt["status"] == "succeeded")
     return records, {
         "status": status,
         **({"pause_reason": pause_reason} if pause_reason is not None else {}),
         "verification_cost": _receipt_count(state, "explain_obligation") - before_exp,
         "candidate_eval_cost": _receipt_count(state, "candidate_eval") - before_cand,
         "active_queries_issued": sum(int(r.get("active_queries_issued", 0)) for r in records),
+        "query_telemetry_by_domain": query_by_domain,
+        "query_telemetry": _sum_counts(query_by_domain.values(), _QUERY_COUNTS),
         "budget_exhaustion": getattr(proposer, "budget_exhaustion", None),
         "soft_scope1_v2_cap": soft_cap,
         "soft_scope1_v2_overshoot_units": overshoot,
         "soft_scope1_v2_overshoot": overshoot > 0.0,
+        "proposer_request_audit": {
+            "physical_uuids": len({c["call_uuid"] for c in raw_calls if c.get("call_uuid")}),
+            "logical_reuses": int(getattr(proposer, "logical_cache_reuses", 0)),
+            "post_query_reproposals": int(getattr(proposer, "post_query_reproposal_calls", 0)),
+            "soft_cap_overshoots": int(overshoot > 0.0),
+        },
         "call_ledger": ledger,
     }
 
@@ -1896,6 +1979,9 @@ def run_arm_stream(spec: LineageSpec, arm: str, ctx: StreamContext | None = None
         # --- pi promotion (`promotion_pi[g]` decision calibration tranche WITH oracle + bounded search, `P1-05` + `P0-05`) ---
         if flags["policy_evolution"]:
             pi_cand = TrackA.update_policy(pi_inc, _trajectory_groups(spec.lineage_id, arm, trajectory))
+            # Profiling belongs to the generation cost ledger; checkpointed policy state must be reproducible.
+            costs[-1]["policy_fit_cpu_ms"] = round(pi_cand.fit_cpu_ms - pi_inc.fit_cpu_ms, 4)
+            pi_cand.fit_cpu_ms = pi_inc.fit_cpu_ms
             assert spec.promotion_pi_oracle is not None
             p_c = decision_calibration_utility(
                 h_next,
@@ -1930,6 +2016,18 @@ def run_arm_stream(spec: LineageSpec, arm: str, ctx: StreamContext | None = None
                 "verification_cost_incumbent": p_i["verification_cost"],
                 "queries_candidate": p_c["queries_issued"],
                 "queries_incumbent": p_i["queries_issued"],
+                "promotion_reason": (
+                    "utility_gain" if promote_pi and p_c["utility"] - p_i["utility"] > PROMOTION_DELTA
+                    else "equivalent_utility_lower_cost" if promote_pi else "rejected"
+                ),
+                "per_task_candidate": {
+                    "loss": p_c["per_task_loss"], "classification": p_c["task_classifications"],
+                    "costs": p_c.get("per_task_costs", {}),
+                },
+                "per_task_incumbent": {
+                    "loss": p_i["per_task_loss"], "classification": p_i["task_classifications"],
+                    "costs": p_i.get("per_task_costs", {}),
+                },
                 "candidate_digest": TrackA.policy_digest(pi_cand)[:16],
                 "candidate_engine_errors": p_c["engine_error_count"],
                 "incumbent_engine_errors": p_i["engine_error_count"],
@@ -1991,11 +2089,17 @@ def evaluate_stream(spec: LineageSpec, stream: dict[str, Any], *, budget_vector:
         progress.append({"generation_index": g, **TrackA.epistemic_progress(th, ref_ids)})
     states = stream["states"]
     retro = [TrackA.delta_r_retro(states[g][0], states[g + 1][0], ref_ids) for g in range(len(states) - 1)]
-    final_th = states[-1][0]
+    final_th, final_pi = states[-1]
+    cross_grid = (
+        panel_utility(final_th, final_pi, list(spec.secondary_cross_grid_holdout), budget_vector=budget_vector)
+        if spec.secondary_cross_grid_holdout and len(states) == spec.generations + 1 else None
+    )
     term_eval = eval_details[-1]
     return {
         "holdout_curve": curve,
         "Y_terminal": curve[-1],
+        "secondary_cross_grid_utility": cross_grid["utility"] if cross_grid is not None else None,
+        "secondary_cross_grid_details": cross_grid,
         "terminal_holdout_details": {
             "status": term_eval["status"],
             "per_task_loss": term_eval["per_task_loss"],
@@ -2186,12 +2290,21 @@ def concept_withdrawal(
     states = stream["states"]
     h_final, pi_final = states[-1]
     h_prev, pi_prev = states[-2] if len(states) >= 2 else states[-1]
+    fixed_pi_fields = {
+        "rediscovery_policy_protocol": "fixed_pi_prev",
+        "terminal_pi_changed": TrackA.policy_digest(pi_final) != TrackA.policy_digest(pi_prev),
+        "Y_with_fixed_pi_prev": None,
+        "delta_fair_rediscovery_fixed_pi_prev": None,
+        "rediscovered_target_body_matched": None,
+        "rediscovered_execution_witness_count": None,
+    }
 
     prev_concepts = _concepts_by_generation(h_prev) if len(states) >= 2 else {}
     final_concepts = _concepts_by_generation(h_final)
     all_seen = {**prev_concepts, **final_concepts}
     if not all_seen:
         return {
+            **fixed_pi_fields,
             "applicable": False,
             "status": "not_applicable",
             "reason": "no active concepts in prior or terminal checkpoint",
@@ -2208,6 +2321,7 @@ def concept_withdrawal(
     )
     if not eligible_prior:
         return {
+            **fixed_pi_fields,
             "applicable": False,
             "status": "not_applicable",
             "reason": "terminal_generation_only_no_cross_gen_reuse",
@@ -2220,6 +2334,7 @@ def concept_withdrawal(
     # 1. Full prior & full terminal state scores (all domain nodes + wormholes intact)
     eval_prior = panel_utility(h_prev, pi_prev, spec.holdout, budget_vector=bv)
     eval_with_full = panel_utility(h_final, pi_final, spec.holdout, budget_vector=bv)
+    eval_with_fixed_pi_prev = panel_utility(h_final, pi_prev, spec.holdout, budget_vector=bv)
     y_full_prior = eval_prior["utility"]
     y_with_full = eval_with_full["utility"]
 
@@ -2264,6 +2379,7 @@ def concept_withdrawal(
     )
     if not cost["status"].startswith("completed"):
         return {
+            **fixed_pi_fields,
             "applicable": True,
             "status": cost["status"],
             "transport": eff_ctx.transport,
@@ -2301,11 +2417,38 @@ def concept_withdrawal(
     eval_redisc = panel_utility(redisc_final, pi_prev, spec.holdout, budget_vector=bv)
     all_evals_ok = all(
         ev["status"] == "ok" and int(ev["engine_error_count"]) == 0
-        for ev in (eval_prior, eval_with_full, eval_matched_proj, eval_mech, eval_redisc)
+        for ev in (eval_prior, eval_with_full, eval_with_fixed_pi_prev, eval_matched_proj, eval_mech, eval_redisc)
     )
     y_redisc = eval_redisc["utility"] if all_evals_ok else None
+    y_fixed = eval_with_fixed_pi_prev["utility"] if all_evals_ok else None
+    target_body = "".join(eligible_prior[target]["body_ir"].split())
+    matching_concepts = {
+        cid for cid, c in redisc_final.active_concept_index().items() if "".join(c.body_ir.split()) == target_body
+    }
+    # Exercise the frozen domain routes so a minted body or stale stored binding alone cannot be a witness.
+    witnesses = 0
+    if matching_concepts:
+        frozen = redisc_final.clone(purpose="isolated_evaluation")
+        inputs: list[WorldObservation | EvaluationProbe] = [obl.observation for obl in frozen.obligations.values()]
+        inputs.extend(pr for task in spec.holdout for pr in task.probes)
+        for sample in inputs:
+            prediction = frozen.predict_rows_detailed(
+                sample.domain, sample.feature_names, sample.x_rows, sample.is_interventional, sample.intervened_var,
+                allow_extrapolation=False,
+            )
+            if matching_concepts.intersection(prediction.executed_concept_versions):
+                witnesses += 1
 
     return {
+        **fixed_pi_fields,
+        "Y_with_fixed_pi_prev": y_fixed,
+        "delta_fair_rediscovery_fixed_pi_prev": (
+            round(y_fixed - y_redisc, 6)
+            if y_fixed is not None and y_redisc is not None and math.isfinite(y_fixed) and math.isfinite(y_redisc)
+            else None
+        ),
+        "rediscovered_target_body_matched": bool(matching_concepts),
+        "rediscovered_execution_witness_count": witnesses,
         "applicable": True,
         "status": "completed" if all_evals_ok else "engine_contract_error",
         "transport": eff_ctx.transport,
@@ -2328,6 +2471,35 @@ def concept_withdrawal(
     }
 
 
+def _stream_telemetry(stream: dict[str, Any], generations: int | None = None) -> dict[str, Any]:
+    gates = stream.get("gates", ())
+    if generations is None:
+        generations = len(gates)
+    promotions = [g["generation_index"] for g in gates if g.get("pi", {}).get("promoted")]
+    costs = stream.get("costs", ())
+    return {
+        "pi_promotions_entering_next_gen": sum(g < generations - 1 for g in promotions),
+        "terminal_pi_promotion": int(generations - 1 in promotions),
+        "query_telemetry": _sum_counts((c.get("query_telemetry", {}) for c in costs), _QUERY_COUNTS),
+        "proposer_request_audit": _sum_counts((c.get("proposer_request_audit", {}) for c in costs), _REQUEST_COUNTS),
+    }
+
+
+def _summary_telemetry(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    query_by_arm = {
+        a: _sum_counts((r.get("query_telemetry", {}) for r in rows if r["arm"] == a), _QUERY_COUNTS)
+        for a in U3_ARMS if U3_ARM_FLAGS[a]["policy_evolution"]
+    }
+    audit_by_arm = {
+        a: _sum_counts((r.get("proposer_request_audit", {}) for r in rows if r["arm"] == a), _REQUEST_COUNTS)
+        for a in U3_ARMS
+    }
+    return {
+        "query_telemetry_by_arm": query_by_arm,
+        "proposer_request_audit": {**_sum_counts(audit_by_arm.values(), _REQUEST_COUNTS), "by_arm": audit_by_arm},
+    }
+
+
 def compute_opportunity_funnel(
     stream_a: dict[str, Any],
     stream_b: dict[str, Any],
@@ -2346,40 +2518,71 @@ def compute_opportunity_funnel(
     keys = sorted(set(a) & set(b))
 
     n1_opps = 0
+    n1_actionable = 0
     n2_active_pol = 0
     n2_div = 0
     noise_div = 0
     n3_changes = 0
+    cost_only = 0
+
+    def opportunity(record: dict[str, Any]) -> tuple[bool, bool]:
+        first = (record.get("decision_transitions") or [record])[0]
+        elig = set(first.get("eligible_actions") or ())
+        budget = first.get("budget_before") or {}
+        remaining = int(budget.get("remaining_active_queries", 0))
+        candidates = set(first.get("generated_candidate_ids", record.get("candidate_scores", ()))) - {""}
+        conflicted = float(record.get("initial_rmse") or 0) > float(record.get("tolerance") or 0)
+        competing = len(candidates) > 1 or float(first.get("pre_disagreement") or 0) > 0
+        nominal = len(elig) > 1 or remaining > 0
+        can_revise = len(elig) > 1 and int(budget.get("remaining_candidate_evals", 1)) > 0
+        can_query = remaining > 0 and first.get("discriminating_query_available", competing)
+        actionable = (can_revise and (competing or conflicted)) or can_query
+        return nominal, actionable
 
     for k in keys:
         ra, rb = a[k], b[k]
-        elig_b = rb.get("eligible_actions") or ()
-        rem_q_b = int((rb.get("budget_before") or {}).get("remaining_active_queries", 0) or 0)
-        is_opp = bool(len(elig_b) > 1 or rem_q_b > 0 or len(ra.get("eligible_actions") or ()) > 1)
-        if not is_opp:
+        nominal_a, actionable_a = opportunity(ra)
+        nominal_b, actionable_b = opportunity(rb)
+        if not (nominal_a or nominal_b):
             continue
         n1_opps += 1
+        n1_actionable += int(actionable_a or actionable_b)
         pol_diff = str(ra.get("policy_digest", "")) != str(rb.get("policy_digest", "")) or (
             bool(rb.get("policy_digest")) and str(rb.get("policy_digest")) != pi0_dig
         )
         if pol_diff:
             n2_active_pol += 1
-        behav_diff = (
+        action_diff = (
             ra.get("selected_meta_action") != rb.get("selected_meta_action")
             or ra.get("chosen_action") != rb.get("chosen_action")
             or int(ra.get("queries_used", 0)) != int(rb.get("queries_used", 0))
-            or int(ra.get("verifier_calls", 0)) != int(rb.get("verifier_calls", 0))
         )
-        if behav_diff:
+        cost_diff = any(int(ra.get(f, 0)) != int(rb.get(f, 0)) for f in ("verifier_calls", "candidate_eval_calls"))
+        if action_diff or cost_diff:
             if pol_diff:
                 n2_div += 1
             else:
                 noise_div += 1
+        pre_a, post_a = ra.get("pre_state_digest"), ra.get("post_state_digest")
+        pre_b, post_b = rb.get("pre_state_digest"), rb.get("post_state_digest")
+        # Absolute post-state differences can be inherited from an earlier step.
+        structure_diff = False
+        if pre_a and pre_b and post_a and post_b:
+            changed_a, changed_b = pre_a != post_a, pre_b != post_b
+            operation_a = ra.get("effective_operation") or ra.get("chosen_action")
+            operation_b = rb.get("effective_operation") or rb.get("chosen_action")
+            structure_diff = (
+                changed_a != changed_b or (pre_a == pre_b and post_a != post_b)
+                or (changed_a and changed_b and operation_a != operation_b)
+            )
         downstream_diff = (
             list(ra.get("acquired_evidence_ids") or ()) != list(rb.get("acquired_evidence_ids") or ())
+            or (ra.get("acquired_evidence_digests") or {}) != (rb.get("acquired_evidence_digests") or {})
             or list(ra.get("minted_concept_ids") or ()) != list(rb.get("minted_concept_ids") or ())
-            or (pol_diff and str(ra.get("post_state_digest", "")) != str(rb.get("post_state_digest", "")))
+            or (ra.get("minted_concept_versions") or {}) != (rb.get("minted_concept_versions") or {})
+            or structure_diff
         )
+        cost_only += int(cost_diff and not action_diff and not downstream_diff)
         if pol_diff and downstream_diff:
             n3_changes += 1
 
@@ -2391,6 +2594,8 @@ def compute_opportunity_funnel(
     return {
         "attribution_scope": "cross_arm_unmatched_trajectories_plus_optional_matched_do_pi",
         "N1_decision_opportunities": n1_opps,
+        "N1_nominal_opportunities": n1_opps,
+        "N1_actionable_opportunities": n1_actionable,
         "N2_active_policy_steps": n2_active_pol,
         "N2_policy_divergences": n2_div,
         "proposal_noise_divergences": noise_div,
@@ -2398,8 +2603,11 @@ def compute_opportunity_funnel(
         "unmatched_cross_arm_active_policy_divergences": n2_div,
         "unmatched_cross_arm_same_policy_divergences": noise_div,
         "matched_state_policy_divergences": matched_div,
+        "matched_decision_opportunities": matched_swap.get("matched_decision_opportunities") if matched_swap else None,
         "post_divergence_branch_steps": matched_swap.get("post_divergence_branch_steps") if matched_swap else None,
         "N3_evidence_or_structure_changes": n3_changes,
+        "cost_only_divergences": cost_only,
+        **_stream_telemetry(stream_b),
     }
 
 
@@ -2465,12 +2673,17 @@ def matched_policy_swap_diagnostic(
 
     actions_evo = [r["chosen_action"] for r in rec_evo]
     actions_base = [r["chosen_action"] for r in rec_base]
-    meta_evo = [r.get("selected_meta_action", "") for r in rec_evo]
-    meta_base = [r.get("selected_meta_action", "") for r in rec_base]
+    def first_policy_choice(step: dict[str, Any]) -> str:
+        decision = (step.get("decision_transitions") or (step,))[0]
+        return str(decision.get("policy_selected_meta_action", decision.get("selected_meta_action", "")))
+
+    meta_evo = [first_policy_choice(r) for r in rec_evo]
+    meta_base = [first_policy_choice(r) for r in rec_base]
     q_evo = sum(int(r.get("queries_used", 0)) for r in rec_evo)
     q_base = sum(int(r.get("queries_used", 0)) for r in rec_base)
     acq_evo = [eid for r in rec_evo for eid in (r.get("acquired_evidence_ids") or ())]
     acq_base = [eid for r in rec_base for eid in (r.get("acquired_evidence_ids") or ())]
+    matched_decision_opportunities = 0
     matched_step_divs = 0
     post_divergence_steps = 0
     # The engine records the post-intake theory digest and the exact inputs to each policy decision.
@@ -2480,11 +2693,20 @@ def matched_policy_swap_diagnostic(
     for evolved, baseline in zip(rec_evo, rec_base):
         evo_input = (evolved.get("decision_transitions") or (evolved,))[0]
         base_input = (baseline.get("decision_transitions") or (baseline,))[0]
-        if any(evo_input.get(key) != base_input.get(key) for key in pre_action_fields):
+        if (
+            evo_input.get("decision_phase", "pre_query") != "pre_query"
+            or base_input.get("decision_phase", "pre_query") != "pre_query"
+            or not evo_input.get("pre_state_digest")
+            or any(evo_input.get(key) != base_input.get(key) for key in pre_action_fields)
+        ):
             post_divergence_steps += 1
-        elif evo_input.get("pre_state_digest") and (
+            continue
+        matched_decision_opportunities += 1
+        if (
             evolved["chosen_action"] != baseline["chosen_action"]
-            or evolved.get("selected_meta_action") != baseline.get("selected_meta_action")
+            or evo_input.get("selected_meta_action") != base_input.get("selected_meta_action")
+            or int(evolved.get("queries_used", 0)) != int(baseline.get("queries_used", 0))
+            or evo_input.get("policy_selected_meta_action") != base_input.get("policy_selected_meta_action")
         ):
             matched_step_divs += 1
     ev_evo = panel_utility(th_evo, pi_evo, spec.holdout, budget_vector=bv)
@@ -2519,6 +2741,7 @@ def matched_policy_swap_diagnostic(
         "generation_index": int(generation_index),
         "pi_evolved_digest": TrackA.policy_digest(pi_evo)[:16],
         "pi_baseline_digest": TrackA.policy_digest(pi_base)[:16],
+        "matched_decision_opportunities": matched_decision_opportunities,
         "matched_state_policy_divergences": int(matched_step_divs),
         "post_divergence_branch_steps": post_divergence_steps,
         "selected_meta_actions_evolved": meta_evo,
@@ -3050,6 +3273,7 @@ def _cli_resume_is_read_only(out: Path, resume: bool) -> bool:
 
 def _summarize_stream(spec: LineageSpec, stream: dict[str, Any], ev: dict[str, Any]) -> dict[str, Any]:
     return {
+        **_stream_telemetry(stream, spec.generations),
         "lineage_id": spec.lineage_id,
         "arm": stream["arm"],
         "status": stream["status"],
@@ -3057,6 +3281,8 @@ def _summarize_stream(spec: LineageSpec, stream: dict[str, Any], ev: dict[str, A
         "holdout_curve": ev["holdout_curve"],
         "Y_terminal": ev["Y_terminal"],
         "terminal_holdout_details": ev["terminal_holdout_details"],
+        "secondary_cross_grid_utility": ev["secondary_cross_grid_utility"],
+        "secondary_cross_grid_details": ev["secondary_cross_grid_details"],
         "epistemic_progress": ev["epistemic_progress"],
         "delta_r_retro": ev["delta_r_retro"],
         "gates": stream["gates"],
@@ -3077,7 +3303,8 @@ def _zero_token_job(job: tuple[str, int, str, int | None, str | None]) -> dict[s
     try:
         suite, idx, arm, generations, scratch_dir = job
         spec = build_lineage(suite, idx, generations=generations)
-        ctx = StreamContext(transport="zero_token", out_dir=Path(scratch_dir) if (scratch_dir and arm == "11_UnifiedCoEvolution") else None)
+        save_stream = scratch_dir and U3_ARM_FLAGS[arm]["policy_evolution"]
+        ctx = StreamContext(transport="zero_token", out_dir=Path(scratch_dir) if save_stream else None)
         stream = run_arm_stream(spec, arm, ctx)
         ev = evaluate_stream(spec, stream)
         row = _summarize_stream(spec, stream, ev)
@@ -3117,32 +3344,9 @@ def _zero_token_interventions_job(job: tuple[str, int, int | None, str]) -> dict
         spec = build_lineage(suite, idx, generations=generations)
         ctx = StreamContext(transport="zero_token", out_dir=Path(scratch_dir))
         s11 = load_persisted_stream(Path(scratch_dir), spec, "11_UnifiedCoEvolution", ctx)
-        assert s11 is not None
-        gen_swap = min(spec.generations - 1, 1)
-        for g_try in range(1, spec.generations):
-            if TrackA.policy_digest(s11["states"][g_try][1]) != TrackA.policy_digest(TrackA.initial_policy()):
-                gen_swap = g_try
-                break
-        do_pi = matched_policy_swap_diagnostic(
-            spec,
-            s11["states"][gen_swap][0],
-            s11["states"][gen_swap][1],
-            generation_index=gen_swap,
-        )
-        gen_h = spec.generations - 1
-        for g_try in range(1, spec.generations):
-            if _concepts_by_generation(s11["states"][g_try][0]):
-                gen_h = g_try
-                break
-        prior_traj = [r for r in s11["trajectory"] if int(r["generation_index"]) < gen_h]
-        do_h = matched_structure_withdrawal_diagnostic(
-            spec,
-            s11["states"][gen_h][0],
-            s11["states"][gen_h][1],
-            generation_index=gen_h,
-            prior_trajectory=prior_traj,
-        )
-        return {"lineage_id": spec.lineage_id, "do_pi_swap": do_pi, "do_H_withdrawal": do_h}
+        s01 = load_persisted_stream(Path(scratch_dir), spec, "01_PolicyEvolution", ctx)
+        assert s11 is not None and s01 is not None
+        return {"lineage_id": spec.lineage_id, **_run_matched_interventions_on_stream(spec, s11, stream_01=s01)}
     finally:
         shutdown_prediction_workers()
 
@@ -3260,7 +3464,7 @@ def run_zero_token(
     os_rows = [r for r in cf_rows if r["kind"] == "one_shot"]
     wd_map = {r["lineage_id"]: r["withdrawal"] for r in cf_rows if r["kind"] == "withdrawal"}
     iv_map = {
-        r["lineage_id"]: {"do_pi_swap": r["do_pi_swap"], "do_H_withdrawal": r["do_H_withdrawal"]}
+        r["lineage_id"]: {k: r[k] for k in ("do_pi_swap", "do_pi_swap_01", "do_H_withdrawal")}
         for r in cf_rows
         if r["kind"] == "interventions"
     }
@@ -3284,7 +3488,10 @@ def run_zero_token(
     g5b = {}
     for s in specs:
         matched_sw = (iv_map.get(s.lineage_id) or {}).get("do_pi_swap")
-        d01 = policy_action_divergence(by[(s.lineage_id, "00_Frozen")], by[(s.lineage_id, "01_PolicyEvolution")])
+        d01 = policy_action_divergence(
+            by[(s.lineage_id, "00_Frozen")], by[(s.lineage_id, "01_PolicyEvolution")],
+            matched_swap=iv_map[s.lineage_id]["do_pi_swap_01"],
+        )
         d11 = policy_action_divergence(
             by[(s.lineage_id, "10_StructureEvolution")],
             by[(s.lineage_id, "11_UnifiedCoEvolution")],
@@ -3328,6 +3535,7 @@ def run_zero_token(
         "one_shot": one_shot_map,
         "withdrawal": {r["lineage_id"]: r["withdrawal"] for r in rows if r["arm"] == "11_UnifiedCoEvolution"},
         "g5b_policy_divergence": g5b,
+        **_summary_telemetry(rows),
         "matched_interventions": interventions_map,
         "g5c_negative_control": neg,
         "promotion_counts": {
@@ -3469,21 +3677,33 @@ class U3JournaledProposer(u2r.U2JournaledProposer):
             generation_context=True,
         )
 
-        self._unresolved_calls: dict[tuple[str, str, int, str, str], ProposerCallReceipt] = {}
+        self._unresolved_calls: dict[tuple[str, str, int, str, str, str], ProposerCallReceipt] = {}
         for call in self.call_receipts:
             self._track_call_outcome(call)
 
     def _track_call_outcome(self, call: ProposerCallReceipt) -> None:
-        key = (call.run_id, call.evidence_id, call.step_index, call.observation_digest, call.base_theory_sha256)
+        key = (call.run_id, call.evidence_id, call.step_index, call.observation_digest,
+               call.base_theory_sha256, call.request_sha256)
+        same_config = call.request_cache_key == self._request_cache_key(call.request_sha256)
         if call.status == "ok" and not _receipt_has_unknown_usage(call):
-            self._unresolved_calls.pop(key, None)
-        else:
+            if same_config:
+                self._unresolved_calls.pop(key, None)
+            return
+        if same_config:
             self._unresolved_calls[key] = call
-            # A failure after an older success must be retried, even if the bridge cached that older response.
+
+        # Evict only the earlier success for this receipt's request and execution configuration.
+        if call.request_sha256:
+            cache = self._completed_calls_by_request
+            replay_key = call.request_cache_key
+        elif same_config:
+            cache = self._completed_calls
             replay_key = (call.evidence_id, call.base_theory_sha256)
-            completed = self._completed_calls.get(replay_key)
-            if completed is not None and completed.call_seq < call.call_seq:
-                del self._completed_calls[replay_key]
+        else:
+            return
+        completed = cache.get(replay_key)
+        if completed is not None and completed.call_seq < call.call_seq:
+            del cache[replay_key]
 
     def raise_if_unresolved_failure(self) -> None:
         if self._unresolved_calls:
@@ -3495,9 +3715,11 @@ class U3JournaledProposer(u2r.U2JournaledProposer):
             )
 
     def __call__(self, public_state: Any, obs: WorldObservation, diagnosis: Any, blanket: Any = None) -> list[Any]:
-        base_sha = str(public_state.theory_sha256())
-        if (obs.evidence_id, base_sha) in self._completed_calls:
-            return IsolatedGPTTheoryProposer.__call__(self, public_state, obs, diagnosis, blanket)
+        completed, bundle = self.find_completed_call(public_state, obs, diagnosis, blanket)
+        if completed is not None:
+            return IsolatedGPTTheoryProposer.__call__(
+                self, public_state, obs, diagnosis, blanket, _prepared_request=(completed, bundle),
+            )
 
         # Never treat unknown usage as 0 or silently suppress proposals while continuing to `completed` (`P0-04` + `P1-08`)
         bad_unknown = next(
@@ -3535,14 +3757,17 @@ class U3JournaledProposer(u2r.U2JournaledProposer):
             "domain": obs.domain,
             "step_index": int(obs.step_index),
             "observation_digest": obs.observation_digest(),
-            "base_theory_sha256": base_sha,
+            "base_theory_sha256": bundle["public_context"]["base_theory_sha256"],
+            "request_sha256": bundle["req_sha"],
             "call_seq": self._call_seq + 1,
             "in_flight": 0,
             "sandbox_dir": "",
         }
         finalized = False
         try:
-            patches = IsolatedGPTTheoryProposer.__call__(self, public_state, obs, diagnosis, blanket)
+            patches = IsolatedGPTTheoryProposer.__call__(
+                self, public_state, obs, diagnosis, blanket, _prepared_request=(completed, bundle),
+            )
             finalized = True
             return patches
         except InfraExecutionPausedError:
@@ -3637,6 +3862,7 @@ def _cli_job(job: tuple[str, int, str, dict[str, Any], str, int | None]) -> dict
         assert_writable_output_dir(out_dir)
         stream = run_arm_stream(spec, arm, ctx)
         row: dict[str, Any] = {"lineage_id": spec.lineage_id, "arm": arm, "status": stream["status"], "costs": stream["costs"]}
+        row.update(_stream_telemetry(stream, spec.generations))
         final_ckpt_sha = ""
         if stream["status"] == "completed":
             row.update(_summarize_stream(spec, stream, evaluate_stream(spec, stream, budget_vector=protocol.get("budget_vector"))))
@@ -3676,9 +3902,11 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
         spec = build_lineage(suite, idx, generations=generations)
         ctx = StreamContext(transport=protocol["transport_mode"], protocol=protocol, out_dir=out_dir)
         stream_11 = load_persisted_stream(out_dir, spec, "11_UnifiedCoEvolution", ctx)
+        stream_01 = load_persisted_stream(out_dir, spec, "01_PolicyEvolution", ctx)
         if stream_11 is None:
             return {"lineage_id": spec.lineage_id, "status": "incomplete_diagnostics", "reason": "missing_completed_11_stream"}
         expected_11_sha = stream_11["final_checkpoint_sha256"]
+        expected_01_sha = stream_01["final_checkpoint_sha256"] if stream_01 is not None else None
         expected_manifest_dig = _manifest_scientific_digest(protocol)
 
         diag_ckpt = out_dir / "checkpoints" / "diagnostics" / f"{spec.lineage_id}__diagnostics.json"
@@ -3686,32 +3914,54 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
             rel_diag = diag_ckpt.relative_to(out_dir).as_posix()
             if not diag_ckpt.exists() or rel_diag not in sealed_sums:
                 raise U3ProtocolError(f"Diagnostic cache {rel_diag!r} missing from sealed SHA256SUMS.txt in {out_dir}")
+        rd: dict[str, Any] = {}
+        bound_completed_cache = False
         if diag_ckpt.exists():
             saved = read_json_checkpoint(diag_ckpt)
-            if isinstance(saved, dict) and saved.get("status") == "completed":
-                rd = saved.get("result_data")
-                if (
-                    not isinstance(rd, dict)
-                    or saved.get("lineage_id", rd.get("lineage_id")) != spec.lineage_id
-                    or rd.get("lineage_id") != spec.lineage_id
-                    or saved.get("manifest_digest") != expected_manifest_dig
-                    or saved.get("stream_11_final_checkpoint_sha256") != expected_11_sha
-                ):
-                    raise U3ProtocolError(f"Swapped or mismatched diagnostic cache rejected at {diag_ckpt}")
-                return rd
+            if (
+                not isinstance(saved, dict)
+                or saved.get("lineage_id") != spec.lineage_id
+                or saved.get("manifest_digest") != expected_manifest_dig
+                or saved.get("stream_11_final_checkpoint_sha256") != expected_11_sha
+                or not isinstance(saved.get("result_data"), dict)
+                or saved["result_data"].get("lineage_id") != spec.lineage_id
+            ):
+                raise U3ProtocolError(f"Swapped or mismatched diagnostic cache rejected at {diag_ckpt}")
+            rd = saved["result_data"]
+            saved_01_sha = saved.get("stream_01_final_checkpoint_sha256")
+            if saved_01_sha and saved_01_sha != expected_01_sha:
+                raise U3ProtocolError(f"Mismatched 01 diagnostic checkpoint digest at {diag_ckpt}")
+            bound_completed_cache = (
+                saved.get("status") == "completed"
+                and expected_01_sha is not None
+                and saved_01_sha == expected_01_sha
+            )
+
+        os_res = rd.get("one_shot") or {}
+        wd_res = rd.get("withdrawal") or {}
+        iv_res = rd.get("matched_interventions") or {}
+        os_ok = os_res.get("status") == "completed"
+        wd_ok = wd_res.get("applicable") is False or wd_res.get("status") in {"completed", "not_applicable"}
+        if (
+            bound_completed_cache and os_ok and wd_ok and iv_res.get("status") == "completed"
+            and "do_pi_swap" in iv_res and "do_pi_swap_01" in iv_res
+        ):
+            return rd
 
         assert_writable_output_dir(out_dir)
-        stream_01 = load_persisted_stream(out_dir, spec, "01_PolicyEvolution", ctx)
-        actual_obs = _stream_actual_observations(stream_11)
-        os_res = one_shot_batch(spec, actual_observations=actual_obs, ctx=ctx)
-        wd_res = concept_withdrawal(spec, stream_11, ctx=ctx)
+        if not os_ok:
+            os_res = one_shot_batch(spec, actual_observations=_stream_actual_observations(stream_11), ctx=ctx)
+        if not wd_ok:
+            wd_res = concept_withdrawal(spec, stream_11, ctx=ctx)
         iv_res = _run_matched_interventions_on_stream(spec, stream_11, protocol=protocol, stream_01=stream_01)
 
         os_st = str(os_res.get("status", ""))
-        wd_ok = (not bool(wd_res.get("applicable"))) or wd_res.get("status") == "completed"
         wd_st = str(wd_res.get("status", ""))
-        iv_ok = iv_res.get("status") == "completed"
-        if os_st == "completed" and wd_ok and iv_ok:
+        wd_ok = wd_res.get("applicable") is False or wd_st in {"completed", "not_applicable"}
+        iv_ok = iv_res.get("status") == "completed" and "do_pi_swap" in iv_res
+        if stream_01 is None:
+            status = "incomplete_diagnostics"
+        elif os_st == "completed" and wd_ok and iv_ok and "do_pi_swap_01" in iv_res:
             status = "completed"
         elif os_st.startswith("paused_unknown_usage") or wd_st.startswith("paused_unknown_usage"):
             status = "paused_unknown_usage"
@@ -3727,14 +3977,17 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
             "withdrawal": wd_res,
             "matched_interventions": iv_res,
         }
+        if stream_01 is None:
+            res["reason"] = "missing_completed_01_stream"
         write_json_checkpoint(
             diag_ckpt,
             {
-                "cache_schema": "u3_completed_diagnostics_cache_v2",
+                "cache_schema": "u3_completed_diagnostics_cache_v3",
                 "status": status,
                 "lineage_id": spec.lineage_id,
                 "manifest_digest": expected_manifest_dig,
                 "stream_11_final_checkpoint_sha256": expected_11_sha,
+                "stream_01_final_checkpoint_sha256": expected_01_sha,
                 "result_data": res,
             },
             base=diag_ckpt,
@@ -4038,6 +4291,7 @@ def run_cli_suite(
         ),
         "invalid_terminal_streams": invalid_terminal_streams,
         "g5b_policy_divergence": g5b_cli,
+        **_summary_telemetry(rows),
         "cost": {
             "total": total,
             "by_arm": by_arm,

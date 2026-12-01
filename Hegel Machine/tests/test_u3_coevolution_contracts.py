@@ -2408,6 +2408,135 @@ def test_u321_p1_05_and_p1_08_bidirectional_coupling_normalized_disagreement_and
     assert pol_from_h_plus.policy_digest() != pol_from_h_minus.policy_digest()
 
 
+@pytest.fixture
+def u322_query_case(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import run_u3_recursive_coevolution as u3
+
+    spec = u3.build_lineage("zero_token", 2)
+    eager = u3.TrackA.initial_policy()
+    selective = u3.TrackA.clone_policy(eager)
+    eager.query_trigger_threshold = 0.10
+    selective.query_trigger_threshold = 3.50
+    return u3, spec, eager, selective
+
+
+def test_u322_p1_15_promotion_pi_isolated_from_prior_failed_explore_query_and_uses_remaining_budget(
+    u322_query_case, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    u3, spec, eager, selective = u322_query_case
+    theory = u3.TrackA.new_state(spec.lineage_id, 1)
+    failed = {"request_id": "failed_g0", "evidence_id": "other", "step_index": 0,
+              "generation_index": 0, "status": "failed", "requested_rows": 3}
+
+    def calibrate():
+        results = [
+            u3.decision_calibration_utility(
+                theory, policy, spec.promotion_pi[1], calibration_oracle=spec.promotion_pi_oracle,
+                strict_engine_errors=True,
+            )
+            for policy in (eager, selective)
+        ]
+        assert all(r["status"] == "ok" for r in results)
+        assert results[1]["utility"] - results[0]["utility"] > u3.PROMOTION_DELTA
+        return [(r["utility"], r["decision_cost"], r["queries_issued"]) for r in results]
+
+    reference = calibrate()
+    assert reference == [(0.331255, 32, 1), (0.378178, 25, 0)]
+    theory.active_query_ledger["failed_g0"] = dict(failed)
+    original_step = PolicyGuidedRevisionEngine.hegel_step
+
+    def check_calibration_clone(wrapper, clone, obs):
+        assert clone is not theory and clone.active_query_ledger["failed_g0"] == failed
+        assert wrapper.engine.active_query_ledger_baseline_ids == {"failed_g0"}
+        return original_step(wrapper, clone, obs)
+
+    monkeypatch.setattr(PolicyGuidedRevisionEngine, "hegel_step", check_calibration_clone)
+    assert calibrate() == reference
+    assert theory.active_query_ledger == {"failed_g0": failed}
+
+    isolated = DialecticalRevisionEngine(active_query_ledger_baseline_ids=("failed_g0",))
+    assert isolated.effective_active_queries_used(theory) == isolated.effective_active_query_rows_used(theory) == 0
+    wrapped = PolicyGuidedRevisionEngine(isolated, mode="learned", learned_policy=eager)
+    for engine in (isolated, wrapped):
+        assert extract_engine_replay_config(engine)["extra_config"]["active_query_ledger_baseline_ids"] == ["failed_g0"]
+    assert wrapped.export_decision_context(theory)["active_queries_used"] == 0
+    default_engine = DialecticalRevisionEngine()
+    default_config = extract_engine_replay_config(default_engine)
+    assert default_config["extra_config"] == {}
+    default_engine.replay_extra_config = None
+    assert extract_engine_replay_config(default_engine) == default_config
+
+    # Outside calibration, the old failure consumes a lineage attempt but the next generation is funded.
+    engine = DialecticalRevisionEngine(
+        active_query_oracle=spec.oracle, active_disambiguation_mode="predictive_underdetermination",
+        max_active_queries=1, max_active_queries_per_generation=1, max_active_queries_per_lineage=2,
+    )
+    obs = theory.append_observation(spec.explore[0][0]).observation
+    diagnosis = ContradictionEngine.diagnose(theory, obs)
+    assert engine.effective_active_queries_used(theory) == engine.max_active_queries
+    budget_checks = []
+    remaining = engine.remaining_active_query_budget
+
+    def record_remaining(state, observation):
+        budget = remaining(state, observation)
+        budget_checks.append((observation.evidence_id, budget))
+        return budget
+
+    monkeypatch.setattr(engine, "remaining_active_query_budget", record_remaining)
+    engine._propose_local_refit(theory, obs, [])
+    engine._propose_local_expressions(theory, obs, diagnosis)
+    assert budget_checks == [(obs.evidence_id, 1), (obs.evidence_id, 1)]
+
+
+def test_u322_p1_16_pre_and_post_query_decisions_preserved_and_do_pi_counts_query_divergence(u322_query_case) -> None:
+    u3, spec, eager, selective = u322_query_case
+    theory = u3.TrackA.new_state(spec.lineage_id, 0)
+    obs = spec.explore[0][0]
+    assert obs.evidence_id == "u3z_02_obs_00"
+    single_step = replace(spec, explore=[[obs], *spec.explore[1:]])
+    ctx = u3.StreamContext()
+    records = [
+        u3.run_generation_explore(theory.clone(purpose="isolated_branch"), pol, single_step, 0, ctx, "11")[0][0]
+        for pol in (eager, selective)
+    ]
+    queried, control = records
+    assert [r["queries_used"] for r in records] == [1, 0]
+    pre, post = queried["decision_transitions"]
+    (control_pre,) = control["decision_transitions"]
+    assert [p["decision_phase"] for p in (pre, post)] == ["pre_query", "post_query"]
+    assert pre["selected_action"] == pre["selected_meta_action"] == "AcquireObservation"
+    assert pre["policy_selected_meta_action"] == control_pre["policy_selected_meta_action"]
+    assert pre["executed_feature_vector"] == control_pre["executed_feature_vector"]
+    assert pre["eligible_actions"] == control_pre["eligible_actions"]
+    assert pre["pre_state_digest"] == control_pre["pre_state_digest"]
+    assert pre["executed_feature_vector"] != post["executed_feature_vector"]
+    assert pre["budget_before"]["remaining_active_queries"] == 1
+    assert post["budget_before"]["remaining_active_queries"] == 0
+    assert pre["post_state_digest"] == post["pre_state_digest"]
+    assert queried["post_state_digest"] == post["post_state_digest"]
+    assert pre["acquired_evidence_ids"] == [f"{obs.evidence_id}_active_query"]
+    assert post["acquired_evidence_ids"] == []
+    assert [p["actual_action_cost"]["active_queries_issued"] for p in (pre, post)] == [1, 0]
+    assert post["selected_meta_action"] == post["policy_selected_meta_action"]
+    assert post["selected_action"] == queried["effective_operation"]
+    assert post["selected_action"] in U3_COEVOLUTION_OPERATOR_FAMILIES
+
+    # Changing only the structural decision's context changes the fit of its executed operator.
+    trained = update_policy_from_generation_trajectories(eager, [[queried]])
+    swapped = {**post, "executed_feature_vector": pre["executed_feature_vector"]}
+    wrong = update_policy_from_generation_trajectories(
+        eager, [[{**queried, "decision_transitions": [pre, swapped]}]],
+    )
+    fam = post["selected_action"]
+    assert trained.pass_weights[fam] != wrong.pass_weights[fam]
+
+    swap = u3.matched_policy_swap_diagnostic(single_step, theory, eager, selective, generation_index=0, ctx=ctx)
+    assert swap["status"] == "completed"
+    assert swap["matched_state_policy_divergences"] == swap["matched_decision_opportunities"] == 1
+    assert swap["post_divergence_branch_steps"] == 0
+
+
 # ============================================================================
 # Stage U3.2.1b — Batch 005 Surgical Closure Regression Tests
 # ============================================================================

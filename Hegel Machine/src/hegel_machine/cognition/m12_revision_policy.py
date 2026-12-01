@@ -2485,8 +2485,17 @@ class PolicyGuidedRevisionEngine:
         self.policy_cpu_ms_total: float = 0.0
         self.fit_eval_cpu_ms_total: float = 0.0
         self.telemetry_log: list[dict[str, Any]] = []
+        self._pending_step_decisions: list[dict[str, Any]] = []
         self._pending_step_decision: dict[str, Any] | None = None
         self._install_hooks()
+
+    def _record_pending_step_decision(self, rec: dict[str, Any]) -> None:
+        if self._pending_step_decisions and self._pending_step_decisions[0]["evidence_id"] != rec["evidence_id"]:
+            self._pending_step_decisions = []
+        rec["decision_phase"] = "post_query" if self._pending_step_decisions else "pre_query"
+        rec["policy_selected_meta_action"] = rec["selected_meta_action"]
+        self._pending_step_decisions.append(rec)
+        self._pending_step_decision = self._pending_step_decisions[0]
 
     def export_replay_config(
         self,
@@ -2566,7 +2575,11 @@ class PolicyGuidedRevisionEngine:
 
         from .m12_replay_kernel import _ledger_usage_counts, normalize_dynamic_decision_context
 
-        l_att, l_rows = _ledger_usage_counts(theory)
+        if theory is not None and self.engine.active_query_ledger_baseline_ids:
+            l_att = self.engine.effective_active_queries_used(theory)
+            l_rows = self.engine.effective_active_query_rows_used(theory)
+        else:
+            l_att, l_rows = _ledger_usage_counts(theory)
         q_used = max(int(getattr(self.engine, "active_queries_used", 0)), int(base_ctx.get("active_queries_used", 0)), l_att)
         r_used = max(
             int(getattr(self.engine, "active_query_rows_used", 0)),
@@ -2894,7 +2907,7 @@ class PolicyGuidedRevisionEngine:
                             theory, obs, diagnosis, pre_blanket, feature_names=U3_POLICY_FEATURE_NAMES
                         )
                     ]
-                    self._pending_step_decision = {
+                    self._record_pending_step_decision({
                         "evidence_id": obs.evidence_id,
                         "executed_feature_vector": u3_early_vec,
                         "policy_digest": (
@@ -2909,7 +2922,7 @@ class PolicyGuidedRevisionEngine:
                             "remaining_candidate_evals": self.max_candidate_evals_per_step,
                             "guided_family_budget": self.guided_family_budget,
                         },
-                    }
+                    })
                 if self.selective_stop_loss and "Collapse" in eligible_set:
                     proposals.extend(self.engine._propose_collapse(theory, obs, initial_rmse))
                 if self.engine.arm in {"WormholeDAG", "FullHegel"} and len(obs.x_rows) <= len(obs.feature_names) + 2:
@@ -2945,7 +2958,7 @@ class PolicyGuidedRevisionEngine:
                             theory, obs, diagnosis, pre_blanket, feature_names=U3_POLICY_FEATURE_NAMES
                         )
                     ]
-                    self._pending_step_decision = {
+                    self._record_pending_step_decision({
                         "evidence_id": obs.evidence_id,
                         "executed_feature_vector": u3_noise_vec,
                         "policy_digest": (
@@ -2960,7 +2973,7 @@ class PolicyGuidedRevisionEngine:
                             "remaining_candidate_evals": self.max_candidate_evals_per_step,
                             "guided_family_budget": self.guided_family_budget,
                         },
-                    }
+                    })
                 self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
                 return proposals
             self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
@@ -2993,14 +3006,14 @@ class PolicyGuidedRevisionEngine:
                 )
                 selected_meta_action = str(meta_dec["selected_meta_action"])
                 online_u3_features = list(meta_dec["executed_feature_vector"])
-                self._pending_step_decision = {
+                self._record_pending_step_decision({
                     "evidence_id": obs.evidence_id,
                     "executed_feature_vector": online_u3_features,
                     "policy_digest": str(meta_dec["policy_digest"]),
                     "eligible_actions": sorted(eligible_set),
                     "selected_meta_action": selected_meta_action,
                     "budget_before": deepcopy(meta_dec["remaining_budgets"]),
-                }
+                })
 
             raw_ranked_families, fam_components = self._rank_and_components_for_step(
                 theory,
@@ -3692,6 +3705,34 @@ def _extract_step_u3_features(step_dict: dict[str, Any]) -> np.ndarray:
     return np.asarray([float(fmap.get(fn, 0.0)) for fn in U3_POLICY_FEATURE_NAMES], dtype=float)
 
 
+def _training_decisions(step: dict[str, Any]) -> list[dict[str, Any]]:
+    """Expand a query and its ensuing revision into the two observed policy decisions."""
+    report = step.get("step_report") or {}
+    phases = step.get("decision_transitions") or report.get("decision_transitions") or ()
+    if len(phases) <= 1:
+        return [step]
+
+    samples = []
+    for phase in phases:
+        cost = phase["actual_action_cost"]
+        sample = {
+            **step,
+            **phase,
+            "decision_transitions": [phase],
+            "executed_family": phase["selected_action"],
+            "queries_used": int(cost["active_queries_issued"]),
+            "verifier_calls": int(cost["explain_obligation_calls"]),
+            "step_validated": phase["outcome_status"] == "validated",
+        }
+        if phase["decision_phase"] == "pre_query":
+            # The ensuing structural update, including its concept credit, belongs to the second decision.
+            sample.pop("post_theory_snapshot", None)
+            sample["minted_concept_ids"] = []
+            sample["used_concept_ids"] = []
+        samples.append(sample)
+    return samples
+
+
 def _normalize_trajectory_groups(trajectories: list[Any]) -> list[list[dict[str, Any]]]:
     """Normalize heterogeneous trajectory/step inputs into ordered per-trajectory step dict lists."""
     groups: list[list[dict[str, Any]]] = []
@@ -3732,7 +3773,7 @@ def _normalize_trajectory_groups(trajectories: list[Any]) -> list[list[dict[str,
     for _, st_list in flat_by_tid.items():
         if st_list:
             groups.append(st_list)
-    return groups
+    return [[decision for step in group for decision in _training_decisions(step)] for group in groups]
 
 
 def _resolve_executed_family(step_dict: dict[str, Any]) -> str:

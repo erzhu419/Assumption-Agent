@@ -25,7 +25,7 @@ Architectural & Anti-Leakage Guarantees (`G01–G08`):
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import asdict, dataclass, field, fields
 import datetime as dt
 import hashlib
@@ -208,6 +208,10 @@ class ProposerCallReceipt:
     attempt_receipts: list[dict[str, Any]] = field(default_factory=list)
     observation_digest: str = ""
     mode: str = ""
+
+    @property
+    def request_cache_key(self) -> tuple[str, ...]:
+        return (self.request_sha256, self.model, self.reasoning_effort, self.arm, self.mode, self.run_id)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1600,11 +1604,25 @@ class IsolatedGPTTheoryProposer:
             attempt for call in self.call_receipts for attempt in call.attempt_receipts
         ]
         self._call_seq = max((call.call_seq for call in self.call_receipts), default=0)
-        self._completed_calls = {
-            (call.evidence_id, call.base_theory_sha256): call for call in self.call_receipts
-            if call.status == "ok" and call.usage_known and call.usage_unknown_attempt_count == 0
-            and (call.run_id, call.arm, call.mode) == (self.run_id, self.arm, self.mode)
-        }
+        self._completed_calls_by_request: dict[tuple[str, ...], ProposerCallReceipt] = {}
+        self._completed_calls: dict[tuple[str, str], ProposerCallReceipt] = {}
+        self.logical_cache_reuses = 0
+        self.post_query_reproposal_calls = 0
+        tagged_pairs = set()
+        for call in sorted(self.call_receipts, key=lambda r: r.call_seq):
+            pair = (call.evidence_id, call.base_theory_sha256)
+            key = call.request_cache_key
+            same_config = key == self._request_cache_key(call.request_sha256)
+            if same_config and call.request_sha256 and self._has_other_completed_request(pair, call.request_sha256):
+                self.post_query_reproposal_calls += 1
+            if call.status != "ok" or not call.usage_known or call.usage_unknown_attempt_count:
+                continue
+            if call.request_sha256:
+                self._completed_calls_by_request[key] = call
+                tagged_pairs.add(pair)
+                self._completed_calls.pop(pair, None)
+            elif same_config and pair not in tagged_pairs:
+                self._completed_calls[pair] = call
         self.verification_receipts = VerificationReceiptStore()
         self.last_sandbox_dir: Path | None = None
         self.replay_callback_id = (
@@ -1660,22 +1678,97 @@ class IsolatedGPTTheoryProposer:
             "total_wall_ms": ledger["wall_ms"],
         }
 
+    def build_scientific_request_bundle(
+        self,
+        public_state: Any,
+        obs: WorldObservation,
+        diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult | None = None,
+    ) -> dict[str, Any]:
+        public_context = build_public_proposer_context(
+            public_state=public_state, obs=obs, diagnosis=diagnosis, blanket=blanket,
+            allowed_operations=self.allowed_operations, max_patches=self.max_patches,
+            allow_concept_invention=self.allow_concept_invention,
+            dialectical_context=self.dialectical_context, generation_context=self.generation_context,
+        )
+        output_schema = build_patch_output_json_schema(
+            self.allowed_operations, allow_concept_invention=self.allow_concept_invention,
+            generation_context=self.generation_context,
+        )
+        instructions_txt = _build_proposer_system_instructions(
+            self.max_patches, allow_concept_invention=self.allow_concept_invention,
+            dialectical_context=self.dialectical_context, generation_context=self.generation_context,
+        )
+        ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
+        schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)
+        req_sha = hashlib.sha256((instructions_txt + "\0" + schema_json + "\0" + ctx_json).encode("utf-8")).hexdigest()
+        return {
+            "public_context": public_context, "output_schema": output_schema, "instructions_txt": instructions_txt,
+            "ctx_json": ctx_json, "schema_json": schema_json, "req_sha": req_sha,
+        }
+
+    def _request_cache_key(self, req_sha: str) -> tuple[str, ...]:
+        return (str(req_sha), self.model, self.reasoning_effort, self.arm, self.mode, self.run_id)
+
+    def _has_other_completed_request(self, pair: tuple[str, str], req_sha: str) -> bool:
+        return any(
+            (call.evidence_id, call.base_theory_sha256) == pair and call.request_sha256 != req_sha
+            and key == self._request_cache_key(call.request_sha256)
+            for key, call in self._completed_calls_by_request.items()
+        )
+
+    def find_completed_call(
+        self, public_state: Any, obs: WorldObservation, diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult | None = None,
+    ) -> tuple[ProposerCallReceipt | None, dict[str, Any]]:
+        # A paused later step may already have registered its intake. Reconstruct an older
+        # public prefix for receipt replay only; a new dispatch still requires a causal state.
+        obligations = public_state.obligations or {}
+        historical_replay = any(o.observation.step_index > obs.step_index for o in obligations.values())
+        if historical_replay:
+            public_state = copy(public_state)
+            public_state.obligations = {
+                eid: o for eid, o in obligations.items() if o.observation.step_index <= obs.step_index
+            }
+        bundle = self.build_scientific_request_bundle(public_state, obs, diagnosis, blanket)
+        completed = self._completed_calls_by_request.get(self._request_cache_key(bundle["req_sha"]))
+        if completed is None:
+            completed = self._completed_calls.get((obs.evidence_id, bundle["public_context"]["base_theory_sha256"]))
+        if historical_replay and completed is None:
+            raise ValueError(f"Future leakage blocked: no completed request for step {obs.step_index}")
+        return completed, bundle
+
+    def has_completed_call(
+        self, public_state: Any, obs: WorldObservation, diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult | None = None,
+    ) -> bool:
+        if not self._completed_calls_by_request and not self._completed_calls:
+            return False
+        completed, _ = self.find_completed_call(public_state, obs, diagnosis, blanket)
+        return completed is not None
+
     def __call__(
         self,
         public_state: Any,
         obs: WorldObservation,
         diagnosis: ConflictDiagnosis,
         blanket: RevisionBlanketResult | None = None,
+        *,
+        _prepared_request: tuple[ProposerCallReceipt | None, dict[str, Any]] | None = None,
     ) -> list[TheoryPatch]:
         """Compatible directly with `DialecticalRevisionEngine(..., external_proposer=proposer)`."""
-        base_sha = str(public_state.theory_sha256())
-        cache_key = (obs.evidence_id, base_sha)
-        completed = self._completed_calls.get(cache_key)
+        completed, bundle = _prepared_request or self.find_completed_call(public_state, obs, diagnosis, blanket)
         if completed is not None:
             if completed.observation_digest != obs.observation_digest():
                 raise ValueError(f"Conflicting observation for completed evidence_id {obs.evidence_id!r}")
+            self.logical_cache_reuses += 1
             return [TheoryPatch.from_dict(deepcopy(patch)) for patch in completed.proposed_patches]
 
+        public_context = bundle["public_context"]
+        base_sha = public_context["base_theory_sha256"]
+        req_sha = bundle["req_sha"]
+        if self._has_other_completed_request((obs.evidence_id, base_sha), req_sha):
+            self.post_query_reproposal_calls += 1
         self._call_seq += 1
         call_seq = self._call_seq
         call_uuid = uuid.uuid4().hex
@@ -1707,34 +1800,12 @@ class IsolatedGPTTheoryProposer:
         rejected_count = 0
         valid_patches: list[TheoryPatch] = []
         rationale_txt = ""
-        req_sha = ""
 
         try:
-            public_context = build_public_proposer_context(
-                public_state=public_state,
-                obs=obs,
-                diagnosis=diagnosis,
-                blanket=blanket,
-                allowed_operations=self.allowed_operations,
-                max_patches=self.max_patches,
-                allow_concept_invention=self.allow_concept_invention,
-                dialectical_context=self.dialectical_context,
-                generation_context=self.generation_context,
-            )
-            output_schema = build_patch_output_json_schema(
-                self.allowed_operations,
-                allow_concept_invention=self.allow_concept_invention,
-                generation_context=self.generation_context,
-            )
-            instructions_txt = _build_proposer_system_instructions(
-                self.max_patches,
-                allow_concept_invention=self.allow_concept_invention,
-                dialectical_context=self.dialectical_context,
-                generation_context=self.generation_context,
-            )
-
-            ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
-            schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)
+            output_schema = bundle["output_schema"]
+            instructions_txt = bundle["instructions_txt"]
+            ctx_json = bundle["ctx_json"]
+            schema_json = bundle["schema_json"]
 
             write_text_incrementally(sandbox_dir / "public_context.json", ctx_json + "\n")
             (sandbox_dir / "patch_schema.json").write_text(schema_json + "\n", encoding="utf-8")
@@ -1745,10 +1816,6 @@ class IsolatedGPTTheoryProposer:
                 current_step_index=obs.step_index,
                 extra_forbidden_strings=self.canary_forbidden_strings,
             )
-
-            req_sha = hashlib.sha256(
-                (instructions_txt + "\0" + schema_json + "\0" + ctx_json).encode("utf-8")
-            ).hexdigest()
 
             max_total_attempts = 1 + self.max_retries
             for attempt_idx in range(max_total_attempts):
@@ -1962,7 +2029,8 @@ class IsolatedGPTTheoryProposer:
             return []
 
         if receipt.usage_known and receipt.usage_unknown_attempt_count == 0:
-            self._completed_calls[cache_key] = receipt
+            self._completed_calls_by_request[self._request_cache_key(req_sha)] = receipt
+            self._completed_calls.pop((obs.evidence_id, base_sha), None)
         return valid_patches
 
     @staticmethod

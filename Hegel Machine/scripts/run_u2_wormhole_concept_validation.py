@@ -1703,12 +1703,18 @@ class U2EpisodeJournal:
     ) -> dict[str, Any]:
         seq = int(intent["call_seq"])
         attempts: list[dict[str, Any]] = []
+        request_sha = intent.get("request_sha256", "")
         raw: dict[str, Any] | None = None
         for idx in range(1, int(intent["in_flight"]) + 1):
             p = self.attempt_path(seq, idx)
             if p.exists():
                 data = p.read_bytes()
                 raw = json.loads(data)
+                raw_sha = raw.get("request_sha256", "")
+                if request_sha and raw_sha and request_sha != raw_sha:
+                    raise ValueError(f"Conflicting request_sha256 in journal for call {seq}")
+                request_sha = raw_sha or request_sha
+                raw["request_sha256"] = request_sha
                 attempts.append(
                     {
                         k: raw[k]
@@ -1736,6 +1742,7 @@ class U2EpisodeJournal:
                         "attempt_index": idx,
                         "evidence_id": intent["evidence_id"],
                         "base_theory_sha256": intent["base_theory_sha256"],
+                        "request_sha256": request_sha,
                         "usage_known": False,
                         "bwrap_kernel_isolated": False,
                         "raw_event_path": None,
@@ -1790,7 +1797,7 @@ class U2EpisodeJournal:
             cached_tokens=sum(u["cached_input_tokens"] for u in known),
             completion_tokens=sum(u["output_tokens"] for u in known),
         )
-        meta = {k: v for k, v in intent.items() if k not in {"in_flight", "intent_uuid"}}
+        meta = {k: v for k, v in intent.items() if k not in {"in_flight", "intent_uuid", "request_sha256"}}
         rec = ProposerCallReceipt(
             **meta,
             **usage,
@@ -1806,7 +1813,7 @@ class U2EpisodeJournal:
             valid_patches_parsed=len(proposed_patches),
             rejected_patches_count=rejected_count,
             scientific_rationale=rationale,
-            request_sha256=next((a["request_sha256"] for a in reversed(attempts) if "request_sha256" in a), ""),
+            request_sha256=request_sha,
             bwrap_kernel_isolated=any(a["bwrap_kernel_isolated"] for a in attempts),
             error_message="" if status == "ok" else "Recovered interrupted U2 bridge call",
         )
@@ -1850,7 +1857,7 @@ class U2JournaledProposer(IsolatedGPTTheoryProposer):
 
     def __call__(self, public_state: Any, obs: WorldObservation, diagnosis: Any, blanket: Any = None) -> list[Any]:
         base_sha = public_state.theory_sha256()
-        if (obs.evidence_id, base_sha) in self._completed_calls:
+        if self.has_completed_call(public_state, obs, diagnosis, blanket):
             return super().__call__(public_state, obs, diagnosis, blanket)
         if len(self.call_receipts) >= U2_MAX_LOGICAL_CALLS_PER_EPISODE:
             self.budget_exhaustion = "logical_calls"
