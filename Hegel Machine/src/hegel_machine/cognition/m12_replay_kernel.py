@@ -46,6 +46,7 @@ from .m11_contracts import (
     M11_ABLATION_ARMS,
     M11_ACTION_SPACE,
     M11StepReport,
+    PARAMETER_GAUGE_VERSION,
     VerificationReceiptStore,
     WorldObservation,
     canonical_json_hash,
@@ -102,6 +103,18 @@ U2_4_V4_OPTIONAL_KEYS: frozenset[str] = frozenset(
     }
 )
 
+U3_V4_OPTIONAL_KEYS: frozenset[str] = frozenset(
+    {
+        "lineage_id",
+        "generation_index",
+        "source_code_digest",
+        "prompt_schema_digest",
+        "policy_digest",
+        "parameter_gauge_version",
+        "panel_protocol_digest",
+    }
+)
+
 REQUIRED_V3_CONFIG_KEYS: frozenset[str] = frozenset(
     {
         "config_schema_version",
@@ -143,11 +156,16 @@ U1_V4_EXTENSION_KEYS: frozenset[str] = frozenset(
 
 REQUIRED_V4_CONFIG_KEYS: frozenset[str] = REQUIRED_V3_CONFIG_KEYS | U1_V4_EXTENSION_KEYS
 
-ALLOWED_INPUT_CONFIG_KEYS: frozenset[str] = REQUIRED_V4_CONFIG_KEYS | U2_4_V4_OPTIONAL_KEYS | frozenset(
-    {
-        "unsupported_config_reason",
-        "schema_version",
-    }
+ALLOWED_INPUT_CONFIG_KEYS: frozenset[str] = (
+    REQUIRED_V4_CONFIG_KEYS
+    | U2_4_V4_OPTIONAL_KEYS
+    | U3_V4_OPTIONAL_KEYS
+    | frozenset(
+        {
+            "unsupported_config_reason",
+            "schema_version",
+        }
+    )
 )
 
 
@@ -780,6 +798,48 @@ def _canonicalize_policy_weights_payload(raw_weights: Any) -> tuple[bool, dict[s
     op_fams = [str(x) for x in raw_weights["operator_families"]]
     feat_names = [str(x) for x in raw_weights["feature_names"]]
     static_ord = [str(x) for x in raw_weights["train_only_static_order"]]
+    u3_coev = bool(raw_weights.get("u3_coevolution_enabled", False))
+
+    u3_hash_extra: dict[str, Any] = {}
+    u3_norm_extra: dict[str, Any] = {}
+    if u3_coev:
+        raw_qt = raw_weights.get("query_trigger_threshold", 1.0)
+        raw_ab = raw_weights.get("abstraction_priority_bias", 0.0)
+        if (
+            not isinstance(raw_qt, (int, float))
+            or isinstance(raw_qt, bool)
+            or not math.isfinite(float(raw_qt))
+            or not isinstance(raw_ab, (int, float))
+            or isinstance(raw_ab, bool)
+            or not math.isfinite(float(raw_ab))
+        ):
+            return False, None, "invalid_u3_policy_coevolution_scalars"
+        qt_v = 0.0 if float(raw_qt) == 0.0 else float(raw_qt)
+        ab_v = 0.0 if float(raw_ab) == 0.0 else float(raw_ab)
+        raw_drc = raw_weights.get("delayed_reuse_credit_by_family") or {}
+        if not isinstance(raw_drc, dict):
+            return False, None, "invalid_u3_delayed_reuse_credit_map"
+        drc_norm: dict[str, float] = {}
+        drc_hex: dict[str, str] = {}
+        for fk in sorted(raw_drc.keys()):
+            fv_raw = raw_drc[fk]
+            if not isinstance(fv_raw, (int, float)) or isinstance(fv_raw, bool) or not math.isfinite(float(fv_raw)):
+                return False, None, f"invalid_u3_delayed_reuse_credit_val:{fk}"
+            fvv = 0.0 if float(fv_raw) == 0.0 else float(fv_raw)
+            drc_norm[str(fk)] = fvv
+            drc_hex[str(fk)] = _float_ieee754_hex(fvv)
+        u3_hash_extra = {
+            "u3_coevolution_enabled": True,
+            "query_trigger_threshold_hex": _float_ieee754_hex(qt_v),
+            "abstraction_priority_bias_hex": _float_ieee754_hex(ab_v),
+            "delayed_reuse_credit_hex": drc_hex,
+        }
+        u3_norm_extra = {
+            "u3_coevolution_enabled": True,
+            "query_trigger_threshold": qt_v,
+            "abstraction_priority_bias": ab_v,
+            "delayed_reuse_credit_by_family": drc_norm,
+        }
 
     ieee_digest = canonical_json_hash(
         {
@@ -792,6 +852,7 @@ def _canonicalize_policy_weights_payload(raw_weights: Any) -> tuple[bool, dict[s
             "feature_mean_hex": m_hex,
             "feature_std_hex": s_hex,
             "heads_hex": heads_hex,
+            **u3_hash_extra,
         },
         length=64,
     )
@@ -809,6 +870,7 @@ def _canonicalize_policy_weights_payload(raw_weights: Any) -> tuple[bool, dict[s
             "pass_weights": heads_norm["pass_weights"],
             "advantage_weights": heads_norm["advantage_weights"],
             "cost_weights": heads_norm["cost_weights"],
+            **u3_norm_extra,
             "exact_ieee754_sha256": ieee_digest,
         },
         "",
@@ -1318,7 +1380,7 @@ def extract_engine_replay_config(
     if not extra_ok:
         reasons.append(extra_reason)
 
-    # Check for unexpected ad-hoc decision attributes attached onto `engine.__dict__`
+    # Check for unexpected ad-hoc decision attributes and unregistered method overrides attached onto `engine.__dict__` (`U3-P1-06`)
     known_engine_attrs = {
         "arm",
         "allowed_actions",
@@ -1349,6 +1411,7 @@ def extract_engine_replay_config(
         "_m12_policy_objective_mode",
         "_m12_selective_stop_loss",
         "_m12_policy_wrapper_ref",
+        "_m12_exporting_guided_replay_config",
         "_propose_local_expressions",
         "_m12_local_expressions_disabled",
         "replay_extra_config",
@@ -1368,17 +1431,95 @@ def extract_engine_replay_config(
         "_propose_concept_lift",
         "_propose_concept_instantiate",
         "_propose_retrospective_relifting",
+        "lineage_id",
+        "generation_index",
+        "source_code_digest",
+        "prompt_schema_digest",
+        "policy_digest",
+        "parameter_gauge_version",
+        "panel_protocol_digest",
     }
-    unexpected_attrs = sorted(set(getattr(engine, "__dict__", {}).keys()) - known_engine_attrs)
+    eng_instance_dict = getattr(engine, "__dict__", {})
+    unexpected_attrs = sorted(set(eng_instance_dict.keys()) - known_engine_attrs)
     if unexpected_attrs:
         reasons.append(f"unsupported_engine_instance_attributes:{','.join(unexpected_attrs)}")
+
+    guarded_method_names = {
+        "hegel_step",
+        "evaluate_candidate",
+        "_collect_all_proposals",
+        "prepare_revision_context",
+        "export_replay_config",
+        "export_decision_context",
+        "restore_decision_context",
+        "_propose_invent_operator",
+        "_propose_concept_lift",
+        "_propose_concept_instantiate",
+        "_propose_retrospective_relifting",
+    }
+    exporting_guided = bool(getattr(engine, "_m12_exporting_guided_replay_config", False))
+    for attr_k in sorted(eng_instance_dict.keys()):
+        if attr_k == "_propose_local_expressions":
+            continue
+        if attr_k in guarded_method_names or attr_k.startswith("_propose_") or hasattr(DialecticalRevisionEngine, attr_k) and callable(getattr(DialecticalRevisionEngine, attr_k)):
+            override_val = eng_instance_dict[attr_k]
+            cls_fn = getattr(DialecticalRevisionEngine, attr_k, None)
+            if (
+                cls_fn is not None
+                and getattr(override_val, "__func__", None) is cls_fn
+                and getattr(override_val, "__self__", None) is engine
+            ):
+                continue
+            reg_id = getattr(override_val, "_m12_registered_override_id", None)
+            if not isinstance(reg_id, str) or not reg_id:
+                reasons.append(f"unregistered_engine_method_override:{attr_k}")
+            elif reg_id == "policy_guided_revision_engine_hook_v1" and wrapper is None and not exporting_guided:
+                reasons.append(f"unregistered_engine_method_override:{attr_k}")
+
+    u3_lineage_id = str(eng_exported.get("lineage_id", getattr(engine, "lineage_id", "")) or "")
+    raw_u3_gen = eng_exported.get("generation_index", getattr(engine, "generation_index", 0))
+    if not isinstance(raw_u3_gen, int) or isinstance(raw_u3_gen, bool) or raw_u3_gen < 0:
+        reasons.append("invalid_generation_index")
+        u3_gen_idx = 0
+        u1_invalid = True
+    else:
+        u3_gen_idx = int(raw_u3_gen)
+    u3_src_dig = str(eng_exported.get("source_code_digest", getattr(engine, "source_code_digest", "")) or "")
+    u3_prompt_dig = str(eng_exported.get("prompt_schema_digest", getattr(engine, "prompt_schema_digest", "")) or "")
+    u3_pol_dig = str(
+        eng_exported.get(
+            "policy_digest",
+            getattr(
+                engine,
+                "policy_digest",
+                (
+                    str(wrapper.learned_policy.weights_sha256)
+                    if (wrapper is not None and getattr(wrapper, "learned_policy", None) is not None and bool(getattr(wrapper.learned_policy, "u3_coevolution_enabled", False)))
+                    else ""
+                ),
+            ),
+        )
+        or ""
+    )
+    u3_panel_dig = str(eng_exported.get("panel_protocol_digest", getattr(engine, "panel_protocol_digest", "")) or "")
+    raw_u3_gauge = eng_exported.get("parameter_gauge_version", getattr(engine, "parameter_gauge_version", ""))
+    has_u3_nondefault = bool(
+        u3_lineage_id
+        or u3_gen_idx > 0
+        or u3_src_dig
+        or u3_prompt_dig
+        or u3_pol_dig
+        or u3_panel_dig
+        or raw_u3_gauge
+    )
+    u3_gauge_ver = str(raw_u3_gauge or (PARAMETER_GAUGE_VERSION if has_u3_nondefault else ""))
 
     has_u24_nondefault = (
         cpm_val != DEFAULT_CONCEPT_PROPOSAL_MODE
         or retro_val != DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED
         or abs(float(ns_val) - DEFAULT_PUBLIC_NOISE_SCALE_RATIO) > 1e-12
     )
-    use_v4 = u1_invalid or _has_nondefault_u1_values(
+    use_v4 = u1_invalid or has_u3_nondefault or _has_nondefault_u1_values(
         epistemic_scoring_mode=scoring_val,
         dof_penalty_gamma=gamma_val,
         active_disambiguation_mode=disamb_val,
@@ -1441,6 +1582,18 @@ def extract_engine_replay_config(
                     "concept_proposal_mode": cpm_val,
                     "retrospective_relifting_enabled": bool(retro_val),
                     "public_noise_scale_ratio": ns_val,
+                }
+            )
+        if has_u3_nondefault:
+            base_cfg.update(
+                {
+                    "lineage_id": u3_lineage_id,
+                    "generation_index": u3_gen_idx,
+                    "source_code_digest": u3_src_dig,
+                    "prompt_schema_digest": u3_prompt_dig,
+                    "policy_digest": u3_pol_dig,
+                    "parameter_gauge_version": u3_gauge_ver,
+                    "panel_protocol_digest": u3_panel_dig,
                 }
             )
     return base_cfg
@@ -1633,7 +1786,9 @@ def normalize_replay_execution_config(
         reasons.append(f"unknown_execution_config_keys:{','.join(unknown_keys)}")
 
     explicit_schema = raw_config.get("config_schema_version", raw_config.get("schema_version"))
-    has_any_u1_keys = bool(set(raw_config.keys()) & (U1_V4_EXTENSION_KEYS | U2_4_V4_OPTIONAL_KEYS))
+    has_any_u1_keys = bool(
+        set(raw_config.keys()) & (U1_V4_EXTENSION_KEYS | U2_4_V4_OPTIONAL_KEYS | U3_V4_OPTIONAL_KEYS)
+    )
     target_v4 = (explicit_schema == REPLAY_CONFIG_SCHEMA_VERSION_V4) or (
         explicit_schema is None and has_any_u1_keys
     )
@@ -1841,10 +1996,41 @@ def normalize_replay_execution_config(
             or abs(float(ns_norm) - DEFAULT_PUBLIC_NOISE_SCALE_RATIO) > 1e-12
         )
 
-        # If caller supplied unversioned dict whose U1/U2 keys are ALL default, canonicalize cleanly to v3 unless v4 was explicit!
+        u3_lin_raw = raw_config.get("lineage_id", "")
+        if not isinstance(u3_lin_raw, str):
+            reasons.append("invalid_lineage_id")
+            u3_lin_norm = str(u3_lin_raw)
+        else:
+            u3_lin_norm = u3_lin_raw
+        u3_gen_raw = raw_config.get("generation_index", 0)
+        if not isinstance(u3_gen_raw, int) or isinstance(u3_gen_raw, bool) or u3_gen_raw < 0:
+            reasons.append("invalid_generation_index")
+            u3_gen_norm = 0
+        else:
+            u3_gen_norm = int(u3_gen_raw)
+        u3_str_fields: dict[str, str] = {}
+        for u3_sk in ("source_code_digest", "prompt_schema_digest", "policy_digest", "parameter_gauge_version", "panel_protocol_digest"):
+            sv = raw_config.get(u3_sk, "")
+            if sv is None:
+                sv = ""
+            if not isinstance(sv, str):
+                reasons.append(f"invalid_{u3_sk}")
+                u3_str_fields[u3_sk] = str(sv)
+            else:
+                u3_str_fields[u3_sk] = sv
+        u3_nondefault = bool(
+            u3_lin_norm
+            or u3_gen_norm > 0
+            or any(bool(v) for v in u3_str_fields.values())
+        )
+        if u3_nondefault and not u3_str_fields["parameter_gauge_version"]:
+            u3_str_fields["parameter_gauge_version"] = PARAMETER_GAUGE_VERSION
+
+        # If caller supplied unversioned dict whose U1/U2/U3 keys are ALL default, canonicalize cleanly to v3 unless v4 was explicit!
         if (
             explicit_schema is None
             and len(reasons) == 0
+            and not u3_nondefault
             and not _has_nondefault_u1_values(
                 epistemic_scoring_mode=sc,
                 dof_penalty_gamma=gm_val,
@@ -1886,6 +2072,14 @@ def normalize_replay_execution_config(
                         "concept_proposal_mode": cpm_norm,
                         "retrospective_relifting_enabled": bool(retro_norm),
                         "public_noise_scale_ratio": ns_norm,
+                    }
+                )
+            if u3_nondefault:
+                u1_dict.update(
+                    {
+                        "lineage_id": u3_lin_norm,
+                        "generation_index": u3_gen_norm,
+                        **u3_str_fields,
                     }
                 )
 
@@ -2030,7 +2224,7 @@ def compute_replay_config_digest(
         for k in sorted(key_set)
     }
     if norm.get("config_schema_version") == REPLAY_CONFIG_SCHEMA_VERSION_V4:
-        for opt_k in sorted(U2_4_V4_OPTIONAL_KEYS):
+        for opt_k in sorted(U2_4_V4_OPTIONAL_KEYS | U3_V4_OPTIONAL_KEYS):
             if opt_k in norm:
                 hash_payload[opt_k] = norm[opt_k]
     if not norm["config_supported_for_exact_replay"]:
@@ -2066,6 +2260,12 @@ def _canonical_step_outcome_projection(step_report: dict[str, Any]) -> dict[str,
     }
     if "epistemic_debt" in proj and not proj["epistemic_debt"]:
         proj.pop("epistemic_debt", None)
+    chosen_act_p = str(proj.get("chosen_action", ""))
+    req_op_p = str(proj.get("requested_operation", ""))
+    eff_op_p = str(proj.get("effective_operation", ""))
+    if req_op_p in {"", chosen_act_p} and eff_op_p in {"", chosen_act_p}:
+        proj.pop("requested_operation", None)
+        proj.pop("effective_operation", None)
     for float_key in (
         "initial_rmse",
         "final_rmse",
@@ -2469,6 +2669,7 @@ class TrajectoryRecorder:
         }
 
         candidate_records: list[dict[str, Any]] = []
+        had_eval_override = "evaluate_candidate" in getattr(eval_host, "__dict__", {})
         orig_eval_fn = eval_host.evaluate_candidate
         step_ev_start = len(theory.verification_receipts.events)
         t_step0 = time.perf_counter()
@@ -2514,11 +2715,18 @@ class TrajectoryRecorder:
             )
             return evaluated_prop
 
+        setattr(_instrumented_evaluate_candidate, "_m12_registered_override_id", "m12_trajectory_recorder_eval_v1")
         eval_host.evaluate_candidate = _instrumented_evaluate_candidate
         try:
             report = engine.hegel_step(theory, obs)
         finally:
-            eval_host.evaluate_candidate = orig_eval_fn
+            if had_eval_override:
+                eval_host.evaluate_candidate = orig_eval_fn
+            else:
+                try:
+                    delattr(eval_host, "evaluate_candidate")
+                except AttributeError:
+                    pass
 
         step_elapsed_ms = (time.perf_counter() - t_step0) * 1000.0
         historical_cost = _compute_receipt_delta_cost(
@@ -2599,6 +2807,7 @@ class TrajectoryRecorder:
             finally:
                 engine.hegel_step = _wrapped_hegel_step  # type: ignore[method-assign]
 
+        setattr(_wrapped_hegel_step, "_m12_registered_override_id", "m12_trajectory_recorder_hegel_step_v1")
         engine.hegel_step = _wrapped_hegel_step  # type: ignore[method-assign]
         return engine
 
@@ -3212,7 +3421,9 @@ def configure_single_action_engine(
     engine.allowed_actions = frozenset({act})
     if act != "Specialize":
         engine._m12_local_expressions_disabled = True  # type: ignore[attr-defined]
-        engine._propose_local_expressions = lambda *args, **kwargs: []  # type: ignore[method-assign]
+        disabled_fn = lambda *args, **kwargs: []  # noqa: E731
+        setattr(disabled_fn, "_m12_registered_override_id", "m12_single_action_local_expressions_disabled")
+        engine._propose_local_expressions = disabled_fn  # type: ignore[method-assign]
     else:
         engine._m12_local_expressions_disabled = False  # type: ignore[attr-defined]
     return engine

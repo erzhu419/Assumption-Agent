@@ -1,0 +1,2726 @@
+{
+  "current_tree": {
+    "core_file_sha256": {
+      "src/hegel_machine/cognition/m11_contracts.py": "3e7915540732ca1ad6bab914964dd3c1e1e967415de8d87be36ce3671d3de4f0",
+      "src/hegel_machine/cognition/m11_dialectical_engine.py": "6b7066d106a2ee95ef266088d6117f0531bf21e00a15994c20dbbe72d99439eb",
+      "src/hegel_machine/cognition/m11_live_llm_bridge.py": "4d32cb754a5bae1fb0fd355632c3e68ca5af0078d3c80011aa3b873af2063b9c",
+      "src/hegel_machine/cognition/m11_revision_blanket.py": "785fd71c70cf90f14787df79123b4e9181575175691896262e7b5ef1ddcdf016",
+      "src/hegel_machine/cognition/m11_theory_state.py": "675ee94e3cb5f73e3ed515b247698803427264515f5b3b1445fd22706f9d4591",
+      "src/hegel_machine/cognition/m12_replay_kernel.py": "2d0da76d3f73867507612ff94e392b72fa0f81ca5457bf94c541b04aa6987232",
+      "src/hegel_machine/cognition/m12_revision_policy.py": "354539537bd7a8673716d524cb50836e2cdf2f44ae3cc8e62ecce4f15c37fb7b"
+    },
+    "core_tree_digest": "2b6cddc9f022ce190255bd6c14ef678e754e7d2eb1686411e3aa3cc4f802515e",
+    "dirty_src_or_scripts": [
+      " M \"Hegel Machine/src/hegel_machine/cognition/m11_contracts.py\"",
+      " M \"Hegel Machine/src/hegel_machine/cognition/m11_dialectical_engine.py\"",
+      " M \"Hegel Machine/src/hegel_machine/cognition/m11_live_llm_bridge.py\"",
+      " M \"Hegel Machine/src/hegel_machine/cognition/m11_revision_blanket.py\"",
+      " M \"Hegel Machine/src/hegel_machine/cognition/m11_theory_state.py\"",
+      " M \"Hegel Machine/src/hegel_machine/cognition/m12_replay_kernel.py\"",
+      " M \"Hegel Machine/src/hegel_machine/cognition/m12_revision_policy.py\"",
+      "?? \"Hegel Machine/scripts/generate_u2_4_errata_and_u3_0_forensics.py\"",
+      "?? \"Hegel Machine/scripts/run_u3_recursive_coevolution.py\""
+    ],
+    "g1_detected": true,
+    "git_head": "6f172aedd0952f4e09c018168fb33f52a6278ebf"
+  },
+  "engine_factory": "run_u2_4_retrospective_dialectics.make_u24_engine(arm, concept_proposal_mode='open_dialectical')",
+  "entry_point": "SealedReplayProposer as DialecticalRevisionEngine.external_proposer -> hegel_step()",
+  "honesty_caveats": [
+    "Replayed proposals are the verbatim sealed GPT patches rebased onto the replayed theory hash. Once the replayed trajectory diverges from the sealed one, later proposals were conditioned on a different (sealed) state; post-divergence episode metrics are NOT an estimate of live behaviour.",
+    "`error_class_heuristic` is a regex over exception messages; the raw message is always reported.",
+    "Non-ok sealed calls (e.g. 'interrupted', no patches) are dropped so the same recorded proposal that the live run consumed is replayed."
+  ],
+  "instrumentation_note": "Instance-level observational wrappers on _apply_external_patch / _validate_external_delta / evaluate_candidate; they re-raise unchanged and never alter return values. The step winner is recomputed as min(gate-passed, key=engine._winner_key) and cross-checked against the reported chosen_action (max_active_queries=0, so no query re-evaluation occurs).",
+  "live_llm_calls": 0,
+  "replay_mode": "require",
+  "runs": {
+    "anchor_pre_G1": {
+      "code_identity": {
+        "core_file_sha256": {
+          "src/hegel_machine/cognition/m11_contracts.py": "e0202773182362819df02dab4981adff0e4a3506b8173b60b3593df01c912e8f",
+          "src/hegel_machine/cognition/m11_dialectical_engine.py": "22cba8a084dd5107251561bb351fd4a40cf9dbaa0f1349ae87634b9481c3afcc",
+          "src/hegel_machine/cognition/m11_live_llm_bridge.py": "ff7adfeb2759674635010ac900ac0e498992afa42d1b84758ed1cde981138206",
+          "src/hegel_machine/cognition/m11_revision_blanket.py": "1daa214d6fa164df036862b1c19d076622a71a5bbccfc3833ee286e66f8208a9",
+          "src/hegel_machine/cognition/m11_theory_state.py": "87252c125ccccae6d6615115553826e0cc57355f4f5cf12a62910240a5c0780c",
+          "src/hegel_machine/cognition/m12_replay_kernel.py": "03aa196e02da24daa9b725e6d22b496ee69d20349088e7f5e7f61622f5336049",
+          "src/hegel_machine/cognition/m12_revision_policy.py": "d1ef74e3e6cfd6bfcc0ba8a2a14dde5c58f41b35ec2520bc18aed1c22789dca5"
+        },
+        "core_tree_digest": "2b3d717b230db0c1d9b325c27c05d6928e1384e8c3d1dba1a2754bd4c44e30da",
+        "git_commit": "6f172aedd0952f4e09c018168fb33f52a6278ebf"
+      },
+      "label": "anchor_6f172aedd_pre_G1",
+      "status": "completed",
+      "targets": [
+        {
+          "all_recorded_bases_exact_before_focus": true,
+          "arm": "C_Explicit_Cascade",
+          "cell": "gpt62_sol_high",
+          "concept_mint_provenance_v2_replayed": null,
+          "episode_fidelity_vs_sealed": {
+            "active_concept_count": {
+              "match": true,
+              "replayed": 2,
+              "sealed": 2
+            },
+            "historical_retention": {
+              "match": true,
+              "replayed": 1.0,
+              "sealed": 1.0
+            },
+            "max_concept_version": {
+              "match": true,
+              "replayed": 1,
+              "sealed": 1
+            },
+            "normalized_probe_loss": {
+              "match": true,
+              "replayed": 1.699511,
+              "sealed": 1.699511
+            },
+            "novel_ood_pass_rate": {
+              "match": true,
+              "replayed": 0.0,
+              "sealed": 0.0
+            }
+          },
+          "episode_metrics_replayed": {
+            "active_concept_count": 2,
+            "historical_retention": 1.0,
+            "max_concept_version": 1,
+            "normalized_probe_loss": 1.699511,
+            "novel_ood_pass_rate": 0.0
+          },
+          "episode_metrics_sealed": {
+            "active_concept_count": 2,
+            "historical_retention": 1.0,
+            "max_concept_version": 1,
+            "normalized_probe_loss": 1.699511,
+            "novel_ood_pass_rate": 0.0
+          },
+          "focus_description": "Step 6 (call c0008): same-ID InventOperator `c_01` upgrade (body_ir p0*(1-exp(-p1*__a0))*exp(-p2*__a0)) plus three ordinary Generalize candidates.",
+          "focus_steps": [
+            6
+          ],
+          "focus_summary": [
+            {
+              "chosen_action": "Generalize",
+              "patches": [
+                {
+                  "compiled_and_fit": false,
+                  "concept_id": null,
+                  "domain": "dom_0",
+                  "error": "Symbolic expression could not be fitted over its declared parameter bounds",
+                  "error_class_heuristic": "fit:joint_or_symbolic_fit_failed",
+                  "n_candidates_built": null,
+                  "operation": "Generalize",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "won_step": false
+                },
+                {
+                  "compiled_and_fit": false,
+                  "concept_id": null,
+                  "domain": "dom_0",
+                  "error": "Symbolic expression could not be fitted over its declared parameter bounds",
+                  "error_class_heuristic": "fit:joint_or_symbolic_fit_failed",
+                  "n_candidates_built": null,
+                  "operation": "Generalize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "won_step": false
+                },
+                {
+                  "compiled_and_fit": true,
+                  "concept_id": null,
+                  "domain": "dom_0",
+                  "error": null,
+                  "error_class_heuristic": null,
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 2,
+                  "won_step": true
+                },
+                {
+                  "compiled_and_fit": false,
+                  "concept_id": "c_01",
+                  "domain": "dom_0",
+                  "error": "Parameter 'p2'=1.0 violates bounds (0.0, 0.3) on 'c_01'",
+                  "error_class_heuristic": "compile:concept_parameter_value_violates_declared_bounds",
+                  "n_candidates_built": null,
+                  "operation": "InventOperator",
+                  "passed_gate": false,
+                  "patch_index": 3,
+                  "won_step": false
+                }
+              ],
+              "sealed_chosen_action": "Generalize",
+              "step_index": 6
+            }
+          ],
+          "g1_detected_in_code_tree": false,
+          "non_ok_calls_dropped_from_replay": [
+            {
+              "call_seq": 6,
+              "evidence_id": "u24live_16_obs_05",
+              "status": "interrupted"
+            }
+          ],
+          "pre_focus_trajectory_matches_sealed_actions": true,
+          "replay_callback_id": "u2_3_sealed_replay:u24live_16__C_Explicit_Cascade:fa59dd697c188b3e",
+          "replayed_chosen_actions": [
+            "LocalRefit",
+            "Generalize",
+            "Unify",
+            "Unify",
+            "Generalize",
+            "Unify",
+            "Generalize"
+          ],
+          "review_refs": [
+            "02a P0-01B (sealed c0008.json)",
+            "04 ruling G1 same-ID normalization"
+          ],
+          "sealed_chosen_actions": [
+            "LocalRefit",
+            "Generalize",
+            "Unify",
+            "Unify",
+            "Generalize",
+            "Unify",
+            "Generalize"
+          ],
+          "steps": [
+            {
+              "active_concepts_after": [],
+              "chosen_action": "LocalRefit",
+              "contradiction_resolved": true,
+              "domain": "dom_0",
+              "final_rmse": 0.017759,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 1,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.036428,
+                      "objective_score": 38.123,
+                      "primary_node_id": "ext_dom_0_2",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "A * c_0",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.017759,
+                      "objective_score": 23.297871,
+                      "primary_node_id": "ext_dom_0_3",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_0 + c0",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.000301,
+                      "objective_score": 21.251809,
+                      "primary_node_id": "ext_dom_0_4",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 2,
+                  "proposed_expression": "A * (1 - exp(-k1 * c_0))",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "LocalRefit",
+              "step_index": 0,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "LocalRefit",
+                "external": false,
+                "primary_node_id": "mid_dom_0_1"
+              }
+            },
+            {
+              "active_concepts_after": [],
+              "chosen_action": "Generalize",
+              "contradiction_resolved": true,
+              "domain": "dom_0",
+              "final_rmse": 0.00081,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 2,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.007015,
+                      "new_rmse": 0.00081,
+                      "objective_score": 18.498478,
+                      "primary_node_id": "ext_dom_0_12",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "A * (1 - exp(-k * c_0))",
+                  "target_node_ids": [
+                    "mid_dom_0_1"
+                  ],
+                  "won_step": true
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.006893,
+                      "new_rmse": 0.00066,
+                      "objective_score": 24.242736,
+                      "primary_node_id": "ext_dom_0_13",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "B + A * (1 - exp(-k * c_0))",
+                  "target_node_ids": [
+                    "mid_dom_0_1"
+                  ],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Generalize",
+              "step_index": 1,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Generalize",
+                "external": true,
+                "primary_node_id": "ext_dom_0_12"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * (1 - exp(-p1 * __a0))"
+              ],
+              "chosen_action": "Unify",
+              "contradiction_resolved": true,
+              "domain": "dom_1",
+              "final_rmse": 0.00134,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 3,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Unify",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.008273,
+                      "new_rmse": 0.00134,
+                      "objective_score": 33.271651,
+                      "primary_node_id": "unify_dom_1_21",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_1",
+                  "n_candidates_built": 1,
+                  "operation": "Unify",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": null,
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "InventOperator",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.008273,
+                      "new_rmse": 0.044153,
+                      "objective_score": 88.284873,
+                      "primary_node_id": "ext_c_dom_1_22",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": "c_exp_rise",
+                  "delta_validation_passed": 1,
+                  "domain": "dom_1",
+                  "n_candidates_built": 1,
+                  "operation": "InventOperator",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_exp_rise(k * s_1)",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Unify",
+              "step_index": 2,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Unify",
+                "external": false,
+                "primary_node_id": "lift_inst_dom_1_19"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * (1 - exp(-p1 * __a0))"
+              ],
+              "chosen_action": "Unify",
+              "contradiction_resolved": true,
+              "domain": "dom_2",
+              "final_rmse": 0.001239,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 4,
+              "recorded_patches": [
+                {
+                  "candidates": [],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_2",
+                  "n_candidates_built": 0,
+                  "operation": "Unify",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "proposed_expression": null,
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Unify",
+              "step_index": 3,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Unify",
+                "external": false,
+                "primary_node_id": "inst_dom_2_27"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * (1 - exp(-p1 * __a0))"
+              ],
+              "chosen_action": "Generalize",
+              "contradiction_resolved": true,
+              "domain": "dom_2",
+              "final_rmse": 0.000844,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 5,
+              "recorded_patches": [
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_2",
+                  "error": "Symbolic expression could not be fitted over its declared parameter bounds",
+                  "error_class_heuristic": "fit:joint_or_symbolic_fit_failed",
+                  "error_type": "ValueError",
+                  "operation": "Generalize",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "proposed_expression": "A * c_01(h_0) / (1 + k * h_1)",
+                  "target_node_ids": [
+                    "inst_dom_2_27"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.010404,
+                      "new_rmse": 0.000844,
+                      "objective_score": 55.51147,
+                      "primary_node_id": "ext_dom_2_35",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_2",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * (1 - exp(-b * h_0)) / (1 + k * h_1)",
+                  "target_node_ids": [
+                    "inst_dom_2_27"
+                  ],
+                  "won_step": true
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Generalize",
+              "step_index": 4,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Generalize",
+                "external": true,
+                "primary_node_id": "ext_dom_2_35"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * (1 - exp(-p1 * __a0))",
+                "c_02@v1:p0 * (1 - exp(-p1 * __a0)) / (1 + p2 * __a1)"
+              ],
+              "chosen_action": "Unify",
+              "contradiction_resolved": true,
+              "domain": "dom_3",
+              "final_rmse": 0.001188,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 7,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Unify",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.009963,
+                      "new_rmse": 0.001188,
+                      "objective_score": 73.846437,
+                      "primary_node_id": "unify_dom_3_43",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_3",
+                  "n_candidates_built": 1,
+                  "operation": "Unify",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": null,
+                  "target_node_ids": [
+                    "ext_dom_2_35"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "InventOperator",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.009963,
+                      "new_rmse": 0.043702,
+                      "objective_score": 88.823269,
+                      "primary_node_id": "ext_c_dom_3_44",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": "c_attenuated_sat",
+                  "delta_validation_passed": 1,
+                  "domain": "dom_3",
+                  "n_candidates_built": 1,
+                  "operation": "InventOperator",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_attenuated_sat(n_q, k * n_r)",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Unify",
+              "step_index": 5,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Unify",
+                "external": false,
+                "primary_node_id": "lift_inst_dom_3_41"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * (1 - exp(-p1 * __a0))",
+                "c_02@v1:p0 * (1 - exp(-p1 * __a0)) / (1 + p2 * __a1)"
+              ],
+              "chosen_action": "Generalize",
+              "contradiction_resolved": true,
+              "domain": "dom_0",
+              "final_rmse": 0.000999,
+              "is_focus_step": true,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 8,
+              "recorded_patches": [
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_0",
+                  "error": "Symbolic expression could not be fitted over its declared parameter bounds",
+                  "error_class_heuristic": "fit:joint_or_symbolic_fit_failed",
+                  "error_type": "ValueError",
+                  "operation": "Generalize",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "proposed_expression": "c_01(c_0) / (1 + k1 * c_0**2)",
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_0",
+                  "error": "Symbolic expression could not be fitted over its declared parameter bounds",
+                  "error_class_heuristic": "fit:joint_or_symbolic_fit_failed",
+                  "error_type": "ValueError",
+                  "operation": "Generalize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_02(k1 * c_0, k2 * c_0)",
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.009301,
+                      "new_rmse": 0.000999,
+                      "objective_score": 91.818282,
+                      "primary_node_id": "ext_dom_0_45",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 2,
+                  "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": true
+                },
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": "c_01",
+                  "domain": "dom_0",
+                  "error": "Parameter 'p2'=1.0 violates bounds (0.0, 0.3) on 'c_01'",
+                  "error_class_heuristic": "compile:concept_parameter_value_violates_declared_bounds",
+                  "error_type": "ValueError",
+                  "operation": "InventOperator",
+                  "passed_gate": false,
+                  "patch_index": 3,
+                  "proposed_expression": "c_01(c_0)",
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Generalize",
+              "step_index": 6,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Generalize",
+                "external": true,
+                "primary_node_id": "ext_dom_0_45"
+              }
+            }
+          ],
+          "target_id": "T1_u24live_16_C_step6_same_id_c01_upgrade",
+          "worker_modules_verified_within_code_root": [
+            "m11_dialectical_engine",
+            "m11_theory_state",
+            "run_u2_4_retrospective_dialectics"
+          ],
+          "world_id": "u24live_16"
+        },
+        {
+          "all_recorded_bases_exact_before_focus": true,
+          "arm": "B_Corrected_DynamicLibrary",
+          "cell": "gpt6_astra_high",
+          "concept_mint_provenance_v2_replayed": null,
+          "episode_fidelity_vs_sealed": {
+            "active_concept_count": {
+              "match": true,
+              "replayed": 1,
+              "sealed": 1
+            },
+            "historical_retention": {
+              "match": true,
+              "replayed": 1.0,
+              "sealed": 1.0
+            },
+            "max_concept_version": {
+              "match": true,
+              "replayed": 1,
+              "sealed": 1
+            },
+            "normalized_probe_loss": {
+              "match": true,
+              "replayed": 7.587525,
+              "sealed": 7.587525
+            },
+            "novel_ood_pass_rate": {
+              "match": true,
+              "replayed": 0.0,
+              "sealed": 0.0
+            }
+          },
+          "episode_metrics_replayed": {
+            "active_concept_count": 1,
+            "historical_retention": 1.0,
+            "max_concept_version": 1,
+            "normalized_probe_loss": 7.587525,
+            "novel_ood_pass_rate": 0.0
+          },
+          "episode_metrics_sealed": {
+            "active_concept_count": 1,
+            "historical_retention": 1.0,
+            "max_concept_version": 1,
+            "normalized_probe_loss": 7.587525,
+            "novel_ood_pass_rate": 0.0
+          },
+          "focus_description": "Step 2 (call c0003): ordinary Specialize `(A + B*k_b) * c_01(k_a)` on dom_2; Step 3 (call c0004): historical `domain=\"dom_2\"` InventOperator `c_modulated` + dependent dom_3 Specialize `A * c_modulated(d_n, d_l)`.",
+          "focus_steps": [
+            2,
+            3
+          ],
+          "focus_summary": [
+            {
+              "chosen_action": "NoChange",
+              "patches": [
+                {
+                  "compiled_and_fit": false,
+                  "concept_id": null,
+                  "domain": "dom_2",
+                  "error": "Disallowed or unknown concept call 'c_01' in basis term '(A + B * k_b) * c_01(k_a)'",
+                  "error_class_heuristic": "compile:concept_registry_or_unknown_concept",
+                  "n_candidates_built": null,
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "won_step": false
+                },
+                {
+                  "compiled_and_fit": false,
+                  "concept_id": null,
+                  "domain": "dom_2",
+                  "error": "Disallowed or unknown concept call 'c_01' in basis term '(A + B * k_b) * c_01(k_a) + c0'",
+                  "error_class_heuristic": "compile:concept_registry_or_unknown_concept",
+                  "n_candidates_built": null,
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "won_step": false
+                }
+              ],
+              "sealed_chosen_action": "NoChange",
+              "step_index": 2
+            },
+            {
+              "chosen_action": "Specialize",
+              "patches": [
+                {
+                  "compiled_and_fit": false,
+                  "concept_id": "c_modulated",
+                  "domain": "dom_2",
+                  "error": "Patch domain differs from the observation",
+                  "error_class_heuristic": "compile:historical_domain_rejected",
+                  "n_candidates_built": null,
+                  "operation": "InventOperator",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "won_step": false
+                },
+                {
+                  "compiled_and_fit": false,
+                  "concept_id": null,
+                  "domain": "dom_3",
+                  "error": "Disallowed or unknown concept call 'c_modulated' in basis term 'A * c_modulated(d_n, d_l)'",
+                  "error_class_heuristic": "compile:concept_registry_or_unknown_concept",
+                  "n_candidates_built": null,
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "won_step": false
+                }
+              ],
+              "sealed_chosen_action": "Specialize",
+              "step_index": 3
+            }
+          ],
+          "g1_detected_in_code_tree": false,
+          "non_ok_calls_dropped_from_replay": [],
+          "pre_focus_trajectory_matches_sealed_actions": true,
+          "replay_callback_id": "u2_3_sealed_replay:u24live_08__B_Corrected_DynamicLibrary:60b04428aabcab3e",
+          "replayed_chosen_actions": [
+            "Specialize",
+            "Unify",
+            "NoChange",
+            "Specialize",
+            "Specialize"
+          ],
+          "review_refs": [
+            "02a P0-01A (sealed c0003.json)",
+            "02a Q2.3 (sealed c0004.json)",
+            "04 ruling G1 registry wiring + historical domain revision"
+          ],
+          "sealed_chosen_actions": [
+            "Specialize",
+            "Unify",
+            "NoChange",
+            "Specialize",
+            "Specialize"
+          ],
+          "steps": [
+            {
+              "active_concepts_after": [],
+              "chosen_action": "Specialize",
+              "contradiction_resolved": true,
+              "domain": "dom_0",
+              "final_rmse": 0.001699,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 1,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.001699,
+                      "objective_score": 25.552088,
+                      "primary_node_id": "ext_dom_0_2",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "A * v_a / sqrt(1 + k1 * v_a**2)",
+                  "target_node_ids": [],
+                  "won_step": true
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.001684,
+                      "objective_score": 31.028642,
+                      "primary_node_id": "ext_dom_0_3",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * v_a / sqrt(1 + k1 * v_a**2) + c0",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Specialize",
+              "step_index": 0,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Specialize",
+                "external": true,
+                "primary_node_id": "ext_dom_0_2"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * __a0 / sqrt(1 + p1 * __a0 ** 2)"
+              ],
+              "chosen_action": "Unify",
+              "contradiction_resolved": true,
+              "domain": "dom_1",
+              "final_rmse": 0.001827,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 2,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Unify",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.042486,
+                      "new_rmse": 0.001827,
+                      "objective_score": 44.506017,
+                      "primary_node_id": "unify_dom_1_7",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_1",
+                  "n_candidates_built": 1,
+                  "operation": "Unify",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": null,
+                  "target_node_ids": [
+                    "ext_dom_0_2"
+                  ],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Unify",
+              "step_index": 1,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Unify",
+                "external": false,
+                "primary_node_id": "lift_inst_dom_1_5"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * __a0 / sqrt(1 + p1 * __a0 ** 2)"
+              ],
+              "chosen_action": "NoChange",
+              "contradiction_resolved": false,
+              "domain": "dom_2",
+              "final_rmse": null,
+              "is_focus_step": true,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 3,
+              "recorded_patches": [
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_2",
+                  "error": "Disallowed or unknown concept call 'c_01' in basis term '(A + B * k_b) * c_01(k_a)'",
+                  "error_class_heuristic": "compile:concept_registry_or_unknown_concept",
+                  "error_type": "ValueError",
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "proposed_expression": "(A + B * k_b) * c_01(k_a)",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_2",
+                  "error": "Disallowed or unknown concept call 'c_01' in basis term '(A + B * k_b) * c_01(k_a) + c0'",
+                  "error_class_heuristic": "compile:concept_registry_or_unknown_concept",
+                  "error_type": "ValueError",
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "proposed_expression": "(A + B * k_b) * c_01(k_a) + c0",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "NoChange",
+              "step_index": 2,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": null
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * __a0 / sqrt(1 + p1 * __a0 ** 2)"
+              ],
+              "chosen_action": "Specialize",
+              "contradiction_resolved": true,
+              "domain": "dom_3",
+              "final_rmse": 0.008025,
+              "is_focus_step": true,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 4,
+              "recorded_patches": [
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": "c_modulated",
+                  "domain": "dom_2",
+                  "error": "Patch domain differs from the observation",
+                  "error_class_heuristic": "compile:historical_domain_rejected",
+                  "error_type": "ValueError",
+                  "operation": "InventOperator",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "proposed_expression": "A * c_modulated(k_a, k_b)",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_3",
+                  "error": "Disallowed or unknown concept call 'c_modulated' in basis term 'A * c_modulated(d_n, d_l)'",
+                  "error_class_heuristic": "compile:concept_registry_or_unknown_concept",
+                  "error_type": "ValueError",
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_modulated(d_n, d_l)",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Specialize",
+              "step_index": 3,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Specialize",
+                "external": false,
+                "primary_node_id": "expr_dom_3_9"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * __a0 / sqrt(1 + p1 * __a0 ** 2)"
+              ],
+              "chosen_action": "Specialize",
+              "contradiction_resolved": true,
+              "domain": "dom_4",
+              "final_rmse": 0.0,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 5,
+              "recorded_patches": [
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_4",
+                  "error": "Symbolic expression could not be fitted over its declared parameter bounds",
+                  "error_class_heuristic": "fit:joint_or_symbolic_fit_failed",
+                  "error_type": "ValueError",
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "proposed_expression": "A * c_01(m_0) / (1 + B * m_1)",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_4",
+                  "error": "Symbolic expression could not be fitted over its declared parameter bounds",
+                  "error_class_heuristic": "fit:joint_or_symbolic_fit_failed",
+                  "error_type": "ValueError",
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_01(m_0) / (1 + B * m_1) + c0",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": "c_sat_gain",
+                  "domain": "dom_2",
+                  "error": "Patch domain differs from the observation",
+                  "error_class_heuristic": "compile:historical_domain_rejected",
+                  "error_type": "ValueError",
+                  "operation": "InventOperator",
+                  "passed_gate": false,
+                  "patch_index": 2,
+                  "proposed_expression": "A * c_sat_gain(k_a, k_b)",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": null,
+              "report_requested_operation": null,
+              "sealed_chosen_action": "Specialize",
+              "step_index": 4,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Specialize",
+                "external": false,
+                "primary_node_id": "expr_dom_4_11"
+              }
+            }
+          ],
+          "target_id": "T2_u24live_08_B_step2_3_c01_call_and_historical_dom2",
+          "worker_modules_verified_within_code_root": [
+            "m11_dialectical_engine",
+            "m11_theory_state",
+            "run_u2_4_retrospective_dialectics"
+          ],
+          "world_id": "u24live_08"
+        }
+      ]
+    },
+    "current_post_G1": {
+      "code_identity": {
+        "core_file_sha256": {
+          "src/hegel_machine/cognition/m11_contracts.py": "3e7915540732ca1ad6bab914964dd3c1e1e967415de8d87be36ce3671d3de4f0",
+          "src/hegel_machine/cognition/m11_dialectical_engine.py": "6b7066d106a2ee95ef266088d6117f0531bf21e00a15994c20dbbe72d99439eb",
+          "src/hegel_machine/cognition/m11_live_llm_bridge.py": "4d32cb754a5bae1fb0fd355632c3e68ca5af0078d3c80011aa3b873af2063b9c",
+          "src/hegel_machine/cognition/m11_revision_blanket.py": "785fd71c70cf90f14787df79123b4e9181575175691896262e7b5ef1ddcdf016",
+          "src/hegel_machine/cognition/m11_theory_state.py": "675ee94e3cb5f73e3ed515b247698803427264515f5b3b1445fd22706f9d4591",
+          "src/hegel_machine/cognition/m12_replay_kernel.py": "2d0da76d3f73867507612ff94e392b72fa0f81ca5457bf94c541b04aa6987232",
+          "src/hegel_machine/cognition/m12_revision_policy.py": "354539537bd7a8673716d524cb50836e2cdf2f44ae3cc8e62ecce4f15c37fb7b"
+        },
+        "core_tree_digest": "2b6cddc9f022ce190255bd6c14ef678e754e7d2eb1686411e3aa3cc4f802515e",
+        "dirty_src_or_scripts": [
+          " M \"Hegel Machine/src/hegel_machine/cognition/m11_contracts.py\"",
+          " M \"Hegel Machine/src/hegel_machine/cognition/m11_dialectical_engine.py\"",
+          " M \"Hegel Machine/src/hegel_machine/cognition/m11_live_llm_bridge.py\"",
+          " M \"Hegel Machine/src/hegel_machine/cognition/m11_revision_blanket.py\"",
+          " M \"Hegel Machine/src/hegel_machine/cognition/m11_theory_state.py\"",
+          " M \"Hegel Machine/src/hegel_machine/cognition/m12_replay_kernel.py\"",
+          " M \"Hegel Machine/src/hegel_machine/cognition/m12_revision_policy.py\"",
+          "?? \"Hegel Machine/scripts/generate_u2_4_errata_and_u3_0_forensics.py\"",
+          "?? \"Hegel Machine/scripts/run_u3_recursive_coevolution.py\""
+        ],
+        "git_head": "6f172aedd0952f4e09c018168fb33f52a6278ebf"
+      },
+      "label": "current_tree_post_G1",
+      "status": "completed",
+      "targets": [
+        {
+          "all_recorded_bases_exact_before_focus": false,
+          "arm": "C_Explicit_Cascade",
+          "cell": "gpt62_sol_high",
+          "concept_mint_provenance_v2_replayed": {
+            "by_concept": {
+              "c_01": "host_minted"
+            },
+            "host_minted_concepts": [
+              "c_01"
+            ],
+            "proposer_minted_concepts": [],
+            "unknown_legacy_concepts": []
+          },
+          "episode_fidelity_vs_sealed": {
+            "active_concept_count": {
+              "match": false,
+              "replayed": 1,
+              "sealed": 2
+            },
+            "historical_retention": {
+              "match": true,
+              "replayed": 1.0,
+              "sealed": 1.0
+            },
+            "max_concept_version": {
+              "match": false,
+              "replayed": 2,
+              "sealed": 1
+            },
+            "normalized_probe_loss": {
+              "match": false,
+              "replayed": 3.336583,
+              "sealed": 1.699511
+            },
+            "novel_ood_pass_rate": {
+              "match": false,
+              "replayed": 0.666667,
+              "sealed": 0.0
+            }
+          },
+          "episode_metrics_replayed": {
+            "active_concept_count": 1,
+            "historical_retention": 1.0,
+            "max_concept_version": 2,
+            "normalized_probe_loss": 3.336583,
+            "novel_ood_pass_rate": 0.666667
+          },
+          "episode_metrics_sealed": {
+            "active_concept_count": 2,
+            "historical_retention": 1.0,
+            "max_concept_version": 1,
+            "normalized_probe_loss": 1.699511,
+            "novel_ood_pass_rate": 0.0
+          },
+          "focus_description": "Step 6 (call c0008): same-ID InventOperator `c_01` upgrade (body_ir p0*(1-exp(-p1*__a0))*exp(-p2*__a0)) plus three ordinary Generalize candidates.",
+          "focus_steps": [
+            6
+          ],
+          "focus_summary": [
+            {
+              "chosen_action": "Generalize",
+              "patches": [
+                {
+                  "compiled_and_fit": true,
+                  "concept_id": null,
+                  "domain": "dom_0",
+                  "error": null,
+                  "error_class_heuristic": null,
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "won_step": false
+                },
+                {
+                  "compiled_and_fit": false,
+                  "concept_id": null,
+                  "domain": "dom_0",
+                  "error": "Symbolic expression could not be fitted over its declared parameter bounds",
+                  "error_class_heuristic": "fit:joint_or_symbolic_fit_failed",
+                  "n_candidates_built": null,
+                  "operation": "Generalize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "won_step": false
+                },
+                {
+                  "compiled_and_fit": true,
+                  "concept_id": null,
+                  "domain": "dom_0",
+                  "error": null,
+                  "error_class_heuristic": null,
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 2,
+                  "won_step": false
+                },
+                {
+                  "compiled_and_fit": true,
+                  "concept_id": "c_01",
+                  "domain": "dom_0",
+                  "error": null,
+                  "error_class_heuristic": null,
+                  "n_candidates_built": 1,
+                  "operation": "InventOperator",
+                  "passed_gate": true,
+                  "patch_index": 3,
+                  "won_step": true
+                }
+              ],
+              "sealed_chosen_action": "Generalize",
+              "step_index": 6
+            }
+          ],
+          "g1_detected_in_code_tree": true,
+          "non_ok_calls_dropped_from_replay": [
+            {
+              "call_seq": 6,
+              "evidence_id": "u24live_16_obs_05",
+              "status": "interrupted"
+            }
+          ],
+          "pre_focus_trajectory_matches_sealed_actions": false,
+          "replay_callback_id": "u2_3_sealed_replay:u24live_16__C_Explicit_Cascade:fa59dd697c188b3e",
+          "replayed_chosen_actions": [
+            "LocalRefit",
+            "Generalize",
+            "Unify",
+            "Unify",
+            "Generalize",
+            "Specialize",
+            "Generalize"
+          ],
+          "review_refs": [
+            "02a P0-01B (sealed c0008.json)",
+            "04 ruling G1 same-ID normalization"
+          ],
+          "sealed_chosen_actions": [
+            "LocalRefit",
+            "Generalize",
+            "Unify",
+            "Unify",
+            "Generalize",
+            "Unify",
+            "Generalize"
+          ],
+          "steps": [
+            {
+              "active_concepts_after": [],
+              "chosen_action": "LocalRefit",
+              "contradiction_resolved": true,
+              "domain": "dom_0",
+              "final_rmse": 0.017759,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 1,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "effective_operation": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.036428,
+                      "objective_score": 38.123,
+                      "primary_node_id": "ext_dom_0_2",
+                      "requested_operation": "Specialize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "A * c_0",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "effective_operation": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.017759,
+                      "objective_score": 23.297871,
+                      "primary_node_id": "ext_dom_0_3",
+                      "requested_operation": "Specialize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_0 + c0",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "effective_operation": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.000301,
+                      "objective_score": 21.251809,
+                      "primary_node_id": "ext_dom_0_4",
+                      "requested_operation": "Specialize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 2,
+                  "proposed_expression": "A * (1 - exp(-k1 * c_0))",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "LocalRefit",
+              "report_requested_operation": "LocalRefit",
+              "sealed_chosen_action": "LocalRefit",
+              "step_index": 0,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "LocalRefit",
+                "external": false,
+                "primary_node_id": "mid_dom_0_1"
+              }
+            },
+            {
+              "active_concepts_after": [],
+              "chosen_action": "Generalize",
+              "contradiction_resolved": true,
+              "domain": "dom_0",
+              "final_rmse": 0.00081,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 2,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "effective_operation": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.007015,
+                      "new_rmse": 0.00081,
+                      "objective_score": 18.498478,
+                      "primary_node_id": "ext_dom_0_12",
+                      "requested_operation": "Generalize",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "A * (1 - exp(-k * c_0))",
+                  "target_node_ids": [
+                    "mid_dom_0_1"
+                  ],
+                  "won_step": true
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "effective_operation": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.006893,
+                      "new_rmse": 0.00066,
+                      "objective_score": 24.242736,
+                      "primary_node_id": "ext_dom_0_13",
+                      "requested_operation": "Generalize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "B + A * (1 - exp(-k * c_0))",
+                  "target_node_ids": [
+                    "mid_dom_0_1"
+                  ],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Generalize",
+              "report_requested_operation": "Generalize",
+              "sealed_chosen_action": "Generalize",
+              "step_index": 1,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Generalize",
+                "external": true,
+                "primary_node_id": "ext_dom_0_12"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * (1 - exp(-p1 * __a0))"
+              ],
+              "chosen_action": "Unify",
+              "contradiction_resolved": true,
+              "domain": "dom_1",
+              "final_rmse": 0.00134,
+              "is_focus_step": false,
+              "operation_receipts": [
+                {
+                  "details": {
+                    "effective_operation": "InventOperator",
+                    "requested_operation": "InventOperator"
+                  },
+                  "kind": "external_concept_patch"
+                }
+              ],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 3,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Unify",
+                      "effective_operation": "",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.008273,
+                      "new_rmse": 0.00134,
+                      "objective_score": 33.271651,
+                      "primary_node_id": "unify_dom_1_21",
+                      "requested_operation": "",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_1",
+                  "n_candidates_built": 1,
+                  "operation": "Unify",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": null,
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "InventOperator",
+                      "effective_operation": "InventOperator",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.008273,
+                      "new_rmse": 0.044153,
+                      "objective_score": 88.284873,
+                      "primary_node_id": "ext_c_dom_1_22",
+                      "requested_operation": "InventOperator",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": "c_exp_rise",
+                  "delta_validation_passed": 1,
+                  "domain": "dom_1",
+                  "n_candidates_built": 1,
+                  "operation": "InventOperator",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_exp_rise(k * s_1)",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Unify",
+              "report_requested_operation": "Unify",
+              "sealed_chosen_action": "Unify",
+              "step_index": 2,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Unify",
+                "external": false,
+                "primary_node_id": "lift_inst_dom_1_19"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * (1 - exp(-p1 * __a0))"
+              ],
+              "chosen_action": "Unify",
+              "contradiction_resolved": true,
+              "domain": "dom_2",
+              "final_rmse": 0.001239,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 4,
+              "recorded_patches": [
+                {
+                  "candidates": [],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_2",
+                  "n_candidates_built": 0,
+                  "operation": "Unify",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "proposed_expression": null,
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Unify",
+              "report_requested_operation": "Unify",
+              "sealed_chosen_action": "Unify",
+              "step_index": 3,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Unify",
+                "external": false,
+                "primary_node_id": "inst_dom_2_27"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * (1 - exp(-p1 * __a0))"
+              ],
+              "chosen_action": "Generalize",
+              "contradiction_resolved": true,
+              "domain": "dom_2",
+              "final_rmse": 0.000837,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 5,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "effective_operation": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.010783,
+                      "new_rmse": 0.000837,
+                      "objective_score": 47.642748,
+                      "primary_node_id": "ext_dom_2_35",
+                      "requested_operation": "Generalize",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_2",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "A * c_01(h_0) / (1 + k * h_1)",
+                  "target_node_ids": [
+                    "inst_dom_2_27"
+                  ],
+                  "won_step": true
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "effective_operation": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.010404,
+                      "new_rmse": 0.000844,
+                      "objective_score": 55.51147,
+                      "primary_node_id": "ext_dom_2_36",
+                      "requested_operation": "Generalize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_2",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * (1 - exp(-b * h_0)) / (1 + k * h_1)",
+                  "target_node_ids": [
+                    "inst_dom_2_27"
+                  ],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Generalize",
+              "report_requested_operation": "Generalize",
+              "sealed_chosen_action": "Generalize",
+              "step_index": 4,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Generalize",
+                "external": true,
+                "primary_node_id": "ext_dom_2_35"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * (1 - exp(-p1 * __a0))"
+              ],
+              "chosen_action": "Specialize",
+              "contradiction_resolved": true,
+              "domain": "dom_3",
+              "final_rmse": 0.012916,
+              "is_focus_step": false,
+              "operation_receipts": [
+                {
+                  "details": {
+                    "effective_operation": "InventOperator",
+                    "requested_operation": "InventOperator"
+                  },
+                  "kind": "external_concept_patch"
+                }
+              ],
+              "recorded_base_sha_exact_match": false,
+              "recorded_call_seq": 7,
+              "recorded_patches": [
+                {
+                  "candidates": [],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_3",
+                  "n_candidates_built": 0,
+                  "operation": "Unify",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "proposed_expression": null,
+                  "target_node_ids": [
+                    "ext_dom_2_35"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "InventOperator",
+                      "effective_operation": "InventOperator",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.010252,
+                      "new_rmse": 0.043702,
+                      "objective_score": 80.954547,
+                      "primary_node_id": "ext_c_dom_3_42",
+                      "requested_operation": "InventOperator",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": "c_attenuated_sat",
+                  "delta_validation_passed": 1,
+                  "domain": "dom_3",
+                  "n_candidates_built": 1,
+                  "operation": "InventOperator",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_attenuated_sat(n_q, k * n_r)",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Specialize",
+              "report_requested_operation": "Specialize",
+              "sealed_chosen_action": "Unify",
+              "step_index": 5,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Specialize",
+                "external": false,
+                "primary_node_id": "expr_dom_3_39"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v2:p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)"
+              ],
+              "chosen_action": "Generalize",
+              "contradiction_resolved": true,
+              "domain": "dom_0",
+              "final_rmse": 0.000999,
+              "is_focus_step": true,
+              "operation_receipts": [
+                {
+                  "details": {
+                    "effective_operation": "Generalize",
+                    "requested_operation": "InventOperator"
+                  },
+                  "kind": "external_concept_patch"
+                }
+              ],
+              "recorded_base_sha_exact_match": false,
+              "recorded_call_seq": 8,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "effective_operation": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.034323,
+                      "new_rmse": 0.011716,
+                      "objective_score": 113.18742,
+                      "primary_node_id": "ext_dom_0_43",
+                      "requested_operation": "Generalize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "c_01(c_0) / (1 + k1 * c_0**2)",
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_0",
+                  "error": "Symbolic expression could not be fitted over its declared parameter bounds",
+                  "error_class_heuristic": "fit:joint_or_symbolic_fit_failed",
+                  "error_type": "ValueError",
+                  "operation": "Generalize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_02(k1 * c_0, k2 * c_0)",
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "effective_operation": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.02684,
+                      "new_rmse": 0.000999,
+                      "objective_score": 103.217652,
+                      "primary_node_id": "ext_dom_0_44",
+                      "requested_operation": "Generalize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Generalize",
+                  "passed_gate": true,
+                  "patch_index": 2,
+                  "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Generalize",
+                      "effective_operation": "Generalize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.024608,
+                      "new_rmse": 0.000999,
+                      "objective_score": 89.91063,
+                      "primary_node_id": "ext_dom_0_45",
+                      "requested_operation": "InventOperator",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": "c_01",
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "InventOperator",
+                  "passed_gate": true,
+                  "patch_index": 3,
+                  "proposed_expression": "c_01(c_0)",
+                  "target_node_ids": [
+                    "ext_dom_0_12"
+                  ],
+                  "won_step": true
+                }
+              ],
+              "report_effective_operation": "Generalize",
+              "report_requested_operation": "InventOperator",
+              "sealed_chosen_action": "Generalize",
+              "step_index": 6,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Generalize",
+                "external": true,
+                "primary_node_id": "ext_dom_0_45"
+              }
+            }
+          ],
+          "target_id": "T1_u24live_16_C_step6_same_id_c01_upgrade",
+          "worker_modules_verified_within_code_root": [
+            "m11_dialectical_engine",
+            "m11_theory_state",
+            "run_u2_4_retrospective_dialectics"
+          ],
+          "world_id": "u24live_16"
+        },
+        {
+          "all_recorded_bases_exact_before_focus": true,
+          "arm": "B_Corrected_DynamicLibrary",
+          "cell": "gpt6_astra_high",
+          "concept_mint_provenance_v2_replayed": {
+            "by_concept": {
+              "c_01": "host_minted"
+            },
+            "host_minted_concepts": [
+              "c_01"
+            ],
+            "proposer_minted_concepts": [],
+            "unknown_legacy_concepts": []
+          },
+          "episode_fidelity_vs_sealed": {
+            "active_concept_count": {
+              "match": true,
+              "replayed": 1,
+              "sealed": 1
+            },
+            "historical_retention": {
+              "match": true,
+              "replayed": 1.0,
+              "sealed": 1.0
+            },
+            "max_concept_version": {
+              "match": true,
+              "replayed": 1,
+              "sealed": 1
+            },
+            "normalized_probe_loss": {
+              "match": false,
+              "replayed": 3.335246,
+              "sealed": 7.587525
+            },
+            "novel_ood_pass_rate": {
+              "match": false,
+              "replayed": 0.666667,
+              "sealed": 0.0
+            }
+          },
+          "episode_metrics_replayed": {
+            "active_concept_count": 1,
+            "historical_retention": 1.0,
+            "max_concept_version": 1,
+            "normalized_probe_loss": 3.335246,
+            "novel_ood_pass_rate": 0.666667
+          },
+          "episode_metrics_sealed": {
+            "active_concept_count": 1,
+            "historical_retention": 1.0,
+            "max_concept_version": 1,
+            "normalized_probe_loss": 7.587525,
+            "novel_ood_pass_rate": 0.0
+          },
+          "focus_description": "Step 2 (call c0003): ordinary Specialize `(A + B*k_b) * c_01(k_a)` on dom_2; Step 3 (call c0004): historical `domain=\"dom_2\"` InventOperator `c_modulated` + dependent dom_3 Specialize `A * c_modulated(d_n, d_l)`.",
+          "focus_steps": [
+            2,
+            3
+          ],
+          "focus_summary": [
+            {
+              "chosen_action": "Specialize",
+              "patches": [
+                {
+                  "compiled_and_fit": true,
+                  "concept_id": null,
+                  "domain": "dom_2",
+                  "error": null,
+                  "error_class_heuristic": null,
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "won_step": true
+                },
+                {
+                  "compiled_and_fit": true,
+                  "concept_id": null,
+                  "domain": "dom_2",
+                  "error": null,
+                  "error_class_heuristic": null,
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "won_step": false
+                }
+              ],
+              "sealed_chosen_action": "NoChange",
+              "step_index": 2
+            },
+            {
+              "chosen_action": "Specialize",
+              "patches": [
+                {
+                  "compiled_and_fit": true,
+                  "concept_id": "c_modulated",
+                  "domain": "dom_2",
+                  "error": null,
+                  "error_class_heuristic": null,
+                  "n_candidates_built": 1,
+                  "operation": "InventOperator",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "won_step": false
+                },
+                {
+                  "compiled_and_fit": false,
+                  "concept_id": null,
+                  "domain": "dom_3",
+                  "error": "Disallowed or unknown concept call 'c_modulated' in basis term 'A * c_modulated(d_n, d_l)'",
+                  "error_class_heuristic": "compile:concept_registry_or_unknown_concept",
+                  "n_candidates_built": null,
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "won_step": false
+                }
+              ],
+              "sealed_chosen_action": "Specialize",
+              "step_index": 3
+            }
+          ],
+          "g1_detected_in_code_tree": true,
+          "non_ok_calls_dropped_from_replay": [],
+          "pre_focus_trajectory_matches_sealed_actions": true,
+          "replay_callback_id": "u2_3_sealed_replay:u24live_08__B_Corrected_DynamicLibrary:60b04428aabcab3e",
+          "replayed_chosen_actions": [
+            "Specialize",
+            "Unify",
+            "Specialize",
+            "Specialize",
+            "Specialize"
+          ],
+          "review_refs": [
+            "02a P0-01A (sealed c0003.json)",
+            "02a Q2.3 (sealed c0004.json)",
+            "04 ruling G1 registry wiring + historical domain revision"
+          ],
+          "sealed_chosen_actions": [
+            "Specialize",
+            "Unify",
+            "NoChange",
+            "Specialize",
+            "Specialize"
+          ],
+          "steps": [
+            {
+              "active_concepts_after": [],
+              "chosen_action": "Specialize",
+              "contradiction_resolved": true,
+              "domain": "dom_0",
+              "final_rmse": 0.001699,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 1,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "effective_operation": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.001699,
+                      "objective_score": 25.552088,
+                      "primary_node_id": "ext_dom_0_2",
+                      "requested_operation": "Specialize",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "A * v_a / sqrt(1 + k1 * v_a**2)",
+                  "target_node_ids": [],
+                  "won_step": true
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "effective_operation": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.0,
+                      "new_rmse": 0.001684,
+                      "objective_score": 31.028642,
+                      "primary_node_id": "ext_dom_0_3",
+                      "requested_operation": "Specialize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_0",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * v_a / sqrt(1 + k1 * v_a**2) + c0",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Specialize",
+              "report_requested_operation": "Specialize",
+              "sealed_chosen_action": "Specialize",
+              "step_index": 0,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Specialize",
+                "external": true,
+                "primary_node_id": "ext_dom_0_2"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * __a0 / sqrt(1 + p1 * __a0 ** 2)"
+              ],
+              "chosen_action": "Unify",
+              "contradiction_resolved": true,
+              "domain": "dom_1",
+              "final_rmse": 0.001827,
+              "is_focus_step": false,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 2,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Unify",
+                      "effective_operation": "",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.042486,
+                      "new_rmse": 0.001827,
+                      "objective_score": 44.506017,
+                      "primary_node_id": "unify_dom_1_7",
+                      "requested_operation": "",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_1",
+                  "n_candidates_built": 1,
+                  "operation": "Unify",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": null,
+                  "target_node_ids": [
+                    "ext_dom_0_2"
+                  ],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Unify",
+              "report_requested_operation": "Unify",
+              "sealed_chosen_action": "Unify",
+              "step_index": 1,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Unify",
+                "external": false,
+                "primary_node_id": "lift_inst_dom_1_5"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * __a0 / sqrt(1 + p1 * __a0 ** 2)"
+              ],
+              "chosen_action": "Specialize",
+              "contradiction_resolved": true,
+              "domain": "dom_2",
+              "final_rmse": 0.002083,
+              "is_focus_step": true,
+              "operation_receipts": [],
+              "recorded_base_sha_exact_match": true,
+              "recorded_call_seq": 3,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "effective_operation": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.042997,
+                      "new_rmse": 0.002083,
+                      "objective_score": 58.108637,
+                      "primary_node_id": "ext_dom_2_9",
+                      "requested_operation": "Specialize",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_2",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "(A + B * k_b) * c_01(k_a)",
+                  "target_node_ids": [],
+                  "won_step": true
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "effective_operation": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.042997,
+                      "new_rmse": 0.002077,
+                      "objective_score": 63.599715,
+                      "primary_node_id": "ext_dom_2_10",
+                      "requested_operation": "Specialize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_2",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "(A + B * k_b) * c_01(k_a) + c0",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Specialize",
+              "report_requested_operation": "Specialize",
+              "sealed_chosen_action": "NoChange",
+              "step_index": 2,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Specialize",
+                "external": true,
+                "primary_node_id": "ext_dom_2_9"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * __a0 / sqrt(1 + p1 * __a0 ** 2)"
+              ],
+              "chosen_action": "Specialize",
+              "contradiction_resolved": true,
+              "domain": "dom_3",
+              "final_rmse": 0.008025,
+              "is_focus_step": true,
+              "operation_receipts": [
+                {
+                  "details": {
+                    "effective_operation": "InventOperator",
+                    "requested_operation": "InventOperator"
+                  },
+                  "kind": "external_concept_patch"
+                }
+              ],
+              "recorded_base_sha_exact_match": false,
+              "recorded_call_seq": 4,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "InventOperator",
+                      "effective_operation": "InventOperator",
+                      "gate_passed": false,
+                      "gate_reason": "new_contradiction_unresolved:UNEXPLAINED:inf",
+                      "history_loss": 0.081991,
+                      "new_rmse": null,
+                      "objective_score": 1522.533898,
+                      "primary_node_id": "ext_c_dom_2_13",
+                      "requested_operation": "InventOperator",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": "c_modulated",
+                  "delta_validation_passed": 1,
+                  "domain": "dom_2",
+                  "n_candidates_built": 1,
+                  "operation": "InventOperator",
+                  "passed_gate": false,
+                  "patch_index": 0,
+                  "proposed_expression": "A * c_modulated(k_a, k_b)",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [],
+                  "compiled_and_fit": false,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "domain": "dom_3",
+                  "error": "Disallowed or unknown concept call 'c_modulated' in basis term 'A * c_modulated(d_n, d_l)'",
+                  "error_class_heuristic": "compile:concept_registry_or_unknown_concept",
+                  "error_type": "ValueError",
+                  "operation": "Specialize",
+                  "passed_gate": false,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_modulated(d_n, d_l)",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Specialize",
+              "report_requested_operation": "Specialize",
+              "sealed_chosen_action": "Specialize",
+              "step_index": 3,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Specialize",
+                "external": false,
+                "primary_node_id": "expr_dom_3_12"
+              }
+            },
+            {
+              "active_concepts_after": [
+                "c_01@v1:p0 * __a0 / sqrt(1 + p1 * __a0 ** 2)"
+              ],
+              "chosen_action": "Specialize",
+              "contradiction_resolved": true,
+              "domain": "dom_4",
+              "final_rmse": 0.000788,
+              "is_focus_step": false,
+              "operation_receipts": [
+                {
+                  "details": {
+                    "effective_operation": "InventOperator",
+                    "requested_operation": "InventOperator"
+                  },
+                  "kind": "external_concept_patch"
+                }
+              ],
+              "recorded_base_sha_exact_match": false,
+              "recorded_call_seq": 5,
+              "recorded_patches": [
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "effective_operation": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.068393,
+                      "new_rmse": 0.000788,
+                      "objective_score": 117.796807,
+                      "primary_node_id": "ext_dom_4_17",
+                      "requested_operation": "Specialize",
+                      "won": true
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_4",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 0,
+                  "proposed_expression": "A * c_01(m_0) / (1 + B * m_1)",
+                  "target_node_ids": [],
+                  "won_step": true
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "Specialize",
+                      "effective_operation": "Specialize",
+                      "gate_passed": true,
+                      "gate_reason": "ok",
+                      "history_loss": 0.068393,
+                      "new_rmse": 0.000756,
+                      "objective_score": 123.295316,
+                      "primary_node_id": "ext_dom_4_18",
+                      "requested_operation": "Specialize",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": null,
+                  "delta_validation_passed": 1,
+                  "domain": "dom_4",
+                  "n_candidates_built": 1,
+                  "operation": "Specialize",
+                  "passed_gate": true,
+                  "patch_index": 1,
+                  "proposed_expression": "A * c_01(m_0) / (1 + B * m_1) + c0",
+                  "target_node_ids": [],
+                  "won_step": false
+                },
+                {
+                  "candidates": [
+                    {
+                      "action": "InventOperator",
+                      "effective_operation": "InventOperator",
+                      "gate_passed": false,
+                      "gate_reason": "new_contradiction_unresolved:UNEXPLAINED:inf",
+                      "history_loss": 0.097971,
+                      "new_rmse": null,
+                      "objective_score": 1565.953549,
+                      "primary_node_id": "ext_c_dom_2_19",
+                      "requested_operation": "InventOperator",
+                      "won": false
+                    }
+                  ],
+                  "compiled_and_fit": true,
+                  "compound_group_id": null,
+                  "concept_id": "c_sat_gain",
+                  "delta_validation_passed": 1,
+                  "domain": "dom_2",
+                  "n_candidates_built": 1,
+                  "operation": "InventOperator",
+                  "passed_gate": false,
+                  "patch_index": 2,
+                  "proposed_expression": "A * c_sat_gain(k_a, k_b)",
+                  "target_node_ids": [],
+                  "won_step": false
+                }
+              ],
+              "report_effective_operation": "Specialize",
+              "report_requested_operation": "Specialize",
+              "sealed_chosen_action": "Specialize",
+              "step_index": 4,
+              "winner_recompute_consistent": true,
+              "winner_recomputed": {
+                "action": "Specialize",
+                "external": true,
+                "primary_node_id": "ext_dom_4_17"
+              }
+            }
+          ],
+          "target_id": "T2_u24live_08_B_step2_3_c01_call_and_historical_dom2",
+          "worker_modules_verified_within_code_root": [
+            "m11_dialectical_engine",
+            "m11_theory_state",
+            "run_u2_4_retrospective_dialectics"
+          ],
+          "world_id": "u24live_08"
+        }
+      ]
+    }
+  },
+  "schema_version": "u3_0_two_trajectory_recovery_v1",
+  "status": "completed",
+  "targets": [
+    {
+      "arm": "C_Explicit_Cascade",
+      "cell": "gpt62_sol_high",
+      "focus_description": "Step 6 (call c0008): same-ID InventOperator `c_01` upgrade (body_ir p0*(1-exp(-p1*__a0))*exp(-p2*__a0)) plus three ordinary Generalize candidates.",
+      "focus_steps": [
+        6
+      ],
+      "review_refs": [
+        "02a P0-01B (sealed c0008.json)",
+        "04 ruling G1 same-ID normalization"
+      ],
+      "target_id": "T1_u24live_16_C_step6_same_id_c01_upgrade",
+      "world_id": "u24live_16"
+    },
+    {
+      "arm": "B_Corrected_DynamicLibrary",
+      "cell": "gpt6_astra_high",
+      "focus_description": "Step 2 (call c0003): ordinary Specialize `(A + B*k_b) * c_01(k_a)` on dom_2; Step 3 (call c0004): historical `domain=\"dom_2\"` InventOperator `c_modulated` + dependent dom_3 Specialize `A * c_modulated(d_n, d_l)`.",
+      "focus_steps": [
+        2,
+        3
+      ],
+      "review_refs": [
+        "02a P0-01A (sealed c0003.json)",
+        "02a Q2.3 (sealed c0004.json)",
+        "04 ruling G1 registry wiring + historical domain revision"
+      ],
+      "target_id": "T2_u24live_08_B_step2_3_c01_call_and_historical_dom2",
+      "world_id": "u24live_08"
+    }
+  ],
+  "verdict": {
+    "anchor_pre_G1": {
+      "T1_u24live_16_C_step6_same_id_c01_upgrade": {
+        "episode_fidelity_all_match": true,
+        "episode_ood_replayed": 0.0,
+        "episode_ood_sealed": 0.0,
+        "focus_steps": {
+          "6": {
+            "chosen_action": "Generalize",
+            "patches": [
+              "#0 Generalize@dom_0: compiled_and_fit=False, gate=False, won=False (fit:joint_or_symbolic_fit_failed)",
+              "#1 Generalize@dom_0: compiled_and_fit=False, gate=False, won=False (fit:joint_or_symbolic_fit_failed)",
+              "#2 Generalize@dom_0: compiled_and_fit=True, gate=True, won=True",
+              "#3 InventOperator@dom_0[c_01]: compiled_and_fit=False, gate=False, won=False (compile:concept_parameter_value_violates_declared_bounds)"
+            ]
+          }
+        },
+        "full_trajectory_matches_sealed_actions": true,
+        "pre_focus_trajectory_matches_sealed_actions": true
+      },
+      "T2_u24live_08_B_step2_3_c01_call_and_historical_dom2": {
+        "episode_fidelity_all_match": true,
+        "episode_ood_replayed": 0.0,
+        "episode_ood_sealed": 0.0,
+        "focus_steps": {
+          "2": {
+            "chosen_action": "NoChange",
+            "patches": [
+              "#0 Specialize@dom_2: compiled_and_fit=False, gate=False, won=False (compile:concept_registry_or_unknown_concept)",
+              "#1 Specialize@dom_2: compiled_and_fit=False, gate=False, won=False (compile:concept_registry_or_unknown_concept)"
+            ]
+          },
+          "3": {
+            "chosen_action": "Specialize",
+            "patches": [
+              "#0 InventOperator@dom_2[c_modulated]: compiled_and_fit=False, gate=False, won=False (compile:historical_domain_rejected)",
+              "#1 Specialize@dom_3: compiled_and_fit=False, gate=False, won=False (compile:concept_registry_or_unknown_concept)"
+            ]
+          }
+        },
+        "full_trajectory_matches_sealed_actions": true,
+        "pre_focus_trajectory_matches_sealed_actions": true
+      }
+    },
+    "current_post_G1": {
+      "T1_u24live_16_C_step6_same_id_c01_upgrade": {
+        "episode_fidelity_all_match": false,
+        "episode_ood_replayed": 0.666667,
+        "episode_ood_sealed": 0.0,
+        "focus_steps": {
+          "6": {
+            "chosen_action": "Generalize",
+            "patches": [
+              "#0 Generalize@dom_0: compiled_and_fit=True, gate=True, won=False",
+              "#1 Generalize@dom_0: compiled_and_fit=False, gate=False, won=False (fit:joint_or_symbolic_fit_failed)",
+              "#2 Generalize@dom_0: compiled_and_fit=True, gate=True, won=False",
+              "#3 InventOperator@dom_0[c_01]: compiled_and_fit=True, gate=True, won=True"
+            ]
+          }
+        },
+        "full_trajectory_matches_sealed_actions": false,
+        "pre_focus_trajectory_matches_sealed_actions": false
+      },
+      "T2_u24live_08_B_step2_3_c01_call_and_historical_dom2": {
+        "episode_fidelity_all_match": false,
+        "episode_ood_replayed": 0.666667,
+        "episode_ood_sealed": 0.0,
+        "focus_steps": {
+          "2": {
+            "chosen_action": "Specialize",
+            "patches": [
+              "#0 Specialize@dom_2: compiled_and_fit=True, gate=True, won=True",
+              "#1 Specialize@dom_2: compiled_and_fit=True, gate=True, won=False"
+            ]
+          },
+          "3": {
+            "chosen_action": "Specialize",
+            "patches": [
+              "#0 InventOperator@dom_2[c_modulated]: compiled_and_fit=True, gate=False, won=False",
+              "#1 Specialize@dom_3: compiled_and_fit=False, gate=False, won=False (compile:concept_registry_or_unknown_concept)"
+            ]
+          }
+        },
+        "full_trajectory_matches_sealed_actions": false,
+        "pre_focus_trajectory_matches_sealed_actions": true
+      }
+    }
+  }
+}

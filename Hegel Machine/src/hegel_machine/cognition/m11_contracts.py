@@ -65,9 +65,13 @@ CONCEPT_EPISTEMIC_STATUSES: tuple[str, ...] = (
     "active",
     "deprecated",
     "refuted",
+    "archived",
 )
 
 CONCEPT_PARAMETER_SCOPES: frozenset[str] = frozenset({"shared", "domain", "instance"})
+CONCEPT_LIFECYCLE_STATES: frozenset[str] = frozenset({"active", "deprecated", "archived"})
+CONCEPT_SCOPE_TIERS: frozenset[str] = frozenset({"global", "domain", "instance"})
+PARAMETER_GAUGE_VERSION: str = "u3_ref_gauge_v1"
 
 CONCEPT_PROPOSAL_MODES: frozenset[str] = frozenset(
     {"deterministic_grammar", "open_dialectical", "auto"}
@@ -637,6 +641,12 @@ class ConceptContract:
     source_wormhole_ids: tuple[str, ...] = ()
     verification_receipt_ids: tuple[str, ...] = ()
     epistemic_status: str = "candidate"
+    reference_gauge: dict[str, Any] = field(default_factory=dict)
+    introduced_generation: int = 0
+    scope_tier: str = "domain"
+    lifecycle_state: str = "active"
+    minted_by: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         cid = str(self.concept_id).strip()
@@ -737,6 +747,38 @@ class ConceptContract:
             raise ValueError("preservation_contract must be a dict")
         json.dumps(self.preservation_contract, sort_keys=True, allow_nan=False)
 
+        if not isinstance(self.reference_gauge, dict):
+            raise ValueError("reference_gauge must be a dict")
+        json.dumps(self.reference_gauge, sort_keys=True, allow_nan=False)
+        norm_gauge = deepcopy(self.reference_gauge)
+        if norm_gauge:
+            if "gauge_version" in norm_gauge and (
+                not isinstance(norm_gauge["gauge_version"], str) or not norm_gauge["gauge_version"].strip()
+            ):
+                raise ValueError(f"Invalid reference_gauge.gauge_version on {cid!r}")
+            if "reference_domain" in norm_gauge and not isinstance(norm_gauge["reference_domain"], str):
+                raise ValueError(f"Invalid reference_gauge.reference_domain on {cid!r}")
+            for g_key in ("pinned_input_scale", "pinned_output_scale"):
+                if g_key in norm_gauge and norm_gauge[g_key] is not None:
+                    gv = norm_gauge[g_key]
+                    if not _is_finite_number(gv) or abs(float(gv)) < 1e-12:
+                        raise ValueError(f"Invalid reference_gauge.{g_key}={gv!r} on {cid!r}")
+                    norm_gauge[g_key] = float(gv)
+
+        if isinstance(self.introduced_generation, bool) or not isinstance(self.introduced_generation, int) or self.introduced_generation < 0:
+            raise ValueError(f"ConceptContract introduced_generation must be int >= 0, got {self.introduced_generation!r}")
+        sc_tier = str(self.scope_tier).strip()
+        if sc_tier not in CONCEPT_SCOPE_TIERS:
+            raise ValueError(f"Invalid ConceptContract scope_tier: {self.scope_tier!r}")
+        lc_state = str(self.lifecycle_state).strip()
+        if lc_state not in CONCEPT_LIFECYCLE_STATES:
+            raise ValueError(f"Invalid ConceptContract lifecycle_state: {self.lifecycle_state!r}")
+        if not isinstance(self.minted_by, str):
+            raise ValueError("ConceptContract minted_by must be a string")
+        if not isinstance(self.metadata, dict):
+            raise ValueError("ConceptContract metadata must be a dict")
+        json.dumps(self.metadata, sort_keys=True, allow_nan=False)
+
         src_ev = tuple(str(x) for x in (self.source_evidence_ids or ()))
         src_wh = tuple(str(x) for x in (self.source_wormhole_ids or ()))
         v_recs = tuple(str(x) for x in (self.verification_receipt_ids or ()))
@@ -756,10 +798,19 @@ class ConceptContract:
         object.__setattr__(self, "source_evidence_ids", src_ev)
         object.__setattr__(self, "source_wormhole_ids", src_wh)
         object.__setattr__(self, "verification_receipt_ids", v_recs)
+        object.__setattr__(self, "reference_gauge", norm_gauge)
+        object.__setattr__(self, "introduced_generation", int(self.introduced_generation))
+        object.__setattr__(self, "scope_tier", sc_tier)
+        object.__setattr__(self, "lifecycle_state", lc_state)
+        object.__setattr__(self, "minted_by", self.minted_by.strip())
+        object.__setattr__(self, "metadata", deepcopy(self.metadata))
 
     @property
     def is_executable(self) -> bool:
-        return self.epistemic_status in {"semantically_verified", "transfer_validated", "active"}
+        return (
+            self.lifecycle_state == "active"
+            and self.epistemic_status in {"semantically_verified", "transfer_validated", "active"}
+        )
 
     def validate_call_arity_and_values(
         self,
@@ -776,7 +827,7 @@ class ConceptContract:
         )
 
     def mdl_bits(self) -> float:
-        if self.epistemic_status in {"deprecated", "refuted"}:
+        if self.epistemic_status in {"deprecated", "refuted", "archived"} or self.lifecycle_state in {"deprecated", "archived"}:
             return 0.25
         bits = 1.25 + _expression_description_bits(self.body_ir)
         bits += 0.5 * len(self.input_roles)
@@ -818,6 +869,18 @@ class ConceptContract:
         }
         if any(v != "shared" for v in self.parameter_scopes.values()):
             out["parameter_scopes"] = dict(sorted(self.parameter_scopes.items(), key=lambda kv: kv[0]))
+        if self.reference_gauge:
+            out["reference_gauge"] = deepcopy(self.reference_gauge)
+        if int(self.introduced_generation) != 0:
+            out["introduced_generation"] = int(self.introduced_generation)
+        if self.scope_tier != "domain":
+            out["scope_tier"] = self.scope_tier
+        if self.lifecycle_state != "active":
+            out["lifecycle_state"] = self.lifecycle_state
+        if self.minted_by:
+            out["minted_by"] = self.minted_by
+        if self.metadata:
+            out["metadata"] = deepcopy(self.metadata)
         return out
 
     @classmethod
@@ -849,6 +912,12 @@ class ConceptContract:
             source_wormhole_ids=tuple(str(x) for x in (data.get("source_wormhole_ids") or ())),
             verification_receipt_ids=tuple(str(x) for x in (data.get("verification_receipt_ids") or ())),
             epistemic_status=str(data.get("epistemic_status", "candidate")),
+            reference_gauge=deepcopy(data.get("reference_gauge") or {}),
+            introduced_generation=int(data.get("introduced_generation", 0)),
+            scope_tier=str(data.get("scope_tier", "domain")),
+            lifecycle_state=str(data.get("lifecycle_state", "active")),
+            minted_by=str(data.get("minted_by", "")),
+            metadata=deepcopy(data.get("metadata") or {}),
         )
 
 
@@ -902,6 +971,7 @@ class TheoryPatch:
     falsifiable_predictions: tuple[dict[str, Any], ...] = ()
     concept_spec: dict[str, Any] | None = None
     wormhole_specs: tuple[dict[str, Any], ...] = ()
+    compound_group_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.base_theory_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", self.base_theory_sha256):
@@ -964,8 +1034,14 @@ class TheoryPatch:
             raise ValueError("InventOperator TheoryPatch requires a non-empty concept_spec")
 
         norm_wh_specs = _dict_records(self.wormhole_specs, "wormhole_specs") if self.wormhole_specs else ()
+        norm_group_id: str | None = None
+        if self.compound_group_id is not None:
+            if not isinstance(self.compound_group_id, str) or not self.compound_group_id.strip():
+                raise ValueError("compound_group_id must be a non-empty string or None")
+            norm_group_id = self.compound_group_id.strip()
         object.__setattr__(self, "concept_spec", norm_concept_spec)
         object.__setattr__(self, "wormhole_specs", norm_wh_specs)
+        object.__setattr__(self, "compound_group_id", norm_group_id)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TheoryPatch:
@@ -1154,6 +1230,13 @@ class TheoryNode:
                 bits += _numeric_description_bits(float(sc_y))
             if isinstance(sh_y, (int, float)) and abs(float(sh_y)) > 1e-9:
                 bits += _numeric_description_bits(float(sh_y))
+        c_bindings = self.metadata.get("concept_param_bindings")
+        if isinstance(c_bindings, dict):
+            for cid_map in c_bindings.values():
+                if isinstance(cid_map, dict):
+                    for pval in cid_map.values():
+                        if _is_finite_number(pval):
+                            bits += 1.0 + _numeric_description_bits(float(pval))
         return bits
 
     def to_dict(self) -> dict[str, Any]:
@@ -1608,6 +1691,140 @@ class M11StepReport:
     post_disagreement: float = 0.0
     incumbent_confirmed_alternative_refuted: bool = False
     epistemic_debt: list[dict[str, Any]] = field(default_factory=list)
+    requested_operation: str = ""
+    effective_operation: str = ""
+
+
+def evaluate_donor_corruption(
+    prior_donor_pass_map: dict[str, bool],
+    final_donor_pass_map: dict[str, bool],
+) -> dict[str, Any]:
+    """Distinguish true revision-induced donor regression from pre-existing unlearned donor items (`P2-01`)."""
+    prior = {str(k): bool(v) for k, v in (prior_donor_pass_map or {}).items()}
+    final = {str(k): bool(v) for k, v in (final_donor_pass_map or {}).items()}
+    all_keys = sorted(set(prior.keys()) | set(final.keys()))
+    regressed_ids = [k for k in all_keys if prior.get(k, False) and not final.get(k, False)]
+    pre_existing_unlearned_ids = [k for k in all_keys if not prior.get(k, False) and not final.get(k, False)]
+    recovered_ids = [k for k in all_keys if not prior.get(k, False) and final.get(k, False)]
+    retained_ids = [k for k in all_keys if prior.get(k, False) and final.get(k, False)]
+    donor_corrupted = bool(regressed_ids)
+    legacy_any_donor_fail = any(not final.get(k, False) for k in all_keys)
+    if regressed_ids:
+        status = "revision_induced_regression"
+    elif pre_existing_unlearned_ids:
+        status = "pre_existing_unlearned"
+    else:
+        status = "clean"
+    return {
+        "donor_corrupted": donor_corrupted,
+        "status": status,
+        "regressed_ids": regressed_ids,
+        "pre_existing_unlearned_ids": pre_existing_unlearned_ids,
+        "recovered_ids": recovered_ids,
+        "retained_ids": retained_ids,
+        "legacy_any_donor_fail": legacy_any_donor_fail,
+    }
+
+
+def classify_concept_mint_provenance(theory: Any, concept_id: str) -> str:
+    """Classify `concept_id` provenance (`host_minted` | `proposer_minted` | `unknown_legacy`) from receipts (`P2-02`).
+
+    Never classifies by concept name prefix (`c_01`, `c_sat`, etc.).
+    """
+    cid = str(concept_id).strip()
+    if not cid:
+        return "unknown_legacy"
+
+    def _map_tag(tag: Any) -> str | None:
+        if not isinstance(tag, str) or not tag.strip():
+            return None
+        norm = tag.strip().lower()
+        if norm in {"external_proposer", "proposer", "proposer_minted", "external_patch", "external", "llm_proposer", "external_llm"}:
+            return "proposer_minted"
+        if norm in {"host", "host_minted", "deterministic_grammar", "internal", "host_engine", "host_grammar"}:
+            return "host_minted"
+        return None
+
+    contracts = theory.all_concept_contracts() if hasattr(theory, "all_concept_contracts") else {}
+    c_obj = contracts.get(cid)
+    if c_obj is not None:
+        direct = _map_tag(getattr(c_obj, "minted_by", ""))
+        if direct is not None:
+            return direct
+        meta_c = getattr(c_obj, "metadata", None) or {}
+        if isinstance(meta_c, dict):
+            for key in ("minted_by", "origin", "proposal_source"):
+                mapped = _map_tag(meta_c.get(key))
+                if mapped is not None:
+                    return mapped
+
+    nid_map = theory.concept_node_id_map() if hasattr(theory, "concept_node_id_map") else {}
+    c_nid = nid_map.get(cid, f"concept:{cid}")
+    nodes = getattr(theory, "nodes", None) or {}
+    c_node = nodes.get(c_nid)
+    if c_node is not None and isinstance(getattr(c_node, "metadata", None), dict):
+        nd_meta = c_node.metadata
+        for key in ("minted_by", "origin", "proposal_source", "patch_source"):
+            mapped = _map_tag(nd_meta.get(key))
+            if mapped is not None:
+                return mapped
+
+    receipts_store = getattr(theory, "verification_receipts", None)
+    events = getattr(receipts_store, "events", ()) if receipts_store is not None else ()
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        details = ev.get("details") or {}
+        cand_id = str(ev.get("candidate_id", ""))
+        ev_cid = str(details.get("concept_id", ""))
+        if ev_cid != cid and cand_id not in {cid, c_nid}:
+            continue
+        for key in ("minted_by", "patch_source", "proposal_source"):
+            mapped = _map_tag(details.get(key))
+            if mapped is not None:
+                return mapped
+        if ev.get("kind") in {"external_patch_compiled", "external_concept_patch"} or cand_id.startswith("ext_"):
+            return "proposer_minted"
+        if ev.get("kind") in {"host_concept_minted", "deterministic_concept_minted"}:
+            return "host_minted"
+
+    rev_hist = getattr(theory, "revision_history", None) or ()
+    for entry in rev_hist:
+        if not isinstance(entry, dict):
+            continue
+        cand_nid = str(entry.get("candidate_node_id", ""))
+        if cand_nid == c_nid or entry.get("concept_id") == cid:
+            mapped = _map_tag(entry.get("minted_by") or entry.get("proposal_source"))
+            if mapped is not None:
+                return mapped
+            if cand_nid.startswith("ext_"):
+                return "proposer_minted"
+
+    return "unknown_legacy"
+
+
+def summarize_concept_mint_provenance(theory: Any) -> dict[str, Any]:
+    """Summarize all concepts in `theory` by authentic host/proposer provenance (`P2-02`)."""
+    contracts = theory.all_concept_contracts() if hasattr(theory, "all_concept_contracts") else {}
+    by_concept: dict[str, str] = {}
+    host_ids: list[str] = []
+    proposer_ids: list[str] = []
+    unknown_ids: list[str] = []
+    for cid in sorted(contracts.keys()):
+        prov = classify_concept_mint_provenance(theory, cid)
+        by_concept[cid] = prov
+        if prov == "host_minted":
+            host_ids.append(cid)
+        elif prov == "proposer_minted":
+            proposer_ids.append(cid)
+        else:
+            unknown_ids.append(cid)
+    return {
+        "host_minted_concepts": host_ids,
+        "proposer_minted_concepts": proposer_ids,
+        "unknown_legacy_concepts": unknown_ids,
+        "by_concept": by_concept,
+    }
 
 
 @dataclass

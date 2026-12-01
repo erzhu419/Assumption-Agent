@@ -302,8 +302,32 @@ def build_patch_output_json_schema(
     allowed_operations: tuple[str, ...] | list[str],
     *,
     allow_concept_invention: bool = False,
+    generation_context: bool = False,
 ) -> dict[str, Any]:
-    """Build strict OpenAI/Codex structured-output JSON Schema (`additionalProperties: false` everywhere)."""
+    """Build strict OpenAI/Codex structured-output JSON Schema (`additionalProperties: false` everywhere).
+
+    `generation_context=True` (Stage U3, opt-in) adds the required-nullable `compound_group_id` field for atomic
+    define+call patch groups; the default keeps every legacy schema byte-identical.
+    """
+    schema = _build_patch_output_json_schema_base(allowed_operations, allow_concept_invention=allow_concept_invention)
+    if generation_context:
+        item = schema["properties"]["patches"]["items"]
+        item["properties"]["compound_group_id"] = {
+            "type": ["string", "null"],
+            "description": (
+                "null for an ordinary independent candidate. Patches sharing the same non-empty id are compiled by the "
+                "host atomically as ONE candidate transaction (e.g. define a concept and call it in the same theory)."
+            ),
+        }
+        item["required"] = [*item["required"], "compound_group_id"]
+    return schema
+
+
+def _build_patch_output_json_schema_base(
+    allowed_operations: tuple[str, ...] | list[str],
+    *,
+    allow_concept_invention: bool = False,
+) -> dict[str, Any]:
     valid_space = (
         {*M11_ACTION_SPACE, "InventOperator"}
         if allow_concept_invention
@@ -501,12 +525,16 @@ def build_public_proposer_context(
     max_patches: int = 4,
     allow_concept_invention: bool = False,
     dialectical_context: bool = False,
+    generation_context: bool = False,
 ) -> dict[str, Any]:
     """Serialize strictly prefix-causal, zero-leakage public scientific context for the sandbox.
 
     `dialectical_context=True` (Stage U2.4, opt-in) emits schema `u2_4_public_context_v4`, adding the
     host-derived `historical_domain_summary`, `epistemic_debt`, `inspection_scope`, and explicit
-    `validated` vs `candidate` wormhole status. Default `False` keeps the legacy schemas byte-identical.
+    `validated` vs `candidate` wormhole status. `generation_context=True` (Stage U3, opt-in, implies the U2.4
+    sections) emits `u3_public_context_v5`, adding `generation_index`, `concept_lineage` (parameter scopes,
+    reference gauge, introducing generation), `persistent_epistemic_debt`, and `revisable_historical_domains`.
+    Defaults keep the legacy schemas byte-identical.
     """
     if obs.noise_std_hint is not None:
         raise ValueError(f"Zero-leakage violation: obs.noise_std_hint is not None ({obs.evidence_id})")
@@ -661,7 +689,7 @@ def build_public_proposer_context(
             f"{c['concept_id']}({', '.join(c['input_roles'])})" for c in active_concepts_list
         ]
 
-    if dialectical_context:
+    if dialectical_context or generation_context:
         payload.update(
             _build_u2_4_dialectical_sections(
                 public_state=public_state,
@@ -675,8 +703,54 @@ def build_public_proposer_context(
         payload["conflict_diagnosis"] = _scrub_oracle_keys(payload["conflict_diagnosis"])
         payload["revision_blanket"] = _scrub_oracle_keys(payload["revision_blanket"])
         payload["schema_version"] = "u2_4_public_context_v4"
+    if generation_context:
+        payload.update(_build_u3_generation_sections(public_state=public_state, obs=obs))
+        payload["schema_version"] = "u3_public_context_v5"
 
     return payload
+
+
+def _concept_generation_view(c_obj: Any) -> dict[str, Any]:
+    """Public U3 concept facets: parameter ownership, reference gauge, and introducing generation."""
+    c_dict = c_obj.to_dict() if hasattr(c_obj, "to_dict") else dict(c_obj)
+    meta = c_dict.get("metadata") if isinstance(c_dict.get("metadata"), dict) else {}
+    intro = meta.get("introduced_generation", c_dict.get("introduced_generation", c_dict.get("origin_generation", 0)))
+    gauge = c_dict.get("reference_gauge") if isinstance(c_dict.get("reference_gauge"), dict) else {}
+    return {
+        "concept_id": str(c_dict.get("concept_id", "")),
+        "version": int(c_dict.get("version", 1)),
+        "parameter_scopes": {str(k): str(v) for k, v in sorted((c_dict.get("parameter_scopes") or {}).items())},
+        "reference_gauge": _scrub_oracle_keys(deepcopy(gauge)),
+        "introduced_generation": int(intro) if isinstance(intro, (int, float)) and not isinstance(intro, bool) else 0,
+        "lifecycle_state": str(c_dict.get("lifecycle_state", meta.get("lifecycle_state", "active"))),
+        "scope_tier": str(c_dict.get("scope_tier", meta.get("scope_tier", "domain"))),
+    }
+
+
+def _build_u3_generation_sections(*, public_state: Any, obs: WorldObservation) -> dict[str, Any]:
+    """Host-derived Stage U3 context: generation index, concept lineage facets, persistent public epistemic debt."""
+    concept_map = public_state.active_concept_index() if hasattr(public_state, "active_concept_index") else {}
+    lineage = [_concept_generation_view(c) for _, c in sorted((concept_map or {}).items())]
+    persistent: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in getattr(public_state, "persistent_epistemic_debt", None) or ():
+        clean = _sanitize_public_debt_item(item)
+        if clean is None:
+            continue
+        key = json.dumps(clean, sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            persistent.append(clean)
+    gen = getattr(public_state, "generation_index", 0)
+    revisable = sorted(
+        {str(obl.domain) for obl in (public_state.obligations or {}).values() if int(obl.observation.step_index) <= int(obs.step_index)}
+    )
+    return {
+        "generation_index": int(gen) if isinstance(gen, int) and not isinstance(gen, bool) else 0,
+        "concept_lineage": lineage,
+        "persistent_epistemic_debt": persistent,
+        "revisable_historical_domains": revisable,
+    }
 
 
 _ORACLE_ONLY_KEYS: frozenset[str] = frozenset({"oracle_audit_metadata", "heldout_probes", "noise_std_hint"})
@@ -960,6 +1034,10 @@ def verify_sandbox_isolation(
         "wormhole_status_summary",
         "epistemic_debt",
         "inspection_scope",
+        # U3 (`generation_context=True`) slices also echo proposer-authored concept identifiers.
+        "concept_lineage",
+        "persistent_epistemic_debt",
+        "revisable_historical_domains",
     }
     host_pub_slice: dict[str, Any] = {}
     for k, v in pub.items():
@@ -1052,12 +1130,48 @@ def _build_u2_4_dialectical_instructions(max_patches: int, *, allow_concept_inve
     return txt + "\nReturn valid JSON matching the output schema."
 
 
+def _build_u3_generation_instructions(max_patches: int, *, allow_concept_invention: bool) -> str:
+    """Stage U3 prompt = neutral U2.4 prompt + exact `G1-G3` host semantics (no task or mechanism hints)."""
+    base = _build_u2_4_dialectical_instructions(max_patches, allow_concept_invention=allow_concept_invention)
+    base = base.removesuffix("\nReturn valid JSON matching the output schema.")
+    txt = (
+        "\nG. GENERATIONS, HISTORICAL REVISION AND ATOMIC GROUPS:\n"
+        "   - `generation_index` counts completed generations of this theory. Concepts in `concept_lineage` with an earlier\n"
+        "     `introduced_generation` are vocabulary established by previous generations; reuse them before inventing new\n"
+        "     ones. `persistent_epistemic_debt` lists gaps carried over from earlier generations.\n"
+        "   - To revise an EARLIER domain (one listed in `revisable_historical_domains`) set `domain` to that domain id, or\n"
+        "     to `\"*\"` for a shared concept-level revision. The host fits only on that domain's public history; never use a\n"
+        "     variable that is not in that domain's `feature_names`.\n"
+        "   - `compound_group_id`: `null` for an ordinary independent candidate. Give several patches the same non-empty id\n"
+        "     to have them compiled together as ONE candidate (for example, one patch defines a new concept and another\n"
+        "     calls it). Different groups and ungrouped patches compete independently.\n"
+    )
+    if allow_concept_invention:
+        txt += (
+            "\nH. CALLING AND REVISING ACTIVE CONCEPTS:\n"
+            "   - Call an active concept on observed features with domain-owned adaptation, e.g.\n"
+            "     `A * c_id(s * x) + c0` with `linear_parameters: [\"A\", \"c0\"]` and `s` in `nonlinear_parameters` with bounds.\n"
+            "     Domain-owned parameters never change the concept for other domains.\n"
+            "   - `parameter_scopes` marks each concept parameter as `shared` (one value across all callers), `domain` (one per\n"
+            "     calling domain) or `instance` (one per batch). `reference_gauge` names the domain whose input and output\n"
+            "     scales are pinned to 1.0, so other domains' scales are measured relative to it.\n"
+            "   - Revising an active concept: emit `InventOperator` with the SAME `concept_id` and compatible `input_roles`.\n"
+            "     The host records your requested operation and normalizes it: unchanged `body_ir` -> parameter-only\n"
+            "     re-fit; changed `body_ir` -> structural revision re-verified jointly across ALL callers. It is rejected if\n"
+            "     the arm lacks that authority or the signature/arity changes (use a new `concept_id` for a different signature).\n"
+        )
+    return base + txt + "\nReturn valid JSON matching the output schema."
+
+
 def _build_proposer_system_instructions(
     max_patches: int,
     *,
     allow_concept_invention: bool = False,
     dialectical_context: bool = False,
+    generation_context: bool = False,
 ) -> str:
+    if generation_context:
+        return _build_u3_generation_instructions(max_patches, allow_concept_invention=allow_concept_invention)
     if dialectical_context:
         return _build_u2_4_dialectical_instructions(max_patches, allow_concept_invention=allow_concept_invention)
     base_txt = (
@@ -1154,6 +1268,48 @@ def _build_proposer_system_instructions(
     return base_txt + u2_txt + "Return valid JSON matching the output schema."
 
 
+def compute_prompt_schema_digest(
+    allowed_operations: tuple[str, ...] | list[str] | None = None,
+    *,
+    allow_concept_invention: bool = True,
+    dialectical_context: bool = True,
+    generation_context: bool = False,
+    max_patches: int = 4,
+) -> str:
+    """64-hex SHA-256 binding the exact proposer instructions + output schema + public-context schema version (`G5`)."""
+    ops = (
+        tuple(allowed_operations)
+        if allowed_operations is not None
+        else allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=allow_concept_invention)
+    )
+    ctx_version = (
+        "u3_public_context_v5"
+        if generation_context
+        else "u2_4_public_context_v4"
+        if dialectical_context
+        else ("u2_3_public_context_v3" if allow_concept_invention else "m11_3_public_context_v2")
+    )
+    payload = {
+        "instructions": _build_proposer_system_instructions(
+            max_patches,
+            allow_concept_invention=allow_concept_invention,
+            dialectical_context=dialectical_context,
+            generation_context=generation_context,
+        ),
+        "patch_schema": build_patch_output_json_schema(
+            ops, allow_concept_invention=allow_concept_invention, generation_context=generation_context
+        ),
+        "public_context_schema_version": ctx_version,
+        "max_patches": int(max_patches),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def prompt_schema_digest(**kwargs: Any) -> str:
+    """Alias of `compute_prompt_schema_digest` (ruling name)."""
+    return compute_prompt_schema_digest(**kwargs)
+
+
 #: Provenance / authority fields that ONLY the host verifier may populate (`U24-G6`). Any proposer-declared
 #: values are discarded before a `TheoryPatch` is built, so trusted provenance can only come from
 #: host-verified execution receipts inside `DialecticalRevisionEngine`.
@@ -1208,6 +1364,14 @@ def _normalize_raw_patch_dict(raw: dict[str, Any], base_theory_sha256: str, defa
     """
     payload, _ = strip_host_owned_provenance(dict(raw))
     payload.setdefault("base_theory_sha256", base_theory_sha256)
+    # U3 `compound_group_id`: `null` is dropped (legacy patches stay byte-identical); a non-empty group id is only
+    # accepted when the host `TheoryPatch` contract supports atomic groups (fail-closed otherwise).
+    if "compound_group_id" in payload:
+        group_id = payload.pop("compound_group_id")
+        if group_id not in (None, ""):
+            if "compound_group_id" not in {f.name for f in fields(TheoryPatch)}:
+                raise ValueError("compound_group_id requires a host TheoryPatch contract with atomic patch groups")
+            payload["compound_group_id"] = str(group_id)
     if not payload.get("domain"):
         payload["domain"] = default_domain
 
@@ -1287,13 +1451,15 @@ class IsolatedGPTTheoryProposer:
         prior_call_receipts: Sequence[ProposerCallReceipt | dict[str, Any]] = (),
         allow_concept_invention: bool = False,
         dialectical_context: bool = False,
+        generation_context: bool = False,
     ) -> None:
         self.mode = "mock" if mode is _DEFAULT_MODE and mock_response_fn is not None else str(mode)
         if self.mode not in {"live", "mock"} or (self.mode == "mock") != (mock_response_fn is not None):
             raise ValueError("Select live mode without a mock or mock mode with mock_response_fn")
         self.arm = str(arm)
         self.allow_concept_invention = bool(allow_concept_invention)
-        self.dialectical_context = bool(dialectical_context)
+        self.generation_context = bool(generation_context)
+        self.dialectical_context = bool(dialectical_context) or self.generation_context
         default_ops = allowed_operations_for_engine_arm(self.arm)
         if self.allow_concept_invention and self.arm == "FullHegel" and "InventOperator" not in default_ops:
             default_ops = (*default_ops, "InventOperator")
@@ -1341,6 +1507,8 @@ class IsolatedGPTTheoryProposer:
         )
         if self.dialectical_context:
             self.replay_callback_id += ":u24_dialectical_context=1"
+        if self.generation_context:
+            self.replay_callback_id += ":u3_generation_context=1"
         self.replay_identity = self.replay_callback_id
 
     @staticmethod
@@ -1446,15 +1614,18 @@ class IsolatedGPTTheoryProposer:
                 max_patches=self.max_patches,
                 allow_concept_invention=self.allow_concept_invention,
                 dialectical_context=self.dialectical_context,
+                generation_context=self.generation_context,
             )
             output_schema = build_patch_output_json_schema(
                 self.allowed_operations,
                 allow_concept_invention=self.allow_concept_invention,
+                generation_context=self.generation_context,
             )
             instructions_txt = _build_proposer_system_instructions(
                 self.max_patches,
                 allow_concept_invention=self.allow_concept_invention,
                 dialectical_context=self.dialectical_context,
+                generation_context=self.generation_context,
             )
 
             ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
@@ -2828,7 +2999,9 @@ __all__ = [
     "build_m11_3_dev_suite",
     "build_patch_output_json_schema",
     "build_public_proposer_context",
+    "compute_prompt_schema_digest",
     "compute_scope1_v2_cost_units",
+    "prompt_schema_digest",
     "resolve_m11_3_arm_spec",
     "strip_host_owned_provenance",
     "verify_sandbox_isolation",

@@ -883,7 +883,29 @@ class DynamicRevisionBlanket:
                     b_verify_set.add(pid)
                     queue.append((pid, cur_eps))
 
-            # Inspect children (downward consequence tracing), wormhole peers, and active GeneralizedWormholes (`G5` / `U24-G5`)
+            # Inspect children (downward consequence tracing), wormhole peers, active GeneralizedWormholes,
+            # and ALL mixed AST / higher-order concept callers (`G2` / `U24-G5`)
+            downstream_concept_callers: list[str] = []
+            if cur_nd.layer_role == "concept":
+                raw_cur_cc = cur_nd.metadata.get("concept_contract") or {}
+                cur_cid = str(raw_cur_cc.get("concept_id", ""))
+                if cur_cid:
+                    for cand_id_d, cand_nd_d in theory.nodes.items():
+                        if cand_id_d == cur_id or cand_nd_d.epistemic_status != "active":
+                            continue
+                        if cand_nd_d.layer_role == "concept":
+                            raw_d_cc = cand_nd_d.metadata.get("concept_contract") or {}
+                            deps_d = {
+                                *(str(k) for k in (raw_d_cc.get("dependency_concept_versions") or {}).keys()),
+                                *extract_called_concepts([str(raw_d_cc.get("body_ir", ""))]),
+                            }
+                            if cur_cid in deps_d:
+                                downstream_concept_callers.append(cand_id_d)
+                        else:
+                            trans_d = theory._transitive_called_concepts(extract_node_called_concepts(cand_nd_d))
+                            if cur_cid in trans_d or cur_cid in (cand_nd_d.metadata.get("bound_concept_versions") or {}):
+                                downstream_concept_callers.append(cand_id_d)
+
             wh_linked_peers: list[str] = list(cur_nd.wormhole_peer_ids)
             for wh_edge in theory.wormholes.values():
                 eff_wh_st = theory._effective_wormhole_status(wh_edge)
@@ -904,9 +926,11 @@ class DynamicRevisionBlanket:
                         b_inspect_set.add(wh_edge.source_node_id)
                     if is_exec_bound and wh_edge.source_node_id not in wh_linked_peers:
                         wh_linked_peers.append(wh_edge.source_node_id)
-            neighbors: list[tuple[str, bool]] = [(cid, False) for cid in cur_nd.child_node_ids] + [
-                (wid, True) for wid in wh_linked_peers
-            ]
+            neighbors: list[tuple[str, bool]] = (
+                [(cid, False) for cid in cur_nd.child_node_ids]
+                + [(dc_id, False) for dc_id in downstream_concept_callers if dc_id not in cur_nd.child_node_ids]
+                + [(wid, True) for wid in wh_linked_peers]
+            )
             for nbr_id, is_wormhole in neighbors:
                 if nbr_id not in theory.nodes:
                     continue
@@ -1137,11 +1161,14 @@ class DynamicRevisionBlanket:
                         if str(dep_cid) in c_map:
                             children.setdefault(c_map[str(dep_cid)], set()).add(node.node_id)
                 else:
-                    called_cids = (
-                        *extract_node_called_concepts(node),
-                        *(node.metadata.get("bound_concept_versions") or {}).keys(),
-                    )
-                    for cid in called_cids:
+                    called_cids = list(extract_node_called_concepts(node))
+                    called_cids.extend(str(k) for k in (node.metadata.get("bound_concept_versions") or {}).keys())
+                    b_wid_n = node.metadata.get("bound_wormhole_id")
+                    if b_wid_n is not None and node.metadata.get("wormhole_sync_donor") and str(b_wid_n) in state.wormholes:
+                        src_d = state.nodes.get(state.wormholes[str(b_wid_n)].source_node_id)
+                        if src_d is not None and src_d.layer_role != "concept":
+                            called_cids.extend(extract_node_called_concepts(src_d))
+                    for cid in state._transitive_called_concepts(called_cids):
                         if str(cid) in c_map:
                             children.setdefault(c_map[str(cid)], set()).add(node.node_id)
             for wh in state.wormholes.values():

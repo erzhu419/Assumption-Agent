@@ -50,6 +50,7 @@ from .m11_benchmark_worlds import (
 )
 from .m11_contracts import (
     EvaluationProbe,
+    FORBIDDEN_OBSERVATION_KEYS,
     M11StepReport,
     RevisionBlanketResult,
     UNIFIED_NLL_MDL_MODE,
@@ -157,6 +158,69 @@ U1_POLICY_FEATURE_NAMES: tuple[str, ...] = (
     *U1_EXTRA_FEATURE_NAMES,
 )
 
+U3_COEVOLUTION_OPERATOR_FAMILIES: tuple[str, ...] = (
+    "LocalRefit",
+    "AncestorReweight",
+    "Specialize",
+    "LocalExpr",
+    "Generalize",
+    "InventOperator",
+    "ConceptLift",
+    "RetrospectiveRelift",
+    "ConceptCompose",
+    "Reground",
+    "Unify",
+    "Collapse",
+    "Merge",
+)
+
+U3_STATIC_HEURISTIC_FAMILY_ORDER: tuple[str, ...] = (
+    "LocalRefit",
+    "AncestorReweight",
+    "Specialize",
+    "LocalExpr",
+    "Unify",
+    "InventOperator",
+    "ConceptLift",
+    "RetrospectiveRelift",
+    "ConceptCompose",
+    "Generalize",
+    "Reground",
+    "Collapse",
+    "Merge",
+)
+
+U3_EXTRA_FEATURE_NAMES: tuple[str, ...] = (
+    "has_explanation_debt",
+    "has_identification_debt",
+    "has_abstraction_debt",
+    "has_search_debt",
+    "active_concept_count_scaled",
+    "promoted_global_concept_ratio",
+    "generation_index_scaled",
+)
+
+U3_POLICY_FEATURE_NAMES: tuple[str, ...] = (
+    *U1_POLICY_FEATURE_NAMES,
+    *U3_EXTRA_FEATURE_NAMES,
+)
+
+
+def _parse_open_debt_kinds(debt_val: Any) -> set[str]:
+    """Extract open debt kind strings from either `list[dict]` (`GlobalTheoryState.persistent_epistemic_debt`) or `dict`."""
+    kinds: set[str] = set()
+    if isinstance(debt_val, (list, tuple)):
+        for d in debt_val:
+            if isinstance(d, dict) and d.get("status", "open") == "open":
+                k = str(d.get("kind", "")).strip()
+                if k:
+                    kinds.add(k)
+    elif isinstance(debt_val, dict):
+        for k, v in debt_val.items():
+            if v:
+                kinds.add(str(k).strip())
+    return kinds
+
 
 def _compute_public_feature_map(
     theory: GlobalTheoryState,
@@ -242,6 +306,25 @@ def _compute_public_feature_map(
     has_active_wormholes = 1.0 if (has_wh_objects or has_peer_links) else 0.0
     unresolved_ratio = min(1.0, float(unresolved_cnt) / float(n_obls)) if len(theory.obligations) > 0 else 0.0
 
+    # Stage U3 (`G5`) zero-leakage persistent debt & concept-inventory state features:
+    open_debt_kinds = _parse_open_debt_kinds(getattr(theory, "persistent_epistemic_debt", None))
+    has_expl_debt = 1.0 if ("explanation_debt" in open_debt_kinds or unresolved_cnt > 0) else 0.0
+    has_ident_debt = 1.0 if "identification_debt" in open_debt_kinds else 0.0
+    has_abs_debt = 1.0 if "abstraction_debt" in open_debt_kinds else 0.0
+    has_srch_debt = 1.0 if "search_debt" in open_debt_kinds else 0.0
+
+    act_concepts = theory.active_concept_index() if hasattr(theory, "active_concept_index") else {}
+    n_act_concepts = len(act_concepts)
+    act_concepts_scaled = min(10.0, float(n_act_concepts)) / 5.0
+    promoted_cnt = sum(
+        1
+        for c in act_concepts.values()
+        if getattr(c, "scope_tier", "domain") == "global"
+        or getattr(c, "epistemic_status", "") == "transfer_validated"
+    )
+    promoted_ratio = float(promoted_cnt) / float(max(1, n_act_concepts)) if n_act_concepts > 0 else 0.0
+    gen_idx_scaled = min(10.0, float(max(0, int(getattr(theory, "generation_index", 0))))) / 5.0
+
     feat_map.update(
         {
             "has_active_explanation_path": has_path,
@@ -266,6 +349,13 @@ def _compute_public_feature_map(
             "estimated_blanket_reverify_ratio": est_blanket_reverify_ratio,
             "has_active_wormholes": has_active_wormholes,
             "unresolved_obligation_ratio": unresolved_ratio,
+            "has_explanation_debt": has_expl_debt,
+            "has_identification_debt": has_ident_debt,
+            "has_abstraction_debt": has_abs_debt,
+            "has_search_debt": has_srch_debt,
+            "active_concept_count_scaled": act_concepts_scaled,
+            "promoted_global_concept_ratio": promoted_ratio,
+            "generation_index_scaled": gen_idx_scaled,
         }
     )
     return feat_map
@@ -308,7 +398,7 @@ def _expand_contextual_design(
         conflict_indices = list(range(min(7, arr.shape[1])))
     conflicts = arr[:, conflict_indices]
 
-    key_names = (
+    key_names: tuple[str, ...] = (
         "has_active_explanation_path",
         "is_interventional",
         "is_sparse_batch",
@@ -320,6 +410,14 @@ def _expand_contextual_design(
         "estimated_blanket_reverify_ratio",
         "has_active_wormholes",
     )
+    if tuple(feature_names) == U3_POLICY_FEATURE_NAMES:
+        key_names = (
+            *key_names,
+            "has_explanation_debt",
+            "has_abstraction_debt",
+            "active_concept_count_scaled",
+            "promoted_global_concept_ratio",
+        )
     key_indices = [name_to_idx[kn] for kn in key_names if kn in name_to_idx]
     key_struct = arr[:, key_indices]
     interactions = [conflicts * key_struct[:, [k]] for k in range(key_struct.shape[1])]
@@ -474,6 +572,8 @@ def generate_proposals_for_family(
     diagnosis: ConflictDiagnosis,
     initial_rmse: float,
     pre_blanket: RevisionBlanketResult | None = None,
+    *,
+    include_concept_subfamilies: bool = True,
 ) -> list[CandidateProposal]:
     """Invoke ONLY the proposal generator for `family` on `engine` (zero wasted fitting on other families)."""
     if family == "LocalRefit":
@@ -486,6 +586,8 @@ def generate_proposals_for_family(
         return engine._propose_local_expressions(theory, obs, diagnosis)
     if family == "Generalize":
         out = list(engine._propose_generalize(theory, obs, initial_rmse))
+        if not include_concept_subfamilies:
+            return out
         if getattr(engine, "concept_evolution_enabled", False) and "InventOperator" in engine.allowed_actions:
             out.extend(_invoke_invent_operator_if_available(engine, theory, obs, diagnosis, initial_rmse))
         if (
@@ -501,7 +603,8 @@ def generate_proposals_for_family(
     if family == "InventOperator":
         out = _invoke_invent_operator_if_available(engine, theory, obs, diagnosis, initial_rmse)
         if (
-            getattr(engine, "concept_evolution_enabled", False)
+            include_concept_subfamilies
+            and getattr(engine, "concept_evolution_enabled", False)
             and getattr(engine, "retrospective_relifting_enabled", False)
             and hasattr(engine, "_propose_retrospective_relifting")
         ):
@@ -510,12 +613,59 @@ def generate_proposals_for_family(
             )
             out.extend(engine._propose_retrospective_relifting(theory, obs, b_use, out, initial_rmse))
         return out
+    if family == "ConceptLift":
+        if not getattr(engine, "concept_evolution_enabled", False) or not hasattr(engine, "_propose_concept_lift"):
+            return []
+        out_lift = list(engine._propose_concept_lift(theory, obs, initial_rmse, from_unify=True))
+        out_lift.extend(engine._propose_concept_lift(theory, obs, initial_rmse, from_unify=False))
+        return out_lift
+    if family == "RetrospectiveRelift":
+        if (
+            not getattr(engine, "concept_evolution_enabled", False)
+            or not getattr(engine, "retrospective_relifting_enabled", False)
+            or not hasattr(engine, "_propose_retrospective_relifting")
+        ):
+            return []
+        b_use = pre_blanket or DynamicRevisionBlanket.discover_blanket(
+            theory, obs, explanation_path=diagnosis.explanation_path, diagnosis=diagnosis
+        )
+        seeds = _invoke_invent_operator_if_available(engine, theory, obs, diagnosis, initial_rmse)
+        if hasattr(engine, "_propose_concept_lift"):
+            seeds.extend(engine._propose_concept_lift(theory, obs, initial_rmse, from_unify=True))
+        return list(engine._propose_retrospective_relifting(theory, obs, b_use, seeds, initial_rmse))
+    if family == "ConceptCompose":
+        if not getattr(engine, "concept_evolution_enabled", False):
+            return []
+        raw_inv = _invoke_invent_operator_if_available(engine, theory, obs, diagnosis, initial_rmse)
+        if hasattr(engine, "_propose_concept_lift"):
+            raw_inv.extend(engine._propose_concept_lift(theory, obs, initial_rmse, from_unify=False))
+        prior_concepts = theory.active_concept_index() if hasattr(theory, "active_concept_index") else {}
+        composed: list[CandidateProposal] = []
+        for cp in raw_inv:
+            cand_concepts = (
+                cp.candidate_theory.active_concept_index()
+                if hasattr(cp.candidate_theory, "active_concept_index")
+                else {}
+            )
+            has_higher_order = any(
+                bool(c_obj.dependency_concept_versions)
+                and (cid not in prior_concepts or c_obj.version != prior_concepts[cid].version)
+                for cid, c_obj in cand_concepts.items()
+            )
+            p_node = cp.candidate_theory.nodes.get(cp.primary_node_id)
+            calls_multiple_concepts = bool(
+                p_node is not None and len(getattr(p_node, "bound_concept_ids", ())) >= 2
+            )
+            if has_higher_order or calls_multiple_concepts:
+                composed.append(cp)
+        return composed
     if family == "Reground":
         return engine._propose_reground(theory, obs, initial_rmse)
     if family == "Unify":
         out = list(engine._propose_unify(theory, obs, initial_rmse))
         if (
-            getattr(engine, "concept_evolution_enabled", False)
+            include_concept_subfamilies
+            and getattr(engine, "concept_evolution_enabled", False)
             and getattr(engine, "retrospective_relifting_enabled", False)
             and hasattr(engine, "_propose_retrospective_relifting")
         ):
@@ -855,6 +1005,7 @@ def collect_policy_training_dataset(
 POLICY_OBJECTIVE_MODES: frozenset[str] = frozenset({"legacy_log_cost", "cost_normalized_roi"})
 LEGACY_POLICY_SCHEMA_V2: str = "m12_2_learned_revision_policy_v2_r3"
 U1_POLICY_SCHEMA_V3: str = "m12_u1_cost_normalized_policy_v3"
+U3_POLICY_SCHEMA_V4: str = "m12_u3_coevolution_policy_v4"
 COST_HEAD_LEGACY_LOG1P: str = "legacy_ridge_log1p"
 COST_HEAD_QUASI_POISSON_INC: str = "unconditional_quasi_poisson_arithmetic_mean"
 U1_CV_BETA_GRID: tuple[float, ...] = (0.75, 1.0, 1.25)
@@ -1546,13 +1697,22 @@ class LearnedRevisionPolicy:
     train_snapshot_count: int = 0
     training_seed_tag: str = ""
     weights_sha256: str = ""
+    u3_coevolution_enabled: bool = False
+    query_trigger_threshold: float = 1.0
+    abstraction_priority_bias: float = 0.0
+    delayed_reuse_credit_by_family: dict[str, float] = field(default_factory=dict)
 
     @property
     def canonical_weights_sha256(self) -> str:
         return self.weights_sha256
 
+    def policy_digest(self) -> str:
+        return self.weights_sha256 or self.compute_weights_sha256()
+
     @property
     def schema_version(self) -> str:
+        if self.u3_coevolution_enabled:
+            return U3_POLICY_SCHEMA_V4
         return (
             U1_POLICY_SCHEMA_V3
             if self.policy_objective_mode == "cost_normalized_roi"
@@ -1561,7 +1721,7 @@ class LearnedRevisionPolicy:
 
     def export_exact_weights_payload(self) -> dict[str, Any]:
         """Export full unrounded IEEE-754 parameter payload for `m12_replay_config_v4` (`G4`)."""
-        return {
+        base_payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "policy_objective_mode": self.policy_objective_mode,
             "cost_head_mode": self.cost_head_mode,
@@ -1574,10 +1734,22 @@ class LearnedRevisionPolicy:
             "advantage_weights": {k: [float(v) for v in vals] for k, vals in sorted(self.advantage_weights.items())},
             "cost_weights": {k: [float(v) for v in vals] for k, vals in sorted(self.cost_weights.items())},
         }
+        if self.u3_coevolution_enabled:
+            base_payload.update(
+                {
+                    "u3_coevolution_enabled": True,
+                    "query_trigger_threshold": float(self.query_trigger_threshold),
+                    "abstraction_priority_bias": float(self.abstraction_priority_bias),
+                    "delayed_reuse_credit_by_family": {
+                        str(k): float(v) for k, v in sorted(self.delayed_reuse_credit_by_family.items())
+                    },
+                }
+            )
+        return base_payload
 
     def compute_weights_sha256(self) -> str:
-        """Compute canonical rounded-parameter SHA-256 (`v2` legacy exact or `v3` U1 ROI)."""
-        if self.policy_objective_mode == "legacy_log_cost":
+        """Compute canonical rounded-parameter SHA-256 (`v2` legacy exact, `v3` U1 ROI, or `v4` U3 coevolution)."""
+        if not self.u3_coevolution_enabled and self.policy_objective_mode == "legacy_log_cost":
             return canonical_json_hash(
                 {
                     "schema_version": LEGACY_POLICY_SCHEMA_V2,
@@ -1585,6 +1757,41 @@ class LearnedRevisionPolicy:
                     "feature_names": list(self.feature_names),
                     "train_only_static_order": list(self.train_only_static_order),
                     "cost_penalty_alpha": round(float(self.cost_penalty_alpha), 8),
+                    "feature_mean": [round(v, 10) for v in self.feature_mean],
+                    "feature_std": [round(v, 10) for v in self.feature_std],
+                    "pass_weights": {
+                        k: [round(v, 10) for v in vals] for k, vals in sorted(self.pass_weights.items())
+                    },
+                    "advantage_weights": {
+                        k: [round(v, 10) for v in vals] for k, vals in sorted(self.advantage_weights.items())
+                    },
+                    "cost_weights": {
+                        k: [round(v, 10) for v in vals] for k, vals in sorted(self.cost_weights.items())
+                    },
+                },
+                length=64,
+            )
+
+        if self.u3_coevolution_enabled:
+            return canonical_json_hash(
+                {
+                    "schema_version": U3_POLICY_SCHEMA_V4,
+                    "policy_objective_mode": self.policy_objective_mode,
+                    "cost_head_mode": self.cost_head_mode,
+                    "operator_families": list(self.operator_families),
+                    "feature_names": list(self.feature_names),
+                    "train_only_static_order": list(self.train_only_static_order),
+                    "cost_exponent_beta": round(float(self.cost_exponent_beta), 8),
+                    "selective_stop_margin": round(float(self.selective_stop_margin), 8),
+                    "selective_stop_enabled_default": bool(self.selective_stop_enabled_default),
+                    "cost_eps": round(float(self.cost_eps), 8),
+                    "u3_coevolution_enabled": True,
+                    "query_trigger_threshold": round(float(self.query_trigger_threshold), 8),
+                    "abstraction_priority_bias": round(float(self.abstraction_priority_bias), 8),
+                    "delayed_reuse_credit_by_family": {
+                        str(k): round(float(v), 10)
+                        for k, v in sorted(self.delayed_reuse_credit_by_family.items())
+                    },
                     "feature_mean": [round(v, 10) for v in self.feature_mean],
                     "feature_std": [round(v, 10) for v in self.feature_std],
                     "pass_weights": {
@@ -1746,19 +1953,28 @@ class LearnedRevisionPolicy:
         blanket: RevisionBlanketResult,
     ) -> dict[str, dict[str, float]]:
         """Predict `(p_pass, delta_u, expected_v, priority)` per operator family using `self.feature_names`."""
-        phi = extract_policy_state_features(
-            theory,
-            obs,
-            diagnosis,
-            blanket,
-            feature_names=self.feature_names,
-        )
+        feat_map = _compute_public_feature_map(theory, obs, diagnosis, blanket)
+        phi = np.asarray([float(feat_map.get(name, 0.0)) for name in self.feature_names], dtype=float)
         mean_arr = np.asarray(self.feature_mean, dtype=float)
         std_arr = np.asarray(self.feature_std, dtype=float)
         if phi.shape[0] != mean_arr.shape[0]:
             phi = phi[: mean_arr.shape[0]]
         phi_norm = (phi - mean_arr) / np.where(std_arr < 1e-6, 1.0, std_arr)
         psi = _expand_contextual_design(phi_norm, self.feature_names)
+
+        abs_families = {
+            "InventOperator",
+            "ConceptLift",
+            "RetrospectiveRelift",
+            "ConceptCompose",
+            "Generalize",
+            "Unify",
+        }
+        debt_signal = max(
+            float(feat_map.get("has_abstraction_debt", 0.0)),
+            float(feat_map.get("has_explanation_debt", 0.0)),
+            min(1.0, float(feat_map.get("active_concept_count_scaled", 0.0))),
+        )
 
         comps: dict[str, dict[str, float]] = {}
         for fam in self.operator_families:
@@ -1776,6 +1992,18 @@ class LearnedRevisionPolicy:
             else:
                 expected_v, raw_cost_signal = 0.0, 0.0
 
+            delayed_credit = 0.0
+            if self.u3_coevolution_enabled:
+                delayed_credit = max(0.0, float(self.delayed_reuse_credit_by_family.get(fam, 0.0)))
+                bias_boost = 0.0
+                if fam in abs_families:
+                    bias_boost = max(0.0, float(self.abstraction_priority_bias)) * max(0.25, debt_signal)
+                    if fam == "ConceptCompose" and float(feat_map.get("active_concept_count_scaled", 0.0)) > 0.0:
+                        bias_boost += 0.15 * max(0.0, float(self.abstraction_priority_bias))
+                r_hat = float(np.clip(r_hat + delayed_credit + bias_boost, 0.05, 2.50))
+                if delayed_credit > 0.0 or bias_boost > 0.0:
+                    p_hat = float(min(0.995, p_hat + 0.25 * min(1.0, delayed_credit + bias_boost)))
+
             if self.policy_objective_mode == "cost_normalized_roi":
                 prio = (p_hat * r_hat) / ((expected_v + float(self.cost_eps)) ** float(self.cost_exponent_beta))
                 c_log_hat = math.log1p(expected_v)
@@ -1783,14 +2011,94 @@ class LearnedRevisionPolicy:
                 c_log_hat = raw_cost_signal
                 prio = (p_hat * r_hat) / (1.0 + float(self.cost_penalty_alpha) * c_log_hat)
 
-            comps[fam] = {
+            entry: dict[str, float] = {
                 "p_pass": p_hat,
                 "delta_u": r_hat,
                 "c_log_hat": c_log_hat,
                 "expected_v": expected_v,
                 "priority": prio,
             }
+            if self.u3_coevolution_enabled:
+                entry["delayed_reuse_credit"] = delayed_credit
+            comps[fam] = entry
         return comps
+
+    def should_trigger_active_query(
+        self,
+        context_or_theory: Any = None,
+        *,
+        theory: GlobalTheoryState | None = None,
+        obs: WorldObservation | None = None,
+        pre_disagreement: float = 0.0,
+        remaining_budget: int = 1,
+        default_threshold: float = 1.0,
+    ) -> bool:
+        """Decide whether active disambiguation query should fire (`G5` learned query-triggering)."""
+        th_obj = theory
+        dis_val = float(pre_disagreement)
+        rem_bud = int(remaining_budget)
+        def_thr = float(default_threshold)
+        if isinstance(context_or_theory, dict):
+            if th_obj is None and isinstance(context_or_theory.get("theory"), GlobalTheoryState):
+                th_obj = context_or_theory["theory"]
+            dis_val = float(context_or_theory.get("pre_disagreement", dis_val))
+            rem_bud = int(context_or_theory.get("remaining_budget", rem_bud))
+            def_thr = float(context_or_theory.get("default_threshold", def_thr))
+        elif isinstance(context_or_theory, GlobalTheoryState) and th_obj is None:
+            th_obj = context_or_theory
+
+        if rem_bud <= 0:
+            return False
+        if not self.u3_coevolution_enabled:
+            return bool(dis_val > def_thr)
+
+        eff_thr = max(1e-6, float(self.query_trigger_threshold))
+        if th_obj is not None:
+            open_kinds = _parse_open_debt_kinds(getattr(th_obj, "persistent_epistemic_debt", None))
+            if "identification_debt" in open_kinds:
+                eff_thr *= 0.75
+        return bool(dis_val > eff_thr)
+
+    def should_prioritize_abstraction_and_relift(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation | None = None,
+        diagnosis: ConflictDiagnosis | None = None,
+    ) -> bool:
+        """Return `True` when policy + persistent debt prioritize concept abstraction / retrospective relifting."""
+        if not self.u3_coevolution_enabled:
+            return False
+        open_kinds = _parse_open_debt_kinds(getattr(theory, "persistent_epistemic_debt", None))
+        has_debt = bool("abstraction_debt" in open_kinds or "explanation_debt" in open_kinds)
+        max_abs_credit = max(
+            (
+                float(self.delayed_reuse_credit_by_family.get(fam, 0.0))
+                for fam in ("InventOperator", "ConceptLift", "RetrospectiveRelift", "ConceptCompose", "Generalize", "Unify")
+            ),
+            default=0.0,
+        )
+        return bool(
+            (has_debt and (float(self.abstraction_priority_bias) > 0.05 or max_abs_credit > 0.05))
+            or float(self.abstraction_priority_bias) >= 0.25
+            or max_abs_credit >= 0.25
+        )
+
+    def update_from_generation_trajectories(
+        self,
+        trajectories: list[Any],
+        *,
+        delayed_reuse_weight: float = 0.5,
+        l2_reg: float = 1.0,
+        training_seed_tag: str = "u3_gen_update",
+    ) -> "LearnedRevisionPolicy":
+        """Inter-generational policy update from public executed trajectories (`G5-B`)."""
+        return update_policy_from_generation_trajectories(
+            self,
+            trajectories,
+            delayed_reuse_weight=delayed_reuse_weight,
+            l2_reg=l2_reg,
+            training_seed_tag=training_seed_tag,
+        )
 
     def score_families(
         self,
@@ -1851,6 +2159,17 @@ class LearnedRevisionPolicy:
                     "inner_cv_summary": deepcopy(self.inner_cv_summary),
                 }
             )
+        if self.u3_coevolution_enabled:
+            payload.update(
+                {
+                    "u3_coevolution_enabled": True,
+                    "query_trigger_threshold": float(self.query_trigger_threshold),
+                    "abstraction_priority_bias": float(self.abstraction_priority_bias),
+                    "delayed_reuse_credit_by_family": {
+                        str(k): float(v) for k, v in sorted(self.delayed_reuse_credit_by_family.items())
+                    },
+                }
+            )
         return payload
 
     def save_json(self, path: str | Path) -> Path:
@@ -1862,14 +2181,15 @@ class LearnedRevisionPolicy:
         return target
 
     @classmethod
-    def load_json(cls, path: str | Path) -> "LearnedRevisionPolicy":
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        saved_sha = str(data.get("canonical_weights_sha256") or data["weights_sha256"])
+    def from_dict(cls, data: dict[str, Any]) -> "LearnedRevisionPolicy":
         schema_ver = str(data.get("schema_version", LEGACY_POLICY_SCHEMA_V2))
+        u3_enabled = bool(data.get("u3_coevolution_enabled", schema_ver == U3_POLICY_SCHEMA_V4))
         obj_mode = str(
             data.get(
                 "policy_objective_mode",
-                "cost_normalized_roi" if schema_ver == U1_POLICY_SCHEMA_V3 else "legacy_log_cost",
+                "cost_normalized_roi"
+                if schema_ver in {U1_POLICY_SCHEMA_V3, U3_POLICY_SCHEMA_V4}
+                else "legacy_log_cost",
             )
         )
         default_cost_head = (
@@ -1877,6 +2197,7 @@ class LearnedRevisionPolicy:
             if obj_mode == "cost_normalized_roi"
             else COST_HEAD_LEGACY_LOG1P
         )
+        saved_sha = str(data.get("canonical_weights_sha256") or data.get("weights_sha256") or "")
         pol = cls(
             operator_families=tuple(str(x) for x in data["operator_families"]),
             feature_names=tuple(str(x) for x in data.get("feature_names", PUBLIC_BASE_FEATURE_NAMES)),
@@ -1885,7 +2206,7 @@ class LearnedRevisionPolicy:
             pass_weights={str(k): [float(v) for v in vals] for k, vals in data["pass_weights"].items()},
             advantage_weights={str(k): [float(v) for v in vals] for k, vals in data["advantage_weights"].items()},
             cost_weights={str(k): [float(v) for v in vals] for k, vals in (data.get("cost_weights") or {}).items()},
-            empirical_pass_prior={str(k): float(v) for k, v in data["empirical_pass_prior"].items()},
+            empirical_pass_prior={str(k): float(v) for k, v in (data.get("empirical_pass_prior") or {}).items()},
             empirical_utility_over_cost_prior={
                 str(k): float(v) for k, v in (data.get("empirical_utility_over_cost_prior") or {}).items()
             },
@@ -1901,13 +2222,28 @@ class LearnedRevisionPolicy:
             cost_eps=float(data.get("cost_eps", 0.5)),
             inner_cv_summary=deepcopy(data.get("inner_cv_summary") or {}),
             fit_cpu_ms=float(data.get("fit_cpu_ms", 0.0)),
-            train_snapshot_count=int(data["train_snapshot_count"]),
+            train_snapshot_count=int(data.get("train_snapshot_count", 0)),
             training_seed_tag=str(data.get("training_seed_tag", "")),
             weights_sha256=saved_sha,
+            u3_coevolution_enabled=u3_enabled,
+            query_trigger_threshold=float(data.get("query_trigger_threshold", 1.0)),
+            abstraction_priority_bias=float(data.get("abstraction_priority_bias", 0.0)),
+            delayed_reuse_credit_by_family={
+                str(k): float(v) for k, v in (data.get("delayed_reuse_credit_by_family") or {}).items()
+            },
         )
-        if pol.weights_sha256 != pol.compute_weights_sha256():
+        computed_sha = pol.compute_weights_sha256()
+        if saved_sha and saved_sha != computed_sha:
             raise ValueError("Policy weights_sha256 / canonical_weights_sha256 integrity check failed")
+        pol.weights_sha256 = computed_sha
         return pol
+
+    @classmethod
+    def load_json(cls, path: str | Path) -> "LearnedRevisionPolicy":
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not (data.get("canonical_weights_sha256") or data.get("weights_sha256")):
+            raise ValueError("Policy JSON missing weights_sha256 / canonical_weights_sha256")
+        return cls.from_dict(data)
 
 
 # ============================================================================
@@ -2022,6 +2358,7 @@ class PolicyGuidedRevisionEngine:
         }
         # Avoid recursion when `extract_engine_replay_config` inspects `self.engine`
         prev_ref = getattr(self.engine, "_m12_policy_wrapper_ref", None)
+        setattr(self.engine, "_m12_exporting_guided_replay_config", True)
         try:
             delattr(self.engine, "_m12_policy_wrapper_ref")
         except AttributeError:
@@ -2033,6 +2370,10 @@ class PolicyGuidedRevisionEngine:
                 extra_config=extra_config,
             )
         finally:
+            try:
+                delattr(self.engine, "_m12_exporting_guided_replay_config")
+            except AttributeError:
+                pass
             if prev_ref is not None:
                 setattr(self.engine, "_m12_policy_wrapper_ref", prev_ref)
 
@@ -2120,6 +2461,47 @@ class PolicyGuidedRevisionEngine:
             ),
         }
 
+    def should_trigger_active_query(
+        self,
+        context_or_theory: Any = None,
+        *,
+        theory: GlobalTheoryState | None = None,
+        obs: WorldObservation | None = None,
+        pre_disagreement: float = 0.0,
+        remaining_budget: int = 1,
+        default_threshold: float = 1.0,
+    ) -> bool:
+        """Delegate active-query trigger decision to `self.learned_policy` when in learned mode (`G5`)."""
+        if self.mode == "learned" and self.learned_policy is not None:
+            return self.learned_policy.should_trigger_active_query(
+                context_or_theory,
+                theory=theory,
+                obs=obs,
+                pre_disagreement=pre_disagreement,
+                remaining_budget=remaining_budget,
+                default_threshold=default_threshold,
+            )
+        dis_val = float(pre_disagreement)
+        rem_bud = int(remaining_budget)
+        def_thr = float(default_threshold)
+        if isinstance(context_or_theory, dict):
+            dis_val = float(context_or_theory.get("pre_disagreement", dis_val))
+            rem_bud = int(context_or_theory.get("remaining_budget", rem_bud))
+            def_thr = float(context_or_theory.get("default_threshold", def_thr))
+        if rem_bud <= 0:
+            return False
+        return bool(dis_val > def_thr)
+
+    def should_prioritize_abstraction_and_relift(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation | None = None,
+        diagnosis: ConflictDiagnosis | None = None,
+    ) -> bool:
+        if self.mode == "learned" and self.learned_policy is not None:
+            return self.learned_policy.should_prioritize_abstraction_and_relift(theory, obs, diagnosis)
+        return False
+
     def _rank_and_components_for_step(
         self,
         theory: GlobalTheoryState,
@@ -2140,10 +2522,16 @@ class PolicyGuidedRevisionEngine:
             if self.mode == "static_train_prior":
                 return list(self.static_family_order), {}
             if self.mode == "static_heuristic":
+                if self.learned_policy is not None and self.learned_policy.u3_coevolution_enabled:
+                    return list(U3_STATIC_HEURISTIC_FAMILY_ORDER), {}
                 return list(STATIC_HEURISTIC_FAMILY_ORDER), {}
-            perm = list(POLICY_OPERATOR_FAMILIES)
-            self._rng.shuffle(perm)
-            return perm, {}
+            base_pool = (
+                list(self.learned_policy.operator_families)
+                if (self.learned_policy is not None and self.learned_policy.u3_coevolution_enabled)
+                else list(POLICY_OPERATOR_FAMILIES)
+            )
+            self._rng.shuffle(base_pool)
+            return base_pool, {}
         finally:
             self.policy_cpu_ms_total += (time.process_time() - t_p0) * 1000.0
 
@@ -2190,6 +2578,18 @@ class PolicyGuidedRevisionEngine:
             t_f0 = time.process_time()
             eligible_fams = eligible_revision_families(self.engine, theory, obs, diagnosis, initial_rmse)
             eligible_set = set(eligible_fams)
+            u3_subfamilies_active = bool(
+                self.learned_policy is not None and self.learned_policy.u3_coevolution_enabled
+            )
+            if u3_subfamilies_active and getattr(self.engine, "concept_evolution_enabled", False):
+                if "InventOperator" in self.engine.allowed_actions or "Generalize" in eligible_set:
+                    eligible_set.add("InventOperator")
+                    if hasattr(theory, "active_concept_index") and len(theory.active_concept_index()) >= 1:
+                        eligible_set.add("ConceptCompose")
+                if "Generalize" in eligible_set or "Unify" in eligible_set:
+                    eligible_set.add("ConceptLift")
+                    if getattr(self.engine, "retrospective_relifting_enabled", False):
+                        eligible_set.add("RetrospectiveRelift")
             u24_guard_active = (
                 getattr(self.engine, "epistemic_scoring_mode", "") == UNIFIED_NLL_MDL_MODE
                 or bool(getattr(self.engine, "retrospective_relifting_enabled", False))
@@ -2275,6 +2675,7 @@ class PolicyGuidedRevisionEngine:
                     diagnosis,
                     initial_rmse,
                     pre_blanket=pre_blanket,
+                    include_concept_subfamilies=not u3_subfamilies_active,
                 )
                 self.fit_eval_cpu_ms_total += (time.process_time() - t_gen0) * 1000.0
                 if not fam_props:
@@ -2465,11 +2866,755 @@ class PolicyGuidedRevisionEngine:
             )
             return proposals
 
+        setattr(_memoized_evaluate_candidate, "_m12_registered_override_id", "policy_guided_revision_engine_hook_v1")
+        setattr(_guided_collect_all_proposals, "_m12_registered_override_id", "policy_guided_revision_engine_hook_v1")
         self.engine.evaluate_candidate = _memoized_evaluate_candidate  # type: ignore[method-assign]
         self.engine._collect_all_proposals = _guided_collect_all_proposals  # type: ignore[method-assign]
 
     def hegel_step(self, theory: GlobalTheoryState, obs: WorldObservation) -> M11StepReport:
         return self.engine.hegel_step(theory, obs)
+
+
+# ============================================================================
+# 3B. Stage U3 Inter-Generational Policy Coevolution (`G5-B`)
+# ============================================================================
+
+_FORBIDDEN_SPLIT_TAGS: frozenset[str] = frozenset(
+    {
+        "holdout",
+        "sealed_holdout",
+        "terminal_holdout",
+        "private_holdout",
+        "test_holdout",
+        "blind_holdout",
+    }
+)
+
+
+def _assert_zero_holdout_or_oracle_contamination(record: Any, *, path: str = "trajectories") -> None:
+    """Fail closed (`ValueError`) if any holdout tag or forbidden oracle key enters policy update (`G5-B`)."""
+    if isinstance(record, dict):
+        for k, v in record.items():
+            ks = str(k)
+            ks_lower = ks.lower()
+            if ks in FORBIDDEN_OBSERVATION_KEYS or ks_lower in {
+                "sealed_holdout",
+                "terminal_holdout",
+                "holdout_probes",
+                "heldout_probes",
+                "oracle_expression",
+                "true_concepts",
+            }:
+                raise ValueError(f"Forbidden holdout/oracle key {ks!r} at {path}")
+            if ks_lower in {"is_holdout", "is_sealed_holdout", "is_terminal_holdout"} and bool(v):
+                raise ValueError(f"Holdout flag {ks}={v!r} forbidden in policy update at {path}")
+            if ks_lower in {"split", "evaluation_split", "dataset_split", "source_split", "phase_split"}:
+                if isinstance(v, str) and v.strip().lower() in _FORBIDDEN_SPLIT_TAGS:
+                    raise ValueError(f"Holdout split {v!r} forbidden in policy update at {path}.{ks}")
+            if ks_lower in {"evidence_id", "incoming_evidence_id", "trajectory_id", "world_id"} and isinstance(v, str):
+                vl = v.strip().lower()
+                if "sealed_holdout" in vl or "terminal_holdout" in vl or vl.startswith("holdout_"):
+                    raise ValueError(f"Holdout identifier {v!r} forbidden in policy update at {path}.{ks}")
+            if isinstance(v, (dict, list, tuple)):
+                _assert_zero_holdout_or_oracle_contamination(v, path=f"{path}.{ks}")
+    elif isinstance(record, (list, tuple)):
+        for idx, item in enumerate(record):
+            _assert_zero_holdout_or_oracle_contamination(item, path=f"{path}[{idx}]")
+    elif hasattr(record, "__dict__"):
+        obj_dict = {
+            k: val
+            for k, val in vars(record).items()
+            if not k.startswith("_") and k not in {"post_theory_snapshot", "pre_theory", "post_theory", "observation"}
+        }
+        _assert_zero_holdout_or_oracle_contamination(obj_dict, path=path)
+
+
+def _design_column_names(feature_names: tuple[str, ...]) -> list[str]:
+    """Return canonical design-matrix column names matching `_expand_contextual_design`."""
+    fn_tuple = tuple(feature_names)
+    if fn_tuple == PUBLIC_BASE_FEATURE_NAMES:
+        conflicts = list(fn_tuple[:7])
+        key_indices = [idx for idx in (7, 9, 11, 12, 14, 15, 19) if idx < len(fn_tuple)]
+        interactions = [
+            f"{c_name}*{fn_tuple[k_idx]}"
+            for k_idx in key_indices
+            for c_name in conflicts
+        ]
+        return [*fn_tuple, *interactions, "__intercept__"]
+
+    conflict_names = [name for name in fn_tuple if name.startswith("conflict_is_")]
+    if not conflict_names:
+        conflict_names = list(fn_tuple[: min(7, len(fn_tuple))])
+
+    key_names: tuple[str, ...] = (
+        "has_active_explanation_path",
+        "is_interventional",
+        "is_sparse_batch",
+        "active_domain_nodes_scaled",
+        "has_shared_ancestor_in_path",
+        "has_cross_domain_donor_candidate",
+        "affected_obligations_log",
+        "target_sample_saturation_ratio",
+        "estimated_blanket_reverify_ratio",
+        "has_active_wormholes",
+    )
+    if fn_tuple == U3_POLICY_FEATURE_NAMES:
+        key_names = (
+            *key_names,
+            "has_explanation_debt",
+            "has_abstraction_debt",
+            "active_concept_count_scaled",
+            "promoted_global_concept_ratio",
+        )
+    fn_set = set(fn_tuple)
+    active_keys = [kn for kn in key_names if kn in fn_set]
+    interactions = [
+        f"{c_name}*{kn}"
+        for kn in active_keys
+        for c_name in conflict_names
+    ]
+    return [*fn_tuple, *interactions, "__intercept__"]
+
+
+def _lift_policy_to_u3_space(prior_policy: LearnedRevisionPolicy | None) -> LearnedRevisionPolicy:
+    """Lift `prior_policy` (or construct neutral uniform prior) onto `U3_COEVOLUTION_OPERATOR_FAMILIES` & `U3_POLICY_FEATURE_NAMES`."""
+    u3_cols = _design_column_names(U3_POLICY_FEATURE_NAMES)
+    d_u3 = len(u3_cols)
+
+    if prior_policy is None:
+        f_mean = [0.0] * len(U3_POLICY_FEATURE_NAMES)
+        f_std = [1.0] * len(U3_POLICY_FEATURE_NAMES)
+        pass_w: dict[str, list[float]] = {}
+        adv_w: dict[str, list[float]] = {}
+        cost_w: dict[str, list[float]] = {}
+        pass_p: dict[str, float] = {}
+        util_p: dict[str, float] = {}
+        for fam in U3_COEVOLUTION_OPERATOR_FAMILIES:
+            wp = [0.0] * d_u3
+            wp[-1] = 0.25
+            wa = [0.0] * d_u3
+            wa[-1] = 0.55
+            wc = [0.0] * d_u3
+            wc[-1] = math.log(2.0)
+            pass_w[fam] = wp
+            adv_w[fam] = wa
+            cost_w[fam] = wc
+            pass_p[fam] = 0.5
+            util_p[fam] = 0.25
+        pol = LearnedRevisionPolicy(
+            operator_families=U3_COEVOLUTION_OPERATOR_FAMILIES,
+            feature_names=U3_POLICY_FEATURE_NAMES,
+            feature_mean=f_mean,
+            feature_std=f_std,
+            pass_weights=pass_w,
+            advantage_weights=adv_w,
+            cost_weights=cost_w,
+            empirical_pass_prior=pass_p,
+            empirical_utility_over_cost_prior=util_p,
+            train_only_static_order=U3_STATIC_HEURISTIC_FAMILY_ORDER,
+            policy_objective_mode="cost_normalized_roi",
+            cost_head_mode=COST_HEAD_QUASI_POISSON_INC,
+            cost_exponent_beta=0.85,
+            selective_stop_margin=0.03,
+            selective_stop_enabled_default=True,
+            cost_eps=0.5,
+            u3_coevolution_enabled=True,
+            query_trigger_threshold=1.0,
+            abstraction_priority_bias=0.0,
+            delayed_reuse_credit_by_family={},
+        )
+        pol.weights_sha256 = pol.compute_weights_sha256()
+        return pol
+
+    old_fn_idx = {fn: i for i, fn in enumerate(prior_policy.feature_names)}
+    f_mean_u3 = [
+        float(prior_policy.feature_mean[old_fn_idx[fn]])
+        if fn in old_fn_idx and old_fn_idx[fn] < len(prior_policy.feature_mean)
+        else 0.0
+        for fn in U3_POLICY_FEATURE_NAMES
+    ]
+    f_std_u3 = [
+        float(prior_policy.feature_std[old_fn_idx[fn]])
+        if fn in old_fn_idx and old_fn_idx[fn] < len(prior_policy.feature_std)
+        else 1.0
+        for fn in U3_POLICY_FEATURE_NAMES
+    ]
+
+    old_cols = _design_column_names(prior_policy.feature_names)
+    old_col_idx = {col: idx for idx, col in enumerate(old_cols)}
+
+    def _map_vec(w_src: list[float] | None, default_intercept: float) -> list[float]:
+        out_v = [0.0] * d_u3
+        if not w_src:
+            out_v[-1] = default_intercept
+            return out_v
+        for j, col in enumerate(u3_cols):
+            if col in old_col_idx and old_col_idx[col] < len(w_src):
+                out_v[j] = float(w_src[old_col_idx[col]])
+        return out_v
+
+    donor_map = {
+        "InventOperator": "Generalize",
+        "ConceptCompose": "Generalize",
+        "ConceptLift": "Unify",
+        "RetrospectiveRelift": "Unify",
+    }
+    pass_w_u3: dict[str, list[float]] = {}
+    adv_w_u3: dict[str, list[float]] = {}
+    cost_w_u3: dict[str, list[float]] = {}
+    pass_p_u3: dict[str, float] = {}
+    util_p_u3: dict[str, float] = {}
+
+    convert_cost_to_qp = prior_policy.cost_head_mode != COST_HEAD_QUASI_POISSON_INC
+    for fam in U3_COEVOLUTION_OPERATOR_FAMILIES:
+        src_fam = fam if fam in prior_policy.pass_weights else donor_map.get(fam, "Generalize")
+        pass_w_u3[fam] = _map_vec(prior_policy.pass_weights.get(src_fam), 0.25)
+        adv_w_u3[fam] = _map_vec(prior_policy.advantage_weights.get(src_fam), 0.55)
+        if convert_cost_to_qp:
+            wc_new = [0.0] * d_u3
+            src_cw = prior_policy.cost_weights.get(src_fam)
+            wc_new[-1] = float(src_cw[-1]) if src_cw else math.log(2.0)
+            cost_w_u3[fam] = wc_new
+        else:
+            cost_w_u3[fam] = _map_vec(prior_policy.cost_weights.get(src_fam), math.log(2.0))
+        pass_p_u3[fam] = float(prior_policy.empirical_pass_prior.get(src_fam, 0.5))
+        util_p_u3[fam] = float(prior_policy.empirical_utility_over_cost_prior.get(src_fam, 0.25))
+
+    static_ord_u3 = tuple(
+        sorted(
+            U3_COEVOLUTION_OPERATOR_FAMILIES,
+            key=lambda f: (-util_p_u3[f], U3_STATIC_HEURISTIC_FAMILY_ORDER.index(f)),
+        )
+    )
+    pol_u3 = LearnedRevisionPolicy(
+        operator_families=U3_COEVOLUTION_OPERATOR_FAMILIES,
+        feature_names=U3_POLICY_FEATURE_NAMES,
+        feature_mean=f_mean_u3,
+        feature_std=f_std_u3,
+        pass_weights=pass_w_u3,
+        advantage_weights=adv_w_u3,
+        cost_weights=cost_w_u3,
+        empirical_pass_prior=pass_p_u3,
+        empirical_utility_over_cost_prior=util_p_u3,
+        train_only_static_order=static_ord_u3,
+        cost_penalty_alpha=float(prior_policy.cost_penalty_alpha),
+        policy_objective_mode="cost_normalized_roi",
+        cost_head_mode=COST_HEAD_QUASI_POISSON_INC,
+        cost_exponent_beta=float(prior_policy.cost_exponent_beta),
+        selective_stop_margin=float(prior_policy.selective_stop_margin),
+        selective_stop_enabled_default=bool(prior_policy.selective_stop_enabled_default),
+        cost_eps=float(prior_policy.cost_eps),
+        inner_cv_summary=deepcopy(prior_policy.inner_cv_summary),
+        fit_cpu_ms=float(prior_policy.fit_cpu_ms),
+        train_snapshot_count=int(prior_policy.train_snapshot_count),
+        training_seed_tag=str(prior_policy.training_seed_tag),
+        u3_coevolution_enabled=True,
+        query_trigger_threshold=float(getattr(prior_policy, "query_trigger_threshold", 1.0)),
+        abstraction_priority_bias=float(getattr(prior_policy, "abstraction_priority_bias", 0.0)),
+        delayed_reuse_credit_by_family=deepcopy(getattr(prior_policy, "delayed_reuse_credit_by_family", {}) or {}),
+    )
+    pol_u3.weights_sha256 = pol_u3.compute_weights_sha256()
+    return pol_u3
+
+
+def _fit_anchored_logistic_irls(
+    psi: np.ndarray,
+    y_bin: np.ndarray,
+    w_prior: np.ndarray,
+    *,
+    l2_reg: float = 1.0,
+    max_iter: int = 25,
+) -> np.ndarray:
+    """L2-anchored Newton-IRLS centered at `w_prior` on executed steps only."""
+    n, d = psi.shape
+    w = np.asarray(w_prior, dtype=float).copy()
+    if n == 0:
+        return w
+    reg_mat = float(l2_reg) * np.eye(d, dtype=float)
+    reg_mat[-1, -1] = 0.20 * float(l2_reg)
+    for _ in range(max_iter):
+        probs = _sigmoid(psi @ w)
+        grad = psi.T @ (probs - y_bin) + reg_mat @ (w - w_prior)
+        w_diag = np.maximum(probs * (1.0 - probs), 1e-5)
+        hess = (psi.T * w_diag[None, :]) @ psi + reg_mat
+        step = np.linalg.solve(hess, grad)
+        w = w - step
+        if float(np.max(np.abs(step))) < 1e-7:
+            break
+    return w
+
+
+def _fit_anchored_ridge(
+    psi: np.ndarray,
+    y_target: np.ndarray,
+    w_prior: np.ndarray,
+    *,
+    l2_reg: float = 1.0,
+) -> np.ndarray:
+    """Closed-form MAP Ridge update anchored at `w_prior`."""
+    n, d = psi.shape
+    w_p = np.asarray(w_prior, dtype=float)
+    if n == 0:
+        return w_p.copy()
+    reg_mat = float(l2_reg) * np.eye(d, dtype=float)
+    reg_mat[-1, -1] = 0.15 * float(l2_reg)
+    return np.linalg.solve(psi.T @ psi + reg_mat, psi.T @ y_target + reg_mat @ w_p)
+
+
+def _fit_anchored_quasi_poisson(
+    psi: np.ndarray,
+    y_nonneg: np.ndarray,
+    w_prior: np.ndarray,
+    *,
+    l2_reg: float = 1.0,
+    max_iter: int = 25,
+) -> np.ndarray:
+    """L2-anchored Quasi-Poisson update centered at `w_prior`."""
+    n, d = psi.shape
+    w = np.asarray(w_prior, dtype=float).copy()
+    if n == 0:
+        return w
+    y_clean = np.maximum(0.0, np.asarray(y_nonneg, dtype=float))
+    reg_mat = float(l2_reg) * np.eye(d, dtype=float)
+    reg_mat[-1, -1] = 0.15 * float(l2_reg)
+    for _ in range(max_iter):
+        eta = np.clip(psi @ w, -25.0, 10.0)
+        mu = np.exp(eta)
+        grad = psi.T @ (mu - y_clean) + reg_mat @ (w - w_prior)
+        if float(np.max(np.abs(grad))) < 1e-8:
+            break
+        w_diag = np.maximum(mu, 1e-6)
+        hess = (psi.T * w_diag[None, :]) @ psi + reg_mat + 1e-8 * np.eye(d, dtype=float)
+        step = np.linalg.solve(hess, grad)
+        w = w - 0.5 * step
+        w[-1] = float(np.clip(w[-1], -25.0, 10.0))
+        if float(np.max(np.abs(step))) < 1e-7:
+            break
+    return w
+
+
+def _extract_step_u3_features(step_dict: dict[str, Any]) -> np.ndarray:
+    """Extract `37`-D `U3_POLICY_FEATURE_NAMES` vector strictly from public step fields."""
+    if isinstance(step_dict.get("u3_state_features"), (list, tuple)) and len(step_dict["u3_state_features"]) == len(U3_POLICY_FEATURE_NAMES):
+        return np.asarray([float(v) for v in step_dict["u3_state_features"]], dtype=float)
+
+    pre_th = step_dict.get("pre_theory")
+    obs_obj = step_dict.get("observation")
+    if isinstance(pre_th, GlobalTheoryState) and isinstance(obs_obj, WorldObservation):
+        pred = pre_th.predict_observation_detailed(obs_obj)
+        diag = ContradictionEngine.diagnose(pre_th, obs_obj, prediction=pred)
+        blanket = DynamicRevisionBlanket.discover_blanket(
+            pre_th,
+            obs_obj,
+            explanation_path=diag.explanation_path,
+            diagnosis=diag,
+        )
+        return extract_policy_state_features(
+            pre_th,
+            obs_obj,
+            diag,
+            blanket,
+            feature_names=U3_POLICY_FEATURE_NAMES,
+        )
+
+    fmap: dict[str, float] = {}
+    if isinstance(step_dict.get("feature_map"), dict):
+        for fk, fv in step_dict["feature_map"].items():
+            if isinstance(fv, (int, float)) and not isinstance(fv, bool):
+                fmap[str(fk)] = float(fv)
+
+    if isinstance(step_dict.get("u1_state_features"), (list, tuple)) and len(step_dict["u1_state_features"]) == len(U1_POLICY_FEATURE_NAMES):
+        for fn, fv in zip(U1_POLICY_FEATURE_NAMES, step_dict["u1_state_features"]):
+            fmap.setdefault(fn, float(fv))
+    elif isinstance(step_dict.get("state_features"), (list, tuple)):
+        raw_sf = step_dict["state_features"]
+        if len(raw_sf) == len(U3_POLICY_FEATURE_NAMES):
+            return np.asarray([float(v) for v in raw_sf], dtype=float)
+        if len(raw_sf) == len(U1_POLICY_FEATURE_NAMES):
+            for fn, fv in zip(U1_POLICY_FEATURE_NAMES, raw_sf):
+                fmap.setdefault(fn, float(fv))
+        elif len(raw_sf) == len(PUBLIC_BASE_FEATURE_NAMES):
+            for fn, fv in zip(PUBLIC_BASE_FEATURE_NAMES, raw_sf):
+                fmap.setdefault(fn, float(fv))
+
+    diag_sum = step_dict.get("diagnosis_summary") if isinstance(step_dict.get("diagnosis_summary"), dict) else {}
+    step_rep = step_dict.get("step_report") if isinstance(step_dict.get("step_report"), dict) else {}
+    ck = str(step_dict.get("conflict_kind") or diag_sum.get("conflict_kind") or step_rep.get("conflict_kind") or "")
+    if ck:
+        fmap.setdefault(f"conflict_is_{ck}", 1.0)
+    init_rmse = step_dict.get("initial_rmse", diag_sum.get("initial_rmse", step_rep.get("initial_rmse")))
+    tol = step_dict.get("tolerance", diag_sum.get("tolerance", 1.0))
+    if isinstance(init_rmse, (int, float)) and math.isfinite(float(init_rmse)) and isinstance(tol, (int, float)) and float(tol) > 0:
+        fmap.setdefault("log_rmse_to_tol_ratio", math.log1p(min(50.0, max(0.0, float(init_rmse)) / max(float(tol), 1e-6))))
+
+    debt_kinds = _parse_open_debt_kinds(step_dict.get("epistemic_debt") or step_rep.get("epistemic_debt"))
+    if "explanation_debt" in debt_kinds:
+        fmap.setdefault("has_explanation_debt", 1.0)
+    if "identification_debt" in debt_kinds:
+        fmap.setdefault("has_identification_debt", 1.0)
+    if "abstraction_debt" in debt_kinds:
+        fmap.setdefault("has_abstraction_debt", 1.0)
+    if "search_debt" in debt_kinds:
+        fmap.setdefault("has_search_debt", 1.0)
+
+    if "active_concept_count" in step_dict:
+        fmap.setdefault("active_concept_count_scaled", min(10.0, float(step_dict["active_concept_count"])) / 5.0)
+    if "generation_index" in step_dict:
+        fmap.setdefault("generation_index_scaled", min(10.0, float(max(0, int(step_dict["generation_index"])))) / 5.0)
+
+    return np.asarray([float(fmap.get(fn, 0.0)) for fn in U3_POLICY_FEATURE_NAMES], dtype=float)
+
+
+def _normalize_trajectory_groups(trajectories: list[Any]) -> list[list[dict[str, Any]]]:
+    """Normalize heterogeneous trajectory/step inputs into ordered per-trajectory step dict lists."""
+    groups: list[list[dict[str, Any]]] = []
+    flat_by_tid: dict[str, list[dict[str, Any]]] = {}
+
+    for item in trajectories:
+        _assert_zero_holdout_or_oracle_contamination(item)
+        if isinstance(item, dict) and isinstance(item.get("steps"), (list, tuple)):
+            t_steps: list[dict[str, Any]] = []
+            for st in item["steps"]:
+                if isinstance(st, RevisionTrajectoryStep):
+                    st_d = st.to_dict()
+                elif isinstance(st, dict):
+                    st_d = dict(st)
+                else:
+                    continue
+                if "generation_index" in item and "generation_index" not in st_d:
+                    st_d["generation_index"] = item["generation_index"]
+                t_steps.append(st_d)
+            if t_steps:
+                groups.append(t_steps)
+        elif isinstance(item, (list, tuple)):
+            sub_steps: list[dict[str, Any]] = []
+            for st in item:
+                if isinstance(st, RevisionTrajectoryStep):
+                    sub_steps.append(st.to_dict())
+                elif isinstance(st, dict):
+                    sub_steps.append(dict(st))
+            if sub_steps:
+                groups.append(sub_steps)
+        elif isinstance(item, RevisionTrajectoryStep):
+            tid = str(item.execution_config.get("lineage_id") or "default_traj")
+            flat_by_tid.setdefault(tid, []).append(item.to_dict())
+        elif isinstance(item, dict):
+            tid = str(item.get("trajectory_id") or item.get("world_id") or "default_traj")
+            flat_by_tid.setdefault(tid, []).append(dict(item))
+
+    for _, st_list in flat_by_tid.items():
+        if st_list:
+            groups.append(st_list)
+    return groups
+
+
+def _resolve_executed_family(step_dict: dict[str, Any]) -> str:
+    """Resolve the single operator family actually executed on `step_dict` (zero untried imputation)."""
+    step_rep = step_dict.get("step_report") if isinstance(step_dict.get("step_report"), dict) else {}
+    raw_fam = str(
+        step_dict.get("executed_family")
+        or step_dict.get("effective_operation")
+        or step_rep.get("effective_operation")
+        or step_dict.get("chosen_action")
+        or step_rep.get("chosen_action")
+        or ""
+    ).strip()
+    if raw_fam == "Rewire":
+        return "Merge"
+    return raw_fam
+
+
+def _extract_step_concepts_and_domain(step_dict: dict[str, Any]) -> tuple[str, set[str], set[str], bool]:
+    """Return `(domain, minted_concept_ids, used_concept_ids, step_validated)` from public step records."""
+    step_rep = step_dict.get("step_report") if isinstance(step_dict.get("step_report"), dict) else {}
+    domain = str(step_dict.get("domain") or step_rep.get("domain") or "")
+    minted = {str(c) for c in (step_dict.get("minted_concept_ids") or step_rep.get("minted_concept_ids") or ()) if c}
+    used = {str(c) for c in (step_dict.get("used_concept_ids") or step_dict.get("bound_concept_ids") or ()) if c}
+
+    snap = step_dict.get("post_theory_snapshot")
+    if isinstance(snap, dict):
+        ev_id = str(step_dict.get("incoming_evidence_id") or step_rep.get("evidence_id") or "")
+        obls = snap.get("obligations") or {}
+        if ev_id and isinstance(obls, dict) and isinstance(obls.get(ev_id), dict):
+            obl_d = obls[ev_id]
+            if not domain:
+                domain = str(obl_d.get("domain", ""))
+            for cid in (obl_d.get("bound_concept_versions") or {}).keys():
+                used.add(str(cid))
+        nodes_d = snap.get("nodes") or {}
+        if isinstance(nodes_d, dict):
+            for nd_d in nodes_d.values():
+                if isinstance(nd_d, dict) and nd_d.get("epistemic_status") == "active":
+                    if domain and nd_d.get("domain") == domain:
+                        for cid in nd_d.get("bound_concept_ids") or ():
+                            used.add(str(cid))
+
+    if "step_validated" in step_dict:
+        validated = bool(step_dict["step_validated"])
+    elif "gate_passed" in step_dict:
+        validated = bool(step_dict["gate_passed"])
+    else:
+        fin_rmse = step_dict.get("final_rmse", step_rep.get("final_rmse"))
+        tol = step_dict.get("tolerance", (step_dict.get("diagnosis_summary") or {}).get("tolerance", 1.0))
+        if isinstance(fin_rmse, (int, float)) and math.isfinite(float(fin_rmse)) and isinstance(tol, (int, float)):
+            validated = float(fin_rmse) <= float(tol) + 1e-9
+        else:
+            validated = bool(step_rep.get("accepted_new_node", False))
+    return domain, minted, used, validated
+
+
+def update_policy_from_generation_trajectories(
+    prior_policy: LearnedRevisionPolicy | None,
+    trajectories: list[Any],
+    *,
+    delayed_reuse_weight: float = 0.5,
+    l2_reg: float = 1.0,
+    training_seed_tag: str = "u3_gen_update",
+) -> LearnedRevisionPolicy:
+    """Update `LearnedRevisionPolicy` across generations strictly from executed public trajectories (`G5-B`).
+
+    Methodological guarantees:
+      1. **Zero Holdout / Oracle Contamination**: Fails closed (`ValueError`) on any holdout tag or forbidden key.
+      2. **Zero Counterfactual Imputation**: Updates each family `fam` ONLY on steps where `fam` was actually
+         executed (`S_exec(fam)`); untried families keep their anchored prior weights without fake `0` penalties.
+      3. **Bounded Delayed Concept Reuse Credit**: Rewards `InventOperator` / `ConceptLift` / `RetrospectiveRelift`
+         / `ConceptCompose` when concepts minted at step `t` are genuinely executed on subsequent validated public
+         domains `d' != d_t` within the trajectory.
+    """
+    t0 = time.process_time()
+    _assert_zero_holdout_or_oracle_contamination(trajectories)
+    base_pol = _lift_policy_to_u3_space(prior_policy)
+    groups = _normalize_trajectory_groups(trajectories)
+    if not groups:
+        return base_pol
+
+    mean_arr = np.asarray(base_pol.feature_mean, dtype=float)
+    std_arr = np.asarray(base_pol.feature_std, dtype=float)
+    std_safe = np.where(std_arr < 1e-6, 1.0, std_arr)
+
+    exec_psi_by_fam: dict[str, list[np.ndarray]] = {fam: [] for fam in U3_COEVOLUTION_OPERATOR_FAMILIES}
+    exec_pass_by_fam: dict[str, list[float]] = {fam: [] for fam in U3_COEVOLUTION_OPERATOR_FAMILIES}
+    exec_reward_by_fam: dict[str, list[float]] = {fam: [] for fam in U3_COEVOLUTION_OPERATOR_FAMILIES}
+    exec_cost_by_fam: dict[str, list[float]] = {fam: [] for fam in U3_COEVOLUTION_OPERATOR_FAMILIES}
+    delayed_credit_samples: dict[str, list[float]] = {fam: [] for fam in U3_COEVOLUTION_OPERATOR_FAMILIES}
+    query_disagreements_pos: list[float] = []
+    query_disagreements_neg: list[float] = []
+    total_executed_steps = 0
+
+    for traj_steps in groups:
+        parsed_meta = [_extract_step_concepts_and_domain(st) for st in traj_steps]
+        # Track first step index where each concept appears in `post_theory_snapshot` if `minted_concept_ids` omitted
+        seen_concepts_so_far: set[str] = set()
+        for idx_s, st in enumerate(traj_steps):
+            snap = st.get("post_theory_snapshot")
+            if isinstance(snap, dict) and isinstance(snap.get("nodes"), dict):
+                curr_cids: set[str] = set()
+                for nd_d in snap["nodes"].values():
+                    if isinstance(nd_d, dict) and isinstance(nd_d.get("concept_contract"), dict):
+                        cid_s = str(nd_d["concept_contract"].get("concept_id", ""))
+                        if cid_s:
+                            curr_cids.add(cid_s)
+                newly_seen = curr_cids - seen_concepts_so_far
+                if newly_seen:
+                    dom_i, mint_i, used_i, val_i = parsed_meta[idx_s]
+                    parsed_meta[idx_s] = (dom_i, mint_i | newly_seen, used_i, val_i)
+                seen_concepts_so_far |= curr_cids
+
+        for idx_s, st in enumerate(traj_steps):
+            exec_fam = _resolve_executed_family(st)
+            step_rep = st.get("step_report") if isinstance(st.get("step_report"), dict) else {}
+            dom_t, minted_t, _, passed_t = parsed_meta[idx_s]
+
+            # Calibrate active query trigger threshold from observed query steps / disambiguation events
+            q_used_step = int(st.get("queries_used", step_rep.get("queries_used", step_rep.get("active_queries_issued", 0))) or 0)
+            pre_dis = float(st.get("pre_disagreement", step_rep.get("pre_disagreement", 0.0)) or 0.0)
+            if exec_fam == "AcquireObservation" or q_used_step > 0:
+                q_helpful = st.get("query_helpful")
+                if q_helpful is None:
+                    post_dis = float(st.get("post_disagreement", step_rep.get("post_disagreement", pre_dis)) or 0.0)
+                    q_helpful = bool(passed_t or post_dis < 0.7 * max(pre_dis, 1e-6))
+                if pre_dis > 0.0:
+                    if bool(q_helpful):
+                        query_disagreements_pos.append(pre_dis)
+                    else:
+                        query_disagreements_neg.append(pre_dis)
+
+            if exec_fam not in exec_psi_by_fam:
+                continue
+
+            total_executed_steps += 1
+            phi_t = _extract_step_u3_features(st)
+            phi_norm_t = (phi_t - mean_arr) / std_safe
+            psi_t = _expand_contextual_design(phi_norm_t, U3_POLICY_FEATURE_NAMES)
+
+            if "immediate_reward" in st and st["immediate_reward"] is not None:
+                r_imm = float(np.clip(float(st["immediate_reward"]), 0.05, 1.50))
+            else:
+                init_r = float(st.get("initial_rmse", step_rep.get("initial_rmse", 1.0)) or 1.0)
+                fin_r = float(st.get("final_rmse", step_rep.get("final_rmse", init_r)) or init_r)
+                tol_r = max(1e-6, float(st.get("tolerance", (st.get("diagnosis_summary") or {}).get("tolerance", 1.0)) or 1.0))
+                if passed_t:
+                    rel_fit = max(0.20, 1.0 - 0.25 * min(1.0, fin_r / tol_r))
+                    improvement = min(0.45, 0.15 * math.log1p(max(0.0, init_r - fin_r) / tol_r))
+                    r_imm = float(np.clip(rel_fit + improvement, 0.20, 1.45))
+                else:
+                    r_imm = 0.05
+
+            if "delayed_reuse_reward" in st and st["delayed_reuse_reward"] is not None:
+                r_delayed = max(0.0, min(1.20, float(st["delayed_reuse_reward"])))
+            else:
+                reused_pairs: set[tuple[str, str]] = set()
+                explicit_doms = st.get("delayed_reuse_domains") or ()
+                for edom in explicit_doms:
+                    if edom and str(edom) != dom_t:
+                        for cid_m in (minted_t or {"__minted__"}):
+                            reused_pairs.add((cid_m, str(edom)))
+                if minted_t:
+                    for idx_later in range(idx_s + 1, len(traj_steps)):
+                        dom_l, _, used_l, val_l = parsed_meta[idx_later]
+                        if not val_l:
+                            continue
+                        shared_c = minted_t & used_l
+                        for cid_s in shared_c:
+                            if not dom_t or not dom_l or dom_l != dom_t:
+                                reused_pairs.add((cid_s, dom_l or f"step_{idx_later}"))
+                r_delayed = min(1.20, 0.40 * float(len(reused_pairs)))
+
+            r_total = float(np.clip(r_imm + float(delayed_reuse_weight) * r_delayed, 0.05, 2.20))
+            hist_cost = st.get("historical_cost") if isinstance(st.get("historical_cost"), dict) else {}
+            v_calls = max(
+                0.0,
+                float(
+                    st.get(
+                        "verifier_calls",
+                        hist_cost.get("explain_obligation_calls", step_rep.get("blanket_reverified_count", 1.0)),
+                    )
+                    or 0.0
+                ),
+            )
+
+            exec_psi_by_fam[exec_fam].append(psi_t)
+            exec_pass_by_fam[exec_fam].append(1.0 if passed_t else 0.0)
+            exec_reward_by_fam[exec_fam].append(r_total)
+            exec_cost_by_fam[exec_fam].append(v_calls)
+            delayed_credit_samples[exec_fam].append(float(delayed_reuse_weight) * r_delayed)
+
+    if total_executed_steps == 0 and not query_disagreements_pos and not query_disagreements_neg:
+        return base_pol
+
+    new_pass_w: dict[str, list[float]] = {}
+    new_adv_w: dict[str, list[float]] = {}
+    new_cost_w: dict[str, list[float]] = {}
+    new_pass_prior = dict(base_pol.empirical_pass_prior)
+    new_util_prior = dict(base_pol.empirical_utility_over_cost_prior)
+    new_delayed_credits = dict(base_pol.delayed_reuse_credit_by_family)
+
+    for fam in U3_COEVOLUTION_OPERATOR_FAMILIES:
+        wp_prior = np.asarray(base_pol.pass_weights[fam], dtype=float)
+        wa_prior = np.asarray(base_pol.advantage_weights[fam], dtype=float)
+        wc_prior = np.asarray(base_pol.cost_weights[fam], dtype=float)
+
+        if not exec_psi_by_fam[fam]:
+            # Zero-imputation invariant (`G5-B`): untried families preserve exact anchored prior weights!
+            new_pass_w[fam] = [float(v) for v in wp_prior]
+            new_adv_w[fam] = [float(v) for v in wa_prior]
+            new_cost_w[fam] = [float(v) for v in wc_prior]
+            continue
+
+        psi_f = np.vstack(exec_psi_by_fam[fam])
+        y_pass_f = np.asarray(exec_pass_by_fam[fam], dtype=float)
+        y_rew_f = np.asarray(exec_reward_by_fam[fam], dtype=float)
+        y_cost_f = np.asarray(exec_cost_by_fam[fam], dtype=float)
+
+        wp_new = _fit_anchored_logistic_irls(psi_f, y_pass_f, wp_prior, l2_reg=l2_reg)
+        pass_mask = y_pass_f > 0.5
+        if np.any(pass_mask):
+            wa_new = _fit_anchored_ridge(psi_f[pass_mask], y_rew_f[pass_mask], wa_prior, l2_reg=l2_reg)
+        else:
+            wa_new = _fit_anchored_ridge(psi_f, y_rew_f, wa_prior, l2_reg=2.0 * l2_reg)
+        wc_new = _fit_anchored_quasi_poisson(psi_f, y_cost_f, wc_prior, l2_reg=l2_reg)
+
+        new_pass_w[fam] = [float(v) for v in wp_new]
+        new_adv_w[fam] = [float(v) for v in wa_new]
+        new_cost_w[fam] = [float(v) for v in wc_new]
+
+        obs_pass_rate = float(np.mean(y_pass_f))
+        new_pass_prior[fam] = round(0.5 * float(new_pass_prior.get(fam, 0.5)) + 0.5 * obs_pass_rate, 6)
+        roi_vals = [
+            (float(y_rew_f[i]) if y_pass_f[i] > 0.5 else 0.0)
+            / ((float(y_cost_f[i]) + float(base_pol.cost_eps)) ** float(base_pol.cost_exponent_beta))
+            for i in range(len(y_pass_f))
+        ]
+        new_util_prior[fam] = round(0.5 * float(new_util_prior.get(fam, 0.25)) + 0.5 * float(np.mean(roi_vals)), 6)
+
+        mean_del_credit = float(np.mean(delayed_credit_samples[fam])) if delayed_credit_samples[fam] else 0.0
+        prev_del = float(new_delayed_credits.get(fam, 0.0))
+        updated_del = 0.4 * prev_del + 0.6 * mean_del_credit
+        if updated_del > 1e-6:
+            new_delayed_credits[fam] = round(updated_del, 8)
+
+    abs_fams = ("InventOperator", "ConceptLift", "RetrospectiveRelift", "ConceptCompose", "Generalize", "Unify")
+    max_abs_del = max((float(new_delayed_credits.get(f, 0.0)) for f in abs_fams), default=0.0)
+    new_abs_bias = round(
+        min(1.0, max(0.0, 0.5 * float(base_pol.abstraction_priority_bias) + 0.8 * max_abs_del)),
+        8,
+    )
+
+    new_q_thresh = float(base_pol.query_trigger_threshold)
+    if query_disagreements_pos and not query_disagreements_neg:
+        target_q = max(0.15, 0.85 * float(np.min(query_disagreements_pos)))
+        new_q_thresh = 0.4 * new_q_thresh + 0.6 * target_q
+    elif query_disagreements_neg and not query_disagreements_pos:
+        target_q = min(3.0, 1.25 * float(np.max(query_disagreements_neg)))
+        new_q_thresh = 0.4 * new_q_thresh + 0.6 * target_q
+    elif query_disagreements_pos and query_disagreements_neg:
+        pos_q = float(np.median(query_disagreements_pos))
+        neg_q = float(np.median(query_disagreements_neg))
+        if pos_q > neg_q:
+            new_q_thresh = 0.5 * (pos_q + neg_q)
+        else:
+            new_q_thresh = max(0.15, 0.9 * pos_q)
+    new_q_thresh = round(float(np.clip(new_q_thresh, 0.10, 3.50)), 8)
+
+    new_static_order = tuple(
+        sorted(
+            U3_COEVOLUTION_OPERATOR_FAMILIES,
+            key=lambda f: (
+                -(new_util_prior[f] + float(new_delayed_credits.get(f, 0.0))),
+                U3_STATIC_HEURISTIC_FAMILY_ORDER.index(f),
+            ),
+        )
+    )
+    fit_ms = (time.process_time() - t0) * 1000.0
+    updated_pol = LearnedRevisionPolicy(
+        operator_families=U3_COEVOLUTION_OPERATOR_FAMILIES,
+        feature_names=U3_POLICY_FEATURE_NAMES,
+        feature_mean=list(base_pol.feature_mean),
+        feature_std=list(base_pol.feature_std),
+        pass_weights=new_pass_w,
+        advantage_weights=new_adv_w,
+        cost_weights=new_cost_w,
+        empirical_pass_prior=new_pass_prior,
+        empirical_utility_over_cost_prior=new_util_prior,
+        train_only_static_order=new_static_order,
+        cost_penalty_alpha=float(base_pol.cost_penalty_alpha),
+        policy_objective_mode="cost_normalized_roi",
+        cost_head_mode=COST_HEAD_QUASI_POISSON_INC,
+        cost_exponent_beta=float(base_pol.cost_exponent_beta),
+        selective_stop_margin=float(base_pol.selective_stop_margin),
+        selective_stop_enabled_default=bool(base_pol.selective_stop_enabled_default),
+        cost_eps=float(base_pol.cost_eps),
+        inner_cv_summary=deepcopy(base_pol.inner_cv_summary),
+        fit_cpu_ms=round(float(base_pol.fit_cpu_ms) + float(fit_ms), 4),
+        train_snapshot_count=int(base_pol.train_snapshot_count) + int(total_executed_steps),
+        training_seed_tag=str(training_seed_tag),
+        u3_coevolution_enabled=True,
+        query_trigger_threshold=new_q_thresh,
+        abstraction_priority_bias=new_abs_bias,
+        delayed_reuse_credit_by_family=new_delayed_credits,
+    )
+    updated_pol.weights_sha256 = updated_pol.compute_weights_sha256()
+    return updated_pol
 
 
 # ============================================================================
