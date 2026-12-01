@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "84c057fc8bc34eeda46b46145f70e531",
+  "run_id": "34e5140b695c02af",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "19b047c66b4ec05efcfd9fd76650fb649705d0a75a2f8b9046cd04446db3fddc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_34e5140b695c02af_c0002_96b0rmbo",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "84c057fc8bc34eeda46b46145f70e531",
+      "attempt_uuid": "8849c45de0cf45c18e4a671e047b94ad",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_02",
+      "base_theory_sha256": "19b047c66b4ec05efcfd9fd76650fb649705d0a75a2f8b9046cd04446db3fddc",
+      "request_sha256": "ed3ef2cf40ea35ec6b1a1e59a3125175a1c7ce1becadff5d063dc9acac9397aa",
+      "known_usage": {
+        "input_tokens": 14127,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3422,
+        "scope1_v2_cost_units": 20327.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20327.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f62110890caf8cf70e80a01b83449234c030b5ecff3361a6ff9344472f951ea3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "03aabe217a3a96e7293d0b33041d52d89c22c35db0a43e98c15ea7054234c65f",
+  "mode": "live",
+  "prompt_tokens": 14127,
+  "uncached_prompt_tokens": 5807,
+  "cached_tokens": 8320,
+  "completion_tokens": 3422,
+  "total_tokens": 17549,
+  "proxy_v1_u_025c_1o": 11309,
+  "proxy_v2_u_010c_4o": 20327,
+  "scope1_v2_cost_units": 20327.0,
+  "wall_ms": 94788.37,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises smoothly with v_a and flattens toward the upper query point, with no evident dependence on v_b. This resembles the validated saturation mechanism in dom_1. The low-input query supports retaining an output offset. Test transfer first, then fit domain-specific scales, and free the saturation curvature only if the shared shape fails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "19b047c66b4ec05efcfd9fd76650fb649705d0a75a2f8b9046cd04446db3fddc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_15"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_1's validated saturation mechanism transfers to dom_2 with v_a as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After transfer, the same mechanism meets tolerance on both batches, including the near-zero and upper-tail query points.",
+          "regime": "dom_2 current batch and active query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "19b047c66b4ec05efcfd9fd76650fb649705d0a75a2f8b9046cd04446db3fddc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * v_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with dom_2-specific input and output scales and a nonzero baseline, leaving the validated callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as v_a approaches zero, consistent with the low-input query.",
+          "regime": "Near-zero v_a"
+        },
+        {
+          "expected_behavior": "The response continues to rise but flattens by the upper query point. At fixed v_a, changes in v_b have no systematic effect.",
+          "regime": "Upper observed v_a range and matched-driver comparisons"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "19b047c66b4ec05efcfd9fd76650fb649705d0a75a2f8b9046cd04446db3fddc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * v_a - k2 * v_a ** 2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_2 to fit its own saturation curvature if rescaling c_01 leaves systematic residuals.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One smooth curve with a positive baseline and a finite plateau fits both batches without a regime switch or a v_b term.",
+          "regime": "Full nonnegative v_a range, including the active query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ed3ef2cf40ea35ec6b1a1e59a3125175a1c7ce1becadff5d063dc9acac9397aa",
+  "started_at_utc": "2026-12-01T16:37:42.032067+00:00",
+  "ended_at_utc": "2026-12-01T16:39:14.429274+00:00"
+}

@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "aafc6316876b434eb4272b704c739240",
+  "run_id": "11e82851418ce0ad",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_11e82851418ce0ad_c0004_hn4lvab6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "aafc6316876b434eb4272b704c739240",
+      "attempt_uuid": "b19986fb40e945eaa46108d65452d4b1",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_06",
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "request_sha256": "f203de6a5e1e38399fcdc41a0d18792f526f8896cb796a4202e96fad9a07982e",
+      "known_usage": {
+        "input_tokens": 17043,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5237,
+        "scope1_v2_cost_units": 30503.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30503.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6406f20cb802a83828cc6e0288ed1442571c635427ec9fec6223ef1c6ba15f89",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "524e0539719257b4d8806499af4f0af47ff7d28b3380d324edeeb5cf243a2948",
+  "mode": "live",
+  "prompt_tokens": 17043,
+  "uncached_prompt_tokens": 8723,
+  "cached_tokens": 8320,
+  "completion_tokens": 5237,
+  "total_tokens": 22280,
+  "proxy_v1_u_025c_1o": 16040,
+  "proxy_v2_u_010c_4o": 30503,
+  "scope1_v2_cost_units": 30503.0,
+  "wall_ms": 131437.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_0 rises from near zero, turns over, and then decays smoothly across the current batch and the far-tail query. The monotone saturation in the available donor does not explain that turnover. dom_2 shows the same pattern with reversed sign after allowing a baseline shift: its earlier decline reverses in the high-p_0 query. The independent patch tests the simplest dom_0 law; the atomic alternative tests whether both domains share its rate ratio.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (exp(-k1 * s_0) - exp(-5 * k1 * s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth rise-and-decay law explains all dom_0 batches, including the historical interventions, without a baseline offset or a term in s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as s_0 approaches zero from above.",
+          "regime": "Near-zero s_0"
+        },
+        {
+          "expected_behavior": "The response falls toward zero, with an approximately constant negative slope on a log-response plot.",
+          "regime": "s_0 well above the single response peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a common normalized response in dom_0 and dom_2: the difference of two exponential decays with a five-to-one rate ratio.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the domain baseline and rescaling the input and signed amplitude, both domains follow the same curve, with its maximum at log(5)/4 in normalized input units.",
+          "regime": "Matched normalized inputs across dom_0 and dom_2"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "exp(-__a0) - exp(-5 * __a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_0 uses the shared response with its own positive amplitude and input rate and no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing s_1 at fixed s_0 does not systematically change the mean response.",
+          "regime": "Matched s_0 at different s_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_rise_decay(k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 uses the same response with a negative amplitude and a nonzero baseline, explaining both its early decline and its recovery in the higher-p_0 query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Beyond a single minimum the response rises toward the extrapolated near-zero-input baseline, without a second turn.",
+          "regime": "p_0 above the observed minimum"
+        },
+        {
+          "expected_behavior": "Changing p_1 does not systematically shift the mean response.",
+          "regime": "Matched p_0 at different p_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f203de6a5e1e38399fcdc41a0d18792f526f8896cb796a4202e96fad9a07982e",
+  "started_at_utc": "2026-12-01T17:01:24.361428+00:00",
+  "ended_at_utc": "2026-12-01T17:03:33.462335+00:00"
+}

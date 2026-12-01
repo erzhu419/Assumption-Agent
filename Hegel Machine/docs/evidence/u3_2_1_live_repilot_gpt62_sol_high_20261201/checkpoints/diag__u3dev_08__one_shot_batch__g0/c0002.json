@@ -1,0 +1,192 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9f069977c799462393710334f1e3340f",
+  "run_id": "5ca1199409ec40f7",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_00_active_query",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "065ae922d9abc7248660634a691b1d575fee989a2611578320cca2b4a5ff6885",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5ca1199409ec40f7_c0002_i55roive",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9f069977c799462393710334f1e3340f",
+      "attempt_uuid": "727d2c8397094143b6ec652297e1f155",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_00_active_query",
+      "base_theory_sha256": "065ae922d9abc7248660634a691b1d575fee989a2611578320cca2b4a5ff6885",
+      "request_sha256": "c26264dbef8bfbdfc8dec0edd888184aab4963e56b6b38b0993fdf11aaa62a0c",
+      "known_usage": {
+        "input_tokens": 11414,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4503,
+        "scope1_v2_cost_units": 21938.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21938.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4ee86701e57652d0fb90a80ff5e316584ee93a332a9ffe5beba09d3fed63428d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_08__one_shot_batch__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bd58490a53eeb92431a3e00607d05db602dc3841a9667529baeda6ce0e999904",
+  "mode": "live",
+  "prompt_tokens": 11414,
+  "uncached_prompt_tokens": 3094,
+  "cached_tokens": 8320,
+  "completion_tokens": 4503,
+  "total_tokens": 15917,
+  "proxy_v1_u_025c_1o": 9677,
+  "proxy_v2_u_010c_4o": 21938,
+  "scope1_v2_cost_units": 21938.0,
+  "wall_ms": 117180.94,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical exponential misses the intervention batch by only slightly more than tolerance, and the three intervention responses still rise with c_0. A joint refit is the simplest test before adding curvature. The historical response already falls toward zero at small c_0, so neither generalization adds an offset. Nearly equal c_1 values occur with very different historical and intervention responses; the three intervention rows do not justify replacing c_0 with c_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "065ae922d9abc7248660634a691b1d575fee989a2611578320cca2b4a5ff6885",
+      "operation": "LocalRefit",
+      "target_node_ids": [
+        "ext_dom_0_5"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing zero-baseline exponential may explain both batches after a joint refit of its rate and asymptote.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One parameter set keeps both batches within their stated tolerances.",
+          "regime": "Joint fit to the historical and intervention batches"
+        },
+        {
+          "expected_behavior": "The response rises monotonically toward a finite plateau, with a constant fractional decay rate for the gap to that plateau.",
+          "regime": "A further sweep of c_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "065ae922d9abc7248660634a691b1d575fee989a2611578320cca2b4a5ff6885",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_5"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-c_0 * (k1 + k2 * c_0)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturation law can preserve the nearly linear rise near zero while allowing the fractional decay rate of the gap to the plateau to increase with c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive slope.",
+          "regime": "c_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The negative log of the normalized gap to the plateau is quadratic in c_0, with nonnegative curvature.",
+          "regime": "A sweep from the historical range through and beyond the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "065ae922d9abc7248660634a691b1d575fee989a2611578320cca2b4a5ff6885",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_5"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0 ** p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "p": [
+          0.75,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A power-scaled exponential is an alternative smooth saturation law in which one exponent controls curvature across both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero in proportion to c_0 raised to the fitted exponent p. A finer sweep near zero can distinguish this from the finite positive slope of the quadratic-rate model when p differs from one.",
+          "regime": "c_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to rise toward the same plateau, independent of c_1 at fixed c_0.",
+          "regime": "A replicated intervention sweep with c_1 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c26264dbef8bfbdfc8dec0edd888184aab4963e56b6b38b0993fdf11aaa62a0c",
+  "started_at_utc": "2026-12-01T17:16:14.498509+00:00",
+  "ended_at_utc": "2026-12-01T17:18:08.319731+00:00"
+}

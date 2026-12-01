@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "90bfd52795ce480582a4b1556272222a",
+  "run_id": "cdf1f447d282bac0",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cdf1f447d282bac0_c0002_pj5n3rwy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "90bfd52795ce480582a4b1556272222a",
+      "attempt_uuid": "1b3481f23da148a09f7b03cba7834a9b",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_04",
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "request_sha256": "95089886dd95480454ba7f5d73e9651825bea3647a478fa2d4401037fc59d015",
+      "known_usage": {
+        "input_tokens": 16265,
+        "cached_input_tokens": 8320,
+        "output_tokens": 13991,
+        "scope1_v2_cost_units": 64741.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 64741.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "06fcd15110371b19ff82f553bb05338b81817207a13dfd0a25d95dd0c0fc7acb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ec436abe578ebee956a4d4046cdfec2bd0a14d90996bcd12851cbb6114bccce",
+  "mode": "live",
+  "prompt_tokens": 16265,
+  "uncached_prompt_tokens": 7945,
+  "cached_tokens": 8320,
+  "completion_tokens": 13991,
+  "total_tokens": 30256,
+  "proxy_v1_u_025c_1o": 24016,
+  "proxy_v2_u_010c_4o": 64741,
+  "scope1_v2_cost_units": 64741.0,
+  "wall_ms": 357350.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 data support a response that saturates in k_a while retaining a strong dependence on k_b. Neither validated one-input donor captures that coupling. The single-rate candidate tests the simplest smooth form; the atomic candidate adds a fast correction and tests both dom_4 batches under the same law. It also addresses the open dom_2 and dom_3 debt by transferring c_01 with domain-specific scales and offsets, leaving its validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + c1 * k_b - (A + B * k_b) * exp(-k1 * k_a)",
+      "linear_parameters": [
+        "c0",
+        "c1",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a single exponential approach to saturation, with both its limiting level and amplitude affine in k_b, explains dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a plateau that is affine in k_b.",
+          "regime": "Increasing k_a at fixed k_b"
+        },
+        {
+          "expected_behavior": "The same exponential must explain the small response at k_a = 0.02 and the larger responses without a separate low-input term.",
+          "regime": "The active-query points and the lowest observed k_a values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + c1 * k_b - (A + B * k_b) * exp(-k1 * k_a) + D * k_b * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "c0",
+        "c1",
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          3.5
+        ],
+        "k2": [
+          4.0,
+          25.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A faster decay in the k_b coupling modifies the low-k_a response while leaving one smooth law for both dom_4 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains affine in k_b, but its slope has an additional rapidly decaying contribution at low k_a.",
+          "regime": "Varying k_b at fixed low k_a"
+        },
+        {
+          "expected_behavior": "The fast contribution is negligible and the response approaches a k_b-dependent plateau.",
+          "regime": "The two high-k_a active-query points and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "coupling_and_transfer"
+    },
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer c_01 to dom_2 with an input scale, a positive output scale, and an offset constrained by the low-m_0 queries.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted offset as m_0 approaches zero and is invariant to m_1 at fixed m_0.",
+          "regime": "Low-m_0 queries"
+        },
+        {
+          "expected_behavior": "The response increases with diminishing slope toward a finite plateau.",
+          "regime": "Increasing m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "coupling_and_transfer"
+    },
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer c_01 to dom_3 with a negative output scale and an independently fitted offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a finite plateau, with the magnitude of the slope diminishing at larger p_1.",
+          "regime": "Increasing p_1"
+        },
+        {
+          "expected_behavior": "Varying p_0 at fixed p_1 does not change the response.",
+          "regime": "Matched p_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "coupling_and_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "95089886dd95480454ba7f5d73e9651825bea3647a478fa2d4401037fc59d015",
+  "started_at_utc": "2026-12-01T16:45:00.671845+00:00",
+  "ended_at_utc": "2026-12-01T16:50:49.257365+00:00"
+}

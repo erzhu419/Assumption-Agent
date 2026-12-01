@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b10dd54d9450423b81031c9ee3f0b7f1",
+  "run_id": "9fc4ef063dd65cac",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "dab7a6f7c56beba329d7fe95b7a0f6ae0688d889b807889e656fb16504306387",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9fc4ef063dd65cac_c0003_aeclm6gp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b10dd54d9450423b81031c9ee3f0b7f1",
+      "attempt_uuid": "d7deaa58ac534c9594392bcd5241e536",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_01",
+      "base_theory_sha256": "dab7a6f7c56beba329d7fe95b7a0f6ae0688d889b807889e656fb16504306387",
+      "request_sha256": "3f106fede66e69b3238ee24dc795fd0a693510c224291691813a642f3472427d",
+      "known_usage": {
+        "input_tokens": 12236,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3331,
+        "scope1_v2_cost_units": 18072.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18072.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "79510ebedf1b5ac0bc3825cd4e9c1e77c3c3b9d2a6c99389025c5419d1907acd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "61f2401aefc61848943bb9cfc87568a85880bbfb93aee8bf0fa13eb7679b0c16",
+  "mode": "live",
+  "prompt_tokens": 12236,
+  "uncached_prompt_tokens": 3916,
+  "cached_tokens": 8320,
+  "completion_tokens": 3331,
+  "total_tokens": 15567,
+  "proxy_v1_u_025c_1o": 9327,
+  "proxy_v2_u_010c_4o": 18072,
+  "scope1_v2_cost_units": 18072.0,
+  "wall_ms": 104579.08,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 varies smoothly with m_1, with a steep initial decrease and a nearly flat upper end. Direct reuse of dom_0's zero-baseline law would miss the low-m_1 behavior, but the same response shape is plausible after reversing its sign and fitting a baseline. The standalone candidate leaves dom_0 unchanged; the atomic candidate tests cross-domain sharing while preserving dom_0's existing functional form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dab7a6f7c56beba329d7fe95b7a0f6ae0688d889b807889e656fb16504306387",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * m_1 / (1 + k1 * m_1)**5",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset plus a negative peaked response to m_1 explains the rapid initial decrease and the flattening near the upper end of the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As m_1 approaches zero, the response approaches a negative baseline rather than zero.",
+          "regime": "Below the observed m_1 range, with m_1 nonnegative"
+        },
+        {
+          "expected_behavior": "The response reaches a minimum at m_1 = 1/(4*k1), then returns toward the baseline from below.",
+          "regime": "As m_1 increases through and beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dab7a6f7c56beba329d7fe95b7a0f6ae0688d889b807889e656fb16504306387",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single normalized response may describe both domains after adapting the driver scale, response amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the domain baseline and dividing by the signed amplitude, both responses peak at normalized input 1/4 and decay as the inverse fourth power at large input.",
+          "regime": "Nonnegative normalized driver values spanning the turnover and tail"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_peak"
+    },
+    {
+      "base_theory_sha256": "dab7a6f7c56beba329d7fe95b7a0f6ae0688d889b807889e656fb16504306387",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rational_peak(k1 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared operator can represent dom_0's existing law exactly by rescaling its input and amplitude, without adding a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The refitted curve retains the near-linear rise at small s_0 and the decline across the three high-s_0 intervention rows.",
+          "regime": "Earlier observational and interventional batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_peak"
+    },
+    {
+      "base_theory_sha256": "dab7a6f7c56beba329d7fe95b7a0f6ae0688d889b807889e656fb16504306387",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_rational_peak(k1 * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 may follow the same normalized curve as dom_0, with a different driver scale, a negative amplitude, and a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response flattens and then reverses as m_1 passes the fitted turnover; at fixed m_1, changing m_0 does not systematically change the response.",
+          "regime": "Near and beyond the upper observed m_1 range, with m_0 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3f106fede66e69b3238ee24dc795fd0a693510c224291691813a642f3472427d",
+  "started_at_utc": "2026-12-01T16:37:59.964802+00:00",
+  "ended_at_utc": "2026-12-01T16:39:42.132890+00:00"
+}

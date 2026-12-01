@@ -1,0 +1,124 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "30b49b43fd344ab48d940b24b5711210",
+  "run_id": "781042e41bd81898",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "2e0d4a7d433a7fa9cb80e8aa30b1055e318b3b66ebf34711fd09a6f1fc35c985",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_781042e41bd81898_c0002_grjjx8m9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "30b49b43fd344ab48d940b24b5711210",
+      "attempt_uuid": "0b127c3828ec49b3a3c63f4e046c87f3",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_07",
+      "base_theory_sha256": "2e0d4a7d433a7fa9cb80e8aa30b1055e318b3b66ebf34711fd09a6f1fc35c985",
+      "request_sha256": "f9615ebda3fc04b463b0c6100c8a671277bc796945149d412629c9c7fab5f030",
+      "known_usage": {
+        "input_tokens": 19638,
+        "cached_input_tokens": 0,
+        "output_tokens": 3692,
+        "scope1_v2_cost_units": 34406.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34406.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a19d402afcb8f26c1a43d09b78c083283df1f925f07b52c485a22711b0eef1e3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_09__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d246bbf0b30c77d284605bd1f7455bbbd3ce61a72d6f1abc117fd20f740b7338",
+  "mode": "live",
+  "prompt_tokens": 19638,
+  "uncached_prompt_tokens": 19638,
+  "cached_tokens": 0,
+  "completion_tokens": 3692,
+  "total_tokens": 23330,
+  "proxy_v1_u_025c_1o": 23330,
+  "proxy_v2_u_010c_4o": 34406,
+  "scope1_v2_cost_units": 34406.0,
+  "wall_ms": 128961.04,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The near-matched r_u values around 1.6 show a lower response at higher r_w. A baseline plus reciprocal attenuation accounts for both the original observations and the high-r_w intervention rows while preserving the established rise and decay in r_u. The positive affine gain in the modulated donor domains is therefore not a direct transfer, but the shared c_01 curve can be reused without revising any earlier domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2e0d4a7d433a7fa9cb80e8aa30b1055e318b3b66ebf34711fd09a6f1fc35c985",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "C + A * c_01(k1 * r_u) / (1 + k2 * r_w)",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          2.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both dom_6 batches are consistent with the established c_01 response in r_u, a domain-specific baseline, and reciprocal suppression of the response amplitude by r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive r_u, increasing r_w reduces the response toward a common baseline without driving it below that baseline.",
+          "regime": "An r_w sweep at fixed positive r_u"
+        },
+        {
+          "expected_behavior": "The peak stays at the same r_u as r_w varies; only its height above baseline changes.",
+          "regime": "r_u sweeps at several fixed r_w levels"
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline for all r_w levels.",
+          "regime": "r_u approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f9615ebda3fc04b463b0c6100c8a671277bc796945149d412629c9c7fab5f030",
+  "started_at_utc": "2026-12-01T16:44:41.206112+00:00",
+  "ended_at_utc": "2026-12-01T16:46:47.045209+00:00"
+}

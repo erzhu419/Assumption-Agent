@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ed0b1490562f44dd89d440af220c2036",
+  "run_id": "edde97be0df0e716",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "4c1d803b59e21b32a2a42f9b10210b0a98f7a7f57e0f60039278d4cbc6b477ae",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_edde97be0df0e716_c0001_l03b_sj1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ed0b1490562f44dd89d440af220c2036",
+      "attempt_uuid": "c0aefaa17a6f44418f3e8e1e1b244244",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_02",
+      "base_theory_sha256": "4c1d803b59e21b32a2a42f9b10210b0a98f7a7f57e0f60039278d4cbc6b477ae",
+      "request_sha256": "1f5e4c021e83ee877fd4577d781e67872220d2ba4c11f12fb295b59e03abb2d6",
+      "known_usage": {
+        "input_tokens": 13799,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4044,
+        "scope1_v2_cost_units": 22487.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22487.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ee5c321458bb4bba081e0f11860b074877e221dc1d73c364f5ddef3cace31543",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_07__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5e4406956f3ba601448ea575f9b45fb4ee23f198be94d822d091b49601253c9d",
+  "mode": "live",
+  "prompt_tokens": 13799,
+  "uncached_prompt_tokens": 5479,
+  "cached_tokens": 8320,
+  "completion_tokens": 4044,
+  "total_tokens": 17843,
+  "proxy_v1_u_025c_1o": 11603,
+  "proxy_v2_u_010c_4o": 22487,
+  "scope1_v2_cost_units": 22487.0,
+  "wall_ms": 134295.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, the response falls steeply at low n_p and flattens smoothly as n_p increases, even as n_q varies in sign. That shape is consistent with the validated negative-scale c_01 transfer in dom_1. The low-end values suggest a displaced zero crossing, but the batch does not sample n_p = 0, so it does not establish whether an input shift or an output baseline accounts for the displacement. The candidates test those alternatives without changing either historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4c1d803b59e21b32a2a42f9b10210b0a98f7a7f57e0f60039278d4cbc6b477ae",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_17"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer from dom_1, whose validated concept instance has the same negative, flattening response shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred response decreases with n_p and flattens toward the upper end of the observed range, without a systematic residual dependence on n_q.",
+          "regime": "Observed dom_2 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4c1d803b59e21b32a2a42f9b10210b0a98f7a7f57e0f60039278d4cbc6b477ae",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * (n_p - d))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ],
+        "d": [
+          -0.25,
+          0.35
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a shifted input origin and domain-specific input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero at n_p = d. The initial decline extrapolates to a crossing below the smallest measured n_p.",
+          "regime": "Low n_p, near the fitted input origin"
+        },
+        {
+          "expected_behavior": "The response remains negative and decreasing, but its slope is much shallower than at the low end.",
+          "regime": "Near the largest observed n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4c1d803b59e21b32a2a42f9b10210b0a98f7a7f57e0f60039278d4cbc6b477ae",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether an output baseline can account for the low-end displacement without moving the input origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as n_p approaches zero, while the derivatives follow a scaled but unshifted c_01.",
+          "regime": "Near n_p = 0 and through the initial decline"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4c1d803b59e21b32a2a42f9b10210b0a98f7a7f57e0f60039278d4cbc6b477ae",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * (n_p - d)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ],
+        "d": [
+          -0.25,
+          0.35
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow independent input and output shifts while preserving the validated concept and its earlier callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at n_p = d is c0 rather than being forced to zero. An independent baseline is warranted only if it improves the fit across the observed range enough to justify the extra parameter.",
+          "regime": "Near the fitted input origin and across the measured range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1f5e4c021e83ee877fd4577d781e67872220d2ba4c11f12fb295b59e03abb2d6",
+  "started_at_utc": "2026-12-01T16:39:34.162825+00:00",
+  "ended_at_utc": "2026-12-01T16:41:45.380933+00:00"
+}

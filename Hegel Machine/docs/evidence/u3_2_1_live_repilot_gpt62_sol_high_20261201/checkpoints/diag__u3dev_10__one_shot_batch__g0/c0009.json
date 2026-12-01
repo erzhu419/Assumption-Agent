@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 9,
+  "call_uuid": "7a74dff96b4743e5a234b1f29f84b718",
+  "run_id": "51bbf936212e7d93",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "52995f1a6f43ac266d731472ad08dd02771cac2a68ffe1595321406654103492",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_51bbf936212e7d93_c0009_0mden8en",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7a74dff96b4743e5a234b1f29f84b718",
+      "attempt_uuid": "59e34bb0909c40cca1300f658e12a350",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_07",
+      "base_theory_sha256": "52995f1a6f43ac266d731472ad08dd02771cac2a68ffe1595321406654103492",
+      "request_sha256": "6dd4820723da736e6f8d7dd1623ff54deec35be9593466c728aa589aaa5c1438",
+      "known_usage": {
+        "input_tokens": 19784,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6981,
+        "scope1_v2_cost_units": 40220.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40220.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "898dddc3df3039a5ebe637657964a538d76aa2dc6be7f57d9d7d5140bf088dff",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_10__one_shot_batch__g0/c0009_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "05ad8565b6476304bdd2b3da567f00c0d801d8f659fb7517e514df29628a5acc",
+  "mode": "live",
+  "prompt_tokens": 19784,
+  "uncached_prompt_tokens": 11464,
+  "cached_tokens": 8320,
+  "completion_tokens": 6981,
+  "total_tokens": 26765,
+  "proxy_v1_u_025c_1o": 20525,
+  "proxy_v2_u_010c_4o": 40220,
+  "scope1_v2_cost_units": 40220.0,
+  "wall_ms": 175139.4,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows suggest a saturating response to c_0 whose gain falls as c_1 rises. Dom_4 is the closest structural donor, but direct transfer is unverified. The two local alternatives preserve the established saturation concept and test whether dom_6 needs a separate baseline. A sweep of c_1 at fixed c_0 would distinguish affine gain from reciprocal attenuation without revising any historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "52995f1a6f43ac266d731472ad08dd02771cac2a68ffe1595321406654103492",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_38"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the two-input saturation model from dom_4 transfers to dom_6 with c_0 as the driver and c_1 as the gain moderator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mapped donor fits dom_6 within tolerance without a new baseline or moderator term.",
+          "regime": "Current dom_6 rows after role alignment"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "52995f1a6f43ac266d731472ad08dd02771cac2a68ffe1595321406654103492",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * c_1) * c_01(s * c_0) + C",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with an affine gain in c_1 and a dom_6-specific baseline, allowing the moderator effect to differ from that of the donor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in c_1, with a negative slope over the sampled range.",
+          "regime": "Sweep c_1 at fixed positive c_0"
+        },
+        {
+          "expected_behavior": "Responses at different c_1 values converge to the same baseline.",
+          "regime": "c_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "52995f1a6f43ac266d731472ad08dd02771cac2a68ffe1595321406654103492",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * c_0) / (1 + b * c_1) + C",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "b"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ],
+        "b": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether c_1 attenuates the established saturation response by a reciprocal gain rather than by an affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in c_1 produce progressively smaller decreases in response.",
+          "regime": "Sweep nonnegative c_1 at fixed positive c_0"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that is lower at larger c_1.",
+          "regime": "Increase c_0 beyond the sampled range at fixed c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6dd4820723da736e6f8d7dd1623ff54deec35be9593466c728aa589aaa5c1438",
+  "started_at_utc": "2026-12-01T17:27:41.734190+00:00",
+  "ended_at_utc": "2026-12-01T17:30:31.822538+00:00"
+}

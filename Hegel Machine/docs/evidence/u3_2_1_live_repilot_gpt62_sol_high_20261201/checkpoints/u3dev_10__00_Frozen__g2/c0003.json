@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "809512e105e84277afca3d8b60817ae3",
+  "run_id": "eb87e80bc56dd566",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "152873ccd5cec0fa8fd7df947fa61db30155ac3590dbaa8acac8db1510d7c424",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eb87e80bc56dd566_c0003_e0c7jp_d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "809512e105e84277afca3d8b60817ae3",
+      "attempt_uuid": "1171e39263174bfb8d8b912312459222",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_06",
+      "base_theory_sha256": "152873ccd5cec0fa8fd7df947fa61db30155ac3590dbaa8acac8db1510d7c424",
+      "request_sha256": "28c7641c8319afc465395f1050b7fe2601a38bb1b10b6fad5ed70a5bd30b87a8",
+      "known_usage": {
+        "input_tokens": 16821,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7646,
+        "scope1_v2_cost_units": 39917.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39917.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "edd86007d564d994e2dcc1536e92500f13bc4d38383758fd4b6814bdada031e8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "67583da41fd858011a53093cd42e94bb6870e44506251c786fcdc79f2010501e",
+  "mode": "live",
+  "prompt_tokens": 16821,
+  "uncached_prompt_tokens": 8501,
+  "cached_tokens": 8320,
+  "completion_tokens": 7646,
+  "total_tokens": 24467,
+  "proxy_v1_u_025c_1o": 18227,
+  "proxy_v2_u_010c_4o": 39917,
+  "scope1_v2_cost_units": 39917.0,
+  "wall_ms": 196364.06,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_0 rises in its early batches, approaches a maximum in the historical intervention, and declines in the extended range even at nearly matched k_b. The dom_5 donor is monotone at fixed gain modifier and cannot express both slopes. A single damped rise can cover all three dom_0 batches without a breakpoint or baseline offset. The atomic alternative tests whether dom_1 shares the rate ratio after allowing its own scale and baseline, while leaving the validated dom_5 law unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "152873ccd5cec0fa8fd7df947fa61db30155ac3590dbaa8acac8db1510d7c424",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fast exponential rise and a slower exponential decay explain dom_0 with one smooth law. Neither an additive offset nor a k_b term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero, rises steeply with k_a, and follows the same curve in the historical intervention and observational batches.",
+          "regime": "Small k_a through the historical intervention range"
+        },
+        {
+          "expected_behavior": "The response peaks near k_a = 2.6 and then declines; at fixed k_a, changing k_b does not shift the response.",
+          "regime": "The current extended k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "152873ccd5cec0fa8fd7df947fa61db30155ac3590dbaa8acac8db1510d7c424",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable response kernel links exponential activation to slower exponential attenuation, with a shared ratio of attenuation to activation rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing each domain's baseline and accounting for its input and output scales, the callers follow the same rise and turnover curve.",
+          "regime": "Rescaled dom_0 and dom_1 responses"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.0001,
+            0.25
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "152873ccd5cec0fa8fd7df947fa61db30155ac3590dbaa8acac8db1510d7c424",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(s * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 follows the shared kernel with its own input scale and amplitude and a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One input scale and one amplitude account for the early rise, the historical intervention points, and the extended-range decline under the same shared rate ratio.",
+          "regime": "All three dom_0 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "152873ccd5cec0fa8fd7df947fa61db30155ac3590dbaa8acac8db1510d7c424",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_damped_rise(s * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 is consistent with the same kernel driven by g_b, but its near-zero observations require a negative baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same negative baseline and rising response explain both historical batches without a g_a term.",
+          "regime": "Near-zero g_b in the observational and historical intervention batches"
+        },
+        {
+          "expected_behavior": "If the shared rate ratio holds, the response eventually peaks and declines rather than approaching a flat plateau.",
+          "regime": "Positive g_b extended beyond its historical maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "28c7641c8319afc465395f1050b7fe2601a38bb1b10b6fad5ed70a5bd30b87a8",
+  "started_at_utc": "2026-12-01T16:49:27.453608+00:00",
+  "ended_at_utc": "2026-12-01T16:52:39.566021+00:00"
+}

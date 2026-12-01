@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3689a80454344fac9a991bd8d2919ea8",
+  "run_id": "280e96d0d038db8b",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_280e96d0d038db8b_c0001_26enzs5i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3689a80454344fac9a991bd8d2919ea8",
+      "attempt_uuid": "6cbf7fbda2314b7580ae5d6f65930a4a",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8db55204d25b0d4e94b144102d8b8f1e134c16b6be19c23e93173de2f4fbb640",
+      "known_usage": {
+        "input_tokens": 13075,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6326,
+        "scope1_v2_cost_units": 30891.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30891.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "937e1cbe9be9d4bdf6e151f85c9ae724b8937550e2c00a8ae389c182ea4348bc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_07__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5e4406956f3ba601448ea575f9b45fb4ee23f198be94d822d091b49601253c9d",
+  "mode": "live",
+  "prompt_tokens": 13075,
+  "uncached_prompt_tokens": 4755,
+  "cached_tokens": 8320,
+  "completion_tokens": 6326,
+  "total_tokens": 19401,
+  "proxy_v1_u_025c_1o": 13161,
+  "proxy_v2_u_010c_4o": 30891,
+  "scope1_v2_cost_units": 30891.0,
+  "wall_ms": 154378.14,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dominant drivers are r_u, w_q, and n_p. All three show a weakening initial slope; the high-r_u query also reveals a reversal that pure exponential saturation cannot explain. A shared exponential rise minus a linear term accounts for both features without a sharp boundary. The low-driver values support zero baselines for dom_0 and dom_1, while dom_2 warrants a free offset. The atomic group tests the shared shape against all four batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single normalized law combines exponential saturation with a gradual linear decline. Domain-specific input and output scales account for the different rates and signs of response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for input scale, signed output scale, and any baseline, the domains follow the same curve, with one turning point where exp(-z) equals d.",
+          "regime": "Matched scaled driver values across the three domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - d * __a0",
+        "parameter_names": [
+          "d"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "d": [
+            0.02,
+            0.18
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat_turnover(k1 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The initial rise and the decline in the high-r_u query can be explained by one smooth response to r_u, without a separate query regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a smooth maximum between the early rising regime and the high-r_u query, then declines. At fixed r_u, changing r_w does not systematically shift the response.",
+          "regime": "An r_u sweep spanning the original batch and the active query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sat_turnover(k1 * w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to w_q is consistent with a sign-reversed version of the shared law and a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as w_q approaches zero, and the decline becomes shallower as w_q increases across the measured range.",
+          "regime": "Near-zero and measured positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_sat_turnover(k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to n_p has the same smooth shape, but its low-driver trend supports an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as n_p approaches zero. Varying n_q at fixed n_p does not systematically shift the response.",
+          "regime": "Within and just below the measured n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8db55204d25b0d4e94b144102d8b8f1e134c16b6be19c23e93173de2f4fbb640",
+  "started_at_utc": "2026-12-01T16:40:30.512974+00:00",
+  "ended_at_utc": "2026-12-01T16:43:01.472654+00:00"
+}

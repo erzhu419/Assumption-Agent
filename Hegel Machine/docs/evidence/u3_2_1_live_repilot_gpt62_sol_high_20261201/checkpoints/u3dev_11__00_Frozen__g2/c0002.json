@@ -1,0 +1,243 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "69f7ced09b5440a88324bf6231a1a41e",
+  "run_id": "11e82851418ce0ad",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_11e82851418ce0ad_c0002_nmbdc44u",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "69f7ced09b5440a88324bf6231a1a41e",
+      "attempt_uuid": "5c08167ebf28449ebd18b7d8bae90d5e",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ed3670b7d0ff4e14201e5621317d451ec4646a9586c1f5e197de2433934fc816",
+      "known_usage": {
+        "input_tokens": 15592,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10850,
+        "scope1_v2_cost_units": 51504.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 51504.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "246a99a5d6100b332bc35053434adf7a122b8be0e965f07044baad5f6ad70462",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b349d5337bff43aec90be190ba0e2fad217808253e311efa389bd72f106e9dbc",
+  "mode": "live",
+  "prompt_tokens": 15592,
+  "uncached_prompt_tokens": 7272,
+  "cached_tokens": 8320,
+  "completion_tokens": 10850,
+  "total_tokens": 26442,
+  "proxy_v1_u_025c_1o": 20202,
+  "proxy_v2_u_010c_4o": 51504,
+  "scope1_v2_cost_units": 51504.0,
+  "wall_ms": 279487.03,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 rows are consistent with saturation in b_v and a gain that increases with b_w. The dom_4 history shows a similar pattern, so the second candidate tests one shared operator with domain-specific scales and baselines. The zero-driver limit is unobserved, making the offset-free law a parsimony choice rather than an established boundary condition. The higher-driver queries in dom_0 and dom_2 show downturns that a monotone saturating law cannot explain, so those domains are not merged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * b_w) * tanh(k1 * b_v)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, b_v drives a saturating response, b_w changes its gain, and b_u is not needed. The simplest candidate has no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, and the slope with respect to b_v varies linearly with b_w.",
+          "regime": "b_v approaches zero at fixed b_w"
+        },
+        {
+          "expected_behavior": "At fixed b_w, increasing b_v gives diminishing changes in the response, with no reversal.",
+          "regime": "b_v increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response multiplied by an affine gain is a candidate shared law for dom_4 and dom_5.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in the modulator, and the modulator changes the amplitude but not the saturation scale.",
+          "regime": "The driver is fixed and the modulator is varied"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturating_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "tanh(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturating_gain"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_saturating_gain(k1 * g_a, k2 * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, g_a drives the saturating response and g_b modulates its gain. Fit the baseline and scales on dom_4 history.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing g_b makes the response more negative; this effect tends to zero as g_a tends to zero.",
+          "regime": "g_b varies at several fixed positive values of g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturating_gain"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_saturating_gain(k1 * b_v, k2 * b_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, the same gain law can be tested with a domain-specific baseline rather than forcing the response through zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline at all b_w values; varying b_u does not shift that baseline.",
+          "regime": "b_v approaches zero while b_w and b_u are varied"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturating_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ed3670b7d0ff4e14201e5621317d451ec4646a9586c1f5e197de2433934fc816",
+  "started_at_utc": "2026-12-01T16:52:47.117934+00:00",
+  "ended_at_utc": "2026-12-01T16:57:21.463215+00:00"
+}

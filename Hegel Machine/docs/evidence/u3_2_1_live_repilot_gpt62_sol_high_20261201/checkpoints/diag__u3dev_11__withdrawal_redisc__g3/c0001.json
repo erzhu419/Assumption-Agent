@@ -1,0 +1,259 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "912d0606814141bf9f36630c2d2e7614",
+  "run_id": "81ca7c5ff35743ff",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_81ca7c5ff35743ff_c0001_2vijixq0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "912d0606814141bf9f36630c2d2e7614",
+      "attempt_uuid": "5fab536b925541149686ed5c27b6769e",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_07",
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "request_sha256": "79103c19e4f3ba31028e8f16e527595aa756b61428e841de5955768302dbf090",
+      "known_usage": {
+        "input_tokens": 16735,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6962,
+        "scope1_v2_cost_units": 37095.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37095.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4038fbfe52fac1c0eebb2c4cef48f97b7969798e9f23812ed06fe1e48c9952dd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_11__withdrawal_redisc__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e83683c52de4a5e8184d685d6750383ed4afecf7d8c2b0d8b6fa52aaccad5b07",
+  "mode": "live",
+  "prompt_tokens": 16735,
+  "uncached_prompt_tokens": 8415,
+  "cached_tokens": 8320,
+  "completion_tokens": 6962,
+  "total_tokens": 23697,
+  "proxy_v1_u_025c_1o": 17457,
+  "proxy_v2_u_010c_4o": 37095,
+  "scope1_v2_cost_units": 37095.0,
+  "wall_ms": 191339.64,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early and late dom_0 batches show a rise followed by a nearly exponential decline. With its sign reversed, dom_2 shows a similar turnover when the active-query rows are included. The six dom_6 rows are consistent with the same shape if u_y contributes a separate multiplicative attenuation. This atomic candidate tests that shared form across all batches of those three domains. It leaves dom_1, dom_3, dom_4, and dom_5 unresolved rather than assuming they share the same turnover or attenuation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating activation multiplied by a separate attenuation factor can represent both the historical single-driver peaks and the current two-driver response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, rises to one interior maximum, and then decays toward zero.",
+          "regime": "Both inputs increase from zero in fixed positive proportion."
+        },
+        {
+          "expected_behavior": "Equal increments in attenuation multiply the response by the same factor.",
+          "regime": "Activation is held fixed at a positive value."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_activation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "damped_activation_family"
+    },
+    {
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_activation(k1 * s_0, k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth law in s_0 accounts for the early rise, the active-query values, and the decline in the later batch without a regime split or baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to fall, with its logarithm approaching a straight line, independently of s_1.",
+          "regime": "s_0 extends above the later observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "damped_activation_family"
+    },
+    {
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_damped_activation(k1 * p_0, k2 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response is consistent with the same activation and attenuation law with a negative amplitude and a fitted baseline. The law uses p_0 alone across both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing p_1 alone does not change the response.",
+          "regime": "Repeat the p_1 intervention while holding p_0 exactly fixed."
+        },
+        {
+          "expected_behavior": "The response rises from its minimum toward the baseline.",
+          "regime": "p_0 increases beyond the observed turnaround."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "damped_activation_family"
+    },
+    {
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_damped_activation(k1 * u_x, k2 * u_x + k3 * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          1.2
+        ],
+        "k3": [
+          0.02,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "u_x drives both activation and attenuation, while u_y adds attenuation without shifting the peak in u_x. The current batch does not require an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves peak at the same u_x, and increasing u_y lowers the curve by a constant multiplicative factor.",
+          "regime": "Sweep u_x at each of two fixed u_y levels."
+        },
+        {
+          "expected_behavior": "The response approaches zero approximately linearly in u_x.",
+          "regime": "At fixed u_y, reduce u_x below the smallest observed value toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "damped_activation_family"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "79103c19e4f3ba31028e8f16e527595aa756b61428e841de5955768302dbf090",
+  "started_at_utc": "2026-12-01T17:38:08.771168+00:00",
+  "ended_at_utc": "2026-12-01T17:41:14.841235+00:00"
+}

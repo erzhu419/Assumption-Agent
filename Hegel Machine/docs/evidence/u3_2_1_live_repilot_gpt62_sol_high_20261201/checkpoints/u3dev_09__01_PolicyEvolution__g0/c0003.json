@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f77ce99bc2754a9d94d1a0ae3ca04e40",
+  "run_id": "e47e45dfba550e5b",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "b2f2db6a71b92e2f6e7970cae0d5c4d5bab6d04cfabc51bc15645dd526faec00",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e47e45dfba550e5b_c0003_pa35u58q",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f77ce99bc2754a9d94d1a0ae3ca04e40",
+      "attempt_uuid": "2582d2204a5c4d27bcb450aa37b4e627",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_01",
+      "base_theory_sha256": "b2f2db6a71b92e2f6e7970cae0d5c4d5bab6d04cfabc51bc15645dd526faec00",
+      "request_sha256": "801b283dccc95326621ae58f84eedb9abaf920addbc89b4f95363ad1dfc2eb18",
+      "known_usage": {
+        "input_tokens": 12258,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4182,
+        "scope1_v2_cost_units": 21498.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21498.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b5ea44a455b33ce59f53272e38d562a12ba447fb84fe044e8fb6b579b1deef34",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_09__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e673f4bd78f98cdaaf7f2d1cf31920b6ae551764d13db8cba80bfcbff58ebced",
+  "mode": "live",
+  "prompt_tokens": 12258,
+  "uncached_prompt_tokens": 3938,
+  "cached_tokens": 8320,
+  "completion_tokens": 4182,
+  "total_tokens": 16440,
+  "proxy_v1_u_025c_1o": 10200,
+  "proxy_v2_u_010c_4o": 21498,
+  "scope1_v2_cost_units": 21498.0,
+  "wall_ms": 101772.39,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with diminishing slope as h_1 increases, and the low-input points favor a nonzero baseline. Direct donor transfer is unsuitable: near a driver value of 0.55, dom_1 responds at about 2.50 while dom_0 responds at about 1.78. Shifted saturation is the simplest candidate and leaves dom_0 intact. The atomic alternative tests whether domain-specific adaptation can reconcile both histories with one attenuation kernel. The dom_0 intervention points show a decline, but dom_1 has not yet been sampled far enough to distinguish a plateau from a turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b2f2db6a71b92e2f6e7970cae0d5c4d5bab6d04cfabc51bc15645dd526faec00",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*(1-exp(-k1*h_1))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted exponential saturation explains the observed rise in dom_1 without requiring h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than zero.",
+          "regime": "h_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues rising with diminishing slope toward c0 + A, without turning over.",
+          "regime": "h_1 extends above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b2f2db6a71b92e2f6e7970cae0d5c4d5bab6d04cfabc51bc15645dd526faec00",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One rise-and-attenuation kernel can describe both domains if each has its own input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting domain baselines and rescaling inputs and outputs, both responses follow the same curve and peak at normalized input log1p(1/r).",
+          "regime": "Both domains are sampled through their response peaks"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-r*__a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.005,
+            0.8
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "b2f2db6a71b92e2f6e7970cae0d5c4d5bab6d04cfabc51bc15645dd526faec00",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_attenuation(s*u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared kernel retains the functional form of the existing dom_0 law while tying its attenuation-to-rise ratio to dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The recalibrated law stays within the historical tolerances on both the rising branch and the three descending intervention points.",
+          "regime": "Historical dom_0 observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "b2f2db6a71b92e2f6e7970cae0d5c4d5bab6d04cfabc51bc15645dd526faec00",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*c_rise_attenuation(s*h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 batch may sample only the rising branch of the same kernel, with a distinct baseline and scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a smooth maximum and then declines toward c0, rather than leveling off at an elevated plateau.",
+          "regime": "h_1 extends beyond the inferred peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "801b283dccc95326621ae58f84eedb9abaf920addbc89b4f95363ad1dfc2eb18",
+  "started_at_utc": "2026-12-01T16:37:43.249609+00:00",
+  "ended_at_utc": "2026-12-01T16:39:22.630827+00:00"
+}

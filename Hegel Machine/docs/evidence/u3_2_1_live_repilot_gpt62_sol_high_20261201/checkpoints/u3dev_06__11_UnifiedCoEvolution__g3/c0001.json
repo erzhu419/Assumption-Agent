@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "79054ad94e454a9fa166d06d75199534",
+  "run_id": "fc4b1b0b9907d10c",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "a0c4f3a838c08127e41aa6c4f2b1a9564cd4da1994d1bd4f95b87cd342008f60",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc4b1b0b9907d10c_c0001_hdog7nbi",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "79054ad94e454a9fa166d06d75199534",
+      "attempt_uuid": "aa6e12dc7b2b4b7695b830f7b25d008e",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_07",
+      "base_theory_sha256": "a0c4f3a838c08127e41aa6c4f2b1a9564cd4da1994d1bd4f95b87cd342008f60",
+      "request_sha256": "425ed93fd8c185a055595193c77eb99388438fad0700bb4197658a5861e361a9",
+      "known_usage": {
+        "input_tokens": 20478,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4491,
+        "scope1_v2_cost_units": 30954.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30954.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6f2c84d54513bb13bc8efd342bb9be2b373e205f57bee3b8c9f2d89b3a49e1b4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "67c569bc21e1dea55f0468bb0966ef59476f769831dfb435884e38e45fbbb163",
+  "mode": "live",
+  "prompt_tokens": 20478,
+  "uncached_prompt_tokens": 12158,
+  "cached_tokens": 8320,
+  "completion_tokens": 4491,
+  "total_tokens": 24969,
+  "proxy_v1_u_025c_1o": 18729,
+  "proxy_v2_u_010c_4o": 30954,
+  "scope1_v2_cost_units": 30954.0,
+  "wall_ms": 112554.58,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows favor a response driven by v_a and attenuated by v_b, rather than a direct transfer of the increasing affine gains in dom_4 and dom_5. After allowing a constant baseline and input rescaling, the reciprocal of the inferred gain is nearly affine in v_b. The zero-baseline candidate tests whether the extra offset is needed, and the exponential candidate tests a different attenuation law. All three reuse c_01 without changing any historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a0c4f3a838c08127e41aa6c4f2b1a9564cd4da1994d1bd4f95b87cd342008f60",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * v_a) / (1 + k * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.5
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 reuses c_01 with an inhibitory reciprocal gain and no baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at every fixed v_b.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed positive v_a, the reciprocal of the response is affine in v_b.",
+          "regime": "Sweep v_b at fixed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a0c4f3a838c08127e41aa6c4f2b1a9564cd4da1994d1bd4f95b87cd342008f60",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * v_a) / (1 + k * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.5
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline plus reciprocal attenuation of the established kernel explains the change in gain across the observed v_b range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to the same baseline c0 for all v_b.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "The reciprocal of the baseline-subtracted response is affine in v_b.",
+          "regime": "Sweep v_b at fixed positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a0c4f3a838c08127e41aa6c4f2b1a9564cd4da1994d1bd4f95b87cd342008f60",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * v_a) * exp(-k * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.5
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation is an alternative to reciprocal gain, with the same driver kernel and constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in v_b multiply the baseline-subtracted response by the same factor.",
+          "regime": "Sweep v_b at fixed positive v_a"
+        },
+        {
+          "expected_behavior": "The response approaches c0 exponentially rather than with an inverse-v_b tail.",
+          "regime": "v_b extends well beyond the observed range at fixed positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "425ed93fd8c185a055595193c77eb99388438fad0700bb4197658a5861e361a9",
+  "started_at_utc": "2026-12-01T17:05:16.722808+00:00",
+  "ended_at_utc": "2026-12-01T17:07:06.283513+00:00"
+}

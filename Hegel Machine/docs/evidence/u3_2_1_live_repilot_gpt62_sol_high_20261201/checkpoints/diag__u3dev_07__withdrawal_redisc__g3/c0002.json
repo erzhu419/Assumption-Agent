@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a0a686ecad5f43d7a6881f9fbe6f1226",
+  "run_id": "020ec457aa08d042",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "e378b787decc39ac34a3045536dd424ad403129f646325aa664d2cf48f0d37b1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_020ec457aa08d042_c0002_5vvijle7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a0a686ecad5f43d7a6881f9fbe6f1226",
+      "attempt_uuid": "adcfaaf740834e348ef52d1c160b2165",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_08",
+      "base_theory_sha256": "e378b787decc39ac34a3045536dd424ad403129f646325aa664d2cf48f0d37b1",
+      "request_sha256": "c43dfcd4e86f5993f0028c36e41dccb162f852ee647bd07cafebadc991859d29",
+      "known_usage": {
+        "input_tokens": 17123,
+        "cached_input_tokens": 0,
+        "output_tokens": 5492,
+        "scope1_v2_cost_units": 39091.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39091.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e0172ee4e96cc7d15ef5351e457e64e742e2f5d38e043996fa90766886cd07e1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_07__withdrawal_redisc__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7a0f517a8f6bae9dec086b0009faefc97b9c2a43bcb9bf005b8929dbd4ab9c45",
+  "mode": "live",
+  "prompt_tokens": 17123,
+  "uncached_prompt_tokens": 17123,
+  "cached_tokens": 0,
+  "completion_tokens": 5492,
+  "total_tokens": 22615,
+  "proxy_v1_u_025c_1o": 22615,
+  "proxy_v2_u_010c_4o": 39091,
+  "scope1_v2_cost_units": 39091.0,
+  "wall_ms": 134584.9,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_7 rows support a near-zero intercept and a nearly constant response per unit k_a, so the proportional law comes first. The broader dom_0 history shows a rise, a turnover, and a long declining tail. The atomic alternative tests whether dom_7 samples only the onset of that same shape, without assuming that the two domains share fitted rates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e378b787decc39ac34a3045536dd424ad403129f646325aa664d2cf48f0d37b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * k_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to k_a is sufficient over the observed range. Neither an offset nor a k_b term is warranted by these five rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as k_a approaches zero and does not change with k_b at fixed k_a.",
+          "regime": "Near zero and within the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e378b787decc39ac34a3045536dd424ad403129f646325aa664d2cf48f0d37b1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay gives one smooth law for an initial rise, an interior peak, and a declining tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs grow in fixed positive proportion to a driver, the response rises from zero, reaches exactly one peak, and decays toward zero.",
+          "regime": "Positive driver with positive rise and decay rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "e378b787decc39ac34a3045536dd424ad403129f646325aa664d2cf48f0d37b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(k1 * r_u, k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One damped rise can account for the early increase and the later decline in dom_0 without a regime boundary or dependence on r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same peak and declining tail apply across batches, including the active-query rows, regardless of r_w.",
+          "regime": "Around and beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "e378b787decc39ac34a3045536dd424ad403129f646325aa664d2cf48f0d37b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_damped_rise(k1 * k_a, k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The narrow dom_7 batch could sample the nearly proportional onset of the same damped rise, with domain-specific rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As k_a extends beyond the current range, the response per unit k_a decreases. A sufficiently broad sweep should reveal a peak rather than continued proportional growth.",
+          "regime": "A wider k_a sweep at fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c43dfcd4e86f5993f0028c36e41dccb162f852ee647bd07cafebadc991859d29",
+  "started_at_utc": "2026-12-01T17:55:48.957114+00:00",
+  "ended_at_utc": "2026-12-01T17:57:59.852916+00:00"
+}

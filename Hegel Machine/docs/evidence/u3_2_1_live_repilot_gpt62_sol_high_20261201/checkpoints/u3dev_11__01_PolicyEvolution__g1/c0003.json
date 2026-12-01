@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ebaac0691c7b4fedbba5979730e89cf8",
+  "run_id": "37b0882fdcfeceb6",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_37b0882fdcfeceb6_c0003_yl8f8zks",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ebaac0691c7b4fedbba5979730e89cf8",
+      "attempt_uuid": "3c21596282fa4e2e99126d72fd4b4578",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_03",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f615eea9cfc603d67040c979b49cad0354b89cab5e172d9c1bc6c98f80a037cd",
+      "known_usage": {
+        "input_tokens": 13863,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4754,
+        "scope1_v2_cost_units": 25391.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25391.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8035389502ce1911f28c5ec0804d4bbd32f6f99eaadbfca783575da2fcbc4cbd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__01_PolicyEvolution__g1/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5f4a5294b95010e73aea70650696c4638a70c338a898597390f4cfebf6329713",
+  "mode": "live",
+  "prompt_tokens": 13863,
+  "uncached_prompt_tokens": 5543,
+  "cached_tokens": 8320,
+  "completion_tokens": 4754,
+  "total_tokens": 18617,
+  "proxy_v1_u_025c_1o": 12377,
+  "proxy_v2_u_010c_4o": 25391,
+  "scope1_v2_cost_units": 25391.0,
+  "wall_ms": 115940.98,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All four domains are consistent with an exponential contribution plus linear drift, with the driver and coefficients fitted separately in each domain. In dom_0 and dom_2, the high-driver queries distinguish a true plateau from a smooth reversal: the exponential contribution levels off, but the drift remains. The four patches form one atomic candidate so the host can verify the current batch and all unresolved historical batches together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) + B * s_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rising exponential contribution and a negative linear drift explain both the early rise and the decline in the high-s_0 query. The low-s_0 observations are consistent with zero intercept, so no offset is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive slope.",
+          "regime": "s_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response falls as s_0 increases, without a systematic dependence on s_1.",
+          "regime": "High-s_0 query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_saturation_with_drift"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * m_1)) + B * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A falling exponential contribution and a positive linear drift explain the rapid initial decline and its subsequent flattening. The low-m_1 trend supports a negative intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls rapidly at first, and its slope becomes less negative as m_1 increases.",
+          "regime": "Observed m_1 range"
+        },
+        {
+          "expected_behavior": "The response reaches a smooth minimum and then rises if the same law holds beyond the observed range.",
+          "regime": "Extension beyond the largest observed m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_saturation_with_drift"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) + B * p_0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same smooth law explains the decline in the original batch and the recovery in the high-p_0 query: the exponential contribution levels off while positive linear drift continues. The low-p_0 trend supports a nonzero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is a single smooth minimum between the declining and recovering portions of the curve.",
+          "regime": "Between the original declining trend and the high-p_0 query range"
+        },
+        {
+          "expected_behavior": "The response rises approximately linearly with p_0, without a systematic dependence on p_1.",
+          "regime": "High-p_0 query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_saturation_with_drift"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 - exp(-k1 * k_b)) + B * k_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rising exponential contribution with negative linear drift accounts for the progressively smaller gains in k_b. The steep low-k_b trend supports a negative intercept; these five rows do not require a k_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with decreasing slope.",
+          "regime": "Observed k_b range"
+        },
+        {
+          "expected_behavior": "The apparent plateau gives way to a smooth maximum and then a decline.",
+          "regime": "Extension above the observed k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_saturation_with_drift"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f615eea9cfc603d67040c979b49cad0354b89cab5e172d9c1bc6c98f80a037cd",
+  "started_at_utc": "2026-12-01T16:48:22.490093+00:00",
+  "ended_at_utc": "2026-12-01T16:50:15.141268+00:00"
+}

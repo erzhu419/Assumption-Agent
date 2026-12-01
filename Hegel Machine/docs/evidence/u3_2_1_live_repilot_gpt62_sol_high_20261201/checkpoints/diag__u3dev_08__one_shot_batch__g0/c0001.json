@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "90c7a6bd55a04c7cab0e0683c3cd3b41",
+  "run_id": "5ca1199409ec40f7",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5ca1199409ec40f7_c0001_qrejeswk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "90c7a6bd55a04c7cab0e0683c3cd3b41",
+      "attempt_uuid": "7a49786aae8b4748903fdef40dc6c6d0",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5d9a8a0c7bd433aaef4994530500bae4fd8aeaf19c5dc63185d31ccc7c434135",
+      "known_usage": {
+        "input_tokens": 10863,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2832,
+        "scope1_v2_cost_units": 14703.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14703.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2aaa2ce17324d31d29b99fa163851860ff7daf529f765784c8f7b770b225812c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_08__one_shot_batch__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "261602fc023f7c8d5514f5d8257493c8da0383a42eea65b3fe916ecc48006872",
+  "mode": "live",
+  "prompt_tokens": 10863,
+  "uncached_prompt_tokens": 2543,
+  "cached_tokens": 8320,
+  "completion_tokens": 2832,
+  "total_tokens": 13695,
+  "proxy_v1_u_025c_1o": 7455,
+  "proxy_v2_u_010c_4o": 14703,
+  "scope1_v2_cost_units": 14703.0,
+  "wall_ms": 73245.5,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises with c_0 but gains less per unit as c_0 increases. c_1 fluctuates without obvious departures from this smooth trend. A zero-baseline exponential is consistent with both the early rise and the upper-range flattening, but there are no measurements at zero, so a free baseline is a useful second test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is consistent with exponential saturation from a zero baseline, driven by c_0 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Each equal increment in c_0 reduces the remaining gap to the plateau by the same fraction.",
+          "regime": "Equal increments in c_0, including beyond the observed range"
+        },
+        {
+          "expected_behavior": "The mean response does not change systematically with c_1.",
+          "regime": "Vary c_1 while holding c_0 fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * c_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential saturation may start from a nonzero baseline that the observed range does not resolve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response converges to c0. Measurements at zero can test whether this offset is distinguishable from zero.",
+          "regime": "c_0 at or near zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A with exponentially diminishing gains.",
+          "regime": "c_0 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5d9a8a0c7bd433aaef4994530500bae4fd8aeaf19c5dc63185d31ccc7c434135",
+  "started_at_utc": "2026-12-01T17:15:02.624705+00:00",
+  "ended_at_utc": "2026-12-01T17:16:14.316538+00:00"
+}

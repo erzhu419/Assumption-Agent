@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7505365e79be40dfa74405513412282e",
+  "run_id": "cdf1f447d282bac0",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cdf1f447d282bac0_c0003_ul33cz8_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7505365e79be40dfa74405513412282e",
+      "attempt_uuid": "8ed62e48ee314ceb8203908310cb4a46",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_05",
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "request_sha256": "6a3aa9d8273a8f9a5703cc2938f192ce100781e4681cd0ad57ca7ac13c54f5b6",
+      "known_usage": {
+        "input_tokens": 16674,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6908,
+        "scope1_v2_cost_units": 36818.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36818.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c10c73d15f2652324acb294ed2258186b1eeb02a0c8e4d2c6af79f8c9b9c328a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0b49385337ebd2159cb501e3a26a8230f4c2ba7f623c00bc9a874d5bfacfb6ee",
+  "mode": "live",
+  "prompt_tokens": 16674,
+  "uncached_prompt_tokens": 8354,
+  "cached_tokens": 8320,
+  "completion_tokens": 6908,
+  "total_tokens": 23582,
+  "proxy_v1_u_025c_1o": 17342,
+  "proxy_v2_u_010c_4o": 36818,
+  "scope1_v2_cost_units": 36818.0,
+  "wall_ms": 210566.69,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "One atomic candidate addresses all four unresolved domains without changing the validated callers of c_01. Dom_2 and dom_3 show opposite-signed saturation; dom_4 and dom_5 show the same type of curvature with a gain that varies with a second feature. Affine gain modulation accounts for both the large responses at high modulator values and the small response near zero driver input in the dom_4 query.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated saturation curve with a domain-specific input scale, positive output gain, and nonzero baseline. The low-input query rows support the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from a positive baseline toward a plateau, and changing m_1 at fixed m_0 does not alter the prediction.",
+          "regime": "Low-input query and main batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_branches"
+    },
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The declining response is consistent with the same saturation curve under a negative output gain; p_0 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines toward a finite plateau, with progressively smaller changes for equal increments of p_1.",
+          "regime": "Nonnegative p_1, including values beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_branches"
+    },
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "k_b changes the gain of the saturation curve in k_a. One smooth law covers both the main batch and the k_b intervention query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_a, the response is affine in k_b. Its slope in k_b tends to zero as k_a approaches zero and to a positive constant as k_a increases.",
+          "regime": "Vary k_b at fixed k_a, including near-zero and high k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_branches"
+    },
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * h_2) * c_01(s * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the gain-modulated form from dom_4: h_1 drives saturation, h_2 changes its amplitude, and h_0 does not enter the law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing h_2 raises the response by an amount proportional to the saturation curve in h_1. Curves for different h_2 converge to a common baseline as h_1 approaches zero.",
+          "regime": "Vary h_2 at matched h_1, especially near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_branches"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6a3aa9d8273a8f9a5703cc2938f192ce100781e4681cd0ad57ca7ac13c54f5b6",
+  "started_at_utc": "2026-12-01T16:50:50.630451+00:00",
+  "ended_at_utc": "2026-12-01T16:54:17.863590+00:00"
+}

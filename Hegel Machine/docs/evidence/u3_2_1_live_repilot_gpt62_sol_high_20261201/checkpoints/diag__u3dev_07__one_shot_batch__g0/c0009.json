@@ -1,0 +1,261 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 9,
+  "call_uuid": "c5e4f094e52644848e6354a5ca8a3c9c",
+  "run_id": "116b46b49ffadc4b",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_06_active_query",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "aaa263da6f725e616d66ecea49edc61f7aa85f10ea01a2dc562de19530d99253",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_116b46b49ffadc4b_c0009_oad4dkqg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c5e4f094e52644848e6354a5ca8a3c9c",
+      "attempt_uuid": "1e76c48bbe044082a614e598fee149a6",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_06_active_query",
+      "base_theory_sha256": "aaa263da6f725e616d66ecea49edc61f7aa85f10ea01a2dc562de19530d99253",
+      "request_sha256": "1b8250c8d84083ed7c6cd9a29ede129388affe6e44f2484360fe55fc109489cc",
+      "known_usage": {
+        "input_tokens": 19424,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7830,
+        "scope1_v2_cost_units": 43256.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 43256.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f331ea5878b0caca70e57fd617a09630fcead7684b6e532fd6ae4675ddbadbe2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_07__one_shot_batch__g0/c0009_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6650eb1e9bf5be7fd9f6070754d5e0eed25abbc4024fc4092ee798e8a6c0d05d",
+  "mode": "live",
+  "prompt_tokens": 19424,
+  "uncached_prompt_tokens": 11104,
+  "cached_tokens": 8320,
+  "completion_tokens": 7830,
+  "total_tokens": 27254,
+  "proxy_v1_u_025c_1o": 21014,
+  "proxy_v2_u_010c_4o": 43256,
+  "scope1_v2_cost_units": 43256.0,
+  "wall_ms": 248403.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 observations support a smooth rise from near zero, a broad peak, and a positive declining tail across the old and new driver ranges. The linear branch cannot extrapolate that tail, and the data do not show a sharp boundary or a need for an offset. The candidates differ in how the late decay behaves, but each tests one law against all dom_0 batches without using r_w. The donor matches concern only three tail points, so concept reuse is tested with a local adaptation rather than assumed to justify a cross-domain merge.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aaa263da6f725e616d66ecea49edc61f7aa85f10ea01a2dc562de19530d99253",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "branch_dom_0_9",
+        "ext_dom_0_8"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u / (1 + k1 * r_u) ** k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          2.0
+        ],
+        "k2": [
+          1.1,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth peak with a power-law tail can replace both dom_0 branches. The factor r_u gives a linear onset without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero, rises to a single maximum, and then falls.",
+          "regime": "From zero through the early dom_0 range"
+        },
+        {
+          "expected_behavior": "The response stays positive and decreases across and beyond the new range; changing r_w at fixed r_u has no effect.",
+          "regime": "r_u at and above the new observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aaa263da6f725e616d66ecea49edc61f7aa85f10ea01a2dc562de19530d99253",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "branch_dom_0_9",
+        "ext_dom_0_8"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u * exp(-k3 * r_u) / (1 + k1 * r_u) ** k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          1.5
+        ],
+        "k2": [
+          0.2,
+          16.0
+        ],
+        "k3": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential damping of the power-law model lets the far tail decay faster without changing the linear onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines continuously from the same smooth peak through both the historical and new tail ranges.",
+          "regime": "From the peak through r_u near 11.5"
+        },
+        {
+          "expected_behavior": "The logarithmic decay rate of the response divided by r_u approaches a nonzero constant, unlike the untempered power law.",
+          "regime": "Drivers substantially beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aaa263da6f725e616d66ecea49edc61f7aa85f10ea01a2dc562de19530d99253",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "branch_dom_0_9",
+        "ext_dom_0_8"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u * exp(-k1 * r_u - k2 * (1 - exp(-k3 * r_u)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          1.25
+        ],
+        "k2": [
+          0.05,
+          6.0
+        ],
+        "k3": [
+          0.03,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decay rate of the response divided by r_u relaxes exponentially from a faster initial rate to a slower constant rate, connecting the early peak and late tail without a regime switch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response divided by r_u has a finite positive limit at zero, and its logarithmic decay rate decreases smoothly with r_u.",
+          "regime": "From the onset through the historical tail"
+        },
+        {
+          "expected_behavior": "The response continues toward zero with no rebound; the logarithm of the response divided by r_u becomes nearly linear in r_u.",
+          "regime": "The new tail and farther extrapolation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aaa263da6f725e616d66ecea49edc61f7aa85f10ea01a2dc562de19530d99253",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "branch_dom_0_9",
+        "ext_dom_0_8"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 + k2 * r_u) * c_01(k1 * r_u / (1 + k2 * r_u)) * exp(-k3 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.15,
+          2.0
+        ],
+        "k2": [
+          0.02,
+          0.8
+        ],
+        "k3": [
+          0.01,
+          1.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test reuse of c_01 with a dom_0-specific input compression and exponential damping. The compression bounds the concept argument rather than extrapolating its positive quadratic exponent, and leaves all existing callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Near zero, input compression is approximately a rescaling, so the response inherits the concept's linear onset.",
+          "regime": "Low r_u"
+        },
+        {
+          "expected_behavior": "The concept argument approaches a finite limit, and domain-local damping drives the response toward zero rather than allowing the unmodified concept's large-input upturn.",
+          "regime": "Large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1b8250c8d84083ed7c6cd9a29ede129388affe6e44f2484360fe55fc109489cc",
+  "started_at_utc": "2026-12-01T17:30:55.405086+00:00",
+  "ended_at_utc": "2026-12-01T17:34:57.040367+00:00"
+}

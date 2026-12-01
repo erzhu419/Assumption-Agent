@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5fe4a54faada4f839d9efcd9fa222f21",
+  "run_id": "392c8530e49d4b29",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "71cd4cd1f0955b0d6ecbe4eed9dc17828c5603861ba15f2d38945cd3b9abd1f4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_392c8530e49d4b29_c0002_uecni111",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5fe4a54faada4f839d9efcd9fa222f21",
+      "attempt_uuid": "5edc7a55144d4abc9e0a51fad2647a70",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_02",
+      "base_theory_sha256": "71cd4cd1f0955b0d6ecbe4eed9dc17828c5603861ba15f2d38945cd3b9abd1f4",
+      "request_sha256": "de51823d980d4ac69546e49ff28047efc0c3e00c46ca314f566da6e4d9655f3f",
+      "known_usage": {
+        "input_tokens": 14161,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3126,
+        "scope1_v2_cost_units": 19177.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19177.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1a3c7c7fb64455b2f5e04bc9aca4ef839dc99965799747f53f750069748983b7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0a68161f04a3e89151a1bac21877b17a7ef19977b5cd94a16c430bb39c9aca65",
+  "mode": "live",
+  "prompt_tokens": 14161,
+  "uncached_prompt_tokens": 5841,
+  "cached_tokens": 8320,
+  "completion_tokens": 3126,
+  "total_tokens": 17287,
+  "proxy_v1_u_025c_1o": 11047,
+  "proxy_v2_u_010c_4o": 19177,
+  "scope1_v2_cost_units": 19177.0,
+  "wall_ms": 107838.09,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_2 rises smoothly and flattens as m_0 increases. The query row near the start of the main batch agrees with that curve despite a different m_1, and the two lower-m_0 query rows favor a positive baseline over a zero-origin fit. Dom_0 supplies the closest validated donor. Test donor transfer first, then compare calibrated reuse of c_01 with local models that omit or independently fit its curvature. No revision of the validated historical domains is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "71cd4cd1f0955b0d6ecbe4eed9dc17828c5603861ba15f2d38945cd3b9abd1f4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the increasing saturation law from dom_0 transfers to dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor transfer explains both the current batch and the lower-m_0 query rows within tolerance.",
+          "regime": "All observed dom_2 rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "71cd4cd1f0955b0d6ecbe4eed9dc17828c5603861ba15f2d38945cd3b9abd1f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 unchanged, with a dom_2-specific input scale, output scale, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as m_0 approaches zero.",
+          "regime": "Below the smallest observed m_0"
+        },
+        {
+          "expected_behavior": "Changing m_1 alone does not change the response within measurement tolerance.",
+          "regime": "Fixed m_0 with varied m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "71cd4cd1f0955b0d6ecbe4eed9dc17828c5603861ba15f2d38945cd3b9abd1f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted exponential tests whether a single decay rate explains dom_2 without the quadratic term in c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in m_0 reduce the gap to the plateau by the same fraction.",
+          "regime": "Equal steps in m_0 across the rising and flattening portions"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "71cd4cd1f0955b0d6ecbe4eed9dc17828c5603861ba15f2d38945cd3b9abd1f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0 - k2 * m_0 ** 2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the quadratic curvature independently in dom_2 to test whether it differs from the curvature imposed by rescaling c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted quadratic coefficient is positive, the same increase in m_0 closes a larger fraction of the remaining gap to the plateau at larger m_0.",
+          "regime": "Equal steps in m_0 starting at different driver levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "de51823d980d4ac69546e49ff28047efc0c3e00c46ca314f566da6e4d9655f3f",
+  "started_at_utc": "2026-12-01T16:39:34.591124+00:00",
+  "ended_at_utc": "2026-12-01T16:41:20.121823+00:00"
+}

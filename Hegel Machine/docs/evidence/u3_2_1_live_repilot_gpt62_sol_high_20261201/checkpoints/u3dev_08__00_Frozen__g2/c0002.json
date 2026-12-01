@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "52130b8e2e8e49bdac3398ced66581b5",
+  "run_id": "e4dd534c8a0cd86d",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "0a4e11caeb8f4ac2d4ce511299364a9a00388fb79ba265e48e8270d042f1978b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e4dd534c8a0cd86d_c0002_b6yjx2w4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "52130b8e2e8e49bdac3398ced66581b5",
+      "attempt_uuid": "760d83704ff5448e9136c978a50146bd",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_05",
+      "base_theory_sha256": "0a4e11caeb8f4ac2d4ce511299364a9a00388fb79ba265e48e8270d042f1978b",
+      "request_sha256": "55a747a0ca40c4604c33d465d2ce20aa30cc4cc57081c40d8c62953f2d762561",
+      "known_usage": {
+        "input_tokens": 15513,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4786,
+        "scope1_v2_cost_units": 27169.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27169.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9c76f1f424b77d66ee2f3368e565db2010b3565156147522e82186e5598f56f6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "998195d52597e3bc75d5449bc4493f85bfb42844c079bdfa01b82cc828a40e9c",
+  "mode": "live",
+  "prompt_tokens": 15513,
+  "uncached_prompt_tokens": 7193,
+  "cached_tokens": 8320,
+  "completion_tokens": 4786,
+  "total_tokens": 20299,
+  "proxy_v1_u_025c_1o": 14059,
+  "proxy_v2_u_010c_4o": 27169,
+  "scope1_v2_cost_units": 27169.0,
+  "wall_ms": 146716.28,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_5 is consistent with the dom_4 saturation shape at a higher output scale, making donor transfer the simplest test. If direct transfer fails, the atomic alternative fits dom_5 locally and uses the same saturation curve to explain both dom_0 batches, leaving the validated dom_4 node unchanged. The zero intercept is a parsimonious extrapolation, not a measured boundary condition. The remaining historical domains are not revised by these candidates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0a4e11caeb8f4ac2d4ce511299364a9a00388fb79ba265e48e8270d042f1978b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 amplitude-modulated saturation law transfers to dom_5, with m_1 as the driver, m_2 as the amplitude modulator, and m_0 unused.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises toward a plateau as m_1 increases. Increasing m_2 raises the plateau without changing the normalized saturation curve.",
+          "regime": "Matched m_1 sweeps at different fixed m_2 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0a4e11caeb8f4ac2d4ce511299364a9a00388fb79ba265e48e8270d042f1978b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use a single dimensionless exponential saturation curve, with each calling domain fitting its own rate and amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response is approximately linear near zero, then rises with diminishing slope toward one.",
+          "regime": "Nonnegative scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "0a4e11caeb8f4ac2d4ce511299364a9a00388fb79ba265e48e8270d042f1978b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * m_2) * c_exp_saturation(k1 * m_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, m_1 controls saturation and m_2 sets the gain. Fit both effects locally rather than requiring the donor's coefficients to transfer unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_2, the response approaches zero with m_1. Changing m_0 alone has no systematic effect.",
+          "regime": "Near-zero m_1 or matched rows varying only m_0"
+        },
+        {
+          "expected_behavior": "The plateau is affine in m_2, but the m_1 value at half of that plateau is independent of m_2.",
+          "regime": "Driver sweeps extending beyond the observed m_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "0a4e11caeb8f4ac2d4ce511299364a9a00388fb79ba265e48e8270d042f1978b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_saturation(k1 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One constant-gain saturation curve in c_0 explains both the dom_0 observational sweep and the high-c_0 intervention batch, without a c_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both batches follow the same curve. At the high c_0 values used in the intervention, further increases produce only small gains, and changing c_1 alone does not shift the plateau.",
+          "regime": "Observational and interventional rows across the historical c_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "55a747a0ca40c4604c33d465d2ce20aa30cc4cc57081c40d8c62953f2d762561",
+  "started_at_utc": "2026-12-01T16:45:10.776459+00:00",
+  "ended_at_utc": "2026-12-01T16:47:33.621053+00:00"
+}

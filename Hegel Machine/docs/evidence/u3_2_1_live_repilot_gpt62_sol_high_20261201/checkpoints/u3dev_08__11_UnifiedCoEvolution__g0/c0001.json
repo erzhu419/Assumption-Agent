@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0fde1a901592474e9fe680314a9e7705",
+  "run_id": "032b08a0298f38dc",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_032b08a0298f38dc_c0001_4pjzb6wc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0fde1a901592474e9fe680314a9e7705",
+      "attempt_uuid": "5771d1fe67924c34a53c6aa80b4dc8bc",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5d9a8a0c7bd433aaef4994530500bae4fd8aeaf19c5dc63185d31ccc7c434135",
+      "known_usage": {
+        "input_tokens": 10867,
+        "cached_input_tokens": 0,
+        "output_tokens": 2981,
+        "scope1_v2_cost_units": 22791.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22791.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5f6e45f5f25f309fb53d7f6b442dd9caaa0461966c257ca6107d83c14958ca42",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__11_UnifiedCoEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "261602fc023f7c8d5514f5d8257493c8da0383a42eea65b3fe916ecc48006872",
+  "mode": "live",
+  "prompt_tokens": 10867,
+  "uncached_prompt_tokens": 10867,
+  "cached_tokens": 0,
+  "completion_tokens": 2981,
+  "total_tokens": 13848,
+  "proxy_v1_u_025c_1o": 13848,
+  "proxy_v2_u_010c_4o": 22791,
+  "scope1_v2_cost_units": 22791.0,
+  "wall_ms": 109676.55,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the only observed batch, the response rises steeply at low c_0 and flattens toward the upper end despite fluctuations in c_1. Exponential saturation captures that curvature with two parameters. The offset variant tests the unobserved baseline without changing the saturation mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline exponential saturation in c_0 can explain the observed bend without using c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and is approximately linear in c_0.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to increase with diminishing slope and approaches a finite plateau.",
+          "regime": "c_0 extends beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "B + A * (1 - exp(-k1 * c_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law with a free baseline tests whether the response is anchored at zero, which the observed range does not directly establish.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline, which need not be zero.",
+          "regime": "c_0 is sampled closer to zero than in the current batch"
+        },
+        {
+          "expected_behavior": "The gap to the plateau shrinks by a constant factor for equal increments in c_0.",
+          "regime": "c_0 is increased in equal increments at fixed c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5d9a8a0c7bd433aaef4994530500bae4fd8aeaf19c5dc63185d31ccc7c434135",
+  "started_at_utc": "2026-12-01T16:32:20.558796+00:00",
+  "ended_at_utc": "2026-12-01T16:34:07.897469+00:00"
+}

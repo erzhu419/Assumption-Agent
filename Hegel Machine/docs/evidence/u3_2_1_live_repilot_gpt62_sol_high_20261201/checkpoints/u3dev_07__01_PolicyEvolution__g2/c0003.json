@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "6b049babb7f14b03b0999792a93008d1",
+  "run_id": "6fe839cf6b6deba7",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "13a7cf88f80faf252d08f62513fed914f02afed29685ba17f694a7767e8c81e6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6fe839cf6b6deba7_c0003_se9hyood",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6b049babb7f14b03b0999792a93008d1",
+      "attempt_uuid": "5149dd1b8389432089347b18f2bea736",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_05",
+      "base_theory_sha256": "13a7cf88f80faf252d08f62513fed914f02afed29685ba17f694a7767e8c81e6",
+      "request_sha256": "2852e91338d47a25d86112ee38d2b31322a66b603b5d074a23c270342ed139a1",
+      "known_usage": {
+        "input_tokens": 15855,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7978,
+        "scope1_v2_cost_units": 40279.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40279.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8380903529d47dd497c4d6bae4eb3b8e196ad5a6835737d2d5c6ff85d7b3becb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_07__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a10056f539f87b646b8b4cb8fe942e922872cd76a137839e50520029ff50ff50",
+  "mode": "live",
+  "prompt_tokens": 15855,
+  "uncached_prompt_tokens": 7535,
+  "cached_tokens": 8320,
+  "completion_tokens": 7978,
+  "total_tokens": 23833,
+  "proxy_v1_u_025c_1o": 17593,
+  "proxy_v2_u_010c_4o": 40279,
+  "scope1_v2_cost_units": 40279.0,
+  "wall_ms": 207038.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 passive rows and active query support amplitude modulation by g_c, but the high-g_b rows sit above the continuation of a pure exponential-damping fit to the passive rows. The standalone candidate tests smooth curvature without an offset. The atomic alternative tests whether dom_5 and the rising and falling regimes of dom_0 share one normalized response shape. Neither candidate changes the validated dom_4 node.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "13a7cf88f80faf252d08f62513fed914f02afed29685ba17f694a7767e8c81e6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*g_c)*g_b*exp(-k*g_b + h*g_b**2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          2.5
+        ],
+        "h": [
+          0.0,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, g_c changes the amplitude of a single response to g_b. The response rises linearly from zero, but its damping weakens across the observed range relative to a pure exponential. No g_a term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_c, the response approaches zero proportionally to g_b.",
+          "regime": "g_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The log of the response divided by g_b curves upward rather than following the straight line predicted by pure exponential damping.",
+          "regime": "Sweep g_b through the observed range while holding g_c fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "13a7cf88f80faf252d08f62513fed914f02afed29685ba17f694a7767e8c81e6",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single normalized rise-and-decay curve can describe both dom_0 and dom_5 after domain-specific rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After input and amplitude rescaling, both domains follow the same curve and peak at a normalized input of one quarter.",
+          "regime": "Compare positive driver sweeps across dom_0 and dom_5 at fixed modulator values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1 + __a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "13a7cf88f80faf252d08f62513fed914f02afed29685ba17f694a7767e8c81e6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*g_c)*c_rise_decay(k*g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, g_b drives the shared response curve and g_c rescales its amplitude without shifting its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The signal is proportional to g_b near zero even when g_c is large, allowing the low-driver active-query row and the passive rows to follow the same law.",
+          "regime": "Small positive g_b at several g_c values"
+        },
+        {
+          "expected_behavior": "Changing g_c alters peak height but leaves the peak position in g_b unchanged.",
+          "regime": "Compare g_b sweeps at distinct fixed g_c values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "13a7cf88f80faf252d08f62513fed914f02afed29685ba17f694a7767e8c81e6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(k*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the shared response curve accounts for both the initial rise and the decline in the high-r_u active query without an r_w term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines with increasing r_u and does not shift systematically with r_w at fixed r_u.",
+          "regime": "r_u near the high-driver active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2852e91338d47a25d86112ee38d2b31322a66b603b5d074a23c270342ed139a1",
+  "started_at_utc": "2026-12-01T16:52:34.015762+00:00",
+  "ended_at_utc": "2026-12-01T16:55:57.438440+00:00"
+}

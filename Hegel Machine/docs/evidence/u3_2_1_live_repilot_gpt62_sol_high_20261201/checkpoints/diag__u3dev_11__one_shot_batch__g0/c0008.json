@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 8,
+  "call_uuid": "02bb10d2b05743ee81b1d177f2ac2a52",
+  "run_id": "7526aeafe407b00c",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "0f7f65585adbbdec47f2cf61839fd03cfefff0f84c34c59f7e997241f031d661",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7526aeafe407b00c_c0008_5hpbb_u6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "02bb10d2b05743ee81b1d177f2ac2a52",
+      "attempt_uuid": "b7a8139feb4e45ae94a97dc8deed6968",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_05",
+      "base_theory_sha256": "0f7f65585adbbdec47f2cf61839fd03cfefff0f84c34c59f7e997241f031d661",
+      "request_sha256": "056e16be6b4ad96bdb30f4de135a3a20a3191ae4814b0e95201f7601c447f117",
+      "known_usage": {
+        "input_tokens": 17665,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4540,
+        "scope1_v2_cost_units": 28337.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28337.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e567c56393ff4813c7053e0e7d88ff8c994cee1a7ce612c9af37098e16fbb9c2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_11__one_shot_batch__g0/c0008_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b349d5337bff43aec90be190ba0e2fad217808253e311efa389bd72f106e9dbc",
+  "mode": "live",
+  "prompt_tokens": 17665,
+  "uncached_prompt_tokens": 9345,
+  "cached_tokens": 8320,
+  "completion_tokens": 4540,
+  "total_tokens": 22205,
+  "proxy_v1_u_025c_1o": 15965,
+  "proxy_v2_u_010c_4o": 28337,
+  "scope1_v2_cost_units": 28337.0,
+  "wall_ms": 122492.04,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_5 responses are close to a positive rescaling of the dom_4 prediction at corresponding driver and modulator values. This favors testing transfer before fitting independent rates. The origin is unobserved, so the zero intercept is a prediction inherited from dom_4, not an established fact. Independent sweeps of b_w and b_u would test the proposed interaction and distinguish an inactive b_u from a driver masked by the sparse sample.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0f7f65585adbbdec47f2cf61839fd03cfefff0f84c34c59f7e997241f031d661",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_44"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 mechanism may transfer to dom_5 with g_a mapped to b_v and g_b mapped to b_w; b_u is not needed for this transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing b_w lowers the response, and the magnitude of that effect increases toward a plateau as b_v rises.",
+          "regime": "Matched b_w sweeps at several positive b_v levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0f7f65585adbbdec47f2cf61839fd03cfefff0f84c34c59f7e997241f031d661",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * (1 - exp(-k1 * b_v)) + C * b_v + B * b_w * (1 - exp(-k2 * b_v))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the donor's fitted scales do not transfer, dom_5 can retain the same functional form with its own baseline, linear trend, and interaction rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at any fixed b_w, and its sensitivity to b_w vanishes.",
+          "regime": "b_v approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response is affine in b_w at fixed b_v, and varying b_u does not change it.",
+          "regime": "Independent b_w and b_u sweeps at fixed positive b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0f7f65585adbbdec47f2cf61839fd03cfefff0f84c34c59f7e997241f031d661",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_4_44"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_4 to anchor a reusable two-input law with separate saturation rates for the baseline and the modulator response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Swapping the modulator level changes the saturating interaction but not the underlying linear trend in the driver.",
+          "regime": "Driver sweeps at several fixed g_b levels, extending beyond the observed g_a range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modsat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "A * (1 - exp(-k1 * __a0)) + C * __a0 + B * __a1 * (1 - exp(-k2 * __a0))",
+        "parameter_names": [
+          "A",
+          "B",
+          "C",
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.1,
+            8.0
+          ],
+          "k2": [
+            0.1,
+            8.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_modulated_saturation"
+    },
+    {
+      "base_theory_sha256": "0f7f65585adbbdec47f2cf61839fd03cfefff0f84c34c59f7e997241f031d661",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "D * c_modsat(s * b_v, b_w)",
+      "linear_parameters": [
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.3,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_5 shares the dom_4 curve after rescaling only the driver and the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One driver scale and one response scale align the curves in both domains across all tested modulator levels.",
+          "regime": "Matched driver sweeps at multiple fixed modulator levels in dom_4 and dom_5"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_modulated_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "056e16be6b4ad96bdb30f4de135a3a20a3191ae4814b0e95201f7601c447f117",
+  "started_at_utc": "2026-12-01T17:28:43.339075+00:00",
+  "ended_at_utc": "2026-12-01T17:30:42.420771+00:00"
+}

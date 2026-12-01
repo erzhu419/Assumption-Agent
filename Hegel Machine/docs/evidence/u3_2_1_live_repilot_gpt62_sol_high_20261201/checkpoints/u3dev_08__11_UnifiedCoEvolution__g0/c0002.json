@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e50e1e8303b44b07b657c9fe4f00e201",
+  "run_id": "032b08a0298f38dc",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_032b08a0298f38dc_c0002_qajhtqfh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e50e1e8303b44b07b657c9fe4f00e201",
+      "attempt_uuid": "8124d85c43ee4095b20e344987716139",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "877f5c84a0684ce141da971cc5b22090a6c8931c1328366ce62f2661783e0d74",
+      "known_usage": {
+        "input_tokens": 11216,
+        "cached_input_tokens": 0,
+        "output_tokens": 5252,
+        "scope1_v2_cost_units": 32224.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32224.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "07abc48b2ca8f449d657ce9ef30a4428c93d675b744cf900134e319f946b2574",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "261602fc023f7c8d5514f5d8257493c8da0383a42eea65b3fe916ecc48006872",
+  "mode": "live",
+  "prompt_tokens": 11216,
+  "uncached_prompt_tokens": 11216,
+  "cached_tokens": 0,
+  "completion_tokens": 5252,
+  "total_tokens": 16468,
+  "proxy_v1_u_025c_1o": 16468,
+  "proxy_v2_u_010c_4o": 32224,
+  "scope1_v2_cost_units": 32224.0,
+  "wall_ms": 128035.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The main batch rises with declining slope in c_0, and the three higher-c_0 intervention points are consistent with a smooth continuation toward a plateau. Neither batch shows a clear need for c_1. The candidates test a constant exponential rate first, then an input-dependent rate, and finally a free baseline because no measurement pins the response at zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau explains dom_0 without using c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The same curve predicts the three query responses near 2.87, and the remaining gap to the plateau decays exponentially.",
+          "regime": "The intervention range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0 - k2 * c_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic term in the exponent lets the gap to the plateau close faster at larger c_0 while preserving the zero-input limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the quadratic term is needed, the logarithm of the gap to the fitted plateau bends downward instead of following a straight line.",
+          "regime": "Across the observed c_0 range"
+        },
+        {
+          "expected_behavior": "Changing c_1 at fixed c_0 does not shift the mean response.",
+          "regime": "Matched c_0 measurements with varied c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * c_0 - k2 * c_0**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same smooth saturation law can accommodate a baseline offset if the zero-input constraint leaves systematic residuals.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero; measurements close to zero can distinguish the two forms.",
+          "regime": "c_0 below the observed minimum"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A smoothly, with no regime switch at the intervention values.",
+          "regime": "c_0 in and above the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "877f5c84a0684ce141da971cc5b22090a6c8931c1328366ce62f2661783e0d74",
+  "started_at_utc": "2026-12-01T16:34:07.275378+00:00",
+  "ended_at_utc": "2026-12-01T16:36:13.075981+00:00"
+}

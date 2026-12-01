@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b6d90b50cde445f19e81ab0cd5bb51f5",
+  "run_id": "37b0882fdcfeceb6",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_37b0882fdcfeceb6_c0002_h5nyqoz4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b6d90b50cde445f19e81ab0cd5bb51f5",
+      "attempt_uuid": "ec2cc482885d4467b380a3efda5f2172",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4a91a9e04cee675e191754832a5436950c517007faefd11fbb7dab94069afe26",
+      "known_usage": {
+        "input_tokens": 13437,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10284,
+        "scope1_v2_cost_units": 47085.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 47085.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d576842aca4413cc00f15c6dbf6412294c79c93d2bc6cf5b8e78018d6d64392a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "570355ed5d7b38853621158e4f46bca882af560f8a2e71d597a0b7156fb05c4b",
+  "mode": "live",
+  "prompt_tokens": 13437,
+  "uncached_prompt_tokens": 5117,
+  "cached_tokens": 8320,
+  "completion_tokens": 10284,
+  "total_tokens": 23721,
+  "proxy_v1_u_025c_1o": 17481,
+  "proxy_v2_u_010c_4o": 47085,
+  "scope1_v2_cost_units": 47085.0,
+  "wall_ms": 338222.67,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended dom_2 observations show recovery after a smooth minimum, ruling out a strictly monotone saturation law. The dom_0 queries show the opposite turnover, while dom_1 appears to approach a minimum within its shorter observed range. A shared difference of exponentials accounts for these patterns through domain-specific scaling and amplitude signs, without adding a branch or a second-feature term. The offsets are retained because the low-input observations do not establish a common zero baseline. The four patches form one candidate so the shared shape is tested against every batch together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "All three domains share a difference-of-exponentials response with one fast-to-slow decay-rate ratio. Each domain sets its own input scale, signed amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the fitted baselines and rescaling the inputs and signed outputs, the three curves coincide. The normalized curve is zero at zero, rises to one maximum, and decays back toward zero.",
+          "regime": "Nonnegative normalized input across the three domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_two_rate_response",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "exp(-__a0) - exp(-R * __a0)",
+        "parameter_names": [
+          "R"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "R": [
+            3.0,
+            8.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_two_rate_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_two_rate_response(k * p_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth response to p_0 explains both the main batch and the active-query recovery; p_1 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response bottoms out near p_0 = 1 and then rises toward its baseline, including over the active-query range near 2.0\u20132.3.",
+          "regime": "Main batch and high-p_0 active queries"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_two_rate_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_two_rate_response(k * s_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same response with positive amplitude explains the rise with s_0 and the decline at the larger queried s_0 values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The high-s_0 query points lie on the descending side of the same curve as the main batch. At fixed s_0, changing s_1 does not shift the predicted response.",
+          "regime": "Main batch and interventions extending s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_two_rate_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_two_rate_response(k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening response to m_1 is the approach to a minimum of the shared curve, not a permanent saturation plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Extending m_1 sufficiently beyond the observed range reveals a minimum followed by recovery toward the fitted baseline. At fixed m_1, the prediction is independent of m_0.",
+          "regime": "Observed range and an extension to larger m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_two_rate_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4a91a9e04cee675e191754832a5436950c517007faefd11fbb7dab94069afe26",
+  "started_at_utc": "2026-12-01T16:42:52.064074+00:00",
+  "ended_at_utc": "2026-12-01T16:48:22.441026+00:00"
+}

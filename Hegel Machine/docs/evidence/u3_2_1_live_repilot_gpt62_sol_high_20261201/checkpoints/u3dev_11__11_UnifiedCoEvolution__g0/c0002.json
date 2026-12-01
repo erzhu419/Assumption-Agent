@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c8cbeafa6cf54310978b139519f88083",
+  "run_id": "fdbfca67ae220afa",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fdbfca67ae220afa_c0002_8e09emhf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c8cbeafa6cf54310978b139519f88083",
+      "attempt_uuid": "2d8b1e9ed0a0438aace12908d04b58b9",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "98c1a4fe51034ec6ea4217c6b05841fe179b041825b309f5af2a26a9226ef6b6",
+      "known_usage": {
+        "input_tokens": 11212,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4543,
+        "scope1_v2_cost_units": 21896.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21896.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ca3ace4e3aaf10bc6b72de5851b3d60da6072747e2acd94e7d72471c974310db",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0c08fa8671e817de3a2e1a4ffa5963e80571f4ff8c9a3581804ed053fac59489",
+  "mode": "live",
+  "prompt_tokens": 11212,
+  "uncached_prompt_tokens": 2892,
+  "cached_tokens": 8320,
+  "completion_tokens": 4543,
+  "total_tokens": 15755,
+  "proxy_v1_u_025c_1o": 9515,
+  "proxy_v2_u_010c_4o": 21896,
+  "scope1_v2_cost_units": 21896.0,
+  "wall_ms": 107482.74,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises with s_0 through 1.18, but the intervention batch at s_0 = 2.19\u20132.27 lies below the highest observed response and slopes downward. A single smooth turnover can explain both batches without a regime boundary. Nearby rows with contrasting s_1 values show no clear independent s_1 effect. The candidates test progressively richer turnover laws; measurements near zero would test the baseline, and measurements beyond the intervention range would distinguish algebraic from exponential decay.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * s_0 * exp(-k1 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether one decay rate is sufficient to explain both the initial rise and the decline in the intervention batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, reaches a single maximum at s_0 = 1/k1, and then decays exponentially with a linear prefactor.",
+          "regime": "Nonnegative s_0 through and beyond the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * s_0 / (1 + k1 * s_0 + k2 * s_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a rational response in which linear and quadratic denominator terms govern the bend and the decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is initially linear, peaks at s_0 = 1/sqrt(k2), and declines approximately as 1/s_0 at large s_0.",
+          "regime": "From near zero to s_0 well above the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test separate rise and decay rates so the early curvature and the larger-s_0 decline need not be set by the same rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The low-s_0 slope approaches A*k1; once the rise factor saturates, the response declines with exponential rate k2.",
+          "regime": "Near zero and beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a constant baseline because neither batch directly measures the response at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 as s_0 approaches zero and as s_0 becomes large enough for the transient to decay.",
+          "regime": "Near-zero and far-tail measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "98c1a4fe51034ec6ea4217c6b05841fe179b041825b309f5af2a26a9226ef6b6",
+  "started_at_utc": "2026-12-01T16:35:48.830599+00:00",
+  "ended_at_utc": "2026-12-01T16:37:33.997073+00:00"
+}

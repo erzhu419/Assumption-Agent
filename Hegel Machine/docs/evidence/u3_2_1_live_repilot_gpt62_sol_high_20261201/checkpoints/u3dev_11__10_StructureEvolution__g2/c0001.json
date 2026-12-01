@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3c25452155e44915860990302500244b",
+  "run_id": "f156db59ea97c3eb",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "56fa0a667cf5c764421c7e648521824ab2d285896c1c3f85800edfd90bd099eb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f156db59ea97c3eb_c0001_m3m428k0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3c25452155e44915860990302500244b",
+      "attempt_uuid": "f82422015fdd4ee094363d01c94dabc4",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_04",
+      "base_theory_sha256": "56fa0a667cf5c764421c7e648521824ab2d285896c1c3f85800edfd90bd099eb",
+      "request_sha256": "44a74d7d6d5d3588e35b7bdb71ee31727593c379199500dc46a02607e2f0ee53",
+      "known_usage": {
+        "input_tokens": 15899,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3507,
+        "scope1_v2_cost_units": 22439.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22439.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "808c1c31a703f219e25986e21c89f0589fbe6ade2e0fc787e0c51ba8c5ebac6d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e27a0d92d98897a6b4a89182edc8ad6ad524e79218c4481a70d788a13632890f",
+  "mode": "live",
+  "prompt_tokens": 15899,
+  "uncached_prompt_tokens": 7579,
+  "cached_tokens": 8320,
+  "completion_tokens": 3507,
+  "total_tokens": 19406,
+  "proxy_v1_u_025c_1o": 13166,
+  "proxy_v2_u_010c_4o": 22439,
+  "scope1_v2_cost_units": 22439.0,
+  "wall_ms": 89774.52,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse c_01 unchanged. In dom_4, an affine gain in g_b aligns the observations with one smooth response to g_a and is consistent with a zero response at g_a = 0. In dom_2, the observed minimum and the return toward baseline in the high-p_0 query support an inverted kernel with an offset. The sparse dom_3 data are consistent with the rising shoulder of the same kernel. The atomic group tests all three fits without altering either validated historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "56fa0a667cf5c764421c7e648521824ab2d285896c1c3f85800edfd90bd099eb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * g_b) * c_01(k1 * g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature scales the response to the established c_01 kernel rather than adding a separate response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_a, the response decreases linearly with g_b. The slope changes with g_a in proportion to the c_01 kernel.",
+          "regime": "Vary g_b while holding g_a fixed within the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches zero for any fixed g_b, and the effect of changing g_b vanishes.",
+          "regime": "g_a approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_c01_across_unresolved_domains"
+    },
+    {
+      "base_theory_sha256": "56fa0a667cf5c764421c7e648521824ab2d285896c1c3f85800edfd90bd099eb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An inverted and shifted c_01 response to p_0 explains both dom_2 batches without using p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response is unchanged when p_1 is changed at fixed p_0.",
+          "regime": "Intervene on p_1 while holding p_0 fixed"
+        },
+        {
+          "expected_behavior": "The response rises back from its minimum as p_0 increases across the query range.",
+          "regime": "p_0 between 2.20 and 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_c01_across_unresolved_domains"
+    },
+    {
+      "base_theory_sha256": "56fa0a667cf5c764421c7e648521824ab2d285896c1c3f85800edfd90bd099eb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with a rescaled and shifted c_01 response to k_b alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response stays constant as k_a changes at fixed k_b.",
+          "regime": "Vary k_a independently at a fixed observed k_b"
+        },
+        {
+          "expected_behavior": "The response reaches a broad maximum and then declines rather than leveling off indefinitely.",
+          "regime": "Extend k_b beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_c01_across_unresolved_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "44a74d7d6d5d3588e35b7bdb71ee31727593c379199500dc46a02607e2f0ee53",
+  "started_at_utc": "2026-12-01T16:42:58.582661+00:00",
+  "ended_at_utc": "2026-12-01T16:44:25.996615+00:00"
+}

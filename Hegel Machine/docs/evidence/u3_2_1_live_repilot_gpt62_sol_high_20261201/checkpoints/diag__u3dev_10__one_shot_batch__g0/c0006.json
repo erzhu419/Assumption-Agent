@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "e19a4582d20a46fd9592f3bdf6377cbf",
+  "run_id": "51bbf936212e7d93",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "8c351cb886c9684b7c61e006ca04b950ca4ef64792c2a7e7b842451c63f6e815",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_51bbf936212e7d93_c0006_t7a7xy5y",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e19a4582d20a46fd9592f3bdf6377cbf",
+      "attempt_uuid": "9baef8ac3ee74e0ba575fc77eb302993",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_04",
+      "base_theory_sha256": "8c351cb886c9684b7c61e006ca04b950ca4ef64792c2a7e7b842451c63f6e815",
+      "request_sha256": "d8d727fd26bc352595bf3311c00c1b303de1f85ab8284b45c21a2b41cd0091e4",
+      "known_usage": {
+        "input_tokens": 16638,
+        "cached_input_tokens": 0,
+        "output_tokens": 3046,
+        "scope1_v2_cost_units": 28822.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28822.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0c83b4ccc3cc1c985fecc75e5c63d4f17b451ba44f604b3baee361256a6393f3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_10__one_shot_batch__g0/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b84a03a2558440daea3d4bf0a623a9391cce7f19115446729ed123f277033b8a",
+  "mode": "live",
+  "prompt_tokens": 16638,
+  "uncached_prompt_tokens": 16638,
+  "cached_tokens": 0,
+  "completion_tokens": 3046,
+  "total_tokens": 19684,
+  "proxy_v1_u_025c_1o": 19684,
+  "proxy_v2_u_010c_4o": 28822,
+  "scope1_v2_cost_units": 28822.0,
+  "wall_ms": 75389.9,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched h_0 near 1.16, increasing h_1 from about 0.15 to 1.72 changes the response from about -3.35 to -8.03. A one-driver donor with constant gain does not explain this contrast. The contrast is consistent with h_1 scaling an exponential saturation in h_0, so the first candidate reuses c_01 without changing any historical caller. The smallest h_0 values are consistent with a zero baseline, but there is no observation at h_0 = 0, so a fitted baseline is retained as a comparison.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8c351cb886c9684b7c61e006ca04b950ca4ef64792c2a7e7b842451c63f6e815",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * h_1) * c_01(s * h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 reuses the established saturation curve, but its output gain varies linearly with h_1 rather than remaining constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for any fixed h_1. Its initial slope becomes more negative as h_1 increases.",
+          "regime": "h_0 approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed h_1, the response decreases toward a plateau. Increasing h_1 lowers the plateau without changing the saturation rate.",
+          "regime": "h_0 extends above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8c351cb886c9684b7c61e006ca04b950ca4ef64792c2a7e7b842451c63f6e815",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * h_1) * c_01(s * h_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline allows a nonzero response at h_0 = 0 without changing the shared saturation curve or the gain dependence on h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different h_1 converge to the same fitted baseline, which need not be zero.",
+          "regime": "h_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8c351cb886c9684b7c61e006ca04b950ca4ef64792c2a7e7b842451c63f6e815",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * h_1) * (1 - exp(-k1 * h_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A standalone exponential gives the same testable shape if the host cannot fit a feature-dependent gain on a concept call.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For the same change in h_1, the response difference grows in magnitude from zero and approaches a constant as h_0 increases.",
+          "regime": "Matched h_1 contrasts across h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d8d727fd26bc352595bf3311c00c1b303de1f85ab8284b45c21a2b41cd0091e4",
+  "started_at_utc": "2026-12-01T17:22:42.956140+00:00",
+  "ended_at_utc": "2026-12-01T17:23:56.734064+00:00"
+}

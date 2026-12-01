@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "60bdd6deed6c4fcd8a410acb2e98a661",
+  "run_id": "2ffecdc0a2d10f5a",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "949f843b2571bff83c69c878b999751f290661b607dfc45d44b9839c550a299a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2ffecdc0a2d10f5a_c0003_i7xutqe3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "60bdd6deed6c4fcd8a410acb2e98a661",
+      "attempt_uuid": "b0b797948f2d4cf0ad4e2b69ffc3479e",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_06",
+      "base_theory_sha256": "949f843b2571bff83c69c878b999751f290661b607dfc45d44b9839c550a299a",
+      "request_sha256": "3e0e91bfbe3422ae23ce5ea123c7782ddd057136aa48c6f2f5d58522983c78be",
+      "known_usage": {
+        "input_tokens": 17068,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4664,
+        "scope1_v2_cost_units": 28236.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28236.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6bbfcd3fe090a0b8dd1afb61f4a1eee4f27cdb7333899c341378475b7e16dc09",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f23de8f7dc4a9ea20b774e5608fb674f686e8f3f38d853350dc611c75d0821d5",
+  "mode": "live",
+  "prompt_tokens": 17068,
+  "uncached_prompt_tokens": 8748,
+  "cached_tokens": 8320,
+  "completion_tokens": 4664,
+  "total_tokens": 21732,
+  "proxy_v1_u_025c_1o": 15492,
+  "proxy_v2_u_010c_4o": 28236,
+  "scope1_v2_cost_units": 28236.0,
+  "wall_ms": 143694.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test one atomic reuse of c_01 across the four unresolved domains without changing either validated caller. The proposed donor mapping misses tolerance and does not account for the dom_0 turnover: c_0 controls activation and also enters the amplitude role with a negative scale. The other unresolved domains are consistent with constant-amplitude activation over their observed ranges, with an output baseline only in dom_1 and a sign reversal in dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "949f843b2571bff83c69c878b999751f290661b607dfc45d44b9839c550a299a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(-s * c_0, k1 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k1"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.0,
+          0.18
+        ],
+        "k1": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same driver activates the response and gradually reduces its amplitude. The second feature is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero and rises; the historical intervention rows near c_0 = 2.2 follow the same curve.",
+          "regime": "Historical low and intermediate c_0, including the intervention rows"
+        },
+        {
+          "expected_behavior": "The response peaks near the low end of the extended range and then declines, with no systematic dependence on c_1 at fixed c_0.",
+          "regime": "Extended c_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_activation_across_unresolved_domains"
+    },
+    {
+      "base_theory_sha256": "949f843b2571bff83c69c878b999751f290661b607dfc45d44b9839c550a299a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, k1 * d_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant amplitude role and a domain-specific output baseline account for the rising response to d_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with decreasing slope from its fitted baseline, and changing d_m at fixed d_n does not systematically shift it.",
+          "regime": "Observed d_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_activation_across_unresolved_domains"
+    },
+    {
+      "base_theory_sha256": "949f843b2571bff83c69c878b999751f290661b607dfc45d44b9839c550a299a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "-A * c_01(0, k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The activation has a negative output sign and a constant amplitude role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as f_0 approaches zero, then falls toward a negative plateau independent of f_1.",
+          "regime": "Small and increasing f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_activation_across_unresolved_domains"
+    },
+    {
+      "base_theory_sha256": "949f843b2571bff83c69c878b999751f290661b607dfc45d44b9839c550a299a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, k1 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse observations are consistent with positive activation at constant amplitude driven by r_w alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Larger r_w produces a smaller incremental gain, and varying r_u at fixed r_w does not systematically change the response.",
+          "regime": "Repeated measurements across the observed r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_activation_across_unresolved_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3e0e91bfbe3422ae23ce5ea123c7782ddd057136aa48c6f2f5d58522983c78be",
+  "started_at_utc": "2026-12-01T16:44:56.231422+00:00",
+  "ended_at_utc": "2026-12-01T16:47:16.819085+00:00"
+}

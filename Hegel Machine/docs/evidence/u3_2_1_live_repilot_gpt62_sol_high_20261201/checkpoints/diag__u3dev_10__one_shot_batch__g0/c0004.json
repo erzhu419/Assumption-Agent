@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "d7fd74bfc7eb424698f8a7033f6b5c27",
+  "run_id": "51bbf936212e7d93",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_02_active_query",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "c2b475784e21603ac76ff3e32f88b8ca969985b2129c1fd076bc89a7c66fce04",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_51bbf936212e7d93_c0004_39wpytjm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d7fd74bfc7eb424698f8a7033f6b5c27",
+      "attempt_uuid": "547eb4d93974455a9a576b4d45844a06",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_02_active_query",
+      "base_theory_sha256": "c2b475784e21603ac76ff3e32f88b8ca969985b2129c1fd076bc89a7c66fce04",
+      "request_sha256": "b64c9b510fc11bde8186e79c1d3676b47a954c18916044c5f59c301b408ae544",
+      "known_usage": {
+        "input_tokens": 14870,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7471,
+        "scope1_v2_cost_units": 37266.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37266.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c23b1d3bbf7b0a192c95519872e3a14cd3edaf64093102b6ca49624eed891271",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_10__one_shot_batch__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d3f48daa4aa64c5f9b594fe59d9ad7a2e8b68d270a869b15c3d77454e36d9718",
+  "mode": "live",
+  "prompt_tokens": 14870,
+  "uncached_prompt_tokens": 6550,
+  "cached_tokens": 8320,
+  "completion_tokens": 7471,
+  "total_tokens": 22341,
+  "proxy_v1_u_025c_1o": 16101,
+  "proxy_v2_u_010c_4o": 37266,
+  "scope1_v2_cost_units": 37266.0,
+  "wall_ms": 187856.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 transfer overpredicts most strongly at the largest query driver value. Two nearly matched low-driver points give similar outcomes despite different v_b values, favoring recalibration on v_a over adding v_b. Keep an offset because the response remains positive near zero. The earlier callers also show smaller upper-range overpredictions, so a shared tail correction is worth testing, but only if it preserves every historical fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c2b475784e21603ac76ff3e32f88b8ca969985b2129c1fd076bc89a7c66fce04",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * v_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep the shared saturation law and recalibrate its input scale, output scale, and offset only in dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One calibration predicts both low-driver query values and the high-driver value within the batch tolerance while preserving the earlier dom_2 fit.",
+          "regime": "The earlier dom_2 batch and the current query, including v_a near 0.02 and 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c2b475784e21603ac76ff3e32f88b8ca969985b2129c1fd076bc89a7c66fce04",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * v_a)) - B * v_a**3",
+      "linear_parameters": [
+        "A",
+        "c0",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          0.1
+        ],
+        "k1": [
+          0.3,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 needs a smooth downward correction at large driver values even after refitting its exponential rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The correction vanishes cubically toward zero, leaves the early rise nearly unchanged, and lowers the prediction near 2.23. No far-range extrapolation is claimed.",
+          "regime": "The observed dom_2 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c2b475784e21603ac76ff3e32f88b8ca969985b2129c1fd076bc89a7c66fce04",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Revise c_01 with a bounded correction that lowers the normalized response chiefly near saturation, then reverify every existing caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same correction reduces upper-range overprediction across callers without degrading any earlier batch beyond its tolerance.",
+          "regime": "Low and high driver values across all three c_01 callers"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * ((1 - exp(-p1 * __a0)) - q * (1 - exp(-p1 * __a0))**16)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            -64.0,
+            -0.1
+          ],
+          "p1": [
+            0.3,
+            4.0
+          ],
+          "q": [
+            0.0,
+            0.0625
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_tail_recalibration"
+    },
+    {
+      "base_theory_sha256": "c2b475784e21603ac76ff3e32f88b8ca969985b2129c1fd076bc89a7c66fce04",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_24"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * v_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the revised shared curve with dom_2-owned input and output calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single dom_2 calibration of the revised curve fits both batches without using v_b or a regime boundary.",
+          "regime": "The full observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_tail_recalibration"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b64c9b510fc11bde8186e79c1d3676b47a954c18916044c5f59c301b408ae544",
+  "started_at_utc": "2026-12-01T17:19:22.793334+00:00",
+  "ended_at_utc": "2026-12-01T17:22:25.769169+00:00"
+}

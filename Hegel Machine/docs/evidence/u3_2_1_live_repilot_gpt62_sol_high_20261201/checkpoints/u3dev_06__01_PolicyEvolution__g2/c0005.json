@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f8aec08f07dd4384bc1fa6b25792e84e",
+  "run_id": "fb0080d0ba223215",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "604f2f621cfecd06377a3d982c30797864e968a20a575772618ebc6e24ff167b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fb0080d0ba223215_c0005_x3x2jaop",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f8aec08f07dd4384bc1fa6b25792e84e",
+      "attempt_uuid": "e990e6fbeec948208be6e9851473c573",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_06",
+      "base_theory_sha256": "604f2f621cfecd06377a3d982c30797864e968a20a575772618ebc6e24ff167b",
+      "request_sha256": "943cf8d7fd4a314695c1b3bb38a9cf12b210cd1c72f736e5f0df4a340935d792",
+      "known_usage": {
+        "input_tokens": 17033,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4720,
+        "scope1_v2_cost_units": 28425.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28425.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d84256a152154f19e36921061f6cf75235bd930c4fff0cbda7dcc9c1e6d04b41",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa5cfb5fd2f09a8744078739c681b1f2a9ce2f4d3ad0dad3fdc461f11ab455e3",
+  "mode": "live",
+  "prompt_tokens": 17033,
+  "uncached_prompt_tokens": 8713,
+  "cached_tokens": 8320,
+  "completion_tokens": 4720,
+  "total_tokens": 21753,
+  "proxy_v1_u_025c_1o": 15513,
+  "proxy_v2_u_010c_4o": 28425,
+  "scope1_v2_cost_units": 28425.0,
+  "wall_ms": 151936.4,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_0 rises from about 0.11 at q_m = 0.02 to 3.20 near q_m = 2.5, then falls to 2.63 near q_m = 9.9. That turnover makes the monotone dom_4 donor a poor explanation of the full history despite its current-batch match. The first candidate uses a zero-baseline damped rise; the second tests whether dom_2 shares its shape after scaling and baseline adjustment. Dom_4 is left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "604f2f621cfecd06377a3d982c30797864e968a20a575772618ebc6e24ff167b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) * exp(-k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single damped exponential rise explains dom_0 from its near-zero response through its peak and into its declining tail, without using q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks near q_m = 2.5 and then declines, with an approximately exponential tail once the rising factor has saturated.",
+          "regime": "q_m spans the peak and the high-driver observations"
+        },
+        {
+          "expected_behavior": "Changing q_n does not systematically change the response.",
+          "regime": "q_n varies with q_m held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "604f2f621cfecd06377a3d982c30797864e968a20a575772618ebc6e24ff167b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 and dom_2 may share a dimensionless rise-and-decay curve after separate input scaling, amplitude scaling, and baseline shifts.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each baseline and rescaling the input and output, both domains have the same peak location and tail decay rate.",
+          "regime": "Both domains are measured through and beyond their respective peaks"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-rho * __a0)",
+        "parameter_names": [
+          "rho"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "rho": [
+            0.001,
+            0.12
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "604f2f621cfecd06377a3d982c30797864e968a20a575772618ebc6e24ff167b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(k1 * q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 uses the shared curve, with a fitted baseline that the near-zero query constrains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The near-zero response approaches a small baseline, and the same curve accounts for the peak and the decline through q_m near 10.",
+          "regime": "Near-zero queries, intermediate observations, and the high-driver tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "604f2f621cfecd06377a3d982c30797864e968a20a575772618ebc6e24ff167b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_damped_rise(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed flattening in dom_2 may be the rising portion of the same curve; the existing dom_2 data do not establish a turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The rise eventually reverses at the same rescaled driver value as in dom_0. Continued saturation without a decline past that point would count against the shared law.",
+          "regime": "m_0 extends far enough beyond its observed upper limit to reach the predicted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "943cf8d7fd4a314695c1b3bb38a9cf12b210cd1c72f736e5f0df4a340935d792",
+  "started_at_utc": "2026-12-01T16:54:39.521555+00:00",
+  "ended_at_utc": "2026-12-01T16:57:08.744073+00:00"
+}

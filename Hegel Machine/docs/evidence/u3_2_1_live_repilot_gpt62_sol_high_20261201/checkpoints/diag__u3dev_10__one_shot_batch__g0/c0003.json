@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "92af627365ea4d36968ffd560b850b0b",
+  "run_id": "51bbf936212e7d93",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "046fca2254c2a4ee1cfe3f34e27dc9dc5d93b80c778009ba0d8b1d5a068242a5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_51bbf936212e7d93_c0003_ii99vo23",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "92af627365ea4d36968ffd560b850b0b",
+      "attempt_uuid": "f9c5c768ea4946088f2584a2e3e500f2",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_02",
+      "base_theory_sha256": "046fca2254c2a4ee1cfe3f34e27dc9dc5d93b80c778009ba0d8b1d5a068242a5",
+      "request_sha256": "4f82c7d1eb5562d2bd4ac8a8d0003be0a4f554c96b2b60ce6ea06a46ff6214ae",
+      "known_usage": {
+        "input_tokens": 14054,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1885,
+        "scope1_v2_cost_units": 14106.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14106.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "535620d4cfb46e696cc849e15aa6873f13f7f0058c51fc03eee463947399174a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_10__one_shot_batch__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "03aabe217a3a96e7293d0b33041d52d89c22c35db0a43e98c15ea7054234c65f",
+  "mode": "live",
+  "prompt_tokens": 14054,
+  "uncached_prompt_tokens": 5734,
+  "cached_tokens": 8320,
+  "completion_tokens": 1885,
+  "total_tokens": 15939,
+  "proxy_v1_u_025c_1o": 9699,
+  "proxy_v2_u_010c_4o": 14106,
+  "scope1_v2_cost_units": 14106.0,
+  "wall_ms": 56044.55,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, the response rises smoothly with v_a at a diminishing rate even as v_b changes sign, consistent with the exponential saturation already validated in dom_0 and dom_1. The low-v_a rows favor a fitted baseline over forcing the response through zero. Dom_1 is the closest donor because its validated mapping already allows an output shift. Test the established input rate first and add a local rate adjustment only if it improves the fit enough to justify the extra parameter.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "046fca2254c2a4ee1cfe3f34e27dc9dc5d93b80c778009ba0d8b1d5a068242a5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_14"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the offset exponential saturation law from dom_1, mapping its driver g_b to v_a and allowing domain-local calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in v_a produce progressively smaller response gains.",
+          "regime": "Across and beyond the sampled positive v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "046fca2254c2a4ee1cfe3f34e27dc9dc5d93b80c778009ba0d8b1d5a068242a5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 at its established input rate, fitting only the output scale and baseline for dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than zero.",
+          "regime": "As v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau decays at the established c_01 rate and does not depend on v_b.",
+          "regime": "At larger positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "046fca2254c2a4ee1cfe3f34e27dc9dc5d93b80c778009ba0d8b1d5a068242a5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a domain-local input scale so dom_2 can approach its plateau faster or slower without changing either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A fixed increment of v_a multiplies the remaining gap to the plateau by the same fraction, independent of the starting v_a.",
+          "regime": "Across the observed range and at larger positive v_a"
+        },
+        {
+          "expected_behavior": "Changing v_b alone does not change the predicted response.",
+          "regime": "At fixed v_a with varied v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4f82c7d1eb5562d2bd4ac8a8d0003be0a4f554c96b2b60ce6ea06a46ff6214ae",
+  "started_at_utc": "2026-12-01T17:18:27.633954+00:00",
+  "ended_at_utc": "2026-12-01T17:19:22.102777+00:00"
+}

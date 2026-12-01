@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "5cbee88d32be4649b02d3a256a9340d6",
+  "run_id": "95e153d9191dff14",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "b78460d599f5d7764121e1a3585dc5eb5973e84a50ac3b366f4010c0a115328f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_95e153d9191dff14_c0003_kyg1l873",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5cbee88d32be4649b02d3a256a9340d6",
+      "attempt_uuid": "9e1e31375f124fcaa23485206c778cf0",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_01",
+      "base_theory_sha256": "b78460d599f5d7764121e1a3585dc5eb5973e84a50ac3b366f4010c0a115328f",
+      "request_sha256": "8dec370fe60dbcc58f09102c5590271ba3004c29f2b6399ef65f131196e3f50d",
+      "known_usage": {
+        "input_tokens": 12271,
+        "cached_input_tokens": 0,
+        "output_tokens": 4329,
+        "scope1_v2_cost_units": 29587.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29587.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "215a46eea225732c13ba04073776caba54922adeaa3ae11c1724c674ca333405",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "af845758eede0d9a0105a2539d9444943bc7af8ed8be2743770845dc73f763be",
+  "mode": "live",
+  "prompt_tokens": 12271,
+  "uncached_prompt_tokens": 12271,
+  "cached_tokens": 0,
+  "completion_tokens": 4329,
+  "total_tokens": 16600,
+  "proxy_v1_u_025c_1o": 16600,
+  "proxy_v2_u_010c_4o": 29587,
+  "scope1_v2_cost_units": 29587.0,
+  "wall_ms": 112938.2,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises smoothly and flattens with g_b even as g_a changes sign. Its shape makes dom_0 a plausible donor, but its negative response at the smallest positive g_b and rapid early rise favor a negative baseline over a zero-origin law. The offset exponential tests the simplest independent explanation. The joint candidate tests whether a single saturation curve can explain both domains after calibration, without sacrificing either historical dom_0 batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b78460d599f5d7764121e1a3585dc5eb5973e84a50ac3b366f4010c0a115328f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to dom_1 without a structural change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law accounts for the rising, flattening response along g_b within tolerance. A systematic error at the low end would reject direct transfer.",
+          "regime": "Observed dom_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b78460d599f5d7764121e1a3585dc5eb5973e84a50ac3b366f4010c0a115328f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * g_b))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the gap to saturation closes at a constant fractional rate as g_b increases, with a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as g_b approaches zero.",
+          "regime": "g_b near zero"
+        },
+        {
+          "expected_behavior": "Equal increments in g_b reduce the remaining gap to the plateau by the same fraction, regardless of g_a.",
+          "regime": "Nonnegative g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b78460d599f5d7764121e1a3585dc5eb5973e84a50ac3b366f4010c0a115328f",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A0 * c_gap_closure(k_a)",
+      "linear_parameters": [
+        "A0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A0": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_0 as the reference for a shared saturation curve whose fractional gap-closing rate can increase with the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The joint fit retains the near-zero baseline and accounts for both historical batches, including the largest k_a values.",
+          "regime": "Historical dom_0 observations and active query"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gap_closure",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-r * __a0 - q * __a0 ** 2)",
+        "parameter_names": [
+          "r",
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.0,
+            0.5
+          ],
+          "r": [
+            0.5,
+            3.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gap_closure"
+    },
+    {
+      "base_theory_sha256": "b78460d599f5d7764121e1a3585dc5eb5973e84a50ac3b366f4010c0a115328f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A1 * c_gap_closure(s * g_b)",
+      "linear_parameters": [
+        "A1",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A1": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 may follow the dom_0 saturation curve after rescaling its driver and changing its baseline and amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the driver and normalizing the gap by its value at zero, the negative log of that gap follows the same quadratic as in dom_0.",
+          "regime": "Overlapping ranges of the rescaled drivers"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gap_closure"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8dec370fe60dbcc58f09102c5590271ba3004c29f2b6399ef65f131196e3f50d",
+  "started_at_utc": "2026-12-01T16:35:41.726932+00:00",
+  "ended_at_utc": "2026-12-01T16:37:31.604298+00:00"
+}

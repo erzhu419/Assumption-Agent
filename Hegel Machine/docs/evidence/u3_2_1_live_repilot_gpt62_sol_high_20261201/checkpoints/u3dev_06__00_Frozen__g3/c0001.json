@@ -1,0 +1,251 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f9e43cf6cc35481e97f0a83f38b0623b",
+  "run_id": "5e91adf20e93cc83",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5e91adf20e93cc83_c0001_0wqd8oo6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f9e43cf6cc35481e97f0a83f38b0623b",
+      "attempt_uuid": "eac186f481764d4096d311acf362962c",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "975394861ce8c2e3344c5d85f96b38df58744ec7db279f8156eecf3d3ae1892b",
+      "known_usage": {
+        "input_tokens": 17098,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10151,
+        "scope1_v2_cost_units": 50214.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 50214.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "62c8c5488d310151e0c1e90c86e5d7a30c85d78772a394197fbacab69039f421",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "67c569bc21e1dea55f0468bb0966ef59476f769831dfb435884e38e45fbbb163",
+  "mode": "live",
+  "prompt_tokens": 17098,
+  "uncached_prompt_tokens": 8778,
+  "cached_tokens": 8320,
+  "completion_tokens": 10151,
+  "total_tokens": 27249,
+  "proxy_v1_u_025c_1o": 21009,
+  "proxy_v2_u_010c_4o": 50214,
+  "scope1_v2_cost_units": 50214.0,
+  "wall_ms": 259133.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The previews suggest a common saturating rise but not a common full response law. Dom_0 needs a loss term to explain its extended sweep and is consistent with ignoring q_n in both query batches. Dom_4 shows increasing gain with its second feature, whereas dom_6 shows attenuation. The atomic candidate tests those differences while sharing only the rising kernel. Dom_1 through dom_3 are plausible callers after scale, sign, and offset adjustments, and dom_5 resembles dom_4, but none of those transfers is asserted by this candidate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential rise can serve as the response kernel for domains with different gain and high-input behavior.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing each domain's proposed gain, offset, and any linear loss, responses at matched rescaled inputs follow the same curve.",
+          "regime": "Matched nonnegative input across the proposed callers"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_exp_rise(k1 * v_a) / (1 + k2 * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, v_a drives a saturating rise while v_b attenuates its amplitude without shifting the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing v_b reduces the response above baseline, but all curves approach the same baseline as v_a approaches zero.",
+          "regime": "Independent sweeps of v_a and v_b"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau whose height above baseline decreases with v_b.",
+          "regime": "Increasing v_a at fixed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * q_m) - B * q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise opposed by a weak linear loss explains both the initial rise and the later decline without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly and does not depend on q_n at fixed q_m.",
+          "regime": "q_m near zero, including repeated q_m at different q_n"
+        },
+        {
+          "expected_behavior": "The response passes through a smooth maximum, then declines with a slope approaching -B as the rising term saturates.",
+          "regime": "q_m through and beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_exp_rise(k1 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, k_b increases the gain of the rising response to k_a rather than adding an independent shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing k_b has little effect near k_a = 0; the response curves converge to a common baseline.",
+          "regime": "k_a approaching zero"
+        },
+        {
+          "expected_behavior": "At each fixed k_a, response is affine in k_b. Its slope in k_b grows with k_a and then levels off.",
+          "regime": "Sweeps of k_b at several fixed k_a values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "975394861ce8c2e3344c5d85f96b38df58744ec7db279f8156eecf3d3ae1892b",
+  "started_at_utc": "2026-12-01T17:05:52.202341+00:00",
+  "ended_at_utc": "2026-12-01T17:10:04.459916+00:00"
+}

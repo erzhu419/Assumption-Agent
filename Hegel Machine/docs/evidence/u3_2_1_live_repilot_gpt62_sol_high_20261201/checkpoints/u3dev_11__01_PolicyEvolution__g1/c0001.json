@@ -1,0 +1,243 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "845097f05ee94e0daace4c8ea9e76d8a",
+  "run_id": "37b0882fdcfeceb6",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_37b0882fdcfeceb6_c0001_br2ylzg2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "845097f05ee94e0daace4c8ea9e76d8a",
+      "attempt_uuid": "9d84a19b445a48148d6a6c27c4e81ea5",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "685296a0d7f1df654cb79d1e3cc6e67372ce804dae8e0a94d8d9209b1fc41453",
+      "known_usage": {
+        "input_tokens": 13091,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5136,
+        "scope1_v2_cost_units": 26147.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26147.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cc0f6b1bfa5c78accab86b9d83a039a5b1c9b2647ce34c3a82c2dd027d2e0258",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "570355ed5d7b38853621158e4f46bca882af560f8a2e71d597a0b7156fb05c4b",
+  "mode": "live",
+  "prompt_tokens": 13091,
+  "uncached_prompt_tokens": 4771,
+  "cached_tokens": 8320,
+  "completion_tokens": 5136,
+  "total_tokens": 18227,
+  "proxy_v1_u_025c_1o": 11987,
+  "proxy_v2_u_010c_4o": 26147,
+  "scope1_v2_cost_units": 26147.0,
+  "wall_ms": 131518.62,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The public rows suggest one smooth turnover shape: dom_2 shows a minimum and recovery, dom_1 mainly shows the approach to a minimum, and dom_0 shows a rise followed by lower values in the high-s_0 intervention. Signed amplitudes allow both orientations. Input shifts and output offsets avoid imposing an unsupported response at zero. The four patches form one candidate so the host can test the shared law against every batch together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single peaked response can describe all three domains after domain-specific shifts and rescalings. The affine factor produces the initial rise, and exponential damping produces the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the fitted output offset and dividing by the signed amplitude, each domain follows the same curve with exactly one maximum at transformed input zero.",
+          "regime": "Across all three domains after affine input and output adaptation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a0) * exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak_across_domains"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_peak(K * s_0 + S) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "S"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.4,
+          2.0
+        ],
+        "S": [
+          -2.5,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same response to s_0 explains both the original batch and the higher-s_0 intervention batch without using s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises through the low-s_0 observations and declines through the three high-s_0 intervention points. At fixed s_0, changing s_1 does not change the prediction.",
+          "regime": "Original batch and intervention near s_0 = 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak_across_domains"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_damped_peak(K * m_1 + S) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "S"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.4,
+          2.0
+        ],
+        "S": [
+          -2.5,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decreasing response is the sign-reversed rising side of the shared curve, with m_1 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response flattens as m_1 approaches the fitted minimum. Beyond that minimum it turns upward rather than continuing to fall, and varying m_0 at fixed m_1 has no effect.",
+          "regime": "Upper observed m_1 range and continuation beyond the fitted minimum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak_across_domains"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_damped_peak(K * p_0 + S) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "S"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.4,
+          2.0
+        ],
+        "S": [
+          -2.5,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sign-reversed shared curve captures both the steep initial fall and the shallow recovery after the minimum as p_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one smooth minimum near p_0 = 1, then rises, with no systematic dependence on p_1 at fixed p_0.",
+          "regime": "Observed p_0 range, including the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak_across_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "685296a0d7f1df654cb79d1e3cc6e67372ce804dae8e0a94d8d9209b1fc41453",
+  "started_at_utc": "2026-12-01T16:40:43.704037+00:00",
+  "ended_at_utc": "2026-12-01T16:42:51.804208+00:00"
+}

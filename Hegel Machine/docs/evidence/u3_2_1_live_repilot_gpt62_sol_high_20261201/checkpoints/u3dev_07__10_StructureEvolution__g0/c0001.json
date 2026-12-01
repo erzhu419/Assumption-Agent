@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "423f8380630147c09ba68f183246899a",
+  "run_id": "fa74059524e679d4",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fa74059524e679d4_c0001_usl1v3q8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "423f8380630147c09ba68f183246899a",
+      "attempt_uuid": "d61ee42196264df8bd4601305730ce81",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5fed5d8bcc6eba3c324a3c38359d8905589a8d3f627bb73b6566a87692c78e09",
+      "known_usage": {
+        "input_tokens": 10861,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5820,
+        "scope1_v2_cost_units": 26653.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26653.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4fc27b4c7fd81aa63419e00ea0b1982c4a146c8942f6d2a48ba827ef0d75844d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_07__10_StructureEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "22a36c0fb6f8cbb5ffb791d8058fea050c98a25e2bec74a968e9a2c1529f64fa",
+  "mode": "live",
+  "prompt_tokens": 10861,
+  "uncached_prompt_tokens": 2541,
+  "cached_tokens": 8320,
+  "completion_tokens": 5820,
+  "total_tokens": 16681,
+  "proxy_v1_u_025c_1o": 10441,
+  "proxy_v2_u_010c_4o": 26653,
+  "scope1_v2_cost_units": 26653.0,
+  "wall_ms": 145021.09,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises smoothly with r_u and flattens near the upper end of the sampled range. There is no clear break or independent effect of r_w that warrants another term. With no earlier batches or donor nodes, the candidates test one smooth law over the full domain. The smallest sampled r_u is above zero, so a zero baseline is a parsimonious assumption rather than an observed fact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant-rate exponential approach to a plateau is the simplest candidate for dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as r_u tends to zero from above.",
+          "regime": "Near r_u = 0"
+        },
+        {
+          "expected_behavior": "Equal increments in r_u multiply the remaining gap to the plateau by the same factor.",
+          "regime": "Across the rising curve"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u - k2 * r_u**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic exponent allows the fractional decay rate of the gap to increase with r_u while retaining a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The logarithm of the gap to the fitted plateau is quadratic in r_u. If the quadratic term is nonzero, equal driver increments close a larger fraction of the gap at higher r_u.",
+          "regime": "Across the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) / (1 + B * exp(-k1 * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "B"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized sigmoid offers a different explanation for the changing fractional decay rate: the rate itself approaches a finite limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At higher r_u the logarithm of the remaining gap approaches a straight line rather than continuing to bend downward.",
+          "regime": "Beyond the observed upper driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * r_u - k2 * r_u**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset version of the quadratic-exponent law tests whether forcing the response through zero degrades the fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements near zero approach the fitted baseline c0, which need not be zero.",
+          "regime": "Below the smallest observed r_u"
+        },
+        {
+          "expected_behavior": "The response approaches the plateau c0 + A.",
+          "regime": "Above the largest observed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5fed5d8bcc6eba3c324a3c38359d8905589a8d3f627bb73b6566a87692c78e09",
+  "started_at_utc": "2026-12-01T16:32:10.052429+00:00",
+  "ended_at_utc": "2026-12-01T16:34:32.004491+00:00"
+}

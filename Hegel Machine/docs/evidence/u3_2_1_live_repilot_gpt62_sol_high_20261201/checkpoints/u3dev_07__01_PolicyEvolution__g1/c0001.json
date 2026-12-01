@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a9cfb305057e4729b0a88d8058ea17dc",
+  "run_id": "57fda21ebf561e42",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_57fda21ebf561e42_c0001_jytwz21g",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a9cfb305057e4729b0a88d8058ea17dc",
+      "attempt_uuid": "580f94406cb44892ba8186314e18cc6e",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8db55204d25b0d4e94b144102d8b8f1e134c16b6be19c23e93173de2f4fbb640",
+      "known_usage": {
+        "input_tokens": 13073,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6458,
+        "scope1_v2_cost_units": 31417.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31417.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0767091fef18de6e053eec0cd6f8cc2579ae9783fcc426755573a8b62d943a6e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_07__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5e4406956f3ba601448ea575f9b45fb4ee23f198be94d822d091b49601253c9d",
+  "mode": "live",
+  "prompt_tokens": 13073,
+  "uncached_prompt_tokens": 4753,
+  "cached_tokens": 8320,
+  "completion_tokens": 6458,
+  "total_tokens": 19531,
+  "proxy_v1_u_025c_1o": 13291,
+  "proxy_v2_u_010c_4o": 31417,
+  "scope1_v2_cost_units": 31417.0,
+  "wall_ms": 206655.98,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 query shows a decline at large r_u, which a monotone saturation law cannot reproduce. A saturating rise multiplied by exponential attenuation can explain both dom_0 batches smoothly, while dom_1 and dom_2 are consistent with observing only the rising-magnitude branch. The atomic candidate shares the functional form without forcing the rates or amplitudes to agree across domains, and adds a baseline only where the low-driver observations suggest one.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a shared rise-and-decay law across all three domains. The first input controls the initial rise; the second controls attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response measured from its baseline starts approximately linearly at zero and has exactly one maximum in magnitude before decaying back toward baseline.",
+          "regime": "Both inputs are positive multiples of the same nonnegative driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * r_u, k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use one smooth law for the initial rise and the lower, declining responses at the larger queried r_u values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks before the queried interval and decreases as r_u increases across that interval.",
+          "regime": "From the end of the rising branch through the high-r_u query"
+        },
+        {
+          "expected_behavior": "Varying r_w does not systematically change the response.",
+          "regime": "Fixed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k1 * w_q, k2 * w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response is consistent with the rising-magnitude branch of the same law, driven by w_q rather than w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below near zero and becomes more negative at a diminishing rate over the observed range.",
+          "regime": "Near-zero through observed w_q"
+        },
+        {
+          "expected_behavior": "Varying w_p does not systematically change the response.",
+          "regime": "Fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_rise_decay(k1 * n_p, k2 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the same curve with a fitted baseline: the steep slope at low n_p and the small response magnitude at the lowest observed n_p suggest a nonzero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero below the smallest observed n_p and approaches a positive baseline as n_p approaches zero.",
+          "regime": "Between zero and the smallest observed n_p"
+        },
+        {
+          "expected_behavior": "Varying n_q does not systematically change the response.",
+          "regime": "Fixed n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8db55204d25b0d4e94b144102d8b8f1e134c16b6be19c23e93173de2f4fbb640",
+  "started_at_utc": "2026-12-01T16:39:18.114217+00:00",
+  "ended_at_utc": "2026-12-01T16:42:39.758740+00:00"
+}

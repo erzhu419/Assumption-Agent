@@ -1,0 +1,120 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 8,
+  "call_uuid": "5621d85312754761bc5ebb11e75cb4db",
+  "run_id": "521e03188ec5afef",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "b074804356801060092eb99f5b13e514d837998d5db3b6767c676be5310cc0ea",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_521e03188ec5afef_c0008_c7ogufs9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5621d85312754761bc5ebb11e75cb4db",
+      "attempt_uuid": "9123c31346f5403e9a24f72131d32138",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_07",
+      "base_theory_sha256": "b074804356801060092eb99f5b13e514d837998d5db3b6767c676be5310cc0ea",
+      "request_sha256": "c0136d5359dd2352b17c9b2c82811a7dae402ef0a0cab582e7778d57612a2240",
+      "known_usage": {
+        "input_tokens": 18701,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4489,
+        "scope1_v2_cost_units": 29169.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29169.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25fa99c16bef13dfbe968d6a6c4a6f3666edaff8e8ac2b58d4a9bb316f342522",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_09__one_shot_batch__g0/c0008_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d246bbf0b30c77d284605bd1f7455bbbd3ce61a72d6f1abc117fd20f740b7338",
+  "mode": "live",
+  "prompt_tokens": 18701,
+  "uncached_prompt_tokens": 10381,
+  "cached_tokens": 8320,
+  "completion_tokens": 4489,
+  "total_tokens": 23190,
+  "proxy_v1_u_025c_1o": 16950,
+  "proxy_v2_u_010c_4o": 29169,
+  "scope1_v2_cost_units": 29169.0,
+  "wall_ms": 133709.09,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After subtracting a baseline and normalizing by the scaled c_01 response, the six observations are consistent with a gain whose reciprocal is affine in r_w. The low-r_u observation supports retaining the baseline, and the r_u range extends far enough that the established turnover matters. This reuses c_01 without revising historical callers or transferring the increasing affine modulation used in dom_4 and dom_5.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b074804356801060092eb99f5b13e514d837998d5db3b6767c676be5310cc0ea",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * r_u) / (1 + k * r_w)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, r_u drives the established c_01 response, while r_w suppresses its amplitude through a reciprocal gain. The response approaches a fitted baseline as r_u approaches zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal of the response above baseline is affine and increasing in r_w.",
+          "regime": "Fixed positive r_u; vary nonnegative r_w."
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline at every r_w near r_u = 0, then rises to a peak and declines. Changing r_w changes the peak height but not its location.",
+          "regime": "Fixed r_w; sweep r_u from near zero through and beyond the peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c0136d5359dd2352b17c9b2c82811a7dae402ef0a0cab582e7778d57612a2240",
+  "started_at_utc": "2026-12-01T17:28:10.060790+00:00",
+  "ended_at_utc": "2026-12-01T17:30:20.450384+00:00"
+}

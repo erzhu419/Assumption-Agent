@@ -1,0 +1,210 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d8ca7743ce8b4034b472ecceccaf7104",
+  "run_id": "473f00aae86ef766",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_473f00aae86ef766_c0002_aeb3wkiu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d8ca7743ce8b4034b472ecceccaf7104",
+      "attempt_uuid": "0e2e4dbb4f9643299ab02c6edc0d9658",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_02",
+      "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+      "request_sha256": "bed72b20761e85d4fc2e7de5e2a51db99b25617e9e7f8e3b374713a9b87d798c",
+      "known_usage": {
+        "input_tokens": 14429,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3101,
+        "scope1_v2_cost_units": 19345.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19345.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "efed391edd61aa00675295f12d5e567360e05e3389e8f23db3cdd5a2521bce79",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "03aabe217a3a96e7293d0b33041d52d89c22c35db0a43e98c15ea7054234c65f",
+  "mode": "live",
+  "prompt_tokens": 14429,
+  "uncached_prompt_tokens": 6109,
+  "cached_tokens": 8320,
+  "completion_tokens": 3101,
+  "total_tokens": 17530,
+  "proxy_v1_u_025c_1o": 11290,
+  "proxy_v2_u_010c_4o": 19345,
+  "scope1_v2_cost_units": 19345.0,
+  "wall_ms": 98483.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises smoothly with v_a despite fluctuations in v_b. The query at v_a = 0.02 supports a nonzero baseline, and the query near 2.23 tests saturation beyond the main batch. The progression tests donor transfer first, then explicit affine reuse of c_01, and finally independent curvature if the shared shape does not meet tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated affine transfer in dom_1 can also explain dom_2 with v_a as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After alignment, the donor accounts for both the low-input baseline and the upper tail in dom_2 within tolerance, without breaking prior validations.",
+          "regime": "All dom_2 rows, including the active-query endpoints"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a domain-specific output gain and baseline, leaving its input scale unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same gain and baseline fit both the main batch and the upper query near v_a = 2.23. A systematic tail error would reject output-only adaptation.",
+          "regime": "Main batch and extended upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a domain-specific input scale as well as an output gain and baseline, while retaining the validated saturation shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One input scale accounts for both the steep initial rise and the slower approach to the plateau. At fixed v_a, changing v_b does not change the predicted mean.",
+          "regime": "From the near-zero query through the upper tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * v_a - k2 * v_a ** 2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If affine reuse leaves systematic curvature error, fit independent first- and second-order rates in dom_2 without revising c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 at zero and approaches c0 + A at large positive v_a. A positive fitted k2 predicts that the log gap to the plateau bends downward with v_a.",
+          "regime": "Near-zero and extended positive inputs"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bed72b20761e85d4fc2e7de5e2a51db99b25617e9e7f8e3b374713a9b87d798c",
+  "started_at_utc": "2026-12-01T16:43:29.582362+00:00",
+  "ended_at_utc": "2026-12-01T16:45:05.671644+00:00"
+}

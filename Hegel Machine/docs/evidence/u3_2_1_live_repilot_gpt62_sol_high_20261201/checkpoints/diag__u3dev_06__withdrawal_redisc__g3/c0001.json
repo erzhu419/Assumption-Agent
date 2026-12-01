@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "da398ba4eb114195b9164e23dc5c3760",
+  "run_id": "26d2ad7fc5640cbe",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "450fb30a53b293064db1400c27bfbd1896d89646c9f55820e7ed53b33ec2d52b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_26d2ad7fc5640cbe_c0001_lcjmzf92",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "da398ba4eb114195b9164e23dc5c3760",
+      "attempt_uuid": "0a183e40d79f40adaff83670c9e645fd",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_07",
+      "base_theory_sha256": "450fb30a53b293064db1400c27bfbd1896d89646c9f55820e7ed53b33ec2d52b",
+      "request_sha256": "8a13adaf6d2161be8478e156d23d734de5d20886df427411afa97570323b2e56",
+      "known_usage": {
+        "input_tokens": 17443,
+        "cached_input_tokens": 8320,
+        "output_tokens": 13316,
+        "scope1_v2_cost_units": 63219.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 63219.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6716181edb001c79831da88ba283fc1099100236d83e1a809afd3269fc43060c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_06__withdrawal_redisc__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "67c569bc21e1dea55f0468bb0966ef59476f769831dfb435884e38e45fbbb163",
+  "mode": "live",
+  "prompt_tokens": 17443,
+  "uncached_prompt_tokens": 9123,
+  "cached_tokens": 8320,
+  "completion_tokens": 13316,
+  "total_tokens": 30759,
+  "proxy_v1_u_025c_1o": 24519,
+  "proxy_v2_u_010c_4o": 63219,
+  "scope1_v2_cost_units": 63219.0,
+  "wall_ms": 375014.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_6 has no active node or donor. Its six rows vary both predictors, so they do not establish a sharp boundary or show whether v_b changes the late slope. Test a common drift first, then allow the drift to depend on v_b in an atomic candidate that shares the exponential rise with dom_0. In dom_0, the early rise, intermediate flattening, and nearly linear decline at large q_m support that decomposition across all three batches. Neither domain includes a zero-driver measurement, so a zero intercept is a falsifiable simplification rather than an observed fact. The grouped candidate addresses dom_0 and dom_6 without claiming to resolve the other historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "450fb30a53b293064db1400c27bfbd1896d89646c9f55820e7ed53b33ec2d52b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * v_b) * (1 - exp(-k1 * v_a)) + C * v_a",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to v_a with a gain affine in v_b and a common linear drift is the simplest candidate for dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in v_b produce equal response changes at fixed v_a.",
+          "regime": "Fixed positive v_a, varying v_b"
+        },
+        {
+          "expected_behavior": "As the saturating term flattens, the slope with respect to v_a approaches the same value at each v_b.",
+          "regime": "Large v_a at several fixed values of v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "450fb30a53b293064db1400c27bfbd1896d89646c9f55820e7ed53b33ec2d52b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized exponential rise can be shared between dom_0 and dom_6 without requiring their rates, gains, or drifts to match.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting local drift and normalizing the input and output scales, the response rises from zero toward one with decreasing slope.",
+          "regime": "Positive rescaled driver in both calling domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "450fb30a53b293064db1400c27bfbd1896d89646c9f55820e7ed53b33ec2d52b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * v_b) * c_exponential_rise(k1 * v_a) + (C + D * v_b) * v_a",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, test whether v_b modifies the residual linear slope as well as the saturating gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the exponential rise has flattened, any remaining difference in slope across v_b levels varies linearly with v_b.",
+          "regime": "Large v_a at several fixed values of v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "450fb30a53b293064db1400c27bfbd1896d89646c9f55820e7ed53b33ec2d52b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exponential_rise(k1 * q_m) + C * q_m",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the initial rise and later decline can be explained by a single exponential rise with negative linear drift, without using q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rounds through a smooth maximum and then declines with an approximately constant slope.",
+          "regime": "From the early rising branch through the extended q_m range"
+        },
+        {
+          "expected_behavior": "Changing q_n does not shift the response at fixed q_m.",
+          "regime": "Matched q_m values with different q_n values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8a13adaf6d2161be8478e156d23d734de5d20886df427411afa97570323b2e56",
+  "started_at_utc": "2026-12-01T17:33:10.689711+00:00",
+  "ended_at_utc": "2026-12-01T17:39:16.242836+00:00"
+}

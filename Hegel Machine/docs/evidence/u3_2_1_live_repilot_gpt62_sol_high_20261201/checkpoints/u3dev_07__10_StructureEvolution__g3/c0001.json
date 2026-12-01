@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "21854b30027449fa843cb5cfc7965ad3",
+  "run_id": "a488dee6c4da8997",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "cdde6a6159bae9cb8ac3b2cfe33e9a82b10088765afd954173f891cfb5388921",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a488dee6c4da8997_c0001_7qepd8c3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "21854b30027449fa843cb5cfc7965ad3",
+      "attempt_uuid": "868673ee278749b4a03025bd18d24bf9",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_07",
+      "base_theory_sha256": "cdde6a6159bae9cb8ac3b2cfe33e9a82b10088765afd954173f891cfb5388921",
+      "request_sha256": "edf20a9a2502f1ca52ce644518004dbcbf75fb1cd8c4a49e00d6cebbeab379c9",
+      "known_usage": {
+        "input_tokens": 19692,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5092,
+        "scope1_v2_cost_units": 32572.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32572.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8f6f21664f42da79dd021144004309e18a481d7dbfa4f68341e48b361dd96c9f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_07__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "61e1ef063209da54a7b524721da177adb1b2cddc6ae0cb8fa62fc73b9e9ff1c6",
+  "mode": "live",
+  "prompt_tokens": 19692,
+  "uncached_prompt_tokens": 11372,
+  "cached_tokens": 8320,
+  "completion_tokens": 5092,
+  "total_tokens": 24784,
+  "proxy_v1_u_025c_1o": 18544,
+  "proxy_v2_u_010c_4o": 32572,
+  "scope1_v2_cost_units": 32572.0,
+  "wall_ms": 127848.79,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six new rows are consistent with p_0 driving an inverted pulse and p_1 attenuating its magnitude. The validated dom_5 mechanism is the closest two-input donor, but transfer must be tested because dom_5 shows amplification. If direct transfer fails, reusing c_01 with a local onset shift and comparing linear, reciprocal, and exponential gain tests the new behavior without changing any historical caller. The six rows do not independently identify the gain law because both inputs vary together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cdde6a6159bae9cb8ac3b2cfe33e9a82b10088765afd954173f891cfb5388921",
+      "operation": "Unify",
+      "target_node_ids": [
+        "gen_c2_dom_5_29"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated two-input pulse in dom_5 transfers to dom_6 with an inverted output and a moderator that attenuates rather than amplifies.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce both the near-zero response at the smallest p_0 and the weaker negative response at high p_1.",
+          "regime": "All six dom_6 rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cdde6a6159bae9cb8ac3b2cfe33e9a82b10088765afd954173f891cfb5388921",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * p_1) * c_01(k1 * (p_0 - d1))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "d1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "d1": [
+          0.0,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A horizontal shift accounts for the near-zero response at low p_0 without a vertical offset; p_1 changes the amplitude of the established pulse linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero at the same p_0 for every p_1.",
+          "regime": "Near the fitted onset"
+        },
+        {
+          "expected_behavior": "Equal increases in p_1 produce equal changes toward zero while the response remains negative.",
+          "regime": "Fixed p_0 above onset, within the observed moderator range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cdde6a6159bae9cb8ac3b2cfe33e9a82b10088765afd954173f891cfb5388921",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * (p_0 - d1)) / (1 + k2 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "d1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "d1": [
+          0.0,
+          0.2
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation weakens a shifted, inverted pulse without reversing its sign above onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal of the response magnitude is affine in p_1.",
+          "regime": "Fixed p_0 above onset and varying nonnegative p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cdde6a6159bae9cb8ac3b2cfe33e9a82b10088765afd954173f891cfb5388921",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * (p_0 - d1)) * exp(-k2 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "d1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "d1": [
+          0.0,
+          0.2
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation is an alternative to reciprocal attenuation: p_1 multiplies the shifted pulse by a decreasing gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in p_1 multiply the response magnitude by the same factor.",
+          "regime": "Fixed p_0 above onset and varying p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "edf20a9a2502f1ca52ce644518004dbcbf75fb1cd8c4a49e00d6cebbeab379c9",
+  "started_at_utc": "2026-12-01T16:46:40.888535+00:00",
+  "ended_at_utc": "2026-12-01T16:48:45.547027+00:00"
+}

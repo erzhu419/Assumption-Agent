@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "12bf7820f0c347c380f643f6279e83fd",
+  "run_id": "a019e57578ef1bee",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "a934d52648825caeac640090ed08294664bf0a0ce5961448893c877443ce58c2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a019e57578ef1bee_c0001_omsopg3f",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "12bf7820f0c347c380f643f6279e83fd",
+      "attempt_uuid": "7545914fd79f42a3879a7f99c2993ad3",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_04",
+      "base_theory_sha256": "a934d52648825caeac640090ed08294664bf0a0ce5961448893c877443ce58c2",
+      "request_sha256": "21562de4396ac09feb08c0a53ad1428a58e5b282e79aa6f1f06d16e04aa93746",
+      "known_usage": {
+        "input_tokens": 19567,
+        "cached_input_tokens": 16256,
+        "output_tokens": 1059,
+        "scope1_v2_cost_units": 9172.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9172.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2747ce3ddee8c9e6193060503e9bfccf4e5c4136c2bdc0bed2ef4c545ecd0ed4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_07__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "afdf0e09636ccc3bea2b27abe8cedcddf09f10a310633517884d7b63bf785a23",
+  "mode": "live",
+  "prompt_tokens": 19567,
+  "uncached_prompt_tokens": 3311,
+  "cached_tokens": 16256,
+  "completion_tokens": 1059,
+  "total_tokens": 20626,
+  "proxy_v1_u_025c_1o": 8434,
+  "proxy_v2_u_010c_4o": 9172,
+  "scope1_v2_cost_units": 9172.6,
+  "wall_ms": 134020.06,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A direct univariate transfer would miss the large response differences at nearly equal s_0 but different s_1. At similar s_1, the rise with s_0 flattens, which is consistent with the established c_01 shape. Reuse that shape with affine gain modulation first; test a baseline and then independent shape parameters only as alternatives. Each candidate leaves the four validated historical domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a934d52648825caeac640090ed08294664bf0a0ce5961448893c877443ce58c2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * s_1) * c_01(k1 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, s_0 drives the established saturating-minus-linear response after input rescaling, while s_1 changes its amplitude linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in s_1, with slope proportional to the shared response evaluated at the rescaled s_0.",
+          "regime": "Hold s_0 fixed and vary s_1."
+        },
+        {
+          "expected_behavior": "The response approaches zero for every fixed s_1.",
+          "regime": "Approach s_0 = 0 from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a934d52648825caeac640090ed08294664bf0a0ce5961448893c877443ce58c2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * s_1) * c_01(k1 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a constant baseline in dom_4 without changing the shared response shape or its modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All s_1 levels converge to the same fitted baseline, which need not be zero.",
+          "regime": "Approach s_0 = 0 at several fixed s_1 levels."
+        },
+        {
+          "expected_behavior": "The location of the response peak is unchanged by s_1 wherever the gain is positive.",
+          "regime": "Sweep s_0 through the turnover at several fixed s_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a934d52648825caeac640090ed08294664bf0a0ce5961448893c877443ce58c2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * s_1) * (1 - exp(-k1 * s_0) - k2 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_4 needs its own balance between exponential saturation and linear decline while retaining affine amplitude modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains affine in s_1 at each fixed s_0.",
+          "regime": "Vary s_1 independently at several fixed s_0 values."
+        },
+        {
+          "expected_behavior": "All positive-gain curves peak at the same s_0 if the fitted decline is positive and weaker than the initial rise.",
+          "regime": "Extend the s_0 sweep beyond the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "21562de4396ac09feb08c0a53ad1428a58e5b282e79aa6f1f06d16e04aa93746",
+  "started_at_utc": "2026-12-01T16:44:07.906678+00:00",
+  "ended_at_utc": "2026-12-01T16:46:18.760040+00:00"
+}

@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0209c39512b1470d9bcaf9e5fe06454f",
+  "run_id": "83ae0c6f15f0ca80",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_83ae0c6f15f0ca80_c0001_kvei1w27",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0209c39512b1470d9bcaf9e5fe06454f",
+      "attempt_uuid": "ab9f6a7f339b4d4a952a5a651f02febf",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "586ed435f95c2f03687b64621c5b5119e2f147fbc6bdd2c7810a220cff02531c",
+      "known_usage": {
+        "input_tokens": 10862,
+        "cached_input_tokens": 0,
+        "output_tokens": 3454,
+        "scope1_v2_cost_units": 24678.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24678.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "21b96c39418859a85eba8cb5a316e74c83c1951164f715190a870e5417bdcf95",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_09__11_UnifiedCoEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7f3e03ed70159c9da4c65767afc821aa96926cc0931f0a9533eb84c60d704284",
+  "mode": "live",
+  "prompt_tokens": 10862,
+  "uncached_prompt_tokens": 10862,
+  "cached_tokens": 0,
+  "completion_tokens": 3454,
+  "total_tokens": 14316,
+  "proxy_v1_u_025c_1o": 14316,
+  "proxy_v2_u_010c_4o": 24678,
+  "scope1_v2_cost_units": 24678.0,
+  "wall_ms": 86734.13,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch rises rapidly at low u_x and flattens at high u_x, while u_y varies in sign without visibly disrupting the trend. The simplest candidate is a zero-baseline exponential. The two alternatives separately test an unobserved baseline and a changing fractional rate of approach to the plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau explains the response using u_x alone and anchors it at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments of u_x reduce the remaining gap to the plateau by the same fraction.",
+          "regime": "u_x extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a nonzero baseline because the batch does not include u_x = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response tends to c0 + A at the same exponential rate throughout the range.",
+          "regime": "u_x extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x - k2 * u_x**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic term in the exponent tests whether the remaining gap closes at an increasing fractional rate while preserving the zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A * k1; the quadratic term does not change it.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "If k2 is positive, equal increments of u_x close a larger fraction of the remaining gap at higher u_x.",
+          "regime": "Compare equal increments of u_x across the observed and extended range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "586ed435f95c2f03687b64621c5b5119e2f147fbc6bdd2c7810a220cff02531c",
+  "started_at_utc": "2026-12-01T16:32:13.069630+00:00",
+  "ended_at_utc": "2026-12-01T16:33:37.465876+00:00"
+}

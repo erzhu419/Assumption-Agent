@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "44fadeec558f4f9ba88f30f3ae17699f",
+  "run_id": "6fd7b966ae61a38d",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "5150ec1e1f1b848de85dfdbe9831c72e6a4be08c56d5a563b7ac1fb87f0f569d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6fd7b966ae61a38d_c0002_ybfo48dx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "44fadeec558f4f9ba88f30f3ae17699f",
+      "attempt_uuid": "370656ba5d1143199996003b9093041c",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_08",
+      "base_theory_sha256": "5150ec1e1f1b848de85dfdbe9831c72e6a4be08c56d5a563b7ac1fb87f0f569d",
+      "request_sha256": "7c43fd1cf3a38bfd604ef769fabb9e05a3c633ba67b6f7a0f99f8998a1523361",
+      "known_usage": {
+        "input_tokens": 16730,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6332,
+        "scope1_v2_cost_units": 34570.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34570.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c4ba013d9f2cb8f1e8b22699bafb4b64b6390261166e7f99e6a9453b35220291",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_09__withdrawal_redisc__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d764ebb903cbafef80f60857de9c72dc55635c82127bb24db67e955df969b80b",
+  "mode": "live",
+  "prompt_tokens": 16730,
+  "uncached_prompt_tokens": 8410,
+  "cached_tokens": 8320,
+  "completion_tokens": 6332,
+  "total_tokens": 23062,
+  "proxy_v1_u_025c_1o": 16822,
+  "proxy_v2_u_010c_4o": 34570,
+  "scope1_v2_cost_units": 34570.0,
+  "wall_ms": 150851.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The wide dom_0 history distinguishes a smooth rise-and-fall law from a line or a monotone saturation curve. Dom_4 tests whether the same attenuation works when a second feature modulates the gain. Dom_7 samples only a narrow, nearly linear range, so the shared law includes that limit without requiring detectable curvature there. This atomic candidate tests three domains; it leaves the other historical domains unresolved.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5150ec1e1f1b848de85dfdbe9831c72e6a4be08c56d5a563b7ac1fb87f0f569d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared cubic attenuation factor can account for the turnover in dom_0 and the driver dependence in dom_4, while allowing an approximately linear response in dom_7.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At positive fitted input scales, dividing out the driver and the domain-specific gain should put the responses on the same decreasing curve.",
+          "regime": "Overlapping scaled driver ranges in the calling domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_cubic_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 / (1 + __a0)**3",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_cubic_attenuation"
+    },
+    {
+      "base_theory_sha256": "5150ec1e1f1b848de85dfdbe9831c72e6a4be08c56d5a563b7ac1fb87f0f569d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * w_p * c_cubic_attenuation(k1 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The current dom_7 batch is consistent with the near-linear limit of the shared law. An intercept or a contribution from w_q is not needed at the observed scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with approximately constant slope and does not systematically shift with w_q at fixed w_p.",
+          "regime": "Near-zero w_p with w_q varied independently"
+        },
+        {
+          "expected_behavior": "If the attenuation scale is positive, the response eventually bends below the linear extrapolation. The present batch does not locate that bend.",
+          "regime": "w_p well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_cubic_attenuation"
+    },
+    {
+      "base_theory_sha256": "5150ec1e1f1b848de85dfdbe9831c72e6a4be08c56d5a563b7ac1fb87f0f569d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x * c_cubic_attenuation(k1 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth response to u_x can explain both the early rise and the later decline, including the intermediate active-query observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The rising and declining branches meet at a single smooth maximum, with no systematic shift from u_y at fixed u_x.",
+          "regime": "The turnover between the early and late batches"
+        },
+        {
+          "expected_behavior": "For positive attenuation scale, the response remains positive and approaches inverse-square decay.",
+          "regime": "u_x far above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_cubic_attenuation"
+    },
+    {
+      "base_theory_sha256": "5150ec1e1f1b848de85dfdbe9831c72e6a4be08c56d5a563b7ac1fb87f0f569d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * d_n) * d_m * c_cubic_attenuation(k1 * d_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, d_n changes the gain of the shared driver response rather than adding a separate response at zero d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Varying d_n changes the response approximately linearly, and the size of that change tends to zero as d_m approaches zero.",
+          "regime": "Independent sweeps of d_n at fixed d_m, including small d_m"
+        },
+        {
+          "expected_behavior": "Positive-gain curves have the same turnover location regardless of d_n.",
+          "regime": "d_m sweeps across the turnover at several fixed d_n values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_cubic_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7c43fd1cf3a38bfd604ef769fabb9e05a3c633ba67b6f7a0f99f8998a1523361",
+  "started_at_utc": "2026-12-01T17:36:13.559326+00:00",
+  "ended_at_utc": "2026-12-01T17:38:40.149125+00:00"
+}

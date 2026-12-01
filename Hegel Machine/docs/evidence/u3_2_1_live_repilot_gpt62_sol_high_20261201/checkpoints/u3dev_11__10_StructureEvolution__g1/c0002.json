@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3ff4ab5b9b7f41c0abdc1bbd70c0d39b",
+  "run_id": "043cd46e13fb47e9",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "56fa0a667cf5c764421c7e648521824ab2d285896c1c3f85800edfd90bd099eb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_043cd46e13fb47e9_c0002_say9vppj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3ff4ab5b9b7f41c0abdc1bbd70c0d39b",
+      "attempt_uuid": "955a181849664429a8b718f6e3ef9832",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_02",
+      "base_theory_sha256": "56fa0a667cf5c764421c7e648521824ab2d285896c1c3f85800edfd90bd099eb",
+      "request_sha256": "70150a337f00616ae1a22cd634324012ba88948c45646a74a17ea7e8201cbcc1",
+      "known_usage": {
+        "input_tokens": 14214,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3373,
+        "scope1_v2_cost_units": 20218.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20218.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "da974cc36ea1f6bdd1a68d019c843ca4480e46eb7ef2eaa6b9f285102444bb6b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "570355ed5d7b38853621158e4f46bca882af560f8a2e71d597a0b7156fb05c4b",
+  "mode": "live",
+  "prompt_tokens": 14214,
+  "uncached_prompt_tokens": 5894,
+  "cached_tokens": 8320,
+  "completion_tokens": 3373,
+  "total_tokens": 17587,
+  "proxy_v1_u_025c_1o": 11347,
+  "proxy_v2_u_010c_4o": 20218,
+  "scope1_v2_cost_units": 20218.0,
+  "wall_ms": 94256.69,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch shows a smooth minimum near p_0 = 1, and the three historical query points test recovery on its far side. Both are consistent with the established c_01 curve after sign reversal, rescaling, and an additive offset. The direct donor diagnostic is slightly above tolerance (0.071354 versus 0.07), so the second candidate makes the dom_2 calibration explicit without changing either existing caller. Both candidates exclude the intervened feature p_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "56fa0a667cf5c764421c7e648521824ab2d285896c1c3f85800edfd90bd099eb",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_0 response to dom_2 by binding its driver to p_0 and calibrating the input scale, output sign and scale, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls to a single minimum near p_0 = 1, then becomes less negative at the three historical query points.",
+          "regime": "Across the current batch and the historical query"
+        },
+        {
+          "expected_behavior": "Changing p_1 at fixed p_0 does not systematically change the response.",
+          "regime": "Interventions on p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "56fa0a667cf5c764421c7e648521824ab2d285896c1c3f85800edfd90bd099eb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep c_01 unchanged and fit an explicit dom_2 input scale, signed output amplitude, and additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as p_0 approaches zero and initially falls. A zero baseline would make the first two measurements too shallow relative to one another.",
+          "regime": "Near p_0 = 0"
+        },
+        {
+          "expected_behavior": "The same fit predicts recovery after the minimum, with the response approaching the fitted baseline from below as p_0 increases.",
+          "regime": "Beyond the minimum, including the historical query at p_0 between 2.20 and 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "70150a337f00616ae1a22cd634324012ba88948c45646a74a17ea7e8201cbcc1",
+  "started_at_utc": "2026-12-01T16:41:20.043791+00:00",
+  "ended_at_utc": "2026-12-01T16:42:51.668130+00:00"
+}

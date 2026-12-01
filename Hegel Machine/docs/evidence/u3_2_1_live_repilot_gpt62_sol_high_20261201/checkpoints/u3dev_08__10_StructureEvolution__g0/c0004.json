@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "064bc49ebe6a4b7ba26f753ca4ca7acf",
+  "run_id": "f39f115080e93cf4",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "b63f6bdce325a9b6b0d199ad75b1c3d5ce34980b8f2835e50d6ed4f6ead2f58a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f39f115080e93cf4_c0004_ge602lvv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "064bc49ebe6a4b7ba26f753ca4ca7acf",
+      "attempt_uuid": "b968df722f204af6a01251ceff136013",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_01",
+      "base_theory_sha256": "b63f6bdce325a9b6b0d199ad75b1c3d5ce34980b8f2835e50d6ed4f6ead2f58a",
+      "request_sha256": "7caac6cfce1c03855a8cb1bf595cd777a922acf26eadbe8dfe7d82bb42555b83",
+      "known_usage": {
+        "input_tokens": 12635,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4215,
+        "scope1_v2_cost_units": 22007.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22007.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "13b4bc34d242727e25d5004e52c0606b20bacebfe6f907520aaab6ee7246f33f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a5dc90497cafb3da131a42a0c476faeea09e9e23cae15a94160a48b60e48c76d",
+  "mode": "live",
+  "prompt_tokens": 12635,
+  "uncached_prompt_tokens": 4315,
+  "cached_tokens": 8320,
+  "completion_tokens": 4215,
+  "total_tokens": 16850,
+  "proxy_v1_u_025c_1o": 10610,
+  "proxy_v2_u_010c_4o": 22007,
+  "scope1_v2_cost_units": 22007.0,
+  "wall_ms": 134538.06,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises smoothly with d_n as d_m varies. Its query extends the same trend and exposes a negative near-zero response, so the zero-baseline donor should not be transferred unchanged. Test offset exponential saturation first. The atomic alternative factors out the quadratic-exponent law already used in dom_0, while allowing each domain to fit its own curvature rather than assuming the curvatures coincide.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b63f6bdce325a9b6b0d199ad75b1c3d5ce34980b8f2835e50d6ed4f6ead2f58a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * d_n))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant-rate approach to a plateau with a fitted baseline is the simplest candidate for dom_1. The negative response near d_n = 0.03 rules out direct transfer of the increasing, zero-baseline donor law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed d_n, varying d_m does not systematically change the response.",
+          "regime": "Matched d_n with independently varied d_m"
+        },
+        {
+          "expected_behavior": "The response approaches a negative baseline as d_n approaches zero and levels off at larger d_n. The log of the remaining gap to the plateau is linear in d_n.",
+          "regime": "Nonnegative d_n spanning the near-zero and upper query ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b63f6bdce325a9b6b0d199ad75b1c3d5ce34980b8f2835e50d6ed4f6ead2f58a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may use the same saturation law, with a quadratic correction to the log gap and domain-specific scales and curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response increases from zero toward one. For positive curvature, the negative log of the remaining gap bends upward; zero curvature recovers constant-rate saturation.",
+          "regime": "Nonnegative scaled input and nonnegative curvature"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quadratic_gap",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0 - __a1 * __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_quadratic_gap"
+    },
+    {
+      "base_theory_sha256": "b63f6bdce325a9b6b0d199ad75b1c3d5ce34980b8f2835e50d6ed4f6ead2f58a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_quadratic_gap(k1 * d_n, q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "q"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "q": [
+          0.0,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 can use the shared saturation law with its own negative baseline and a curvature term that can improve the fit across both the main batch and the wider query range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted curvature is positive, the fractional rate of closing the gap to the plateau increases with d_n, even as the response itself levels off.",
+          "regime": "Increasing d_n from the main batch into the upper query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_quadratic_gap"
+    },
+    {
+      "base_theory_sha256": "b63f6bdce325a9b6b0d199ad75b1c3d5ce34980b8f2835e50d6ed4f6ead2f58a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_quadratic_gap(k1 * c_0, q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "q"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "q": [
+          0.0,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0's existing quadratic-exponent mechanism is a call to the shared law with no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains near zero as c_0 approaches zero and reproduces the historical rise and upper-query flattening without depending on c_1.",
+          "regime": "Nonnegative c_0 across the original batch and the upper query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_quadratic_gap"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7caac6cfce1c03855a8cb1bf595cd777a922acf26eadbe8dfe7d82bb42555b83",
+  "started_at_utc": "2026-12-01T16:40:41.937065+00:00",
+  "ended_at_utc": "2026-12-01T16:42:53.056678+00:00"
+}

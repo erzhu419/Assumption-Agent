@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6f5d158d35a247f2b4a64c332b72f367",
+  "run_id": "cdf1f447d282bac0",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cdf1f447d282bac0_c0001_83vj3nlx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6f5d158d35a247f2b4a64c332b72f367",
+      "attempt_uuid": "97d95410908e49ca93f6275838bc4105",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_04",
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "request_sha256": "5d52c9372ae19309dc5f1e0c9651180cfa4f7689b66afcb7fd7644c70803b974",
+      "known_usage": {
+        "input_tokens": 15928,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6992,
+        "scope1_v2_cost_units": 36408.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36408.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "11d1424e1921fc8637e2d632aa47b12a68dcd64fd38097c2d8fb24a7c6fc09bd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ec436abe578ebee956a4d4046cdfec2bd0a14d90996bcd12851cbb6114bccce",
+  "mode": "live",
+  "prompt_tokens": 15928,
+  "uncached_prompt_tokens": 7608,
+  "cached_tokens": 8320,
+  "completion_tokens": 6992,
+  "total_tokens": 22920,
+  "proxy_v1_u_025c_1o": 16680,
+  "proxy_v2_u_010c_4o": 36408,
+  "scope1_v2_cost_units": 36408.0,
+  "wall_ms": 224970.17,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse c_01 without changing its validated callers. In dom_4, nearby k_a values give markedly different responses as k_b varies, and those differences grow with k_a. This supports a gain that depends on k_b rather than a direct one-input transfer. The near-zero rows support retaining a baseline offset. The rising dom_2 curve, including its low-m_0 query, and the falling dom_3 curve are consistent with opposite output gains and domain-specific offsets. The three patches form one candidate so the host can test the current batch and all unresolved historical batches together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, k_a drives the established saturation curve, while k_b changes its gain rather than its input scale. A separate offset sets the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_a, the response is affine in k_b, with a positive slope that grows and then levels off as k_a increases.",
+          "regime": "Vary k_b at matched low, medium, and high k_a."
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline c0 for all k_b as k_a approaches zero.",
+          "regime": "Sample k_a closer to zero at several fixed k_b values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both dom_2 batches follow the established saturation curve after input scaling, output scaling, and a baseline shift; m_1 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with m_0 at a diminishing rate and approaches a positive plateau.",
+          "regime": "Extend m_0 beyond the observed upper range."
+        },
+        {
+          "expected_behavior": "Changing m_1 at fixed m_0 produces no systematic change in the response.",
+          "regime": "Repeat measurements at matched m_0, especially in the low range covered by the active query."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "45536e8bfd4f34d2903550897cde2b218007b0ca4cdc767d931fa977a002b678",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 batch is consistent with the same saturation curve driven by p_1, with a negative output gain and a separate baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to decrease, but by progressively less per unit increase in p_1, approaching a negative plateau.",
+          "regime": "Extend p_1 above the observed range."
+        },
+        {
+          "expected_behavior": "Changing p_0 at fixed p_1 produces no systematic change in the response.",
+          "regime": "Collect matched p_1 measurements at distinct p_0 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5d52c9372ae19309dc5f1e0c9651180cfa4f7689b66afcb7fd7644c70803b974",
+  "started_at_utc": "2026-12-01T16:41:20.897723+00:00",
+  "ended_at_utc": "2026-12-01T16:45:00.070957+00:00"
+}

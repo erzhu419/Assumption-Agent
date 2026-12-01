@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "22bfae20f64d4c8fb50f7cb4fac69ffe",
+  "run_id": "81ca7c5ff35743ff",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_81ca7c5ff35743ff_c0003_3en_1e03",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "22bfae20f64d4c8fb50f7cb4fac69ffe",
+      "attempt_uuid": "7e5af7d2f8614b158089cc571c6785b1",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_09",
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "request_sha256": "63cd301a5f767d0a83d4589a4564f07e1696ba6ddb6fae849a87f2f4a6d69eb1",
+      "known_usage": {
+        "input_tokens": 18194,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6354,
+        "scope1_v2_cost_units": 36122.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36122.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "736f678a6790d1cd115f95efb76093d7ce9112308c3a4df53a76ed7261d3b7a5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_11__withdrawal_redisc__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d88e08919dc17c67171ab6054ebfb41fe948c4240e64de3d7265f6eb42ce834f",
+  "mode": "live",
+  "prompt_tokens": 18194,
+  "uncached_prompt_tokens": 9874,
+  "cached_tokens": 8320,
+  "completion_tokens": 6354,
+  "total_tokens": 24548,
+  "proxy_v1_u_025c_1o": 18308,
+  "proxy_v2_u_010c_4o": 36122,
+  "scope1_v2_cost_units": 36122.0,
+  "wall_ms": 165157.02,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_7 batch samples the near-origin slope, while the wider batch shows evenly spaced zero crossings and nearly symmetric extrema. A zero-offset sine links both regimes without a boundary or a second driver. The second candidate keeps that law and also attempts to recover five unresolved historical batches in dom_0 and dom_2. Their observed rises and decays motivate separate nonoscillatory branches rather than a shared sinusoid. The remaining domains are not claimed to be explained by either candidate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-offset sinusoid in h_0 explains both dom_7 batches without using h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a positive slope, matching the nearly linear rise in the first batch.",
+          "regime": "h_0 near zero"
+        },
+        {
+          "expected_behavior": "Successive zero crossings are equally spaced, and positive and negative extrema have equal magnitude.",
+          "regime": "Across repeated oscillations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same sinusoid explains both dom_7 batches in the joint candidate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response repeats with constant period and amplitude, regardless of h_1.",
+          "regime": "Beyond the observed h_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_historical_recovery"
+    },
+    {
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise multiplied by an exponential decay can explain the early rise, the query values, and the later falling tail with one law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises to a single maximum.",
+          "regime": "From s_0 near zero through the turnover"
+        },
+        {
+          "expected_behavior": "The response remains positive and approaches zero; the log-response approaches a straight line in s_0.",
+          "regime": "Large s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_historical_recovery"
+    },
+    {
+      "base_theory_sha256": "c5992ca14ac55923e9461098efc5e3fa67bf126fe2b4eeced32f1ecd02ca0270",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.8,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, a saturating negative excursion with an exponential envelope in squared p_0 accounts for both the initial descent and the recovery in the p_1 intervention batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls from its intercept to one minimum, then rises back toward that intercept.",
+          "regime": "Increasing p_0 from zero beyond the query range"
+        },
+        {
+          "expected_behavior": "Changing p_1 alone does not systematically change the response.",
+          "regime": "Interventions on p_1 at fixed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_historical_recovery"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "63cd301a5f767d0a83d4589a4564f07e1696ba6ddb6fae849a87f2f4a6d69eb1",
+  "started_at_utc": "2026-12-01T17:44:03.030971+00:00",
+  "ended_at_utc": "2026-12-01T17:46:43.756951+00:00"
+}

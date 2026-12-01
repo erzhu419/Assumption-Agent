@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "8c5b77af5645444cb8426a5273dfa92a",
+  "run_id": "5ca1199409ec40f7",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7fbc059854e0243e0da9428c2f9043d77dbfa6dbb46950de6624bd2336ab3855",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5ca1199409ec40f7_c0007_lsvtrti6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8c5b77af5645444cb8426a5273dfa92a",
+      "attempt_uuid": "c61585757e3f4e6cb35ac47a4ef10ec4",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_05",
+      "base_theory_sha256": "7fbc059854e0243e0da9428c2f9043d77dbfa6dbb46950de6624bd2336ab3855",
+      "request_sha256": "6137663789908c0a8a94758181fe1de38de75acdbb26bafdf9b49589fa8da6a6",
+      "known_usage": {
+        "input_tokens": 17023,
+        "cached_input_tokens": 0,
+        "output_tokens": 4427,
+        "scope1_v2_cost_units": 34731.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34731.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b888c829e89af5619482f61bb137843a9824a5c2aa2602650849f18f43b09c04",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_08__one_shot_batch__g0/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "998195d52597e3bc75d5449bc4493f85bfb42844c079bdfa01b82cc828a40e9c",
+  "mode": "live",
+  "prompt_tokens": 17023,
+  "uncached_prompt_tokens": 17023,
+  "cached_tokens": 0,
+  "completion_tokens": 4427,
+  "total_tokens": 21450,
+  "proxy_v1_u_025c_1o": 21450,
+  "proxy_v2_u_010c_4o": 34731,
+  "scope1_v2_cost_units": 34731.0,
+  "wall_ms": 106035.68,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_5 observations are consistent with a saturating response in m_1 whose amplitude increases with m_2. This matches the verified dom_4 structure, so direct transfer is the first test. The atomic alternative shares the saturation shape through c_01 while allowing dom_4 and dom_5 to fit their own rates and gains. Centering the concept at zero preserves the existing dom_4 functional family and leaves all established c_01 callers unchanged. The zero baseline in dom_5 is a prediction to test, not a measured boundary condition.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7fbc059854e0243e0da9428c2f9043d77dbfa6dbb46950de6624bd2336ab3855",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_36"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the verified dom_4 law transfers to dom_5 under the role mapping w_p to m_1 and w_q to m_2, without using m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_2, the response rises toward a plateau. Raising m_2 raises the plateau without changing the saturation rate.",
+          "regime": "Sweep m_1 at several fixed m_2 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7fbc059854e0243e0da9428c2f9043d77dbfa6dbb46950de6624bd2336ab3855",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Subtracting c_01 at zero isolates its zero-baseline saturation; the second input scales the response without changing its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output is zero at zero driver, and doubling the gain doubles the output at every driver value.",
+          "regime": "Nonnegative driver and gain inputs."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * (c_01(__a0) - c_01(0))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_saturation"
+    },
+    {
+      "base_theory_sha256": "7fbc059854e0243e0da9428c2f9043d77dbfa6dbb46950de6624bd2336ab3855",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c_gain_sat(k1 * m_1, A + B * m_2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the shared gain-saturation operator with a dom_5-specific rate and affine gain, omitting a separate output offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for all fixed m_2 values.",
+          "regime": "m_1 approaches zero from above."
+        },
+        {
+          "expected_behavior": "Changing m_0 alone does not systematically change the response.",
+          "regime": "Hold m_1 and m_2 fixed while varying m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_saturation"
+    },
+    {
+      "base_theory_sha256": "7fbc059854e0243e0da9428c2f9043d77dbfa6dbb46950de6624bd2336ab3855",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_36"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c_gain_sat(k1 * w_p, A + B * w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the existing dom_4 law through the shared operator while retaining its own gain and driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The re-expressed law remains within the historical tolerance of 0.085, and the saturation rate is independent of w_q.",
+          "regime": "Across the observed w_p and w_q ranges."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6137663789908c0a8a94758181fe1de38de75acdbb26bafdf9b49589fa8da6a6",
+  "started_at_utc": "2026-12-01T17:26:24.360356+00:00",
+  "ended_at_utc": "2026-12-01T17:28:07.940701+00:00"
+}

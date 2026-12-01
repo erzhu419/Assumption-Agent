@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "821d6d61aad345ecb039a932381ccfc0",
+  "run_id": "83ae0c6f15f0ca80",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "39fd1ba12f2fcbf3e2ec9be75f0f05fa534fc6a53630589337954943194f19a4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_83ae0c6f15f0ca80_c0003_5dc8zi1i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "821d6d61aad345ecb039a932381ccfc0",
+      "attempt_uuid": "01decc8f6a4547b7a4348f1012765269",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_01",
+      "base_theory_sha256": "39fd1ba12f2fcbf3e2ec9be75f0f05fa534fc6a53630589337954943194f19a4",
+      "request_sha256": "0cff22b1b676772af814e9e3095759aadb84fe427dfafc75850e1c4d30a7c77c",
+      "known_usage": {
+        "input_tokens": 12287,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5357,
+        "scope1_v2_cost_units": 26227.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26227.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "983d077c825fc2bb5ea7e5c9016565d5194ed1eee791efe2b3c929fa3897f45f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_09__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e673f4bd78f98cdaaf7f2d1cf31920b6ae551764d13db8cba80bfcbff58ebced",
+  "mode": "live",
+  "prompt_tokens": 12287,
+  "uncached_prompt_tokens": 3967,
+  "cached_tokens": 8320,
+  "completion_tokens": 5357,
+  "total_tokens": 17644,
+  "proxy_v1_u_025c_1o": 11404,
+  "proxy_v2_u_010c_4o": 26227,
+  "scope1_v2_cost_units": 26227.0,
+  "wall_ms": 136174.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with decreasing slope as h_1 increases, and its low-input trend favors a positive baseline. The dom_0 law is plausible after rescaling and adding an offset, not as a direct transfer. The simpler saturation candidate leaves dom_0 unchanged; the shared-operator candidate tests whether a single attenuation ratio can also preserve both dom_0 batches. Higher h_1 observations would distinguish a plateau from a turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "39fd1ba12f2fcbf3e2ec9be75f0f05fa534fc6a53630589337954943194f19a4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * h_1))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "c0": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset plus a saturating rise in h_1 explains the observed range without requiring a turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline and has a finite positive slope.",
+          "regime": "h_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues rising toward a plateau and does not turn downward.",
+          "regime": "h_1 extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "39fd1ba12f2fcbf3e2ec9be75f0f05fa534fc6a53630589337954943194f19a4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a saturating rise multiplied by exponential attenuation, with one dimensionless attenuation ratio.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the respective baselines and rescaling the driver and response, both domains follow the same curve, including the peak and declining tail.",
+          "regime": "Matched dimensionless inputs across domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_scaled_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.04,
+            0.3
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "39fd1ba12f2fcbf3e2ec9be75f0f05fa534fc6a53630589337954943194f19a4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_scaled_turnover(k1 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing dom_0 rise and turnover can be expressed with the shared operator, retaining a zero baseline and domain-specific scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero and declines across the historical high-u_x probe range.",
+          "regime": "Near zero and across the historical high-u_x probes"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "39fd1ba12f2fcbf3e2ec9be75f0f05fa534fc6a53630589337954943194f19a4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_scaled_turnover(k1 * h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "c0": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed dom_1 rise may be the rising limb of the same turnover, with a different baseline, amplitude, and input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises through the observed range, peaks at a larger input, then declines toward its baseline rather than the elevated plateau predicted by simple saturation.",
+          "regime": "h_1 extended beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0cff22b1b676772af814e9e3095759aadb84fe427dfafc75850e1c4d30a7c77c",
+  "started_at_utc": "2026-12-01T16:36:26.867586+00:00",
+  "ended_at_utc": "2026-12-01T16:38:39.937996+00:00"
+}

@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "639467c6f34f4ead8d912733a8a2f641",
+  "run_id": "77f6549cf987a332",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_77f6549cf987a332_c0001_p98zal_n",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "639467c6f34f4ead8d912733a8a2f641",
+      "attempt_uuid": "a22efa33ffea457bacf87cfb4ddd46b8",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "eb45bb4671804e2990787cd92fc9e6749749efb66bdc738c18ad64adafed47f4",
+      "known_usage": {
+        "input_tokens": 17529,
+        "cached_input_tokens": 0,
+        "output_tokens": 8252,
+        "scope1_v2_cost_units": 50537.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 50537.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0b294f6e089c3fe7c4d1c82da5f1fb4a8eed5772fdc81ffea280a7f0d0a474b6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "05ad8565b6476304bdd2b3da567f00c0d801d8f659fb7517e514df29628a5acc",
+  "mode": "live",
+  "prompt_tokens": 17529,
+  "uncached_prompt_tokens": 17529,
+  "cached_tokens": 0,
+  "completion_tokens": 8252,
+  "total_tokens": 25781,
+  "proxy_v1_u_025c_1o": 25781,
+  "proxy_v2_u_010c_4o": 50537,
+  "scope1_v2_cost_units": 50537.0,
+  "wall_ms": 213828.27,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_6 has no compatible active donor, so the first candidate fits a standalone smooth law. Retaining a baseline lets the law account for the small response at low c_0 and high c_1 without forcing excessive attenuation elsewhere. The atomic alternative tests whether dom_0 and dom_6 share the same rising core: dom_0 needs driver-dependent attenuation to explain its late decline, while dom_6 can flatten at fixed c_1. The remaining domains are not assumed to share either attenuation law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "C + A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_1)",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.7,
+          3.2
+        ],
+        "k2": [
+          0.15,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, c_0 drives a saturating rise above a baseline, while c_1 attenuates the amplitude of that rise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As c_0 approaches zero, measurements at different c_1 values converge to the same fitted baseline.",
+          "regime": "c_0 near zero with c_1 varied"
+        },
+        {
+          "expected_behavior": "The response flattens as c_0 increases, and larger c_1 lowers the plateau.",
+          "regime": "c_0 beyond the observed range at fixed c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 and dom_6 can share a normalized saturating rise without sharing their attenuation laws.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing each domain's fitted baseline and attenuation and rescaling its driver and amplitude, both domains follow the same curve.",
+          "regime": "Matched normalized driver values across dom_0 and dom_6"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturating_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat_rise(k1 * k_a) / (1 + k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.8,
+          2.2
+        ],
+        "k2": [
+          0.005,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, gradual attenuation by k_a turns the initial saturating rise into a broad peak and decline. No k_b effect is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_a, changing k_b leaves the response unchanged within tolerance.",
+          "regime": "Interventions on k_b at small k_a"
+        },
+        {
+          "expected_behavior": "The same curve that rises nearly linearly near zero declines after a single broad maximum.",
+          "regime": "Sweep of k_a from near zero through the extended historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturating_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "C + A * c_sat_rise(k1 * c_0) * exp(-k2 * c_1)",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.7,
+          3.2
+        ],
+        "k2": [
+          0.15,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 uses the shared rise, with its own baseline and attenuation by c_1 rather than by the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive c_0, equal increments in c_1 multiply the response above baseline by the same factor.",
+          "regime": "A sweep of c_1 at fixed c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturating_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "eb45bb4671804e2990787cd92fc9e6749749efb66bdc738c18ad64adafed47f4",
+  "started_at_utc": "2026-12-01T16:54:39.298434+00:00",
+  "ended_at_utc": "2026-12-01T16:58:09.041055+00:00"
+}

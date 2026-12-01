@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "10d007f112c84d01b224153dea42f5a3",
+  "run_id": "a683147af8521fe1",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7e7f627ed2c22bb18311b46a880aff921148f320da4abf345303586dd201f83e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a683147af8521fe1_c0005_f1v_4rp4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "10d007f112c84d01b224153dea42f5a3",
+      "attempt_uuid": "d677c78650f34c55a5ee3ef62b87661e",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_06",
+      "base_theory_sha256": "7e7f627ed2c22bb18311b46a880aff921148f320da4abf345303586dd201f83e",
+      "request_sha256": "9d1d33d771175c972f8f18f0d1217c639376d3b00c15c8896d9896d752ab0aa2",
+      "known_usage": {
+        "input_tokens": 20796,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5084,
+        "scope1_v2_cost_units": 33644.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33644.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0a3257f67c5aaf97f9b7ace76528d44540c8756e790aca8529065eaa77590f6f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__10_StructureEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa5cfb5fd2f09a8744078739c681b1f2a9ce2f4d3ad0dad3fdc461f11ab455e3",
+  "mode": "live",
+  "prompt_tokens": 20796,
+  "uncached_prompt_tokens": 12476,
+  "cached_tokens": 8320,
+  "completion_tokens": 5084,
+  "total_tokens": 25880,
+  "proxy_v1_u_025c_1o": 19640,
+  "proxy_v2_u_010c_4o": 33644,
+  "scope1_v2_cost_units": 33644.0,
+  "wall_ms": 162824.12,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new dom_0 batch extends q_m beyond the earlier queries and shows a smooth turnover followed by a nearly linear decline, not scatter around the old plateau. A saturating rise minus a linear loss accounts for both regimes without a threshold or an offset. The shared revision comes first because it adds no caller-specific parameters and could also reduce the high-drive overprediction in dom_4 and dom_5. That transfer still requires re-verification; the two local alternatives leave the other callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7e7f627ed2c22bb18311b46a880aff921148f320da4abf345303586dd201f83e",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Revise c_01 to a saturating exponential minus a linear loss. The loss is small over the original drive range but dominates the slope after saturation. Existing caller scales and gains can be retained and re-verified.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from a zero baseline, peaks near q_m = 2.5, and then declines with a slope approaching a negative constant.",
+          "regime": "dom_0 from low drive through and beyond the observed peak"
+        },
+        {
+          "expected_behavior": "The revision lowers predictions for the largest primary-drive queries while preserving the low-drive fits within tolerance.",
+          "regime": "dom_4 and dom_5 at their observed positive gains"
+        },
+        {
+          "expected_behavior": "The sign of the output gain reverses the turnover: the response bottoms out and then rises.",
+          "regime": "dom_1 and dom_3 at drives beyond the rescaled peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) - p2 * __a0",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            2.0,
+            5.0
+          ],
+          "p1": [
+            0.5,
+            3.0
+          ],
+          "p2": [
+            0.0,
+            0.3
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7e7f627ed2c22bb18311b46a880aff921148f320da4abf345303586dd201f83e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(q_m) - D * q_m",
+      "linear_parameters": [
+        "A",
+        "D"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "D": [
+          0.0,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the established c_01 profile and test whether dom_0 alone needs a gain adjustment and a linear loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains approximately proportional to q_m near zero and joins the high-drive decline smoothly, without a threshold or a q_n effect.",
+          "regime": "dom_0 from low drive through the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7e7f627ed2c22bb18311b46a880aff921148f320da4abf345303586dd201f83e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * q_m)) - D * q_m",
+      "linear_parameters": [
+        "A",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "D": [
+          0.0,
+          0.3
+        ],
+        "k": [
+          0.3,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit dom_0 directly with a saturating exponential and linear loss, without requiring the other callers to adopt the revised profile.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same smooth curve fits the original rise and the new decline. Beyond the peak, equal increments in q_m produce increasingly similar decrements in the response.",
+          "regime": "dom_0 across its full observed driver range and just beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9d1d33d771175c972f8f18f0d1217c639376d3b00c15c8896d9896d752ab0aa2",
+  "started_at_utc": "2026-12-01T16:53:33.367672+00:00",
+  "ended_at_utc": "2026-12-01T16:56:12.934358+00:00"
+}

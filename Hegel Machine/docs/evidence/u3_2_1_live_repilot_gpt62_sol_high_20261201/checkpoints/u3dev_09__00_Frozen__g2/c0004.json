@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "a65fcc6fef8f4c24b068e731f4774da7",
+  "run_id": "8f9bac80812c4616",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "2c1df2de1091a36d0d7c38b5ce5878a9fdc66688da6c00360d672ac40a3e410a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8f9bac80812c4616_c0004_qn1glg0d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a65fcc6fef8f4c24b068e731f4774da7",
+      "attempt_uuid": "1f8d73e7be574528bf8121b8c0eda4d5",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_06",
+      "base_theory_sha256": "2c1df2de1091a36d0d7c38b5ce5878a9fdc66688da6c00360d672ac40a3e410a",
+      "request_sha256": "32fdc503cde8965d91d0fb79c5c5f1ee48058184980e86cc91faf84d2a499b32",
+      "known_usage": {
+        "input_tokens": 17304,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4266,
+        "scope1_v2_cost_units": 26880.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26880.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2125f8bf5ddf108291f0a5cbe1862db3a054bcb11b17b518ed43fd7bcc678873",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_09__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d7e384c003ff0808ec08f082e655cfc9c9d3286a9d43e6cb3b2034b2fcedd1f",
+  "mode": "live",
+  "prompt_tokens": 17304,
+  "uncached_prompt_tokens": 8984,
+  "cached_tokens": 8320,
+  "completion_tokens": 4266,
+  "total_tokens": 21570,
+  "proxy_v1_u_025c_1o": 15330,
+  "proxy_v2_u_010c_4o": 26880,
+  "scope1_v2_cost_units": 26880.0,
+  "wall_ms": 126341.93,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 observations rise from near zero, while the later batch declines smoothly. Both regimes are consistent with the rise-and-decay kernel already validated in c_01. The donor nodes use a second input to modulate amplitude, but no comparable dependence is evident in dom_0 through dom_3. Fixing that input at zero retains the kernel and lets each domain fit its own driver scale and signed amplitude. Near-zero observations support omitting offsets in dom_0 and dom_2; the low-driver trends in dom_1 and dom_3 support retaining them. The atomic candidate addresses all four unresolved domains without changing the validated dom_4 and dom_5 callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2c1df2de1091a36d0d7c38b5ce5878a9fdc66688da6c00360d672ac40a3e410a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(0, s * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The early rise and late decline in dom_0 follow the same curve. Fixing the first input of c_01 removes the amplitude modulation that is not supported by the u_y observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is near zero as u_x approaches zero, and changing u_y at fixed u_x does not change the prediction.",
+          "regime": "Low u_x and interventions on u_y"
+        },
+        {
+          "expected_behavior": "The response declines across the current batch as u_x increases, without a change in law.",
+          "regime": "u_x from 2.55 to 5.99"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_recovery"
+    },
+    {
+      "base_theory_sha256": "2c1df2de1091a36d0d7c38b5ce5878a9fdc66688da6c00360d672ac40a3e410a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, s * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_2 is consistent with a sign-reversed pulse with no baseline offset; the observed negative response flattens as b_u increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below as b_u approaches zero and is unchanged by b_v at fixed b_u.",
+          "regime": "Small nonnegative b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_recovery"
+    },
+    {
+      "base_theory_sha256": "2c1df2de1091a36d0d7c38b5ce5878a9fdc66688da6c00360d672ac40a3e410a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, s * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 samples the rising part of the shared pulse above a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope as h_1 increases; at fixed h_1 it is unchanged by h_0.",
+          "regime": "Observed h_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_recovery"
+    },
+    {
+      "base_theory_sha256": "2c1df2de1091a36d0d7c38b5ce5878a9fdc66688da6c00360d672ac40a3e410a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, s * c_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with a sign-reversed pulse below a positive baseline, without a separate effect of c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises toward a positive baseline as c_1 approaches zero; at fixed c_1 it is unchanged by c_0.",
+          "regime": "c_1 below the observed minimum of 0.12"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_recovery"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "32fdc503cde8965d91d0fb79c5c5f1ee48058184980e86cc91faf84d2a499b32",
+  "started_at_utc": "2026-12-01T16:52:10.009821+00:00",
+  "ended_at_utc": "2026-12-01T16:54:14.041406+00:00"
+}

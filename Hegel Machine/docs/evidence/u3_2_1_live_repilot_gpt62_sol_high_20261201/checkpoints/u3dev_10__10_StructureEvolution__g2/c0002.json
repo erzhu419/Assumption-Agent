@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2d9a5b44b6a54fb48c6b53dddc0d0efc",
+  "run_id": "7f3ce38505945057",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "d8eb0ad8ebcfd050ab00853cc2e16d07644a3afe1ec112de40ca6b4bbbd3ab00",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7f3ce38505945057_c0002_xd5m5l9i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2d9a5b44b6a54fb48c6b53dddc0d0efc",
+      "attempt_uuid": "78bfa4ee54ef4d38bb95778bd13967f6",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_05",
+      "base_theory_sha256": "d8eb0ad8ebcfd050ab00853cc2e16d07644a3afe1ec112de40ca6b4bbbd3ab00",
+      "request_sha256": "ef3b7b8adc7c9171f1999b51352069c101b5a0fc36e3db218aa0ebaf95721ed4",
+      "known_usage": {
+        "input_tokens": 17353,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2160,
+        "scope1_v2_cost_units": 18505.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18505.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f522aaf0dac05bdc586a51379356b4e2f01568bacb742c8304dd6ec3fabbd74e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "93acda1cb94b56c4da9d8d631f71efac38fe0346863b6fa275726857863d64a5",
+  "mode": "live",
+  "prompt_tokens": 17353,
+  "uncached_prompt_tokens": 9033,
+  "cached_tokens": 8320,
+  "completion_tokens": 2160,
+  "total_tokens": 19513,
+  "proxy_v1_u_025c_1o": 13273,
+  "proxy_v2_u_010c_4o": 18505,
+  "scope1_v2_cost_units": 18505.0,
+  "wall_ms": 54779.31,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_5 rows are consistent with the validated dom_4 mechanism: evaluating its response shape on f_1 and f_2 gives an approximately constant output ratio across the rows. In particular, the response at f_1 = 0.88 is more negative than at f_1 = 1.05 despite the smaller driver value, as expected from the larger moderator value. Test direct transfer first, then a local c_02 call that leaves prior domains unchanged. The smallest driver value is consistent with the zero-baseline law, but no row measures f_1 = 0, so a fitted offset is a secondary alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d8eb0ad8ebcfd050ab00853cc2e16d07644a3afe1ec112de40ca6b4bbbd3ab00",
+      "operation": "Unify",
+      "target_node_ids": [
+        "gen_c2_dom_4_42"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the validated dom_4 mechanism to dom_5, testing f_1 as the saturating driver and f_2 as its moderator, with a domain-specific output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After output rescaling, dom_5 follows the dom_4 response surface under the h_0 to f_1 and h_1 to f_2 role mapping.",
+          "regime": "Matched driver and moderator values across dom_4 and dom_5"
+        },
+        {
+          "expected_behavior": "Changing f_0 alone has no systematic effect on the response.",
+          "regime": "Fixed f_1 and f_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d8eb0ad8ebcfd050ab00853cc2e16d07644a3afe1ec112de40ca6b4bbbd3ab00",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_02(s * f_1, f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_02 with dom_5-specific driver and output scales, preserving the shared moderator coefficient and leaving earlier callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for any fixed moderator value.",
+          "regime": "f_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "At fixed f_2, the negative response flattens as f_1 increases. At fixed positive f_1, the response becomes more negative linearly with f_2.",
+          "regime": "Nonnegative driver and moderator values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d8eb0ad8ebcfd050ab00853cc2e16d07644a3afe1ec112de40ca6b4bbbd3ab00",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_02(s * f_1, f_2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_5 needs a constant baseline in addition to the shared c_02 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline c0 for all moderator values.",
+          "regime": "f_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Differences between responses at two f_2 values are unaffected by c0 and flatten as f_1 increases.",
+          "regime": "Increasing f_1 at two fixed moderator values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ef3b7b8adc7c9171f1999b51352069c101b5a0fc36e3db218aa0ebaf95721ed4",
+  "started_at_utc": "2026-12-01T16:41:35.042854+00:00",
+  "ended_at_utc": "2026-12-01T16:42:28.674285+00:00"
+}

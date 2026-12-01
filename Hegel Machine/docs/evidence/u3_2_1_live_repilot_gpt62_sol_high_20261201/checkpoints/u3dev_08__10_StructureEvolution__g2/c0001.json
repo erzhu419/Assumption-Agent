@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b8935e700c8341f0ac78f76c7cc66724",
+  "run_id": "fabe0ea09bbe65ca",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "ceb034fcc860d1098fdd3db297c23431aac8c9bea97eb182802b05c011868885",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fabe0ea09bbe65ca_c0001_6synnl0w",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b8935e700c8341f0ac78f76c7cc66724",
+      "attempt_uuid": "4ea8282ffc4b4cfd983dcaa0130d8c25",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_04",
+      "base_theory_sha256": "ceb034fcc860d1098fdd3db297c23431aac8c9bea97eb182802b05c011868885",
+      "request_sha256": "42ce7dc688652ce0a341a67c8aca93ce81ac87cd62a926e1b5561d7c9242ae8c",
+      "known_usage": {
+        "input_tokens": 19281,
+        "cached_input_tokens": 0,
+        "output_tokens": 967,
+        "scope1_v2_cost_units": 23149.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23149.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cbb41e38c797a58fafdb59fc8c0eceed03f54e14beeeff2eee7d6b5de4649183",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7b866e407116d3badb0628aac457e4bb5f740a025b7a7a766665a4ae9b5d5cc2",
+  "mode": "live",
+  "prompt_tokens": 19281,
+  "uncached_prompt_tokens": 19281,
+  "cached_tokens": 0,
+  "completion_tokens": 967,
+  "total_tokens": 20248,
+  "proxy_v1_u_025c_1o": 20248,
+  "proxy_v2_u_010c_4o": 23149,
+  "scope1_v2_cost_units": 23149.0,
+  "wall_ms": 156713.59,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 response is consistent with a saturating curve in w_p whose amplitude is affine in w_q. A unary donor alone would omit this modulation, but its underlying concept can be reused. The historical dom_2 and dom_3 previews are also consistent with rescaled versions of that concept. The grouped proposal tests all three domains together without changing the validated dom_0 and dom_1 callers. The observations are compatible with a zero intercept, so no offset is added.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ceb034fcc860d1098fdd3db297c23431aac8c9bea97eb182802b05c011868885",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * w_q) * c_01(k1 * w_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "w_p drives the existing saturation law, while w_q changes its amplitude without changing its input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_p, the response is affine in w_q. The slope increases with w_p and approaches a finite limit.",
+          "regime": "Vary w_q at several fixed positive w_p values"
+        },
+        {
+          "expected_behavior": "The response tends to zero as w_p tends to zero, regardless of w_q.",
+          "regime": "w_p below the observed range at fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_saturation"
+    },
+    {
+      "base_theory_sha256": "ceb034fcc860d1098fdd3db297c23431aac8c9bea97eb182802b05c011868885",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decreasing response in dom_2 is consistent with the existing saturation law after rescaling its input and output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response does not change systematically with f_1.",
+          "regime": "Vary f_1 at fixed f_0"
+        },
+        {
+          "expected_behavior": "The response approaches a finite negative plateau.",
+          "regime": "Increase f_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_saturation"
+    },
+    {
+      "base_theory_sha256": "ceb034fcc860d1098fdd3db297c23431aac8c9bea97eb182802b05c011868885",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with the same saturation law driven by r_w, with no separate contribution from r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response does not change systematically with r_u.",
+          "regime": "Vary r_u at fixed r_w"
+        },
+        {
+          "expected_behavior": "The response continues to rise with diminishing increments toward a finite positive plateau.",
+          "regime": "Increase r_w beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "42ce7dc688652ce0a341a67c8aca93ce81ac87cd62a926e1b5561d7c9242ae8c",
+  "started_at_utc": "2026-12-01T16:43:45.165629+00:00",
+  "ended_at_utc": "2026-12-01T16:46:17.940774+00:00"
+}

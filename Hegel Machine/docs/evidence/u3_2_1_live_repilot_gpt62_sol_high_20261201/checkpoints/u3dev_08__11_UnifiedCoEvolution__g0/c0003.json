@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "54d1006f194e41d1a7f907b314b90e2f",
+  "run_id": "032b08a0298f38dc",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "aa4313e56ef80b8b290b19d7f43aaee0fec4dd7daa8e8df76a7edfaf7779a0bc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_032b08a0298f38dc_c0003_5q37inb4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "54d1006f194e41d1a7f907b314b90e2f",
+      "attempt_uuid": "e98945fa3e8241fcb20c37af02dcb151",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_01",
+      "base_theory_sha256": "aa4313e56ef80b8b290b19d7f43aaee0fec4dd7daa8e8df76a7edfaf7779a0bc",
+      "request_sha256": "18d058885537366ae80c7a5443f7abc110b5e71a30fcc353aa8fe6269b0fa981",
+      "known_usage": {
+        "input_tokens": 12289,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5240,
+        "scope1_v2_cost_units": 25761.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25761.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "caaa25552ef2697c717bcd637c960a06218f2429c2cebfa94cafc052a0deb093",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a5dc90497cafb3da131a42a0c476faeea09e9e23cae15a94160a48b60e48c76d",
+  "mode": "live",
+  "prompt_tokens": 12289,
+  "uncached_prompt_tokens": 3969,
+  "cached_tokens": 8320,
+  "completion_tokens": 5240,
+  "total_tokens": 17529,
+  "proxy_v1_u_025c_1o": 11289,
+  "proxy_v2_u_010c_4o": 25761,
+  "scope1_v2_cost_units": 25761.0,
+  "wall_ms": 166977.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the slope declines steadily with d_n, and the low-end slope is steeper than the rise from the origin to the first measured point. That argues against directly transferring the donor\u2019s zero-baseline curve, despite the similar saturation. The independent candidate preserves the historical explanation. The atomic alternative tests whether a single first-order kernel can replace the donor\u2019s quadratic exponent while still fitting both historical batches, including the large-input active query.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aa4313e56ef80b8b290b19d7f43aaee0fec4dd7daa8e8df76a7edfaf7779a0bc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * d_n)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises toward a plateau as d_n increases. A free baseline accounts for the low-end trend without adding a dependence on d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise with diminishing slope as it approaches a finite plateau.",
+          "regime": "d_n just above the observed range"
+        },
+        {
+          "expected_behavior": "Changing d_m has no systematic effect on the response.",
+          "regime": "Matched d_n with varying d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aa4313e56ef80b8b290b19d7f43aaee0fec4dd7daa8e8df76a7edfaf7779a0bc",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One first-order saturation kernel may explain both domains after domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After calibration, both domains have the same exponential decay of the remaining gap to their plateaus.",
+          "regime": "Overlapping rescaled driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_relax",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_relaxation"
+    },
+    {
+      "base_theory_sha256": "aa4313e56ef80b8b290b19d7f43aaee0fec4dd7daa8e8df76a7edfaf7779a0bc",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_relax(k1 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A first-order saturation with zero baseline may explain both the early observations and the large-c_0 active query without the quadratic exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One amplitude and rate fit the early rise and the high-input observations within their respective tolerances.",
+          "regime": "Historical observational and active-query batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_relaxation"
+    },
+    {
+      "base_theory_sha256": "aa4313e56ef80b8b290b19d7f43aaee0fec4dd7daa8e8df76a7edfaf7779a0bc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_relax(k1 * d_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "With its own amplitude, rate, and baseline, dom_1 can use the same normalized saturation curve as dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Lower-input measurements test the extrapolated baseline, and higher-input measurements test whether the plateau gap keeps shrinking at the fitted exponential rate.",
+          "regime": "Measurements below and above the current d_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_relaxation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "18d058885537366ae80c7a5443f7abc110b5e71a30fcc353aa8fe6269b0fa981",
+  "started_at_utc": "2026-12-01T16:36:13.547832+00:00",
+  "ended_at_utc": "2026-12-01T16:38:55.817657+00:00"
+}

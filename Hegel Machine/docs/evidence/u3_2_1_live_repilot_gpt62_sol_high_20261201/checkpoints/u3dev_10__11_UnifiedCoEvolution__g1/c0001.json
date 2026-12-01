@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "50f9626dd3524e989f534e2c1ab2a98a",
+  "run_id": "473f00aae86ef766",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_473f00aae86ef766_c0001_s1sfbzl9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "50f9626dd3524e989f534e2c1ab2a98a",
+      "attempt_uuid": "c6a3ce1f12014600b878baf269a29841",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_02",
+      "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+      "request_sha256": "dfcf44cc15dfe99b2b37f3ae7ecbbdae838573db57be1452f42fc8a8000163db",
+      "known_usage": {
+        "input_tokens": 14091,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2843,
+        "scope1_v2_cost_units": 17975.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17975.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bec682b28137aa7eba6e678ba18403b9a4cc15cd75868f44d1a63669e61242e7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "03aabe217a3a96e7293d0b33041d52d89c22c35db0a43e98c15ea7054234c65f",
+  "mode": "live",
+  "prompt_tokens": 14091,
+  "uncached_prompt_tokens": 5771,
+  "cached_tokens": 8320,
+  "completion_tokens": 2843,
+  "total_tokens": 16934,
+  "proxy_v1_u_025c_1o": 10694,
+  "proxy_v2_u_010c_4o": 17975,
+  "scope1_v2_cost_units": 17975.0,
+  "wall_ms": 125350.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises with steadily diminishing slope as v_a increases, with no evident dependence on v_b. Its low-input trend suggests a positive baseline, so transfer should allow an output offset. Dom_1 is the closest donor because it already uses an affine output calibration of c_01. If direct transfer fails, test output calibration alone before adding an input scale. Neither fallback changes the concept already validated in dom_0 and dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_1 saturation mechanism to dom_2, with v_a as the driver and a domain-specific output calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_a, varying v_b has no systematic effect on the response.",
+          "regime": "Independent variation of v_b within its observed range"
+        },
+        {
+          "expected_behavior": "The response continues to rise, but its slope decreases smoothly.",
+          "regime": "v_a just above the observed upper limit"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with an output gain and offset, without changing the input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than zero.",
+          "regime": "v_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "After removing the fitted offset and gain, the saturation curve matches c_01 without stretching the v_a axis.",
+          "regime": "Across the observed v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "84530987c4311f8ae8e5d97ef2bac83cb7bc67a54aa3b44f343b39dd355d9d32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_2 its own input scale while retaining the shared saturation shape and an affine output calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One positive input scale aligns both the low-input rise and the upper bend with c_01; neither requires a separate regime.",
+          "regime": "Low and high v_a within the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau without a turnover.",
+          "regime": "Positive v_a well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dfcf44cc15dfe99b2b37f3ae7ecbbdae838573db57be1452f42fc8a8000163db",
+  "started_at_utc": "2026-12-01T16:41:26.849041+00:00",
+  "ended_at_utc": "2026-12-01T16:43:28.796938+00:00"
+}

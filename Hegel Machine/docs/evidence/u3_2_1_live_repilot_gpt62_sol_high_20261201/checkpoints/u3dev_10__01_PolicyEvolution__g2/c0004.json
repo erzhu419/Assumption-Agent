@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "3f8b0879de3d47a79af4b8520d299d11",
+  "run_id": "6436b3e0ee0b1535",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6436b3e0ee0b1535_c0004_7ici93t2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3f8b0879de3d47a79af4b8520d299d11",
+      "attempt_uuid": "32081d5dfd674ba9b09da29fc0184a87",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_06",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "256ba000a46a89c5115e156225d097205003b9b6ce34287d920d55a09c582ae6",
+      "known_usage": {
+        "input_tokens": 16162,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6205,
+        "scope1_v2_cost_units": 33494.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33494.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e58998de5ca368bca94cc5b4b828e3ac9a45ab69bf35fbe301716d5f74b50ba4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "67583da41fd858011a53093cd42e94bb6870e44506251c786fcdc79f2010501e",
+  "mode": "live",
+  "prompt_tokens": 16162,
+  "uncached_prompt_tokens": 7842,
+  "cached_tokens": 8320,
+  "completion_tokens": 6205,
+  "total_tokens": 22367,
+  "proxy_v1_u_025c_1o": 16127,
+  "proxy_v2_u_010c_4o": 33494,
+  "scope1_v2_cost_units": 33494.0,
+  "wall_ms": 153406.11,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 values rise steeply from near zero, the intermediate queries approach a maximum, and the extended batch declines smoothly. A local linear fit to the extended batch misses that history. The repeated near-zero query gives nearly identical outputs at different k_b values, supporting a one-driver law with no offset. The atomic transfer candidate also tests dom_4, where the preview suggests that h_1 scales the magnitude of a saturating response to h_0. Its range does not establish a late decline, so the transfer shares the functional form without tying the rates across domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.001,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by a slower exponential decay explains both the early increase and the late decline in dom_0 without a regime boundary or an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly and is unchanged by varying k_b at fixed k_a.",
+          "regime": "Near-zero k_a, including the repeated k_a = 0.02 query"
+        },
+        {
+          "expected_behavior": "The response passes through one smooth maximum and then declines gradually.",
+          "regime": "From the upper end of the early queries through the extended k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define one response kernel with independently scaled rise and decay inputs. Sharing the kernel does not require the domains to share numerical rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs scale positively with one driver, the kernel rises from zero, reaches one smooth maximum, and decays toward zero.",
+          "regime": "A sweep of the common driver at fixed output gain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay_transfer"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * k_a, k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.001,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, k_a drives both parts of the shared kernel, while k_b does not measurably change the output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted curve predicts the near-zero queries, the earlier rising batch, and the extended declining batch.",
+          "regime": "All observed dom_0 regimes"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay_transfer"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "-(A + B * h_1) * c_rise_decay(k1 * h_0, k2 * h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, h_0 drives the same kernel, while h_1 changes the negative response through an affine gain rather than an additive shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_0, increasing h_1 makes the output more negative with a constant slope. That slope tends to zero as h_0 approaches zero.",
+          "regime": "Independent sweeps of h_1 at several fixed h_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "256ba000a46a89c5115e156225d097205003b9b6ce34287d920d55a09c582ae6",
+  "started_at_utc": "2026-12-01T16:53:17.678226+00:00",
+  "ended_at_utc": "2026-12-01T16:55:48.486204+00:00"
+}

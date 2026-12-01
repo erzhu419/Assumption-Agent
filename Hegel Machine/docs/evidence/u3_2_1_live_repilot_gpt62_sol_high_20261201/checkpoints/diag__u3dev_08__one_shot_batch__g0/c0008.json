@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 8,
+  "call_uuid": "735e65cb06ce453899a5c0c91cd11502",
+  "run_id": "5ca1199409ec40f7",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "96e570e2d57ac6bb3651e741c8e9e0647a847ad73f558013ab99c26050a3df42",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5ca1199409ec40f7_c0008_3vq37c8f",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "735e65cb06ce453899a5c0c91cd11502",
+      "attempt_uuid": "20b52f92b8c74f8f920aa08e053b044a",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_06",
+      "base_theory_sha256": "96e570e2d57ac6bb3651e741c8e9e0647a847ad73f558013ab99c26050a3df42",
+      "request_sha256": "7d9a47718773ca720384884c28be613c31952a0c0eed532793fa7ae3b009f4ee",
+      "known_usage": {
+        "input_tokens": 18739,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5277,
+        "scope1_v2_cost_units": 32359.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32359.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1b355bd080d2eb873ba7936c73e78afc54aec12cdd0a50f6026d17a9d43552fc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/diag__u3dev_08__one_shot_batch__g0/c0008_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f23de8f7dc4a9ea20b774e5608fb674f686e8f3f38d853350dc611c75d0821d5",
+  "mode": "live",
+  "prompt_tokens": 18739,
+  "uncached_prompt_tokens": 10419,
+  "cached_tokens": 8320,
+  "completion_tokens": 5277,
+  "total_tokens": 24016,
+  "proxy_v1_u_025c_1o": 17776,
+  "proxy_v2_u_010c_4o": 32359,
+  "scope1_v2_cost_units": 32359.0,
+  "wall_ms": 136499.63,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 history shows a steep rise near zero, a flattening through the historical query points, and a smooth decline in the extended range. The early rise is consistent with a zero baseline, and the current rows give no clear reason to add c_1. A fast rise opposed by a slower loss can explain all three batches without a regime boundary. The validated c_01 transfers support reuse of the rising component, but their narrower driver ranges do not establish that they share the turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "96e570e2d57ac6bb3651e741c8e9e0647a847ad73f558013ab99c26050a3df42",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "branch_dom_0_7",
+        "ext_dom_0_5"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rise-and-decay law replaces both dom_0 branches: fast exponential activation is modulated by slower exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive, finite slope and does not depend on c_1.",
+          "regime": "c_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response passes through one smooth maximum near the observed turnover, then declines. Once activation is nearly complete, the log response is approximately linear in c_0.",
+          "regime": "Around and beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "96e570e2d57ac6bb3651e741c8e9e0647a847ad73f558013ab99c26050a3df42",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "branch_dom_0_7",
+        "ext_dom_0_5"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) / (1 + k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative smooth law combines the same fast activation with reciprocal attenuation rather than exponential decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from a zero baseline, with no jump between the historical and current driver ranges.",
+          "regime": "Small and intermediate c_0"
+        },
+        {
+          "expected_behavior": "After activation saturates, the reciprocal response is approximately linear in c_0, distinguishing this tail from exponential decay.",
+          "regime": "c_0 well above the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "96e570e2d57ac6bb3651e741c8e9e0647a847ad73f558013ab99c26050a3df42",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "branch_dom_0_7",
+        "ext_dom_0_5"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(s * c_0) - c_01(0)) - B * c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established c_01 saturation curve, centered at zero, and test whether a dom_0-specific linear loss explains the turnover without revising the concept for other callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The centered saturation term dominates the initial rise while preserving a zero baseline.",
+          "regime": "Small positive c_0"
+        },
+        {
+          "expected_behavior": "As the saturation term levels off, successive response slopes approach the same negative value.",
+          "regime": "Upper measured c_0 range and modest extensions"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7d9a47718773ca720384884c28be613c31952a0c0eed532793fa7ae3b009f4ee",
+  "started_at_utc": "2026-12-01T17:28:09.001426+00:00",
+  "ended_at_utc": "2026-12-01T17:30:22.181560+00:00"
+}

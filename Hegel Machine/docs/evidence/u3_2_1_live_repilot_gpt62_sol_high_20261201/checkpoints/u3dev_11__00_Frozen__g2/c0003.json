@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f2afbb9bdbc046d18de7ea1f4b2505ad",
+  "run_id": "11e82851418ce0ad",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_11e82851418ce0ad_c0003_s3maqdy1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f2afbb9bdbc046d18de7ea1f4b2505ad",
+      "attempt_uuid": "524dd14901c8499b913ad707c6a3a032",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_06",
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "request_sha256": "d153acf689162e4c7f46fc09f316778f1b65f9dda54e8acd8e5820e75ef80bc4",
+      "known_usage": {
+        "input_tokens": 16700,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8467,
+        "scope1_v2_cost_units": 43080.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 43080.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6782567481aaf155707d413c621f41961487ff4fa5a5a747b581059890fa6bbf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "524e0539719257b4d8806499af4f0af47ff7d28b3380d324edeeb5cf243a2948",
+  "mode": "live",
+  "prompt_tokens": 16700,
+  "uncached_prompt_tokens": 8380,
+  "cached_tokens": 8320,
+  "completion_tokens": 8467,
+  "total_tokens": 25167,
+  "proxy_v1_u_025c_1o": 18927,
+  "proxy_v2_u_010c_4o": 43080,
+  "scope1_v2_cost_units": 43080.0,
+  "wall_ms": 247226.14,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 history rises from near zero, but the new batch shows a sustained decline with an approximately exponential tail. A smooth pulse can explain both regimes; the active dom_5 saturation law does not naturally explain that turnover. The first candidate lets the host fit the rise and decay rates independently. The atomic alternative tests a simpler shared shape against dom_0 and the sign-reversed turnover in dom_2, including both domains' query batches. The visible dom_1 and dom_3 data do not establish a turnover, so neither is assigned the shared pulse yet.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-k1 * s_0) * (1 - exp(-k2 * s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          0.8
+        ],
+        "k2": [
+          0.4,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rise-and-decay law in s_0 explains the early rise, the intermediate intervention readings, and the newly observed decline. The public data do not require s_1 or a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as s_0 approaches zero, then rises to one maximum before declining.",
+          "regime": "Nonnegative s_0 spanning both sides of the maximum"
+        },
+        {
+          "expected_behavior": "Beyond the observed tail, the positive response continues to decay toward zero. Changing s_1 at fixed s_0 does not shift the predicted response.",
+          "regime": "Large s_0 and controlled variation of s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized difference of exponentials tests whether both domains share one pulse shape. The fixed five-to-one rate ratio is a simplifying restriction; each domain fits its own input scale, output amplitude, and baseline where needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the driver and removing the fitted output baseline and signed amplitude, both domains trace the same pulse with one maximum and an exponential tail.",
+          "regime": "Scaled responses in dom_0 and dom_2"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "exp(-__a0) - exp(-5 * __a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_pulse"
+    },
+    {
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_pulse(k1 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared pulse accounts for all three dom_0 batches with a positive amplitude, an input scale, and no offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same curve matches the intervention readings near s_0 = 2.2 and the decline beyond s_0 = 2.68, without a separate regime or an s_1 term.",
+          "regime": "The intermediate intervention and the newly observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_pulse"
+    },
+    {
+      "base_theory_sha256": "d6cb8e7ed205002802a28d8428f7926d223bbbc4e8f09385a0eae5ba71e8661e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_exp_pulse(k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative amplitude and an additive baseline adapt the shared pulse to dom_2, accounting for both the initial decline and the recovery in the query batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls to one minimum and then recovers toward its fitted baseline as p_0 increases. At fixed p_0 the model predicts no systematic effect of p_1.",
+          "regime": "Nonnegative p_0 spanning the historical minimum and the higher-driver query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d153acf689162e4c7f46fc09f316778f1b65f9dda54e8acd8e5820e75ef80bc4",
+  "started_at_utc": "2026-12-01T16:57:22.030593+00:00",
+  "ended_at_utc": "2026-12-01T17:01:24.548866+00:00"
+}

@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "768a1bf1971f43acbbc893ebf38b49a9",
+  "run_id": "fc4b1b0b9907d10c",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "a0c4f3a838c08127e41aa6c4f2b1a9564cd4da1994d1bd4f95b87cd342008f60",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc4b1b0b9907d10c_c0002_yxsclfgc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "768a1bf1971f43acbbc893ebf38b49a9",
+      "attempt_uuid": "483b50430f8948898982ea584fb63485",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_07",
+      "base_theory_sha256": "a0c4f3a838c08127e41aa6c4f2b1a9564cd4da1994d1bd4f95b87cd342008f60",
+      "request_sha256": "135926cf7998cff2fa8496857cedfda4b5b73bc6b7b4e30b749f85e7075c5fe6",
+      "known_usage": {
+        "input_tokens": 20817,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3218,
+        "scope1_v2_cost_units": 26201.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26201.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "100706a68ce8f234c2d90e7329d025259334a85deb085afce037470e91fe56ca",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "67c569bc21e1dea55f0468bb0966ef59476f769831dfb435884e38e45fbbb163",
+  "mode": "live",
+  "prompt_tokens": 20817,
+  "uncached_prompt_tokens": 12497,
+  "cached_tokens": 8320,
+  "completion_tokens": 3218,
+  "total_tokens": 24035,
+  "proxy_v1_u_025c_1o": 17795,
+  "proxy_v2_u_010c_4o": 26201,
+  "scope1_v2_cost_units": 26201.0,
+  "wall_ms": 85399.03,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both dom_6 batches support reusing c_01 for the v_a response. At larger v_a, the response drops steeply as v_b first rises, then flattens at higher v_b. This favors reciprocal suppression over direct transfer of the affine gain used in dom_4 and dom_5. Test the reference input scale first, then free it to account for the early rise. Both candidates retain a baseline and leave earlier domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a0c4f3a838c08127e41aa6c4f2b1a9564cd4da1994d1bd4f95b87cd342008f60",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(v_a) / (1 + k * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 reuses the established c_01 kernel at its reference input scale, with v_b suppressing its gain through a reciprocal factor and a separate baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive v_a, the reciprocal of the response above baseline is affine in v_b.",
+          "regime": "Sweep v_b while holding v_a fixed."
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline at every v_b.",
+          "regime": "v_a approaches zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a0c4f3a838c08127e41aa6c4f2b1a9564cd4da1994d1bd4f95b87cd342008f60",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * v_a) / (1 + k * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.5
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 retains reciprocal suppression and the same c_01 kernel but allows its driver scale to differ from the reference domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline subtraction, the curves differ only by gain: they peak at the same v_a and have the same shape on both sides of the peak.",
+          "regime": "Sweep v_a at several fixed v_b levels, including beyond the peak."
+        },
+        {
+          "expected_behavior": "Multiplying the baseline-subtracted response by 1 + k * v_b collapses both batches onto one scaled c_01 curve.",
+          "regime": "Compare the current rows with the wider active-query rows."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "135926cf7998cff2fa8496857cedfda4b5b73bc6b7b4e30b749f85e7075c5fe6",
+  "started_at_utc": "2026-12-01T17:07:06.937412+00:00",
+  "ended_at_utc": "2026-12-01T17:08:30.053428+00:00"
+}

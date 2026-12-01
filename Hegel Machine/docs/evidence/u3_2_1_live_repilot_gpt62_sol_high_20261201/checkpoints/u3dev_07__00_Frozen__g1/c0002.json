@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3578aa15b4f34d9492206e1585f1480c",
+  "run_id": "280e96d0d038db8b",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "98c5e2d1d200329fa1313675f9651bf3bf2affcc02dd611e3fc2432c4364a1b0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_280e96d0d038db8b_c0002_q6thkxj4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3578aa15b4f34d9492206e1585f1480c",
+      "attempt_uuid": "41f10e68d72544858b27932258db2e1b",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_03",
+      "base_theory_sha256": "98c5e2d1d200329fa1313675f9651bf3bf2affcc02dd611e3fc2432c4364a1b0",
+      "request_sha256": "278de6f3c61f9d6f1a99511a79cebf1e723697242df9aefef2bd8600f50fcd3f",
+      "known_usage": {
+        "input_tokens": 13751,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5246,
+        "scope1_v2_cost_units": 27247.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27247.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9b34ac99385658ad59f36431cdb3f1b25304962b7249cf6e6d73c372e141faf2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_07__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7a2499cc86c6f3e1e96342e1b65a930a21908bf387dae7978b3aeb8b8f9c45c",
+  "mode": "live",
+  "prompt_tokens": 13751,
+  "uncached_prompt_tokens": 5431,
+  "cached_tokens": 8320,
+  "completion_tokens": 5246,
+  "total_tokens": 18997,
+  "proxy_v1_u_025c_1o": 12757,
+  "proxy_v2_u_010c_4o": 27247,
+  "scope1_v2_cost_units": 27247.0,
+  "wall_ms": 164024.08,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported role-permuted quadratic fit for dom_3 has RMSE below tolerance, supporting reuse over its five observed inputs. In the historical dom_0 and dom_1 previews, dividing the positive driver by the response magnitude gives an approximately quadratic curve, suggesting a shared rational denominator. That form can explain the high-drive decline in dom_0 without a regime switch and the observed flattening in dom_1 with the opposite response sign. The atomic candidate tests both historical explanations alongside the donor reuse.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "98c5e2d1d200329fa1313675f9651bf3bf2affcc02dd611e3fc2432c4364a1b0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated dom_2 quadratic structure for dom_3 through the reported n_p-to-q_n role mapping. This is a claim about the observed range, not about extrapolation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mapped quadratic captures the rising, flattening response within the batch tolerance without using q_m; the donor remains within its own historical tolerance.",
+          "regime": "The five dom_3 rows spanning q_n from 0.12 to 1.15, and the validated dom_2 batch."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_debt"
+    },
+    {
+      "base_theory_sha256": "98c5e2d1d200329fa1313675f9651bf3bf2affcc02dd611e3fc2432c4364a1b0",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared rational response can rise approximately linearly, flatten, and then turn over. Positive input scales let each domain locate the turnover and adjust the curvature independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs are positive multiples of one driver, the response is zero at zero and has exactly one maximum on the positive axis before approaching zero.",
+          "regime": "A sweep of a nonnegative driver with fixed positive input scales."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_debt"
+    },
+    {
+      "base_theory_sha256": "98c5e2d1d200329fa1313675f9651bf3bf2affcc02dd611e3fc2432c4364a1b0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rational_turnover(K * r_u, S * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "S"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.1,
+          3.0
+        ],
+        "S": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth response to r_u accounts for both the rising observational branch and the lower responses at the high-r_u intervention points.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks before the high-r_u query range and decreases across the three query inputs, without a separate intervention offset or an r_w term.",
+          "regime": "The original observational batch and the intervention sweep near r_u = 2.21\u20132.29."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_debt"
+    },
+    {
+      "base_theory_sha256": "98c5e2d1d200329fa1313675f9651bf3bf2affcc02dd611e3fc2432c4364a1b0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rational_turnover(K * w_q, S * w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "S"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.1,
+          3.0
+        ],
+        "S": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rational response, with a negative amplitude and domain-specific scales, explains the falling and flattening response to w_q without w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at zero drive and becomes more negative at a diminishing rate across the observed range, with no systematic residual dependence on w_p.",
+          "regime": "Near-zero w_q and the observed positive w_q range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_debt"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "278de6f3c61f9d6f1a99511a79cebf1e723697242df9aefef2bd8600f50fcd3f",
+  "started_at_utc": "2026-12-01T16:43:02.558373+00:00",
+  "ended_at_utc": "2026-12-01T16:45:42.643359+00:00"
+}

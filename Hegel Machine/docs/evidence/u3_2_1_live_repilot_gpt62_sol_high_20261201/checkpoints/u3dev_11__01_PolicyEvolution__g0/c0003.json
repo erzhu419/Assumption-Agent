@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "76ae3cbf7f6a40daba96c32455ae7af0",
+  "run_id": "317818a8cd6cd30d",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c363b833cd1e61a1c12f0565583406f976bab72acff718287bd5b86f3c1971e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_317818a8cd6cd30d_c0003_dgl_c19h",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "76ae3cbf7f6a40daba96c32455ae7af0",
+      "attempt_uuid": "060cf69bb0fc48bfa53e8bd64dc3e747",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_01",
+      "base_theory_sha256": "c363b833cd1e61a1c12f0565583406f976bab72acff718287bd5b86f3c1971e3",
+      "request_sha256": "fd0e4b7083d51076d648f86039872aebdb32cc4b0950d0c73044961dab795628",
+      "known_usage": {
+        "input_tokens": 12268,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5920,
+        "scope1_v2_cost_units": 28460.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28460.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b8bab2c643a5fb2f5d7de181e2d8e03473511edca430a4dc9ddd339c5bca37f1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "61f2401aefc61848943bb9cfc87568a85880bbfb93aee8bf0fa13eb7679b0c16",
+  "mode": "live",
+  "prompt_tokens": 12268,
+  "uncached_prompt_tokens": 3948,
+  "cached_tokens": 8320,
+  "completion_tokens": 5920,
+  "total_tokens": 18188,
+  "proxy_v1_u_025c_1o": 11948,
+  "proxy_v2_u_010c_4o": 28460,
+  "scope1_v2_cost_units": 28460.0,
+  "wall_ms": 160410.95,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response falls smoothly and flattens as m_1 increases despite variation in m_0. A reflected, shifted rational turnover is consistent with that shape and with the rise and subsequent decline observed in dom_0. Direct transfer of the unshifted donor would omit the new domain's baseline, so the first candidate fits dom_1 alone and the atomic alternative tests a shared kernel with domain-specific scales and baselines. The fixed exponent is a parsimonious hypothesis, not an established far-tail law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c363b833cd1e61a1c12f0565583406f976bab72acff718287bd5b86f3c1971e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * m_1 / (1 + k * m_1)**5",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth turnover in m_1 explains the new domain. The low-m_1 data support a nonzero baseline; there is no clear residual pattern that calls for m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a nonzero intercept with a finite negative slope.",
+          "regime": "m_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response reaches one minimum at m_1 = 1/(4*k), then rises toward the intercept from below.",
+          "regime": "m_1 extends beyond the observed flattening"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c363b833cd1e61a1c12f0565583406f976bab72acff718287bd5b86f3c1971e3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a fifth-power turnover kernel after rescaling the driver and adapting the output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each domain's baseline and dividing by its signed amplitude, the two curves coincide when plotted against their rescaled drivers. The normalized curve peaks at input 1/4.",
+          "regime": "Comparison across the two domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "c363b833cd1e61a1c12f0565583406f976bab72acff718287bd5b86f3c1971e3",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rational_turnover(k * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The earlier domain may retain its near-zero baseline and explain both its rising branch and its high-s_0 query points with the shared kernel.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted curve rises from zero, peaks once, and accounts for the decline across all three high-s_0 query points without an s_1 term.",
+          "regime": "Original dom_0 observations and high-s_0 queries"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "c363b833cd1e61a1c12f0565583406f976bab72acff718287bd5b86f3c1971e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_rational_turnover(k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In the new domain, m_1 drives the same kernel, with a negative output amplitude and a separate baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response bottoms out and then approaches its baseline from below, with the absolute deviation from baseline eventually decreasing as m_1 to the power -4.",
+          "regime": "m_1 well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fd0e4b7083d51076d648f86039872aebdb32cc4b0950d0c73044961dab795628",
+  "started_at_utc": "2026-12-01T16:38:06.334738+00:00",
+  "ended_at_utc": "2026-12-01T16:40:42.813398+00:00"
+}

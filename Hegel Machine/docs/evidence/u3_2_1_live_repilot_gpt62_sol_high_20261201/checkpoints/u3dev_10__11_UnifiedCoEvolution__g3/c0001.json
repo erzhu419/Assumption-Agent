@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b52776fa98c14fe194e95320f8acb7a9",
+  "run_id": "c1080c5f0834df8f",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "2930b1d332edaa8008eab2a5b9a4b9a5fa2715cdfd2322f52eb504a52e0ad1cd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c1080c5f0834df8f_c0001_19r8sv6o",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b52776fa98c14fe194e95320f8acb7a9",
+      "attempt_uuid": "fa99c5467ea84bd085b0c54e419600c4",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_07",
+      "base_theory_sha256": "2930b1d332edaa8008eab2a5b9a4b9a5fa2715cdfd2322f52eb504a52e0ad1cd",
+      "request_sha256": "b20a7c2f5ce44e1c7628c208de8b676d66cf7dbc7a109202b0a191b26dcf80c3",
+      "known_usage": {
+        "input_tokens": 25131,
+        "cached_input_tokens": 20096,
+        "output_tokens": 1960,
+        "scope1_v2_cost_units": 14884.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14884.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "efa9c7df6451e765c51edc284f231b4d2981b6832c572e6b133037d47d42925b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "05ad8565b6476304bdd2b3da567f00c0d801d8f659fb7517e514df29628a5acc",
+  "mode": "live",
+  "prompt_tokens": 25131,
+  "uncached_prompt_tokens": 5035,
+  "cached_tokens": 20096,
+  "completion_tokens": 1960,
+  "total_tokens": 27091,
+  "proxy_v1_u_025c_1o": 12019,
+  "proxy_v2_u_010c_4o": 14884,
+  "scope1_v2_cost_units": 14884.6,
+  "wall_ms": 242763.36,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows favor c_0 as the driver and c_1 as a suppressor, rather than direct transfer from donors with an amplifying modifier. After allowing a common baseline, the ratio of the scaled c_01 response to the baseline-subtracted output is nearly affine in c_1, favoring reciprocal suppression. The near-zero output at small positive c_0 motivates retaining the baseline. All candidates leave historical mechanisms unchanged and make distinct predictions for a fixed-driver modifier sweep.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2930b1d332edaa8008eab2a5b9a4b9a5fa2715cdfd2322f52eb504a52e0ad1cd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * c_0) / (1 + k2 * c_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established c_01 response explains dom_6 when the second feature divides its gain and the output has an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive c_0, increasing c_1 lowers the output toward a common baseline, with progressively smaller decrements.",
+          "regime": "Hold c_0 fixed and sweep c_1 over nonnegative values."
+        },
+        {
+          "expected_behavior": "Curves at different c_1 values converge to the same baseline as c_0 approaches zero.",
+          "regime": "Probe c_0 below the observed minimum at several fixed c_1 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2930b1d332edaa8008eab2a5b9a4b9a5fa2715cdfd2322f52eb504a52e0ad1cd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * c_0) * exp(-k2 * c_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential gain loss is an alternative to reciprocal suppression while preserving the c_01 driver response and a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in c_1 multiply the response above baseline by the same factor. A wider sweep should distinguish this from reciprocal suppression.",
+          "regime": "At fixed positive c_0, sample c_1 at equally spaced levels extending above the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2930b1d332edaa8008eab2a5b9a4b9a5fa2715cdfd2322f52eb504a52e0ad1cd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_02(k1 * c_0, -k2 * c_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established c_02 gain law may approximate dom_6 over the observed range if its modifier is mapped with the opposite sign and a domain baseline is added.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in c_1 produce equal absolute decrements in the output.",
+          "regime": "At fixed positive c_0, sweep c_1 between 0.3 and 2.0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b20a7c2f5ce44e1c7628c208de8b676d66cf7dbc7a109202b0a191b26dcf80c3",
+  "started_at_utc": "2026-12-01T16:52:43.427498+00:00",
+  "ended_at_utc": "2026-12-01T16:56:41.218452+00:00"
+}

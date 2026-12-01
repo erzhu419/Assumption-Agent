@@ -1,0 +1,258 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "40bc4c96ec3e4216b22b014f2d9b38d0",
+  "run_id": "e20b4ffd3553b7fd",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e20b4ffd3553b7fd_c0001_66ztmqfs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "40bc4c96ec3e4216b22b014f2d9b38d0",
+      "attempt_uuid": "7871a99e02dc4272b914cc959ddce928",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_07",
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "request_sha256": "fda9efb7456559ebc1f6c1452f8767e9f335fb32e093a2fff83dd9be02f04fb8",
+      "known_usage": {
+        "input_tokens": 17704,
+        "cached_input_tokens": 0,
+        "output_tokens": 7555,
+        "scope1_v2_cost_units": 47924.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 47924.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b51e7add8495dc6e8892b8146fcf71d0792670c7f150229d1915c0e482bdb245",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e83683c52de4a5e8184d685d6750383ed4afecf7d8c2b0d8b6fa52aaccad5b07",
+  "mode": "live",
+  "prompt_tokens": 17704,
+  "uncached_prompt_tokens": 17704,
+  "cached_tokens": 0,
+  "completion_tokens": 7555,
+  "total_tokens": 25259,
+  "proxy_v1_u_025c_1o": 25259,
+  "proxy_v2_u_010c_4o": 47924,
+  "scope1_v2_cost_units": 47924.0,
+  "wall_ms": 190284.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, the ratio of the established pulse at u_x to the observed response is nearly affine in u_y. This supports reciprocal attenuation and explains why the univariate donors are insufficient. In the dom_4 and dom_5 previews, dividing the response magnitude by a rescaled pulse instead gives an approximately affine increasing function of the second driver. One reusable operator captures that distinction while leaving the validated c_01 callers unchanged. The atomic candidate addresses dom_6 and the two historical domains with evidence of modulation; it does not claim to resolve dom_2 or dom_3.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established pulse can be multiplied or divided by a positive affine factor of a second driver without revising the pulse itself.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing the moderator changes pulse amplitude but not the location of its peak in the primary driver.",
+          "regime": "Sweep the primary driver at two fixed moderator levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_moderated_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1",
+          "__a2"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1) ** __a2",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "moderated_pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_moderated_pulse(u_x, k * u_y, -1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, u_x drives the pulse and u_y attenuates it by a reciprocal affine factor. No additive offset is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive u_x, the reciprocal response increases linearly with u_y.",
+          "regime": "Sweep u_y at fixed positive u_x"
+        },
+        {
+          "expected_behavior": "The response approaches zero as u_x approaches zero and declines beyond the pulse peak.",
+          "regime": "Sweep u_x at fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "moderated_pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_moderated_pulse(s * g_a, k * g_b, 1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ],
+        "k": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, g_a drives a rescaled pulse and g_b increases the magnitude of its negative response by an affine factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative linearly with g_b, with a slope proportional to the pulse evaluated at g_a.",
+          "regime": "Sweep g_b at several fixed positive g_a values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "moderated_pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_moderated_pulse(s * b_v, k * b_w, 1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ],
+        "k": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, the same amplification law uses b_v as the pulse driver and b_w as the moderator, without a b_u term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing b_w makes the response more negative linearly; changing b_u has no effect at fixed b_v and b_w.",
+          "regime": "Vary b_w and b_u independently at fixed positive b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "moderated_pulse_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fda9efb7456559ebc1f6c1452f8767e9f335fb32e093a2fff83dd9be02f04fb8",
+  "started_at_utc": "2026-12-01T16:48:14.790882+00:00",
+  "ended_at_utc": "2026-12-01T16:51:20.991137+00:00"
+}

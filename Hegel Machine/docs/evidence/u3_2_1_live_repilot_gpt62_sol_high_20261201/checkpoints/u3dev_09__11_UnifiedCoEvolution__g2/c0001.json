@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b9365426dd7a44f392ab267d5f4e4fa9",
+  "run_id": "22dde934e6cc86c5",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "8df4931ab6bec6876837904394f80770f8662012024f50f74ebc20df83574990",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_22dde934e6cc86c5_c0001_du0djnfm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b9365426dd7a44f392ab267d5f4e4fa9",
+      "attempt_uuid": "34525061fd4e40a8950ec66ec3f3e0e3",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_04",
+      "base_theory_sha256": "8df4931ab6bec6876837904394f80770f8662012024f50f74ebc20df83574990",
+      "request_sha256": "02679e17f103a849d8f2765b36a0b9f1fd6b1453e9053c711f81ef39a404d2e8",
+      "known_usage": {
+        "input_tokens": 15454,
+        "cached_input_tokens": 0,
+        "output_tokens": 5264,
+        "scope1_v2_cost_units": 36510.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36510.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d5aecc9370fa51ac1e9cf796cfecf9060d0f00c20ffe355c1b23794899666911",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_09__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1081bdc79410639311b87c0e655dff36e19825f018137235ebfe8afa55d27043",
+  "mode": "live",
+  "prompt_tokens": 15454,
+  "uncached_prompt_tokens": 15454,
+  "cached_tokens": 0,
+  "completion_tokens": 5264,
+  "total_tokens": 20718,
+  "proxy_v1_u_025c_1o": 20718,
+  "proxy_v2_u_010c_4o": 36510,
+  "scope1_v2_cost_units": 36510.0,
+  "wall_ms": 129072.75,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, rows with similar d_m show that the response increases with d_n, and that this increase is larger at larger d_m. An affine gain on the established c_01 curve accounts for both effects without a separate offset. The dom_2 and dom_3 histories show the opposite sign but similar flattening; dom_3 also supports a baseline shift. The atomic candidate tests all three explanations without modifying c_01 or its validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8df4931ab6bec6876837904394f80770f8662012024f50f74ebc20df83574990",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * d_n) * c_01(k1 * d_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated c_01 curve explains dom_4 when d_m sets the response shape and d_n modulates its gain. A donor transfer using only one feature would miss this interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed d_m, the response is affine and increasing in d_n. Its slope in d_n follows the same d_m curve as the baseline response.",
+          "regime": "Matched d_m values across the observed range of d_n"
+        },
+        {
+          "expected_behavior": "Both the response and its sensitivity to d_n tend to zero, without a separate offset.",
+          "regime": "d_m approaches zero with d_n held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_gain_and_signed_transfer"
+    },
+    {
+      "base_theory_sha256": "8df4931ab6bec6876837904394f80770f8662012024f50f74ebc20df83574990",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response is consistent with a sign-reversed, rescaled c_01 curve in b_u, without an offset or dependence on b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative with b_u but flattens toward the upper end. Changing b_v at fixed b_u does not systematically change the response.",
+          "regime": "Observed b_u range with matched comparisons across b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_gain_and_signed_transfer"
+    },
+    {
+      "base_theory_sha256": "8df4931ab6bec6876837904394f80770f8662012024f50f74ebc20df83574990",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * c_1) + C",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with a sign-reversed c_01 response in c_1 with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as c_1 tends to zero, then decreases with a diminishing slope over the observed range. Varying c_0 at matched c_1 does not systematically change the response.",
+          "regime": "Additional observations near zero and within the observed c_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_gain_and_signed_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "02679e17f103a849d8f2765b36a0b9f1fd6b1453e9053c711f81ef39a404d2e8",
+  "started_at_utc": "2026-12-01T16:39:14.214032+00:00",
+  "ended_at_utc": "2026-12-01T16:41:20.193448+00:00"
+}

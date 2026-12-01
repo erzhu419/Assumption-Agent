@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a5f07b35af5342aba69f2f1edc625d53",
+  "run_id": "a55c9621c4b489a4",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a55c9621c4b489a4_c0001_y6nrgnld",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a5f07b35af5342aba69f2f1edc625d53",
+      "attempt_uuid": "06df7401f6884fcdba827a659b27ee15",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "6c5ff3dda810274aead04f8672e8c9d603082c2ba92da57d2e84fb57fa22fd73",
+      "known_usage": {
+        "input_tokens": 17095,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9899,
+        "scope1_v2_cost_units": 49203.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 49203.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6e44f78fc0019e4e9aaace324db9cef68206643d351d5d6a63e598f46c64fa9b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "02bb7f7f5ddbb60f8d1c6f32e87d7a7de5eb36e46dcbf03729b6d17ee7416dc2",
+  "mode": "live",
+  "prompt_tokens": 17095,
+  "uncached_prompt_tokens": 8775,
+  "cached_tokens": 8320,
+  "completion_tokens": 9899,
+  "total_tokens": 26994,
+  "proxy_v1_u_025c_1o": 20754,
+  "proxy_v2_u_010c_4o": 49203,
+  "scope1_v2_cost_units": 49203.0,
+  "wall_ms": 329122.2,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The full dom_0 history shows a smooth turnover, and its matched-driver query rows show little dependence on c_1. A saturating drive with attenuation tied to that same driver explains both regimes without a split. The same operator lets dom_6 use its second feature as an attenuator and dom_4 use its second feature as a gain modifier without forcing their effects to have the same sign. The four-patch transaction installs one operator and three explicit domain bindings; it does not claim to resolve dom_1, dom_2, dom_3, or dom_5.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single operator separates saturation of the primary drive from divisive attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes at zero drive and rises toward a plateau inversely proportional to one plus the attenuation input.",
+          "regime": "Nonnegative drive at fixed nonnegative attenuation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturated_drive",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_saturated_drive(k1 * c_0, k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same driver produces both excitation and attenuation, accounting for the initial rise and the later decline without a regime boundary or a c_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly in c_0; varying c_1 at fixed c_0 does not shift the response.",
+          "regime": "Near-zero c_0 and matched-driver intervention rows"
+        },
+        {
+          "expected_behavior": "The response has a smooth maximum followed by a gradual decline.",
+          "regime": "Across the early and extended c_0 ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_saturated_drive(k1 * q_m, k2 * q_n)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "q_m supplies the saturating drive, whereas q_n attenuates the driven component but not the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different q_n converge to the same baseline.",
+          "regime": "q_m approaching zero at fixed q_n"
+        },
+        {
+          "expected_behavior": "The response rises toward a plateau with q_m, and greater q_n lowers that plateau.",
+          "regime": "Increasing q_m at several fixed q_n values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * w_q) * c_saturated_drive(k1 * w_p, k2 * w_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "w_q increases the gain of the driven response rather than adding a separate baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately affine and increasing in w_q, with a slope that tends to zero as w_p tends to zero.",
+          "regime": "Sweeps of w_q at several fixed w_p values"
+        },
+        {
+          "expected_behavior": "After dividing by fitted gain, curves at different w_q follow the same function of w_p.",
+          "regime": "Matched w_p sweeps across the observed w_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6c5ff3dda810274aead04f8672e8c9d603082c2ba92da57d2e84fb57fa22fd73",
+  "started_at_utc": "2026-12-01T16:50:31.778832+00:00",
+  "ended_at_utc": "2026-12-01T16:55:54.699207+00:00"
+}

@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "82df1d535a4c46aca3c874df8924b1e8",
+  "run_id": "831658358639077e",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_831658358639077e_c0001_2kwl3hzc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "82df1d535a4c46aca3c874df8924b1e8",
+      "attempt_uuid": "8798948cf3f34eb7935f2ed91ef979b6",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "6eeaba44b7b05065a5257f944ecc7ea7cc2dd2b2c1e28f8a04d0b7a3d58f084b",
+      "known_usage": {
+        "input_tokens": 17543,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5741,
+        "scope1_v2_cost_units": 33019.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33019.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "82306de68a9ca28606f99a20e52de6bda4e37b56c62e8a8349428e8526bfacc9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e83683c52de4a5e8184d685d6750383ed4afecf7d8c2b0d8b6fa52aaccad5b07",
+  "mode": "live",
+  "prompt_tokens": 17543,
+  "uncached_prompt_tokens": 9223,
+  "cached_tokens": 8320,
+  "completion_tokens": 5741,
+  "total_tokens": 23284,
+  "proxy_v1_u_025c_1o": 17044,
+  "proxy_v2_u_010c_4o": 33019,
+  "scope1_v2_cost_units": 33019.0,
+  "wall_ms": 145685.65,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_6 suggests a smooth rise-and-decay pulse whose amplitude decreases with u_y. The simpler candidate has no baseline; the grouped candidate allows one because dom_6 has no near-zero or far-tail measurements to identify it. Dom_0 provides a stronger test of the kernel: its early rows rise, its extended batch decays approximately exponentially, and its active queries sample both limits. The shared-kernel candidate tests both domains without forcing their rates to agree. It does not presume that the remaining historical domains are explained.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B*u_y)*(1 - exp(-k1*u_x))*exp(-k2*u_x)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth pulse explains the dependence on u_x, with u_y changing the pulse amplitude rather than its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_y within the observed range, the response rises from zero, peaks once, and decays toward zero.",
+          "regime": "Sweep u_x from near zero to beyond the observed range."
+        },
+        {
+          "expected_behavior": "The response decreases approximately linearly with u_y, without shifting the u_x peak.",
+          "regime": "Vary u_y at several fixed positive u_x values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The near-zero rise and extended decay in dom_0 motivate a reusable pulse kernel with separately scaled rise and decay inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The kernel rises approximately linearly near zero, peaks once, and has an exponential tail.",
+          "regime": "Both inputs are positive multiples of the same nonnegative driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(k1*s_0, k2*s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One pulse in s_0 spans the rising and falling batches of dom_0, including the active-query rows, without a detectable s_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same curve rises near zero and decays in the extended s_0 range, with no systematic dependence on s_1 at fixed s_0.",
+          "regime": "Replay both observational batches and both active-query batches."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + (A + B*u_y)*c_rise_decay(k1*u_x, k2*u_x)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 can share the dom_0 pulse shape while fitting its own rates, u_y-dependent amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_y, the response tends to the same baseline near zero and in the far tail. Changing u_y changes the height above baseline, not the peak location.",
+          "regime": "Sweep u_x at several u_y levels, including values below and above the current u_x range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6eeaba44b7b05065a5257f944ecc7ea7cc2dd2b2c1e28f8a04d0b7a3d58f084b",
+  "started_at_utc": "2026-12-01T17:03:33.589513+00:00",
+  "ended_at_utc": "2026-12-01T17:05:55.841167+00:00"
+}

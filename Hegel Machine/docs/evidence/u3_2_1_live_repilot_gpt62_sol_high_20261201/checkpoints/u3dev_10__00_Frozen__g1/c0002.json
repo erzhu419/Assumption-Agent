@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "57f4d8c91e964c2ab962fd01a0eb23d0",
+  "run_id": "49474ac0e49ea3b2",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_10_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "e01c5167b90e000cd38947c05928a3198daf2f422203afb997a5e22af3b8432f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_49474ac0e49ea3b2_c0002_yij_az50",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "57f4d8c91e964c2ab962fd01a0eb23d0",
+      "attempt_uuid": "b6da9dbb8ab04468b8dac4e32dc878db",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_10_obs_03",
+      "base_theory_sha256": "e01c5167b90e000cd38947c05928a3198daf2f422203afb997a5e22af3b8432f",
+      "request_sha256": "058a253cf83d49c997bf30b351a9d1b872af51a9feec92f4a98bbeb33eaf93dc",
+      "known_usage": {
+        "input_tokens": 14209,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4364,
+        "scope1_v2_cost_units": 24177.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24177.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "de552f9c2ee7efb0d4b248cdaacf8b3f952b39b96b877a3060d948e72d56e54c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_10__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e8178ce03b876af0f36510c1c9cc6deaa4f5d90d17573b0781cfc15b5bcf6ba5",
+  "mode": "live",
+  "prompt_tokens": 14209,
+  "uncached_prompt_tokens": 5889,
+  "cached_tokens": 8320,
+  "completion_tokens": 4364,
+  "total_tokens": 18573,
+  "proxy_v1_u_025c_1o": 12333,
+  "proxy_v2_u_010c_4o": 24177,
+  "scope1_v2_cost_units": 24177.0,
+  "wall_ms": 118351.2,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_3 rows show a rising response with diminishing slope in u_y, and the reported donor match is well within tolerance. Transfer is therefore preferable to fitting a new shape to those five rows. The unresolved dom_0 and dom_1 histories, including their query rows, support a shared exponential approach to a plateau. Near zero, dom_0 is consistent with a zero baseline, whereas dom_1 requires an offset to account for its negative response. The atomic candidate tests the donor transfer and both historical explanations together without assuming that the rational and exponential forms are interchangeable.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e01c5167b90e000cd38947c05928a3198daf2f422203afb997a5e22af3b8432f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the validated dom_2 saturation law to dom_3, using u_y as the driver and allowing domain-specific affine scaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve stays within the dom_3 tolerance while preserving the validated dom_2 fit.",
+          "regime": "Observed u_y range, 0.12 to 1.15"
+        },
+        {
+          "expected_behavior": "Changing u_x alone does not systematically change the response.",
+          "regime": "Fixed u_y with varying u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_resolve_history"
+    },
+    {
+      "base_theory_sha256": "e01c5167b90e000cd38947c05928a3198daf2f422203afb997a5e22af3b8432f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau describes the curvature in the two unresolved domains after domain-specific rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of scaled input reduce the remaining gap to the plateau by a constant factor across both callers.",
+          "regime": "Nonnegative scaled driver, after fitting each domain's scale and baseline"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_plateau",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_resolve_history"
+    },
+    {
+      "base_theory_sha256": "e01c5167b90e000cd38947c05928a3198daf2f422203afb997a5e22af3b8432f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_plateau(k1 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An origin-anchored exponential saturation curve in k_a explains both the observational batch and the higher-k_a query batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and rises approximately linearly.",
+          "regime": "k_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to rise with k_a, but much more slowly than in the initial observational range.",
+          "regime": "High-k_a query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_resolve_history"
+    },
+    {
+      "base_theory_sha256": "e01c5167b90e000cd38947c05928a3198daf2f422203afb997a5e22af3b8432f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_exp_plateau(k1 * g_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation curve in g_b explains both dom_1 batches with a negative baseline and domain-specific scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is negative at sufficiently low g_b and crosses zero as g_b increases.",
+          "regime": "Low-g_b observational and query rows"
+        },
+        {
+          "expected_behavior": "The high-input query remains on the same curve and approaches the plateau from below.",
+          "regime": "g_b near the upper observed value"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_resolve_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "058a253cf83d49c997bf30b351a9d1b872af51a9feec92f4a98bbeb33eaf93dc",
+  "started_at_utc": "2026-12-01T16:42:16.517853+00:00",
+  "ended_at_utc": "2026-12-01T16:44:12.612650+00:00"
+}

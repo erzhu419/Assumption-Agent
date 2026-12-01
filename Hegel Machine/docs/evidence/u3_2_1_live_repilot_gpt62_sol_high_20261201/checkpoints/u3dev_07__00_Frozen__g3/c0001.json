@@ -1,0 +1,256 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5c4e66bd1ca340d5a22993fbc448610c",
+  "run_id": "669db86f499ad34e",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_669db86f499ad34e_c0001_pjlbhwxs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5c4e66bd1ca340d5a22993fbc448610c",
+      "attempt_uuid": "11be8ed327b94777b9ba70a00168d3d9",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_07_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9e31c1369899209f80cf9bd97d2ec41a2d48686903534d16f3bb6963d6dd7b6e",
+      "known_usage": {
+        "input_tokens": 17079,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9500,
+        "scope1_v2_cost_units": 47591.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 47591.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a577b186c2d7d440f9a56e33aa683b4377bc3858e8f5ca95e9834bbbdb977906",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_07__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "61e1ef063209da54a7b524721da177adb1b2cddc6ae0cb8fa62fc73b9e9ff1c6",
+  "mode": "live",
+  "prompt_tokens": 17079,
+  "uncached_prompt_tokens": 8759,
+  "cached_tokens": 8320,
+  "completion_tokens": 9500,
+  "total_tokens": 26579,
+  "proxy_v1_u_025c_1o": 20339,
+  "proxy_v2_u_010c_4o": 47591,
+  "scope1_v2_cost_units": 47591.0,
+  "wall_ms": 284594.33,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_0 provides the clearest evidence for the shared shape: the response is near zero at the smallest driver value, rises to a peak, and declines smoothly over the extended range. In dom_4, the response rises with s_1 in a way consistent with gain modulation. In dom_6, the six rows are consistent with an additive baseline and a negative contribution from the same operator; a fixed-p_0 sweep would distinguish that hypothesis from gain modulation. The group tests these three domains together without assuming that the remaining historical domains have been explained.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A response that rises from zero and then declines can be modeled as a saturating rise multiplied by exponential decay. The operator is shared; each domain fits its own rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with a positive slope, has exactly one peak, and decays toward zero.",
+          "regime": "Both inputs increase in fixed positive proportion to a single nonnegative driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(k1 * r_u, k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.6,
+          2.5
+        ],
+        "k2": [
+          0.12,
+          0.45
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth curve explains both the early rise and the later decline in dom_0 without an offset or a dependence on r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "r_u tends to zero."
+        },
+        {
+          "expected_behavior": "The response continues to decay toward zero and is unchanged when only r_w varies.",
+          "regime": "r_u is on the high-driver tail."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * s_1) * c_damped_rise(k1 * s_0, k2 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.8
+        ],
+        "k2": [
+          0.08,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, s_1 changes the amplitude of the damped rise, rather than shifting its peak or adding a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in s_1; the s_1 slope goes to zero as s_0 goes to zero.",
+          "regime": "Vary s_1 at several fixed nonnegative values of s_0."
+        },
+        {
+          "expected_behavior": "The peak occurs at the same s_0, but its height changes.",
+          "regime": "Sweep s_0 through the peak at two s_1 levels with positive gain."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_damped_rise(k1 * p_0, k2 * p_0) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.45,
+          2.8
+        ],
+        "k2": [
+          0.08,
+          0.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_6 response is consistent with a negative damped-rise contribution from p_0 superimposed on an affine baseline in p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in p_1 produce equal upward shifts at every p_0.",
+          "regime": "Vary p_1 independently at several fixed p_0 values."
+        },
+        {
+          "expected_behavior": "The response falls to a single minimum and then returns toward the baseline. The baseline need not be zero.",
+          "regime": "Hold p_1 fixed and sweep p_0 from near zero past the turnover."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9e31c1369899209f80cf9bd97d2ec41a2d48686903534d16f3bb6963d6dd7b6e",
+  "started_at_utc": "2026-12-01T17:04:38.431974+00:00",
+  "ended_at_utc": "2026-12-01T17:09:16.323773+00:00"
+}

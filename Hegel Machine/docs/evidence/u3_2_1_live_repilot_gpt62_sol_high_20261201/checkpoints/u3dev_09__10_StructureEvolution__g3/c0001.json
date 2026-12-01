@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1374d4e7dff64e3788c972384cc4a433",
+  "run_id": "27df2358b08e1813",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "e32ceaf31cca821aa01f5351680c7c01d13b7efd9d503e4e8f2076f693f67dd4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_27df2358b08e1813_c0001_4350h34r",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1374d4e7dff64e3788c972384cc4a433",
+      "attempt_uuid": "006a7cd22fa54d94a052125ab20b048c",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_07",
+      "base_theory_sha256": "e32ceaf31cca821aa01f5351680c7c01d13b7efd9d503e4e8f2076f693f67dd4",
+      "request_sha256": "172c1ebc1d1ff3b18fab58d789047b67b09a1def0d1becf85397f41b01df06f7",
+      "known_usage": {
+        "input_tokens": 19291,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4729,
+        "scope1_v2_cost_units": 30719.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30719.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0ae93a2630350e4ce2462626b327eaeebe7cc1920f2eef60ca8642eb1d37b779",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_09__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d246bbf0b30c77d284605bd1f7455bbbd3ce61a72d6f1abc117fd20f740b7338",
+  "mode": "live",
+  "prompt_tokens": 19291,
+  "uncached_prompt_tokens": 10971,
+  "cached_tokens": 8320,
+  "completion_tokens": 4729,
+  "total_tokens": 24020,
+  "proxy_v1_u_025c_1o": 17780,
+  "proxy_v2_u_010c_4o": 30719,
+  "scope1_v2_cost_units": 30719.0,
+  "wall_ms": 150881.67,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows are consistent with the established rise-and-decay shape c_01 in r_u, but suggest suppression by r_w rather than the increasing gain observed in dom_4 and dom_5. After allowing a baseline, the response is consistent with divisive suppression. The zero-baseline form is the simpler test; the exponential form gives a distinct prediction for a fixed-r_u sweep because the current rows vary both inputs together. All candidates reuse c_01 without altering historical explanations or assuming the candidate wormholes are valid.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e32ceaf31cca821aa01f5351680c7c01d13b7efd9d503e4e8f2076f693f67dd4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (c_01(s * r_u) / (1 + k * r_w))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.5
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_6 is a rescaled c_01 response with divisive suppression by r_w and no additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at every fixed nonnegative r_w.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "Increasing r_w lowers the peak height without shifting its r_u location.",
+          "regime": "Separate r_u sweeps at different fixed r_w values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e32ceaf31cca821aa01f5351680c7c01d13b7efd9d503e4e8f2076f693f67dd4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (c_01(s * r_u) / (1 + k * r_w)) + C",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.5
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Divisive suppression acts on the c_01 component of the dom_6 response, leaving an additive baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the same baseline C for all tested r_w values, both near the origin and after the c_01 component decays.",
+          "regime": "r_u near zero or well beyond the response peak"
+        },
+        {
+          "expected_behavior": "The reciprocal of the response above baseline is affine in r_w.",
+          "regime": "Vary r_w at fixed positive r_u where the response is measurably above baseline"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e32ceaf31cca821aa01f5351680c7c01d13b7efd9d503e4e8f2076f693f67dd4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (c_01(s * r_u) * exp(-k * r_w)) + C",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.5
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation of the c_01 component is an alternative to divisive suppression over the observed r_w range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in r_w multiply the response above baseline by the same factor, unlike divisive suppression.",
+          "regime": "Vary r_w at fixed positive r_u near the response peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "172c1ebc1d1ff3b18fab58d789047b67b09a1def0d1becf85397f41b01df06f7",
+  "started_at_utc": "2026-12-01T16:43:19.252293+00:00",
+  "ended_at_utc": "2026-12-01T16:45:46.965297+00:00"
+}

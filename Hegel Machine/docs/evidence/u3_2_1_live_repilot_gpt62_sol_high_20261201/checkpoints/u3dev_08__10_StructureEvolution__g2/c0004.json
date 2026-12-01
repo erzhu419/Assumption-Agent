@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "24cf1ee75e984619ad4f6423cfb51891",
+  "run_id": "fabe0ea09bbe65ca",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "30f4515a4781e6f63f108282d257cca386bc24caf09a9984633ac16054e30292",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fabe0ea09bbe65ca_c0004_j2_yypgh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "24cf1ee75e984619ad4f6423cfb51891",
+      "attempt_uuid": "4ed6234685cf47059881dfd8256c5180",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_06",
+      "base_theory_sha256": "30f4515a4781e6f63f108282d257cca386bc24caf09a9984633ac16054e30292",
+      "request_sha256": "abe757e7f9de31aae37a00e8e3bb2ac8c64db5e2c76b09b76d72858fb304849b",
+      "known_usage": {
+        "input_tokens": 19688,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4414,
+        "scope1_v2_cost_units": 29856.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29856.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4746475d87a207afc543c2b3e25e9b4c7663a537b162de86febe2df812088e21",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f23de8f7dc4a9ea20b774e5608fb674f686e8f3f38d853350dc611c75d0821d5",
+  "mode": "live",
+  "prompt_tokens": 19688,
+  "uncached_prompt_tokens": 11368,
+  "cached_tokens": 8320,
+  "completion_tokens": 4414,
+  "total_tokens": 24102,
+  "proxy_v1_u_025c_1o": 17862,
+  "proxy_v2_u_010c_4o": 29856,
+  "scope1_v2_cost_units": 29856.0,
+  "wall_ms": 146817.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0 the low-range response rises from near zero, then turns over smoothly near c_0 = 2.5\u20132.8 and falls from about 2.89 to 2.11 across the extended range. The far-tail values are consistent with an approximately constant fractional decay rate. Neither rescaling a monotone saturation law nor adding an offset can explain the turnover. The candidates test the same rise-and-decay mechanism as a standalone law, a shared concept revision, and a domain-local correction. The other domains mainly constrain the rising limb, so shared turnover remains a hypothesis pending joint verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "30f4515a4781e6f63f108282d257cca386bc24caf09a9984633ac16054e30292",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          3.0
+        ],
+        "k2": [
+          0.001,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fast exponential rise followed by slow exponential attenuation explains both the early apparent saturation and the later decline in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly, without an additive offset.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks near the transition to the new batch and then declines approximately exponentially, including at the three farther-out query points.",
+          "regime": "c_0 extends from about 2.5 to 11.5"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "30f4515a4781e6f63f108282d257cca386bc24caf09a9984633ac16054e30292",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The turnover may belong to c_01 itself: replacing quadratic acceleration of the rise with slow attenuation retains its signature and parameter count.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The revised concept explains the dom_0 decline while keeping all previously validated callers within their historical tolerances, including c_02 in dom_5.",
+          "regime": "joint historical verification"
+        },
+        {
+          "expected_behavior": "After accounting for output shifts and amplitude modulators, response magnitude peaks at a common concept-input value and then decreases.",
+          "regime": "other callers sampled beyond their present driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            -25.0,
+            -1.0
+          ],
+          "p1": [
+            0.5,
+            3.0
+          ],
+          "p2": [
+            0.001,
+            0.15
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "30f4515a4781e6f63f108282d257cca386bc24caf09a9984633ac16054e30292",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * c_0) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.001,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the turnover is specific to dom_0, a local attenuation factor can preserve the established saturation concept and leave its other callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once c_01 has nearly saturated, the log of the positive response decreases approximately linearly with c_0.",
+          "regime": "large c_0"
+        },
+        {
+          "expected_behavior": "At matched c_0, varying c_1 does not systematically shift the response.",
+          "regime": "matched driver values across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "abe757e7f9de31aae37a00e8e3bb2ac8c64db5e2c76b09b76d72858fb304849b",
+  "started_at_utc": "2026-12-01T16:50:18.977103+00:00",
+  "ended_at_utc": "2026-12-01T16:52:43.209137+00:00"
+}

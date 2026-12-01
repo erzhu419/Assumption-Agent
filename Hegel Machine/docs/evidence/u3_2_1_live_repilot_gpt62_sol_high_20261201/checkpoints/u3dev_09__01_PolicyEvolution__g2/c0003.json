@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "bf362e52d42b4fad8ffe685dffdae104",
+  "run_id": "7c744065cd6a594b",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_09_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "1487ddbddd7a1784680c059353c0a48fad918f9b15cb3e31d671e7fd8915ed66",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7c744065cd6a594b_c0003_ls1cuzqx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bf362e52d42b4fad8ffe685dffdae104",
+      "attempt_uuid": "97c40207c39b42f7989f34c8bc4f3f4a",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_09_obs_06",
+      "base_theory_sha256": "1487ddbddd7a1784680c059353c0a48fad918f9b15cb3e31d671e7fd8915ed66",
+      "request_sha256": "b3d3ad0187ee5bc63d266e327b67be63777a8cdd3ddfe20ec70e231902faca32",
+      "known_usage": {
+        "input_tokens": 16934,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6027,
+        "scope1_v2_cost_units": 33554.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33554.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b4a7fa67f5f012c4861239ee354de01f412d8cb3085d6ed3f3149e099bd648f1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_09__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d7e384c003ff0808ec08f082e655cfc9c9d3286a9d43e6cb3b2034b2fcedd1f",
+  "mode": "live",
+  "prompt_tokens": 16934,
+  "uncached_prompt_tokens": 8614,
+  "cached_tokens": 8320,
+  "completion_tokens": 6027,
+  "total_tokens": 22961,
+  "proxy_v1_u_025c_1o": 16721,
+  "proxy_v2_u_010c_4o": 33554,
+  "scope1_v2_cost_units": 33554.0,
+  "wall_ms": 186875.2,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended dom_0 observations turn a rising-then-falling response into a clear test of a single smooth law: the early rise is consistent with saturation, while the late decline is nearly exponential. The validated c_01 concept supplies the saturation factor when its amplitude-modulating input is held fixed. Direct donor unification would retain a second-input dependence not supported by these observations. The atomic proposal reuses c_01 across all four unresolved domains, tests decay envelopes in dom_0 and dom_2, and leaves the validated dom_4 and dom_5 callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1487ddbddd7a1784680c059353c0a48fad918f9b15cb3e31d671e7fd8915ed66",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-d * u_x) * c_01(0, k * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          2.5
+        ],
+        "d": [
+          0.01,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by an exponential decay explains the early rise, the active-query points, and the extended decline with one smooth law. The law depends on u_x, not u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as u_x approaches zero and rises toward a single maximum.",
+          "regime": "Small positive u_x through the gap between the early and extended observations"
+        },
+        {
+          "expected_behavior": "The response declines toward zero, with an approximately constant log-slope once the saturation factor is near one.",
+          "regime": "The observed upper range and larger u_x"
+        },
+        {
+          "expected_behavior": "Changing u_y at fixed u_x does not systematically change the response.",
+          "regime": "Matched u_x with varied u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_recovery"
+    },
+    {
+      "base_theory_sha256": "1487ddbddd7a1784680c059353c0a48fad918f9b15cb3e31d671e7fd8915ed66",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "B + A * c_01(0, k * h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset saturation curve explains the rise and diminishing slope in h_1 without a varying amplitude tied to h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts from a nonzero baseline and increases toward a plateau with diminishing slope.",
+          "regime": "From h_1 near zero through and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_recovery"
+    },
+    {
+      "base_theory_sha256": "1487ddbddd7a1784680c059353c0a48fad918f9b15cb3e31d671e7fd8915ed66",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * exp(-d * b_u) * c_01(0, k * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          2.5
+        ],
+        "d": [
+          0.0,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed saturation curve with an exponential envelope accounts for the increasingly negative response and the flattening at larger b_u, without using b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below as b_u approaches zero.",
+          "regime": "Small positive b_u"
+        },
+        {
+          "expected_behavior": "With positive fitted decay, the response reaches a minimum and then returns toward zero rather than settling at a negative plateau.",
+          "regime": "Larger b_u beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_recovery"
+    },
+    {
+      "base_theory_sha256": "1487ddbddd7a1784680c059353c0a48fad918f9b15cb3e31d671e7fd8915ed66",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "B + A * c_01(0, k * c_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five observations are consistent with the same offset saturation curve as dom_1, but with a negative response scale and c_1 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues downward with diminishing slope magnitude toward a finite negative plateau.",
+          "regime": "c_1 above the observed range"
+        },
+        {
+          "expected_behavior": "Varying c_0 does not systematically change the response.",
+          "regime": "Matched c_1 with varied c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_recovery"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b3d3ad0187ee5bc63d266e327b67be63777a8cdd3ddfe20ec70e231902faca32",
+  "started_at_utc": "2026-12-01T16:52:45.088025+00:00",
+  "ended_at_utc": "2026-12-01T16:55:48.863181+00:00"
+}

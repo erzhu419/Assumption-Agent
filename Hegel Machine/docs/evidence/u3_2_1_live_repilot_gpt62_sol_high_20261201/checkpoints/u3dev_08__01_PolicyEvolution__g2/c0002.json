@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9e15586c286c490d9ac165a412b1bc65",
+  "run_id": "2ffecdc0a2d10f5a",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "e665d65d57ee6e235c8f2d93cd544f043ffda86bfdf3d2e97725047ea7d7ff59",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2ffecdc0a2d10f5a_c0002_rrabf3ld",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9e15586c286c490d9ac165a412b1bc65",
+      "attempt_uuid": "c86aa434bf3c40eead95ee56728faa12",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_05",
+      "base_theory_sha256": "e665d65d57ee6e235c8f2d93cd544f043ffda86bfdf3d2e97725047ea7d7ff59",
+      "request_sha256": "2983c4a50a7ab43c252f7ac2e2403e16c662dd5fc49c8911856bd1d4103d9d7a",
+      "known_usage": {
+        "input_tokens": 15511,
+        "cached_input_tokens": 0,
+        "output_tokens": 4203,
+        "scope1_v2_cost_units": 32323.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32323.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "84a185e1360bed2e150783548f60fd8e65d041ddf090929be3c0c7c7c26dbe5d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "998195d52597e3bc75d5449bc4493f85bfb42844c079bdfa01b82cc828a40e9c",
+  "mode": "live",
+  "prompt_tokens": 15511,
+  "uncached_prompt_tokens": 15511,
+  "cached_tokens": 0,
+  "completion_tokens": 4203,
+  "total_tokens": 19714,
+  "proxy_v1_u_025c_1o": 19714,
+  "proxy_v2_u_010c_4o": 32323,
+  "scope1_v2_cost_units": 32323.0,
+  "wall_ms": 103613.33,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 rows are consistent with exponential saturation in m_1 and an approximately affine plateau in m_2, matching the validated dom_4 mechanism after relabeling the drivers. The low-driver row does not require an offset, and the six rows do not establish a separate m_0 effect. Test donor transfer first, then local calibration and explicit reuse of the activation curve. The dom_0\u2013dom_3 previews also show saturation-like curvature, but their signs, scales, and possible offsets should be tested separately before treating that historical debt as resolved.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e665d65d57ee6e235c8f2d93cd544f043ffda86bfdf3d2e97725047ea7d7ff59",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 mechanism to dom_5: m_1 plays the role of the saturating driver w_p, m_2 plays the role of the plateau modulator w_q, and m_0 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing m_1 raises the response at a diminishing rate toward a plateau.",
+          "regime": "Hold m_2 fixed and sweep m_1 over and beyond its observed range."
+        },
+        {
+          "expected_behavior": "Changing m_0 alone has no systematic effect.",
+          "regime": "Hold m_1 and m_2 fixed and vary m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e665d65d57ee6e235c8f2d93cd544f043ffda86bfdf3d2e97725047ea7d7ff59",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * m_2) * (1 - exp(-k1 * m_1))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer fails, fit dom_5's own saturation rate and plateau coefficients. The plateau is affine in m_2, and the response vanishes at zero driver without an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite initial slope that is affine in m_2.",
+          "regime": "m_1 approaches zero from above at fixed m_2."
+        },
+        {
+          "expected_behavior": "The response approaches a plateau affine in m_2, with the same approach rate for all m_2.",
+          "regime": "Sweep m_1 above the observed range at several fixed m_2 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e665d65d57ee6e235c8f2d93cd544f043ffda86bfdf3d2e97725047ea7d7ff59",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * w_q) * c_exp_activation(k1 * w_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Extract the validated dom_4 activation curve as a dimensionless operator, keeping the driver scale and plateau coefficients local to dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Factoring out the activation operator preserves dom_4's predictions within its historical tolerance.",
+          "regime": "Reverify the full observed dom_4 range."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_activation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_activation"
+    },
+    {
+      "base_theory_sha256": "e665d65d57ee6e235c8f2d93cd544f043ffda86bfdf3d2e97725047ea7d7ff59",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * m_2) * c_exp_activation(k1 * m_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the same activation operator in dom_5 without requiring the two domains to share a driver scale or plateau coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After scaling the driver and dividing by the fitted plateau in each domain, both domains follow the same zero-to-one exponential rise.",
+          "regime": "Compare matched scaled driver values across dom_4 and dom_5 at positive plateaus."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_activation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2983c4a50a7ab43c252f7ac2e2403e16c662dd5fc49c8911856bd1d4103d9d7a",
+  "started_at_utc": "2026-12-01T16:43:15.334791+00:00",
+  "ended_at_utc": "2026-12-01T16:44:55.783548+00:00"
+}

@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "f9e3499b5f77433c90eccb7f8f9c2c8a",
+  "run_id": "148c5423dd548ae5",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_08_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7190c5d73f1e61e229370e64788791c93699e5cc956b716b4eb35432a02347ae",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_148c5423dd548ae5_c0004_r7_xyayw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f9e3499b5f77433c90eccb7f8f9c2c8a",
+      "attempt_uuid": "ace739f0a04a44cead26fac2e8c47397",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_08_obs_06",
+      "base_theory_sha256": "7190c5d73f1e61e229370e64788791c93699e5cc956b716b4eb35432a02347ae",
+      "request_sha256": "545451b60e1f472116636284a95a10aefcdaf3da3a5e6216d43b6fa446785cb9",
+      "known_usage": {
+        "input_tokens": 19375,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7453,
+        "scope1_v2_cost_units": 41699.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 41699.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "59b9fb26ec0f13896f70b9c92723069768adba69b64c7fd21983c3d208622a15",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_08__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f23de8f7dc4a9ea20b774e5608fb674f686e8f3f38d853350dc611c75d0821d5",
+  "mode": "live",
+  "prompt_tokens": 19375,
+  "uncached_prompt_tokens": 11055,
+  "cached_tokens": 8320,
+  "completion_tokens": 7453,
+  "total_tokens": 26828,
+  "proxy_v1_u_025c_1o": 20588,
+  "proxy_v2_u_010c_4o": 41699,
+  "scope1_v2_cost_units": 41699.0,
+  "wall_ms": 242891.37,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 response rises from near zero, reaches a broad maximum, and then declines smoothly across the extended c_0 range, including the unresolved query points. The decline tracks c_0 despite large changes in c_1. This supports testing a single smooth dom_0 law before adding a regime boundary or revising c_01 for domains that have not been observed in the declining range. The candidates compare decay toward zero with decay toward a residual level; the observed range does not establish either asymptote.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7190c5d73f1e61e229370e64788791c93699e5cc956b716b4eb35432a02347ae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_18"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * c_0) * exp(-d * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ],
+        "d": [
+          0.005,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain c_01 as the rising response in dom_0 and add a domain-specific attenuation that becomes visible beyond the original driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at the origin and rises across the historical low-driver range.",
+          "regime": "Small positive c_0"
+        },
+        {
+          "expected_behavior": "The response peaks near c_0 = 2.5\u20132.9 and then declines smoothly through the held-out points near 10\u201311.5.",
+          "regime": "Extended c_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7190c5d73f1e61e229370e64788791c93699e5cc956b716b4eb35432a02347ae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_18"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * c_0)) * exp(-d * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.6,
+          2.5
+        ],
+        "d": [
+          0.005,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether ordinary exponential saturation and slow exponential attenuation suffice, without importing the second-order curvature of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, peaks once, and reproduces the decline in both the current batch and the high-driver query without a c_1 effect.",
+          "regime": "Full observed c_0 range"
+        },
+        {
+          "expected_behavior": "Once the rising factor has saturated, log response is approximately linear in c_0.",
+          "regime": "Beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7190c5d73f1e61e229370e64788791c93699e5cc956b716b4eb35432a02347ae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_18"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * c_0)) - B * (1 - exp(-d * c_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.6,
+          2.5
+        ],
+        "d": [
+          0.005,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fast positive response and a slower opposing response can explain the turnover without requiring the response to decay to zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both terms vanish at the origin. The fast term dominates the initial rise, and the slow term dominates the slope after the peak.",
+          "regime": "From the origin through the peak"
+        },
+        {
+          "expected_behavior": "The response levels off toward A - B, and its excess above that level decays exponentially.",
+          "regime": "Well beyond the observed c_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7190c5d73f1e61e229370e64788791c93699e5cc956b716b4eb35432a02347ae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_18"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "(A + B * exp(-d * c_0)) * (1 - exp(-k * c_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.6,
+          2.5
+        ],
+        "d": [
+          0.005,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether attenuation acts on the gain of a single rising response, leaving a residual gain at high driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains zero at the origin, and dividing it by the fitted rising factor gives a gain that declines smoothly rather than changing at a threshold.",
+          "regime": "Positive c_0 across the observed range"
+        },
+        {
+          "expected_behavior": "The total response approaches the residual gain A rather than continuing to decline toward zero.",
+          "regime": "Far above the observed c_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "545451b60e1f472116636284a95a10aefcdaf3da3a5e6216d43b6fa446785cb9",
+  "started_at_utc": "2026-12-01T16:47:12.447452+00:00",
+  "ended_at_utc": "2026-12-01T16:51:09.680139+00:00"
+}

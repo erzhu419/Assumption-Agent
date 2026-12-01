@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "362d85e2bae14155bcd8d196e85f5ce0",
+  "run_id": "099dc1d4047150c4",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "aa515a9df1f7f163e7bfede2ef250b32ee46e8781778c79327c95c60c9d18a7c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_099dc1d4047150c4_c0003__9z8h0yq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "362d85e2bae14155bcd8d196e85f5ce0",
+      "attempt_uuid": "ccce3d470cee4eb08ff6c82237801a35",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_06_obs_01",
+      "base_theory_sha256": "aa515a9df1f7f163e7bfede2ef250b32ee46e8781778c79327c95c60c9d18a7c",
+      "request_sha256": "ddf5772333a404e73e8053a058144532c58baf6c3a18ad1db92a921e2fe72d05",
+      "known_usage": {
+        "input_tokens": 12298,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4348,
+        "scope1_v2_cost_units": 22202.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22202.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "34ed1c8cfc54104e325a9df8ce9c7af88d3f16198c6f146964eac3445bfbab75",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_06__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "851eae59b603e5f059d9d762d05e7ec594d8dd8c248ca5d41efd5cba947cad0a",
+  "mode": "live",
+  "prompt_tokens": 12298,
+  "uncached_prompt_tokens": 3978,
+  "cached_tokens": 8320,
+  "completion_tokens": 4348,
+  "total_tokens": 16646,
+  "proxy_v1_u_025c_1o": 10406,
+  "proxy_v2_u_010c_4o": 22202,
+  "scope1_v2_cost_units": 22202.0,
+  "wall_ms": 113124.47,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the response decreases smoothly as s_1 increases, flattening at the upper end while s_0 changes sign. The low-s_1 points are consistent with a zero baseline. The donor's positive amplitude cannot directly explain the negative response on a nonnegative driver, so the simplest candidate uses a signed exponential and leaves dom_0 untouched. The atomic alternative tests whether the quadratic-exponent shape already used in dom_0 transfers under input rescaling and output reflection, without sacrificing the earlier dom_0 fits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aa515a9df1f7f163e7bfede2ef250b32ee46e8781778c79327c95c60c9d18a7c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "-A * (1 - exp(-k * s_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline exponential in s_1 models the negative saturation without changing the validated dom_0 law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below with finite negative slope.",
+          "regime": "s_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues downward toward a finite negative plateau, with no systematic dependence on s_0 at fixed s_1.",
+          "regime": "s_1 extends beyond the observed upper range while s_0 varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aa515a9df1f7f163e7bfede2ef250b32ee46e8781778c79327c95c60c9d18a7c",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains may share one quadratic-exponent saturation curve after rescaling their inputs and reflecting the output in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both domains follow the same curve; the negative log of the normalized gap to the plateau is u + b*u**2 with the same b.",
+          "regime": "Inputs are rescaled to u and outputs are divided by their signed plateau values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quadratic_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0 - b * __a0**2)",
+        "parameter_names": [
+          "b"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "b": [
+            0.0,
+            0.2
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_quadratic_saturation"
+    },
+    {
+      "base_theory_sha256": "aa515a9df1f7f163e7bfede2ef250b32ee46e8781778c79327c95c60c9d18a7c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_quadratic_saturation(k * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated dom_0 law is a positive-scale instance of the normalized kernel, with the shared curvature tested against all earlier dom_0 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The shared curve retains agreement within the historical tolerance without adding q_n.",
+          "regime": "Historical high-q_m intervention points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_quadratic_saturation"
+    },
+    {
+      "base_theory_sha256": "aa515a9df1f7f163e7bfede2ef250b32ee46e8781778c79327c95c60c9d18a7c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "-A * c_quadratic_saturation(k * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reflected output and a domain-specific input scale let dom_1 test the same curvature as dom_0 rather than fitting an independent curvature coefficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches its negative plateau with the same normalized gap law as dom_0; if the shared curvature is positive, the gap closes faster than a pure exponential at sufficiently large scaled inputs.",
+          "regime": "s_1 extends beyond the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_quadratic_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ddf5772333a404e73e8053a058144532c58baf6c3a18ad1db92a921e2fe72d05",
+  "started_at_utc": "2026-12-01T16:36:20.656732+00:00",
+  "ended_at_utc": "2026-12-01T16:38:11.483143+00:00"
+}

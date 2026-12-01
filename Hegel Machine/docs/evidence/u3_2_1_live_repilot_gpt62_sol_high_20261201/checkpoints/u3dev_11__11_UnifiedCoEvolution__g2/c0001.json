@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1965e721d5704afd898c0d5bae66d618",
+  "run_id": "37961b3f18072c64",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_37961b3f18072c64_c0001_6dykz07a",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1965e721d5704afd898c0d5bae66d618",
+      "attempt_uuid": "c3108b68fe1541508b67f9d0d7997c48",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_11_obs_04",
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "request_sha256": "f6e2b4ae63f05aa1130cd69155e370c03c9696dde49a729f3991951fd8ecdef0",
+      "known_usage": {
+        "input_tokens": 18536,
+        "cached_input_tokens": 15744,
+        "output_tokens": 3357,
+        "scope1_v2_cost_units": 17794.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17794.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1a4dc2fdd8c82211aa62ab817436720308fc7f92f2c2447d3a026d844fbdbb4d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_1_live_repilot_gpt62_sol_high_20261201/raw_events/u3dev_11__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e27a0d92d98897a6b4a89182edc8ad6ad524e79218c4481a70d788a13632890f",
+  "mode": "live",
+  "prompt_tokens": 18536,
+  "uncached_prompt_tokens": 2792,
+  "cached_tokens": 15744,
+  "completion_tokens": 3357,
+  "total_tokens": 21893,
+  "proxy_v1_u_025c_1o": 10085,
+  "proxy_v2_u_010c_4o": 17794,
+  "scope1_v2_cost_units": 17794.4,
+  "wall_ms": 171448.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, dividing the response magnitude by an approximately affine gain in g_b leaves a smooth curve that rises from near zero and flattens at high g_a, consistent with a rescaled c_01 response without an additive offset. A unary donor alone cannot account for the gain variation. The atomic alternative reuses c_01 for both historical debts: dom_2 already shows recovery after a trough, while dom_3 is consistent with the rising limb but has not been measured beyond it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * g_b) * c_01(s * g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, g_a drives the established rise-and-decay response, while g_b changes its amplitude rather than its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each positive g_a, the response is approximately linear in g_b with a negative slope. Changing g_b does not move the g_a value of the trough.",
+          "regime": "Hold g_a fixed and sweep g_b across its observed range."
+        },
+        {
+          "expected_behavior": "The response approaches zero, and differences between g_b levels vanish.",
+          "regime": "Approach g_a = 0 at several fixed g_b levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * g_b) * c_01(s * g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Explain dom_4 and the two unresolved domains with the same established kernel, leaving its validated callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves differ only by amplitude and have a common trough along g_a.",
+          "regime": "Sweep g_a past its observed upper end at multiple fixed g_b levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_transfer_across_unresolved_domains"
+    },
+    {
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An inverted, rescaled and shifted c_01 response to p_0 explains both the initial descent and the recovery in the historical query without using the intervened feature p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls to a single trough and then rises toward its fitted baseline.",
+          "regime": "Sweep p_0 from the initial batch through the higher values in the query."
+        },
+        {
+          "expected_behavior": "Changing p_1 does not systematically change the response.",
+          "regime": "Intervene on p_1 while holding p_0 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_transfer_across_unresolved_domains"
+    },
+    {
+      "base_theory_sha256": "88abc1be9a0e61c68720183588e1d03347e83e95d961bd65fabe088572e4c791",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with the rising limb of c_01 driven by k_b; the predicted downturn remains untested.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The current flattening gives way to a single maximum followed by a decline, rather than a sustained plateau.",
+          "regime": "Extend k_b above the measured range while holding k_a fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_transfer_across_unresolved_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f6e2b4ae63f05aa1130cd69155e370c03c9696dde49a729f3991951fd8ecdef0",
+  "started_at_utc": "2026-12-01T16:44:20.572101+00:00",
+  "ended_at_utc": "2026-12-01T16:47:07.291471+00:00"
+}
