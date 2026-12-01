@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "656f16b124dc4a9b80d5a35abcdbdf4f",
+  "run_id": "b58397567f497262",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "ad32b70f59043cb8a3c31f05ca6eb98fe4bab044322507d59a60b287b1bb3df1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b58397567f497262_c0002_tzy9ek23",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "656f16b124dc4a9b80d5a35abcdbdf4f",
+      "attempt_uuid": "7f55769feba544bc91bb1ddad0c8d93b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_08",
+      "base_theory_sha256": "ad32b70f59043cb8a3c31f05ca6eb98fe4bab044322507d59a60b287b1bb3df1",
+      "request_sha256": "b95d34afdb92305ff8bac9fc3a765af4c96045df33ece2c257d4630013e0dd4d",
+      "known_usage": {
+        "input_tokens": 18383,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2018,
+        "scope1_v2_cost_units": 18851.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18851.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "abcb990262847f101a53b05839310338a3c8cd0a8c9cf3552486556531b61b7d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a51606e7a22ea750b9481e76157f3710ce47cf2343c91e10f37f2de43cdebc4a",
+  "mode": "live",
+  "prompt_tokens": 18383,
+  "uncached_prompt_tokens": 9935,
+  "cached_tokens": 8448,
+  "completion_tokens": 2018,
+  "total_tokens": 20401,
+  "proxy_v1_u_025c_1o": 14065,
+  "proxy_v2_u_010c_4o": 18851,
+  "scope1_v2_cost_units": 18851.8,
+  "wall_ms": 59545.71,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor permutation fits dom_7 with RMSE 0.000283 against a tolerance of 0.06. That warrants testing transfer but does not establish a b_v effect: y/b_u stays between 5.46 and 5.51 across all five rows. A fixed-b_u sweep of b_v would distinguish a measurable donor contribution from simple proportionality. The compound candidate also addresses dom_0, where the response rises from near zero, peaks near m_0 = 2.7, then declines with nearly constant slope. A saturating term plus a linear trend tests that shape against all four batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ad32b70f59043cb8a3c31f05ca6eb98fe4bab044322507d59a60b287b1bb3df1",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_6_2"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the dom_6 donor with b_u in its linear role and b_v in its rational role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in b_u produce equal output increments, with the same slope at both b_v levels.",
+          "regime": "Sweep b_u at two fixed positive values of b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ad32b70f59043cb8a3c31f05ca6eb98fe4bab044322507d59a60b287b1bb3df1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * b_u",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_7, b_u alone accounts for the response through a proportional law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response doubles when b_u doubles and is unchanged when only b_v changes.",
+          "regime": "Vary b_u and b_v independently, including b_u above its observed maximum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ad32b70f59043cb8a3c31f05ca6eb98fe4bab044322507d59a60b287b1bb3df1",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_6_2"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the donor role permutation in dom_7 while also resolving the four outstanding dom_0 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to b_u is constant and independent of b_v.",
+          "regime": "Cross a wider b_u sweep with fixed positive b_v levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_repair"
+    },
+    {
+      "base_theory_sha256": "ad32b70f59043cb8a3c31f05ca6eb98fe4bab044322507d59a60b287b1bb3df1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating increase plus a negative linear trend explains both the initial rise and the broad maximum without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope decreases smoothly through zero and approaches a constant negative value at high m_0.",
+          "regime": "Sweep m_0 across the maximum and beyond it at fixed m_1."
+        },
+        {
+          "expected_behavior": "The mean output is unchanged by m_1 and approaches zero as m_0 approaches zero.",
+          "regime": "Vary m_1 independently at small fixed m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_repair"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b95d34afdb92305ff8bac9fc3a765af4c96045df33ece2c257d4630013e0dd4d",
+  "started_at_utc": "2026-12-01T20:42:47.672132+00:00",
+  "ended_at_utc": "2026-12-01T20:43:45.919391+00:00"
+}

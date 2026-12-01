@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "6a6a6d0605734989a9fca445a824cd48",
+  "run_id": "8111c50ec132bc03",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2d3931c30016065353f5b00e5098116875c914606d56d464017f1d867ce84ec4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8111c50ec132bc03_c0003_ef4ncszj",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6a6a6d0605734989a9fca445a824cd48",
+      "attempt_uuid": "701c6c3f96fd46188c7ebba7ba158352",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "2d3931c30016065353f5b00e5098116875c914606d56d464017f1d867ce84ec4",
+      "request_sha256": "8c9540a3a3ab90cdb49841415d1c7941184f899b8f210f110519a2cc41e93aa8",
+      "known_usage": {
+        "input_tokens": 12315,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2012,
+        "scope1_v2_cost_units": 12759.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12759.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5f3e2b3fa18c7c49a3eecb9b9a85f5e2e3c22b6ac01486aef8a8950046b53ba6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12315,
+  "uncached_prompt_tokens": 3867,
+  "cached_tokens": 8448,
+  "completion_tokens": 2012,
+  "total_tokens": 14327,
+  "proxy_v1_u_025c_1o": 7991,
+  "proxy_v2_u_010c_4o": 12759,
+  "scope1_v2_cost_units": 12759.8,
+  "wall_ms": 54460.57,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the slope falls from about 6.3 between the first two p_1 values to about 1.1 between the last two, despite fluctuations in p_0. This supports testing the dom_0 donor first. The low-end slope extrapolates below zero, however, unlike the donor's zero intercept. The alternative shares only the exponential component, allows a dom_1 baseline, and leaves the dom_0 expression algebraically unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2d3931c30016065353f5b00e5098116875c914606d56d464017f1d867ce84ec4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct reuse of the dom_0 law: p_1, like m_0, tracks a rise with decreasing slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor law reproduces both the low-end response and the subsequent flattening within the batch tolerance.",
+          "regime": "Across the observed p_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2d3931c30016065353f5b00e5098116875c914606d56d464017f1d867ce84ec4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share an exponential saturation component without sharing its amplitude, input scale, or baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For the saturation component alone, successive increments shrink by a constant ratio.",
+          "regime": "Equal positive steps in scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "2d3931c30016065353f5b00e5098116875c914606d56d464017f1d867ce84ec4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat(k1 * m_0) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 the shared saturation component plus the existing linear trend preserves the validated response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the fitted linear trend, the remaining gap to the saturation level decays exponentially with m_0.",
+          "regime": "Across the historical m_0 range, including the active-query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "2d3931c30016065353f5b00e5098116875c914606d56d464017f1d867ce84ec4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sat(k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, exponential saturation in p_1 with a free baseline can explain the steep initial rise without a linear drift or a p_0 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, predicted to be negative by extrapolation from the lowest rows.",
+          "regime": "p_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 with no persistent linear slope.",
+          "regime": "p_1 beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8c9540a3a3ab90cdb49841415d1c7941184f899b8f210f110519a2cc41e93aa8",
+  "started_at_utc": "2026-12-01T20:47:35.258253+00:00",
+  "ended_at_utc": "2026-12-01T20:48:27.851441+00:00"
+}

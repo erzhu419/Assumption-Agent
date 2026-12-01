@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "87eb2806d5394190a30feef0f2e251af",
+  "run_id": "435d533b47977a8f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "10a6a6bf8f6f50251918df162c95c4695b8142ae548069fd121c9db3885cccb3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_435d533b47977a8f_c0005_t9jw87oq",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "87eb2806d5394190a30feef0f2e251af",
+      "attempt_uuid": "5689c55b4345474da2b380fd1dfa7b7d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "10a6a6bf8f6f50251918df162c95c4695b8142ae548069fd121c9db3885cccb3",
+      "request_sha256": "36988e36835c2fa5949f6500f95853732e2badd276e88743f24e0df179a54b27",
+      "known_usage": {
+        "input_tokens": 16912,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1877,
+        "scope1_v2_cost_units": 16816.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16816.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "da2b1071843922de3329c12b1915a794deeb0f9a33a0adc6ad7737ae337498ba",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 16912,
+  "uncached_prompt_tokens": 8464,
+  "cached_tokens": 8448,
+  "completion_tokens": 1877,
+  "total_tokens": 18789,
+  "proxy_v1_u_025c_1o": 12453,
+  "proxy_v2_u_010c_4o": 16816,
+  "scope1_v2_cost_units": 16816.8,
+  "wall_ms": 48748.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the response rises from 0.075 at p_0=0.02 to about 1.86 near 2.2, then falls to 0.874 near 5.8 and 0.230 near 11.4. The decline from 5.8 to 11.4 is close to exponential, but decay alone cannot explain the initial rise. Separate activation and decay rates capture both regimes without a breakpoint. Near p_0=0.39, a large difference in p_1 produces almost no response difference, unlike the amplitude modulation in the dom_4 donor. The first candidate tests the zero-baseline law directly. The atomic alternative tests whether dom_1 shares its shape; turnover in dom_1 is a prediction, not an observation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10a6a6bf8f6f50251918df162c95c4695b8142ae548069fd121c9db3885cccb3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, activation saturates with p_0 while a slower exponential decay produces the descending branch. Neither an offset nor a p_1 term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with slope A*k1 independent of p_1.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "The response has exactly one maximum, at log1p(k1/k2)/k1, and its logarithmic slope approaches -k2 beyond the maximum.",
+          "regime": "Positive p_0 spanning the peak and tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "10a6a6bf8f6f50251918df162c95c4695b8142ae548069fd121c9db3885cccb3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating activation multiplied by exponential decay is a candidate shared response shape; the two inputs measure exposure on the activation and decay scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both exposures increase in fixed positive proportion to a driver, the normalized response rises from zero, peaks once, and returns toward zero.",
+          "regime": "Positive activation and decay rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_activation_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "activation_decay_01"
+    },
+    {
+      "base_theory_sha256": "10a6a6bf8f6f50251918df162c95c4695b8142ae548069fd121c9db3885cccb3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*c_activation_decay(k1*p_0,k2*p_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared response shape accounts for both branches in dom_0, with a fitted baseline to test the zero-offset assumption.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline at both limits, regardless of p_1.",
+          "regime": "p_0 approaching zero or becoming large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "activation_decay_01"
+    },
+    {
+      "base_theory_sha256": "10a6a6bf8f6f50251918df162c95c4695b8142ae548069fd121c9db3885cccb3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*c_activation_decay(k1*k_b,k2*k_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The concave rise in dom_1 is the early branch of the same response shape, driven by k_b with its own rates, amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_a, the response turns over at log1p(k1/k2)/k1 and subsequently declines toward c0 rather than staying at an elevated plateau.",
+          "regime": "k_b extended beyond the observed rising branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "activation_decay_01"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "36988e36835c2fa5949f6500f95853732e2badd276e88743f24e0df179a54b27",
+  "started_at_utc": "2026-12-01T21:11:31.050452+00:00",
+  "ended_at_utc": "2026-12-01T21:12:18.517766+00:00"
+}

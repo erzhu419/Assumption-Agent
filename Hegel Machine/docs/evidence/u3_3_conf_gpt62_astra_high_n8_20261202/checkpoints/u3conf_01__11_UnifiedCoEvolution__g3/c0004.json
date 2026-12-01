@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "350e1231dc904f63a4fc350c15b79bb7",
+  "run_id": "ad4a45440e571b09",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "7a36d1b0995b5242017f39bfd7c161b0617eff4aa0858e7007117eca069581eb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ad4a45440e571b09_c0004_ort9x0ed",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "350e1231dc904f63a4fc350c15b79bb7",
+      "attempt_uuid": "ad2ef6e58d364c89b24aecfde4990990",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_09",
+      "base_theory_sha256": "7a36d1b0995b5242017f39bfd7c161b0617eff4aa0858e7007117eca069581eb",
+      "request_sha256": "a2009d13dd132da91adf0667f659c600fa413368a40758ae1b8463c9cffd8f8c",
+      "known_usage": {
+        "input_tokens": 23431,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1603,
+        "scope1_v2_cost_units": 22239.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22239.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80199658cb6d8d58b7b51e74798bcaec902b516ba2ee99e83c81494867a7f9f8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g3/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1fda4c7c5a31eddfc9500dc4dd252d6622dbb2795134cebf4e926e412f17cc45",
+  "mode": "live",
+  "prompt_tokens": 23431,
+  "uncached_prompt_tokens": 14983,
+  "cached_tokens": 8448,
+  "completion_tokens": 1603,
+  "total_tokens": 25034,
+  "proxy_v1_u_025c_1o": 18698,
+  "proxy_v2_u_010c_4o": 22239,
+  "scope1_v2_cost_units": 22239.8,
+  "wall_ms": 79565.68,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_7, the zero crossings near v_a = 1.63 and 3.26 imply a half-period of about 1.63. With the observed amplitude near 2.17, a sine through the origin predicts an initial slope near 4.2, consistent with the historical slope of 4.15. The return to a positive crest rules out an affine rescaling of the single-peaked c_01 donor. The first candidate therefore changes only dom_7. The joint alternative also tests whether dom_4 and dom_5 can reuse c_01 unchanged: both show large negative responses at moderate driver values but weak responses near zero even when the second input is large, suggesting modulation of amplitude rather than an additive effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7a36d1b0995b5242017f39bfd7c161b0617eff4aa0858e7007117eca069581eb",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_43"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The earlier linear response in dom_7 is the near-zero limit of a sinusoid in v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero from positive to negative near 4.9, then reaches another trough near 5.7.",
+          "regime": "Extend v_a past 4.58."
+        },
+        {
+          "expected_behavior": "The response approaches zero with slope A*k, independently of v_b.",
+          "regime": "Approach v_a = 0 at different fixed values of v_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7a36d1b0995b5242017f39bfd7c161b0617eff4aa0858e7007117eca069581eb",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_43"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "c0 + A * sin(k * v_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a constant baseline in the dom_7 sinusoid while testing the two unresolved historical domains in the same transaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two responses average to c0; at v_a = 0 the response also equals c0.",
+          "regime": "Compare inputs separated by half a fitted period."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_gain"
+    },
+    {
+      "base_theory_sha256": "7a36d1b0995b5242017f39bfd7c161b0617eff4aa0858e7007117eca069581eb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * p_1) * c_01(s * p_0)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_1 changes the amplitude of the c_01 response to p_0 rather than shifting the location of its trough.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in p_1 with slope B*c_01(s*p_0); the slope vanishes as p_0 approaches zero.",
+          "regime": "Sweep p_1 at several fixed positive values of p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_gain"
+    },
+    {
+      "base_theory_sha256": "7a36d1b0995b5242017f39bfd7c161b0617eff4aa0858e7007117eca069581eb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * u_z) * c_01(s * u_y)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_y sets the position on the c_01 curve and u_z controls its amplitude; u_x is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_z changes the depth but not the u_y location of the trough. All curves approach c0 as u_y approaches zero.",
+          "regime": "Sweep u_y at each of two fixed u_z values in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a2009d13dd132da91adf0667f659c600fa413368a40758ae1b8463c9cffd8f8c",
+  "started_at_utc": "2026-12-01T20:44:27.320321+00:00",
+  "ended_at_utc": "2026-12-01T20:45:44.321576+00:00"
+}

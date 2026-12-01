@@ -1,0 +1,212 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "488985ed19644364adcd0bbbe19be212",
+  "run_id": "2bca84b520c1f7cd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "cf434b8c86bf02592f0f3580145375652a82b61e116d6a8ade774b6dc9ca6180",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2bca84b520c1f7cd_c0003_iwq70mw6",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "488985ed19644364adcd0bbbe19be212",
+      "attempt_uuid": "6935a42e5be547fcb4c631efa859a188",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_01",
+      "base_theory_sha256": "cf434b8c86bf02592f0f3580145375652a82b61e116d6a8ade774b6dc9ca6180",
+      "request_sha256": "a432a1e9fcbf2b60f093d583a1305e0fbea5924f29d96e81cd2a107e22e3bf4a",
+      "known_usage": {
+        "input_tokens": 12242,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1623,
+        "scope1_v2_cost_units": 11130.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11130.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5828cd679d3190ee150c454b2f48669ce3a5de6ee32aa8aaffa9b44bea5df3be",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b1707758522bcf525dd2fb5cf0f7af236a776fd8cc8f00b760b0859c71f8ff",
+  "mode": "live",
+  "prompt_tokens": 12242,
+  "uncached_prompt_tokens": 3794,
+  "cached_tokens": 8448,
+  "completion_tokens": 1623,
+  "total_tokens": 13865,
+  "proxy_v1_u_025c_1o": 7529,
+  "proxy_v2_u_010c_4o": 11130,
+  "scope1_v2_cost_units": 11130.8,
+  "wall_ms": 45105.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The magnitude of the dom_1 response grows with u_y at a diminishing rate even as u_x varies in both directions. This matches the shape, but not the sign, of the dom_0 response to v_a. Test donor transfer first. The alternative tests a stronger claim: separate amplitudes and input scales suffice, and the exponential alone accounts for the flattening in both domains, including the dom_0 query near v_a = 2.2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cf434b8c86bf02592f0f3580145375652a82b61e116d6a8ade774b6dc9ca6180",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's saturating response transfers from v_a to u_y with reversed output sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing u_y lowers the response, but an equal increment produces a smaller drop near the upper end of the range.",
+          "regime": "Positive u_y within the observed range, at fixed u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cf434b8c86bf02592f0f3580145375652a82b61e116d6a8ade774b6dc9ca6180",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may follow a single exponential approach to a plateau after rescaling the driver and response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each increment closes the same fraction of the remaining distance to the plateau.",
+          "regime": "Equal positive increments in the rescaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential"
+    },
+    {
+      "base_theory_sha256": "cf434b8c86bf02592f0f3580145375652a82b61e116d6a8ade774b6dc9ca6180",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_rise(k1 * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, u_y drives the approach to a negative plateau without an offset or a contribution from u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below, independently of u_x.",
+          "regime": "u_y approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decrease toward a finite negative limit.",
+          "regime": "u_y above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential"
+    },
+    {
+      "base_theory_sha256": "cf434b8c86bf02592f0f3580145375652a82b61e116d6a8ade774b6dc9ca6180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the shared exponential with a positive amplitude may explain both the original batch and the high-v_a query without the donor's linear correction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps increasing toward a finite plateau rather than turning downward.",
+          "regime": "v_a beyond the historical query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a432a1e9fcbf2b60f093d583a1305e0fbea5924f29d96e81cd2a107e22e3bf4a",
+  "started_at_utc": "2026-12-01T20:58:38.899897+00:00",
+  "ended_at_utc": "2026-12-01T20:59:22.726757+00:00"
+}

@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d5e8691d0ee644ca93a97f66a9c6d26a",
+  "run_id": "cda9e4974d106793",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "781e270b1f0611c8e7ee4b3060d0aa01c78f384f667a8932966bc29cf95f8c4f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cda9e4974d106793_c0003_slfqijrh",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d5e8691d0ee644ca93a97f66a9c6d26a",
+      "attempt_uuid": "ad910687c5d14a9c9264837ce2610241",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "781e270b1f0611c8e7ee4b3060d0aa01c78f384f667a8932966bc29cf95f8c4f",
+      "request_sha256": "6294a4a560ebe6750bf35e7e850ba06fec7d7657eff582af3f5802895fa8590f",
+      "known_usage": {
+        "input_tokens": 12319,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1921,
+        "scope1_v2_cost_units": 12399.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12399.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "51e1b17b1d9c1d2fe7bbebab5060047a4c171070bbca356351a6509ea7e84fd2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12319,
+  "uncached_prompt_tokens": 3871,
+  "cached_tokens": 8448,
+  "completion_tokens": 1921,
+  "total_tokens": 14240,
+  "proxy_v1_u_025c_1o": 7904,
+  "proxy_v2_u_010c_4o": 12399,
+  "scope1_v2_cost_units": 12399.8,
+  "wall_ms": 60780.82,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As r_w increases, the response falls smoothly from \u22120.99 to \u22124.30 despite fluctuations in r_u. Its slope flattens from about \u22126.5 to \u22121.4, suggesting saturation like that in dom_0 but with opposite sign. Direct transfer is the simplest test. The alternative tests a shared exponential shape against both domains, allowing a dom_1 offset because extrapolating the first observed slope back to zero gives a negative response rather than zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "781e270b1f0611c8e7ee4b3060d0aa01c78f384f667a8932966bc29cf95f8c4f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to r_w with a reversed response direction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative, but successive equal increments in r_w have diminishing effects.",
+          "regime": "Increasing r_w beyond the observed range at fixed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "781e270b1f0611c8e7ee4b3060d0aa01c78f384f667a8932966bc29cf95f8c4f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared saturation law needs only a constant fractional rate of approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each step removes the same fraction of the remaining gap to the plateau.",
+          "regime": "Equal positive steps in scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_relax",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    },
+    {
+      "base_theory_sha256": "781e270b1f0611c8e7ee4b3060d0aa01c78f384f667a8932966bc29cf95f8c4f",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_relax(k*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The original dom_0 batch and its higher-driver query may both be explained without the quadratic term in the exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with finite slope A*k, independently of f_1.",
+          "regime": "f_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A with a constant fractional decay rate k for the remaining gap.",
+          "regime": "f_0 at and beyond the historical query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    },
+    {
+      "base_theory_sha256": "781e270b1f0611c8e7ee4b3060d0aa01c78f384f667a8932966bc29cf95f8c4f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_relax(k*r_w)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the same relaxation curve acts on r_w with negative amplitude and a free baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 for all r_u; the low-driver trend predicts a negative c0.",
+          "regime": "r_w approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0+A from above without a reversal.",
+          "regime": "Large positive r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6294a4a560ebe6750bf35e7e850ba06fec7d7657eff582af3f5802895fa8590f",
+  "started_at_utc": "2026-12-01T20:34:37.644787+00:00",
+  "ended_at_utc": "2026-12-01T20:35:35.894064+00:00"
+}

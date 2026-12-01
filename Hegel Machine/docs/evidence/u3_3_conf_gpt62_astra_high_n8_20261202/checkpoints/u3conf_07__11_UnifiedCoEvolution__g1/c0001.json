@@ -1,0 +1,210 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6e45e2948a944a7498767c68ee1310bb",
+  "run_id": "43da472459d9c4a2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_43da472459d9c4a2_c0001_va0u1ipa",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6e45e2948a944a7498767c68ee1310bb",
+      "attempt_uuid": "e203a257ca764931824d3a317370f4aa",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "request_sha256": "25bb37ca0bd1e4085829730a07a98027f59d02da125a0c2809743ff4e50538e7",
+      "known_usage": {
+        "input_tokens": 14171,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1447,
+        "scope1_v2_cost_units": 12355.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12355.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9e4bc077cc25d1f11ff6675280a750948d4c1596be36124f956e1b03f2d515b3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 14171,
+  "uncached_prompt_tokens": 5723,
+  "cached_tokens": 8448,
+  "completion_tokens": 1447,
+  "total_tokens": 15618,
+  "proxy_v1_u_025c_1o": 9282,
+  "proxy_v2_u_010c_4o": 12355,
+  "scope1_v2_cost_units": 12355.8,
+  "wall_ms": 45252.84,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises with n_p and nearly levels off at the upper end despite large variations in n_q. The reported donor RMSE of 0.071768 is just above tolerance, so direct transfer is worth testing but is not established. Output calibration is the simplest fallback: the batches in dom_0 and dom_2 start at nearly the same driver value but have responses of 0.265 and 0.061, respectively. Input scaling and then an input shift test whether the flattening also requires a change in driver calibration, without revising the two validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor transfers directly to dom_2 with n_p as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor must explain the full response curve within RMSE 0.07 without an n_q term.",
+          "regime": "Observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Only the output gain and baseline differ from the reference curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at the same driver value as the reference concept, near 1.42, then decreases.",
+          "regime": "n_p extended beyond 1.19"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific input scale changes the peak location while preserving the reference curve's shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at n_p near 1.42/s; after subtracting c0 and dividing by A, the response follows the reference curve at s*n_p on both sides of that peak.",
+          "regime": "Measurements bracketing the fitted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * n_p + h) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ],
+        "h": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The domain may differ in the origin as well as the scale of its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same input shift that predicts the response at zero, A*c_01(h)+c0, must also predict the peak at n_p near (1.42-h)/s.",
+          "regime": "Near-zero and peak-bracketing n_p measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "25bb37ca0bd1e4085829730a07a98027f59d02da125a0c2809743ff4e50538e7",
+  "started_at_utc": "2026-12-01T20:16:52.711281+00:00",
+  "ended_at_utc": "2026-12-01T20:17:35.511834+00:00"
+}

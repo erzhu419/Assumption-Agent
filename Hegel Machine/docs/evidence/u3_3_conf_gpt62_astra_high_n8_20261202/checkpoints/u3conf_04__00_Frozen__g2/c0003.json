@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "212046c26eca4a4782c0423a470a13a6",
+  "run_id": "0c07b744c57f70a9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0c07b744c57f70a9_c0003_iutpzi7d",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "212046c26eca4a4782c0423a470a13a6",
+      "attempt_uuid": "6f434365842e4c85b9ccaf2533a9920f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+      "request_sha256": "940103459986f9ad03127b2f73c54bdc03e4acd4673bed10c7106ca2382790d0",
+      "known_usage": {
+        "input_tokens": 17505,
+        "cached_input_tokens": 0,
+        "output_tokens": 3320,
+        "scope1_v2_cost_units": 30785.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30785.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "28b940781d263d335bdfc67e62d845e190114de1bc5cdd1ccd87d1bb924e6710",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 17505,
+  "uncached_prompt_tokens": 17505,
+  "cached_tokens": 0,
+  "completion_tokens": 3320,
+  "total_tokens": 20825,
+  "proxy_v1_u_025c_1o": 20825,
+  "proxy_v2_u_010c_4o": 30785,
+  "scope1_v2_cost_units": 30785.0,
+  "wall_ms": 90520.44,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The proposed dom_4 donor match is marginal on the late batch and assigns v_b an amplitude effect. In the earlier dom_0 query, v_b spans about one unit at nearly fixed v_a while y spans less than 0.01. The clearer signal is the rise and subsequent decline along v_a. Fixing the first argument of c_01 to zero retains its exponential rise without importing the donor's amplitude dependence. A negative linear term then permits a smooth peak. The same saturating component can be tested against the unresolved negative-response histories with domain-specific scales, leaving both validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(0,k*v_a)+B*v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ],
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating response to v_a plus a linear decline explains both the early rise and the late turnover without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing v_a raises the response on the low side of the peak and lowers it on the high side. Varying v_b at fixed v_a does not move the peak.",
+          "regime": "On either side of v_a near 2.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "single_driver_history"
+    },
+    {
+      "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_01(0,k*u_y)+B*u_y",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response in dom_1 is driven by u_y, with a saturating component and a separately fitted linear slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is nearly flat in u_y compared with its steep initial descent, and does not change systematically with u_x at fixed u_y.",
+          "regime": "Around u_y = 2, including the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "single_driver_history"
+    },
+    {
+      "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*c_01(0,k*h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the shorter dom_2 range, a negative saturating response to h_0 suffices without a separate tail slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in h_0 produce successively smaller drops in y, independent of h_1.",
+          "regime": "Across the observed positive h_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "single_driver_history"
+    },
+    {
+      "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0+A*c_01(0,k*b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_3 response falls with b_v from a domain-specific baseline; the five rows do not require b_u to modulate its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve approaches a negative baseline as b_v approaches zero and has the same baseline at different b_u values.",
+          "regime": "Below the smallest observed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "single_driver_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "940103459986f9ad03127b2f73c54bdc03e4acd4673bed10c7106ca2382790d0",
+  "started_at_utc": "2026-12-01T20:07:33.440913+00:00",
+  "ended_at_utc": "2026-12-01T20:09:00.394276+00:00"
+}

@@ -1,0 +1,252 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "dd655df13ec64fddb467889f8f89008a",
+  "run_id": "4f7c6a68b7f10e62",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4f7c6a68b7f10e62_c0001_nq91qpj2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dd655df13ec64fddb467889f8f89008a",
+      "attempt_uuid": "5d7fa474a60c45f796769056e683f760",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+      "known_usage": {
+        "input_tokens": 14751,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3436,
+        "scope1_v2_cost_units": 20891.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20891.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e532950d3857603097379bbcfba678c58290beff153bc65513402f812864197c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 14751,
+  "uncached_prompt_tokens": 6303,
+  "cached_tokens": 8448,
+  "completion_tokens": 3436,
+  "total_tokens": 18187,
+  "proxy_v1_u_025c_1o": 11851,
+  "proxy_v2_u_010c_4o": 20891,
+  "scope1_v2_cost_units": 20891.8,
+  "wall_ms": 94141.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, raising u_y from 0.74 to 0.97 near u_x = 0.35 accompanies a response drop of about 0.75, whereas raising it from 0.23 to 1.28 near u_x = 0.87 accompanies a drop of about 2.82. These are not fixed-u_x comparisons, but they motivate testing a driver-dependent slope rather than a constant additive effect. The first candidate tests saturation alone. The grouped alternative uses dom_0 to motivate attenuation: its response rises from 0.26 to 1.66 over p_0 = 0.07 to 0.80, yet the extended observations near 2.2 sit slightly below the historical maximum. Sharing the kernel does not require sharing rates or imposing dom_4's second-feature effect on dom_0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_y modulates the amplitude of a saturating response to u_x. The response at zero u_x is a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses measured at different u_y converge to c0.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "The slope with respect to u_y is negative and approaches a constant rather than growing indefinitely.",
+          "regime": "Increasing positive u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise followed by slower attenuation can describe both a leveling response and a broad maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With positive onset and attenuation rates the kernel has one maximum; with zero attenuation it rises monotonically to a plateau.",
+          "regime": "Both inputs proportional to the same nonnegative driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k1 * p_0, k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response is driven by p_0 alone; attenuation allows the extended-range query to lie below the earlier peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls toward zero at small p_0 and is insensitive to p_1 at fixed p_0.",
+          "regime": "Independent variation of p_0 and p_1"
+        },
+        {
+          "expected_behavior": "The response is gently declining rather than continuing its initial rise.",
+          "regime": "p_0 near 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * c_attenuated_rise(k1 * u_x, k2 * u_x)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same kernel can govern the dom_4 response with domain-specific rates and an amplitude that varies linearly with u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output is affine in u_y, and the magnitude of its slope initially increases with u_x.",
+          "regime": "Sweeps of u_y at several small positive u_x values"
+        },
+        {
+          "expected_behavior": "If the fitted attenuation is positive, the separation between responses at two fixed u_y values eventually shrinks instead of remaining at a plateau.",
+          "regime": "Beyond the maximum of the fitted kernel"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+  "started_at_utc": "2026-12-01T20:31:35.686202+00:00",
+  "ended_at_utc": "2026-12-01T20:33:06.071747+00:00"
+}

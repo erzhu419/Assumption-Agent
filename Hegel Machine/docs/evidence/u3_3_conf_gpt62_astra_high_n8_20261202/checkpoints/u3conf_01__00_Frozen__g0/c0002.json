@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ef3b931259ad46cc9892e27d84cbfe24",
+  "run_id": "b18f2f41e86b9585",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b18f2f41e86b9585_c0002_3hq2ywn0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ef3b931259ad46cc9892e27d84cbfe24",
+      "attempt_uuid": "9e862c54378a40718ea07de65e217b23",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11212,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2720,
+        "scope1_v2_cost_units": 14488.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14488.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4e53a029517a2c4821bddd343daee7130612a16c1b510aaf8bda074d770e69f0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11212,
+  "uncached_prompt_tokens": 2764,
+  "cached_tokens": 8448,
+  "completion_tokens": 2720,
+  "total_tokens": 13932,
+  "proxy_v1_u_025c_1o": 7596,
+  "proxy_v2_u_010c_4o": 14488,
+  "scope1_v2_cost_units": 14488.8,
+  "wall_ms": 81992.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises to 1.947 at n_p = 1.152, but the three historical query values fall from 1.681 to 1.655 as n_p increases from 2.156 to 2.230. A monotone saturation law misses that reversal. The smallest-driver rows extrapolate close to zero, and neither batch shows a clear dependence on n_q. The candidates therefore test smooth, single-driver turnover laws first; their distinct large-driver predictions can be tested with a further sweep.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))-B*n_p",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain opposed by a linear loss can produce both the initial rise and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and its slope decreases continuously through a single maximum.",
+          "regime": "Increasing n_p from zero through the turnover"
+        },
+        {
+          "expected_behavior": "The declining slope approaches a negative constant.",
+          "regime": "n_p well beyond the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation of a saturating response produces a smooth peak without requiring a negative large-driver response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches one maximum before declining toward the active-query values.",
+          "regime": "Between the rising batch and the largest n_p measurements"
+        },
+        {
+          "expected_behavior": "The response approaches zero from above with an exponential tail.",
+          "regime": "Large positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))/(1+k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain divided by a growing attenuation factor offers a competing explanation with slower decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling n_p approximately halves the response once the gain has saturated and k2*n_p is much larger than one.",
+          "regime": "Far beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponentially attenuated response may sit on a constant baseline rather than vanish at zero driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach the same fitted baseline, independently of n_q.",
+          "regime": "Near zero and at very large n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T20:52:19.074386+00:00",
+  "ended_at_utc": "2026-12-01T20:53:37.219450+00:00"
+}

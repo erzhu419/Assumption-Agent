@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "112a603b5c8a4fea81ec1a03e7bf2ba5",
+  "run_id": "ccff57cdbf14c88d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "a5786f57b5d74b65960e99f3f8f4665487cc96d61f2be6c85a5c05c825fcfab6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ccff57cdbf14c88d_c0002_2jc5e_wm",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "112a603b5c8a4fea81ec1a03e7bf2ba5",
+      "attempt_uuid": "8ac8cd270c4542ef925dd76652f42165",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_08",
+      "base_theory_sha256": "a5786f57b5d74b65960e99f3f8f4665487cc96d61f2be6c85a5c05c825fcfab6",
+      "request_sha256": "bdf8a42894aafa7c3f2453bfb8ea346f600a58572a4c0f8d4431f7002bda622c",
+      "known_usage": {
+        "input_tokens": 19074,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1757,
+        "scope1_v2_cost_units": 18498.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18498.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7ad981207cf98760a2a7c1028ea4d7e10681bed16e87f3feb66e851452efaa90",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a6c553ca5fac2054de416fe7515881e16e439cee111a4aa5492a6b1b80fe5b42",
+  "mode": "live",
+  "prompt_tokens": 19074,
+  "uncached_prompt_tokens": 10626,
+  "cached_tokens": 8448,
+  "completion_tokens": 1757,
+  "total_tokens": 20831,
+  "proxy_v1_u_025c_1o": 14495,
+  "proxy_v2_u_010c_4o": 18498,
+  "scope1_v2_cost_units": 18498.8,
+  "wall_ms": 52526.16,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test the existing donor first: its reported affine-match RMSE is 0.050235, below the dom_7 tolerance of 0.06. That match is not decisive: y/v_a stays between 4.11 and 4.18 across the five rows. The alternative uses dom_0, where the longer n_p sweep shows both a rise from near zero and a declining, approximately exponential tail. It tests the same driver-only shape in dom_7 without assuming that the narrow sweep identifies either rate. Varying v_b at fixed v_a distinguishes this alternative from the modulated donor.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a5786f57b5d74b65960e99f3f8f4665487cc96d61f2be6c85a5c05c825fcfab6",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_2"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_6 mechanism is a candidate explanation for dom_7 after affine adaptation; the five rows do not establish which feature drives the transient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns over when the mapped driver is extended far enough. The mapped attenuator changes the response amplitude but not the driver value at turnover.",
+          "regime": "Sweep each dom_7 feature independently while holding the other fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a5786f57b5d74b65960e99f3f8f4665487cc96d61f2be6c85a5c05c825fcfab6",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay can describe both an almost proportional response near zero and a response with a peak and a declining tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, has one maximum, and approaches zero with an exponential tail.",
+          "regime": "Both inputs are positive multiples of a single driver swept upward from zero, with positive output scale."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "driver_pulse"
+    },
+    {
+      "base_theory_sha256": "a5786f57b5d74b65960e99f3f8f4665487cc96d61f2be6c85a5c05c825fcfab6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_transient(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, n_p alone governs the rise and decay across the original, extended-range, and intervention batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing n_q at fixed n_p leaves the mean response unchanged, including on the declining tail.",
+          "regime": "Vary n_q independently at matched n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_pulse"
+    },
+    {
+      "base_theory_sha256": "a5786f57b5d74b65960e99f3f8f4665487cc96d61f2be6c85a5c05c825fcfab6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*c_transient(k1*v_a,k2*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_7, the nearly constant ratio y/v_a may be the initial slope of the same transient, without modulation by v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response is independent of v_b at fixed v_a. As v_a increases, y/v_a decreases even before the response reaches its peak.",
+          "regime": "Extend positive v_a beyond its observed range and repeat the sweep at different v_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bdf8a42894aafa7c3f2453bfb8ea346f600a58572a4c0f8d4431f7002bda622c",
+  "started_at_utc": "2026-12-01T20:28:52.292876+00:00",
+  "ended_at_utc": "2026-12-01T20:29:43.558247+00:00"
+}

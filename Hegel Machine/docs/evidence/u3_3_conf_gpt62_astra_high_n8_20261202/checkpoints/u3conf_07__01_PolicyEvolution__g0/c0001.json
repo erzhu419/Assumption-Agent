@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "89ed6c3d3ee64b969aca62d1fe8a30fc",
+  "run_id": "cc6ec1a01441cccd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cc6ec1a01441cccd_c0001_w_ykrfsf",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "89ed6c3d3ee64b969aca62d1fe8a30fc",
+      "attempt_uuid": "7ad77b67bbc54dcd865751312344d5a8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+      "known_usage": {
+        "input_tokens": 10856,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2729,
+        "scope1_v2_cost_units": 14168.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14168.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f25bf33f8909f779fe449c055d4809e3fda7b20495b5130b6fed7ceab9c0bc15",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 10856,
+  "uncached_prompt_tokens": 2408,
+  "cached_tokens": 8448,
+  "completion_tokens": 2729,
+  "total_tokens": 13585,
+  "proxy_v1_u_025c_1o": 7249,
+  "proxy_v2_u_010c_4o": 14168,
+  "scope1_v2_cost_units": 14168.8,
+  "wall_ms": 83432.23,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.67, a change in r_w from -0.10 to 0.12 accompanies only a 0.005 change in response. Across the batch, the response rises smoothly with r_u but with diminishing slope. This favors testing one-driver saturation laws before adding r_w. Neither the baseline nor the plateau was directly measured, so near-zero measurements and equal driver increments beyond the observed range would distinguish the candidates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response closes a constant fraction of its remaining gap to a plateau per unit increase in r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments form a decreasing geometric sequence.",
+          "regime": "Equally spaced positive r_u values at fixed r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k * log1p(r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to log1p(r_u) can explain the curvature without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A with a gap asymptotically proportional to (1 + r_u)**(-2*k), rather than an exponential in r_u.",
+          "regime": "Large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * r_u)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation may start from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 independently of r_w.",
+          "regime": "r_u approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k * log1p(s * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ],
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The scale of r_u inside the logarithm may need to be fitted independently of the saturation parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A*k*s and the ratio of initial curvature to initial slope is -s.",
+          "regime": "Densely sampled r_u near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+  "started_at_utc": "2026-12-01T21:06:49.384298+00:00",
+  "ended_at_utc": "2026-12-01T21:08:10.156441+00:00"
+}

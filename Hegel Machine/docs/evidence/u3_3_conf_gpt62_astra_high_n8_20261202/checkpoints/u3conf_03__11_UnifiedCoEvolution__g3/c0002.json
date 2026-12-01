@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "55f9d6b728034969adcfdc19873aa711",
+  "run_id": "c300354c1ec3baf9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c300354c1ec3baf9_c0002_9cs8gq_q",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "55f9d6b728034969adcfdc19873aa711",
+      "attempt_uuid": "77c53558569f420f87bb5a691636ff54",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+      "request_sha256": "5aa8d2f901977fb96b127a241bf6064b412a4f765b69a813fed46be9510975c4",
+      "known_usage": {
+        "input_tokens": 19618,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1614,
+        "scope1_v2_cost_units": 18470.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18470.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fc653ef163ef064a14df375184c30377fbb9d7ffbd2640e79b7acc3040e0711b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 19618,
+  "uncached_prompt_tokens": 11170,
+  "cached_tokens": 8448,
+  "completion_tokens": 1614,
+  "total_tokens": 21232,
+  "proxy_v1_u_025c_1o": 14896,
+  "proxy_v2_u_010c_4o": 18470,
+  "scope1_v2_cost_units": 18470.8,
+  "wall_ms": 48379.66,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The active query anchors a positive baseline near n_p = 0. At n_p near 4, the high-n_q response is much closer to that baseline than the low-n_q response. Across both batches, dividing the baseline excursion by c_01(n_p) suggests attenuation with diminishing returns as n_q increases, rather than the affine modulation used by c_02. The second candidate tests whether the driver scale also needs recalibration without changing any validated domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 - A * c_01(n_p) / (1 + k2 * n_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, c_01 describes a downward excursion from a common baseline. Increasing n_q attenuates its amplitude reciprocally.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of n_q.",
+          "regime": "n_p approaches zero"
+        },
+        {
+          "expected_behavior": "The reciprocal excursion 1/(c0 - y) is affine in n_q, so equal increases in n_q produce progressively smaller increases in y.",
+          "regime": "Fixed positive n_p, increasing n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 - A * c_01(k1 * n_p) / (1 + k2 * n_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The reciprocal attenuation law holds with a domain-specific scale for n_p, common to all n_q levels.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The minimum occurs at the same n_p for every n_q, with its location set by the peak of c_01 divided by k1.",
+          "regime": "Sweep n_p at several fixed n_q levels"
+        },
+        {
+          "expected_behavior": "The ratio of the two excursions from c0 is independent of n_p, including beyond the minimum.",
+          "regime": "Compare two n_q levels at matched positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5aa8d2f901977fb96b127a241bf6064b412a4f765b69a813fed46be9510975c4",
+  "started_at_utc": "2026-12-01T20:11:14.539337+00:00",
+  "ended_at_utc": "2026-12-01T20:12:00.515189+00:00"
+}

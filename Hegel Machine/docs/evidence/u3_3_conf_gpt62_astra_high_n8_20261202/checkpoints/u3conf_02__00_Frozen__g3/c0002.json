@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e488b87cca9347768b33c810b5019766",
+  "run_id": "d77c217ecc18447c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "7f0b96a64e6827ed5d46790ff9fbe5d03e49f5c115777ebf4e8336c8232a3967",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d77c217ecc18447c_c0002_0k6xnr53",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e488b87cca9347768b33c810b5019766",
+      "attempt_uuid": "dc62759ebeeb44e3be3569e02b8d53bf",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_08",
+      "base_theory_sha256": "7f0b96a64e6827ed5d46790ff9fbe5d03e49f5c115777ebf4e8336c8232a3967",
+      "request_sha256": "2f8fb82a039741499f1c70e6ec5b1d22430d5c6a945f937537a3e50aa6f4bcae",
+      "known_usage": {
+        "input_tokens": 18442,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1319,
+        "scope1_v2_cost_units": 16114.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16114.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bacc88d52d0dee3ebc77afc09c3cc220457a109f654a89eed41114db646ae250",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48442d626f3ad7f37c159210434b5d145be7aee87cdf8f0738994c2930133c41",
+  "mode": "live",
+  "prompt_tokens": 18442,
+  "uncached_prompt_tokens": 9994,
+  "cached_tokens": 8448,
+  "completion_tokens": 1319,
+  "total_tokens": 19761,
+  "proxy_v1_u_025c_1o": 13425,
+  "proxy_v2_u_010c_4o": 16114,
+  "scope1_v2_cost_units": 16114.8,
+  "wall_ms": 35013.77,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all five dom_7 rows, y/p_0 stays between 5.35 and 5.43 despite variation in p_1. That supports a through-origin line but does not distinguish it from the initial slope of a saturating law. The donor test and the independent line make different predictions at higher drive. The optional paired repair addresses dom_0 without imposing its turnover on dom_7: dom_0 rises from near zero, peaks near f_0 = 3, then falls through f_0 = 5.95. A saturating term plus a linear trend can explain both sides of that peak without a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7f0b96a64e6827ed5d46790ff9fbe5d03e49f5c115777ebf4e8336c8232a3967",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_2"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_7 samples the low-drive regime of the dom_6 law, with p_0 as the driver and p_1 as the attenuator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response bends toward a plateau as p_0 increases. If attenuation transfers, the plateau is lower at larger p_1.",
+          "regime": "Extend p_0 above its observed range at two fixed nonnegative values of p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7f0b96a64e6827ed5d46790ff9fbe5d03e49f5c115777ebf4e8336c8232a3967",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_7 the response is proportional to p_0, with no offset or p_1 dependence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling p_0 doubles the response; changing p_1 at fixed p_0 leaves it unchanged.",
+          "regime": "Cross two positive drive levels with two p_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7f0b96a64e6827ed5d46790ff9fbe5d03e49f5c115777ebf4e8336c8232a3967",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the one-slope dom_7 explanation while testing a separate repair of the four unresolved dom_0 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response passes through zero with the same slope at both p_1 settings.",
+          "regime": "Sweep p_0 down to zero at fixed low and high p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "repair_0_and_7"
+    },
+    {
+      "base_theory_sha256": "7f0b96a64e6827ed5d46790ff9fbe5d03e49f5c115777ebf4e8336c8232a3967",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*f_0))+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 a saturating rise competes with a negative linear trend, accounting for both the initial increase and the shallow decline beyond the maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope crosses zero once near f_0 = 3 and approaches a constant negative value at higher drive, independent of f_1.",
+          "regime": "Sweep f_0 from below the observed maximum to the upper end of its measured range at fixed f_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "repair_0_and_7"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2f8fb82a039741499f1c70e6ec5b1d22430d5c6a945f937537a3e50aa6f4bcae",
+  "started_at_utc": "2026-12-01T20:44:47.600169+00:00",
+  "ended_at_utc": "2026-12-01T20:45:21.336063+00:00"
+}

@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9335b605159f4e5a997bc65b627dc050",
+  "run_id": "d1b73ea5184e6980",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "053e8eb0366fb5aa0f757f29335a8c10dab9fa9b71df0045923b7a673a5dd942",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d1b73ea5184e6980_c0003_1le53yg0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9335b605159f4e5a997bc65b627dc050",
+      "attempt_uuid": "a44ebe81f9aa4a24a7459bce80223f51",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "053e8eb0366fb5aa0f757f29335a8c10dab9fa9b71df0045923b7a673a5dd942",
+      "request_sha256": "2a0aea346a4d574ebbc206daf054dc5666beedee594dc3e50863c8c7e8d22f33",
+      "known_usage": {
+        "input_tokens": 18985,
+        "cached_input_tokens": 18432,
+        "output_tokens": 911,
+        "scope1_v2_cost_units": 6040.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6040.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "019bdc748f0286d593b499b218ce0c93edef325040f434d7ba4784392070af2f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 18985,
+  "uncached_prompt_tokens": 553,
+  "cached_tokens": 18432,
+  "completion_tokens": 911,
+  "total_tokens": 19896,
+  "proxy_v1_u_025c_1o": 6072,
+  "proxy_v2_u_010c_4o": 6040,
+  "scope1_v2_cost_units": 6040.2,
+  "wall_ms": 50485.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As c_1 rises from 0.88 to 1.05, c_2 falls from 2.0 to 1.1 and y falls from 7.64 to 6.17. This reversal motivates testing the dom_4 gain modulation rather than a rising curve in c_1 alone. Direct transfer is the simplest test; the alternatives retain c_01 but fit dom_5 scales independently. No row measures c_1 = 0, so a measurement there would distinguish a zero baseline from a fitted offset without confounding it with gain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "053e8eb0366fb5aa0f757f29335a8c10dab9fa9b71df0045923b7a673a5dd942",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_44"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers to dom_5 with c_1 in the role of v_a and c_2 in the role of v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in c_2 produce equal increments in y at fixed c_1. Those increments are larger at c_1 = 0.88 than at c_1 = 0.10.",
+          "regime": "Vary c_2 at two fixed c_1 values in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "053e8eb0366fb5aa0f757f29335a8c10dab9fa9b71df0045923b7a673a5dd942",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * c_2) * c_01(s * c_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_5 response follows c_01 in c_1, with a gain affine in c_2 and no baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both responses approach zero, even though their initial slopes differ.",
+          "regime": "Take c_1 toward zero at two distinct fixed values of c_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "053e8eb0366fb5aa0f757f29335a8c10dab9fa9b71df0045923b7a673a5dd942",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * c_2) * c_01(s * c_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_5 response has a common baseline plus a c_2-dependent multiple of the c_01 curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response equals c0 at every c_2; the offset fitted to the six positive-c_1 rows predicts that common value.",
+          "regime": "Set c_1 to zero and vary c_2."
+        },
+        {
+          "expected_behavior": "Changing c_0 alone does not change the mean response.",
+          "regime": "Hold c_1 and c_2 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2a0aea346a4d574ebbc206daf054dc5666beedee594dc3e50863c8c7e8d22f33",
+  "started_at_utc": "2026-12-01T20:19:43.499287+00:00",
+  "ended_at_utc": "2026-12-01T20:20:32.743700+00:00"
+}

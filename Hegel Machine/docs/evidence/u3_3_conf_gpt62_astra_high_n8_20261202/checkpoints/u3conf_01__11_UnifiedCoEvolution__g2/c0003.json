@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "2ff531f97682433197113e389a669b8c",
+  "run_id": "a198285b8382252f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "35074d23a349c89a31f5bd5b4b540eef0931d9e406fb65422544f9673a4c126c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a198285b8382252f_c0003_lfpsxw44",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2ff531f97682433197113e389a669b8c",
+      "attempt_uuid": "9d781a14cf5e410a850b41e8549a9c13",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "35074d23a349c89a31f5bd5b4b540eef0931d9e406fb65422544f9673a4c126c",
+      "request_sha256": "331514592746627233c5c2a46d3b9868bfbece22a099796e0948a9a77e3d2be6",
+      "known_usage": {
+        "input_tokens": 18511,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1491,
+        "scope1_v2_cost_units": 16871.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16871.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "60066da29aed0703213d8f93c48c36a3940c73219d5651211d5b6f710114dcfc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18511,
+  "uncached_prompt_tokens": 10063,
+  "cached_tokens": 8448,
+  "completion_tokens": 1491,
+  "total_tokens": 20002,
+  "proxy_v1_u_025c_1o": 13666,
+  "proxy_v2_u_010c_4o": 16871,
+  "scope1_v2_cost_units": 16871.8,
+  "wall_ms": 42183.06,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As u_y increases from 0.35 to 0.62, the output becomes less negative while u_z falls from 1.8 to 0.6. The same reversal occurs from u_y = 0.88 to 1.05 as u_z falls again. This favors testing dom_4\u2019s gain-modulated response before introducing a new law. The six rows do not establish identical calibration or determine the zero-driver baseline. Measurements near u_y = 0 at two u_z levels would distinguish a common offset from a gain effect without revising the historical fits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "35074d23a349c89a31f5bd5b4b540eef0931d9e406fb65422544f9673a4c126c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_49"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 can share the dom_4 mechanism, with u_y in the p_0 driver role and u_z in the p_1 gain role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing u_z makes the output more negative along a straight line; varying u_x alone does not change it.",
+          "regime": "Fixed positive u_y, with u_z varied across its observed range"
+        },
+        {
+          "expected_behavior": "Both curves reach their minimum at the same u_y; changing the gain changes the depth, not the location, of the minimum.",
+          "regime": "Sweep u_y through the turnover at two fixed observed u_z values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "35074d23a349c89a31f5bd5b4b540eef0931d9e406fb65422544f9673a4c126c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * c_01(k1 * u_y)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 has a locally calibrated affine gain on c_01 and no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All curves approach zero, and the output difference between any two fixed u_z levels vanishes in proportion to u_y.",
+          "regime": "u_y approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "35074d23a349c89a31f5bd5b4b540eef0931d9e406fb65422544f9673a4c126c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * c_01(k1 * u_y) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 retains the dom_4 response shape and affine gain but has its own calibration, including a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Outputs at different u_z converge to the same fitted c0 rather than retaining a gain-dependent separation.",
+          "regime": "u_y approaches zero from above"
+        },
+        {
+          "expected_behavior": "The output returns toward c0 from below, and the separation between gain levels shrinks.",
+          "regime": "Increase u_y beyond the fitted minimum at fixed observed u_z levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "331514592746627233c5c2a46d3b9868bfbece22a099796e0948a9a77e3d2be6",
+  "started_at_utc": "2026-12-01T20:38:05.701147+00:00",
+  "ended_at_utc": "2026-12-01T20:38:45.377366+00:00"
+}

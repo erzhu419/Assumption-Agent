@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9ec080fd43a241239e43c5cf252c13da",
+  "run_id": "204793139badeeaf",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_204793139badeeaf_c0002_mt33_o34",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9ec080fd43a241239e43c5cf252c13da",
+      "attempt_uuid": "731fddaa21a74c0884cbfa509b773311",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "09865ee0dcbbcb9c6ebc3a742ea327c21b94643ea690fd8ad5bc1567f509746d",
+      "known_usage": {
+        "input_tokens": 11199,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1899,
+        "scope1_v2_cost_units": 11191.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11191.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1f274ccb39d6edef1194c8a74b57f5af9c3c0977fa6424a053706de8d24365cc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d47d33d9d441d041694970414bf1d21f20f48e831c90c86a984ff6457fc0a02d",
+  "mode": "live",
+  "prompt_tokens": 11199,
+  "uncached_prompt_tokens": 2751,
+  "cached_tokens": 8448,
+  "completion_tokens": 1899,
+  "total_tokens": 13098,
+  "proxy_v1_u_025c_1o": 6762,
+  "proxy_v2_u_010c_4o": 11191,
+  "scope1_v2_cost_units": 11191.8,
+  "wall_ms": 59644.26,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises by about 0.22 between v_a = 0.06 and 0.13, but by only 0.008 between 2.18 and 2.26 despite substantial variation in v_b. A single saturating curve in v_a therefore merits testing across both batches. The low-input values are consistent with a zero baseline, but no observation measures it directly. The query points constrain the late slope more directly than the plateau height, motivating the linear-trend alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response approaches a plateau exponentially as v_a increases, with zero response at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k, independent of v_b.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap between the response and A shrinks by the same fraction for each equal increment in v_a.",
+          "regime": "Increasing v_a through and beyond the query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k*v_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential approach to a plateau may start from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0 at v_a = 0 and approaches c0+A at large v_a.",
+          "regime": "Measurements at the origin and far above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*v_a))+B*v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating component plus a linear trend can account for a smaller slope at the query points without requiring a separate regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B rather than necessarily approaching zero; a negative fitted B predicts an eventual maximum followed by decline.",
+          "regime": "v_a well above the query range at fixed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "09865ee0dcbbcb9c6ebc3a742ea327c21b94643ea690fd8ad5bc1567f509746d",
+  "started_at_utc": "2026-12-01T20:24:20.769080+00:00",
+  "ended_at_utc": "2026-12-01T20:25:17.958985+00:00"
+}

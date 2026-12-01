@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0907e2b4058048cdaeb52b8d3ee72196",
+  "run_id": "6046bd97bd5ade5a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6046bd97bd5ade5a_c0001_zpv0msde",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0907e2b4058048cdaeb52b8d3ee72196",
+      "attempt_uuid": "33bf750f1ddc4e96a76a6607377c1e4c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+      "request_sha256": "0c309122d53d3074569752bbe5e6409e0582fb086a85f2d72d1b4193618fa117",
+      "known_usage": {
+        "input_tokens": 16346,
+        "cached_input_tokens": 0,
+        "output_tokens": 2682,
+        "scope1_v2_cost_units": 27074.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27074.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d23b4c08675edec5448884e371ad864b18262c74be3ef048b3d697453938b25f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16346,
+  "uncached_prompt_tokens": 16346,
+  "cached_tokens": 0,
+  "completion_tokens": 2682,
+  "total_tokens": 19028,
+  "proxy_v1_u_025c_1o": 19028,
+  "proxy_v2_u_010c_4o": 27074,
+  "scope1_v2_cost_units": 27074.0,
+  "wall_ms": 67399.56,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.92, y rises from 3.50 to 4.82 as r_w rises from 0.15 to 0.71, although r_u changes by less than 0.008. A one-input donor would miss this contrast. The proposed law retains the validated c_01 shape but lets r_w control its amplitude. Measurements near zero would distinguish a vanishing response from a shared nonzero baseline. The grouped candidate expresses the baseline model as a reusable operator without revising any historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(s * r_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w changes the amplitude of the established response to r_u, with no additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed r_w.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments of r_w produce equal increments of y.",
+          "regime": "Fixed positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(s * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The r_w-dependent gain acts on the c_01 response above a common baseline, not on the baseline itself.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different r_w converge to the same intercept c0, which need not be zero.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The peak occurs at the same r_u for all positive gains; changing r_w alters peak height but not peak location.",
+          "regime": "Sweep r_u through the turnover at several fixed r_w values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input response can apply a fractional gain to c_01 without changing its shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The operator reduces exactly to c_01 on the first input.",
+          "regime": "Zero fractional gain input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_response",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "gain_response"
+    },
+    {
+      "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_gain_response(s * r_u, k * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_u supplies the response coordinate and r_w supplies the fractional gain above baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of baseline-subtracted outputs at the two r_w settings is independent of r_u.",
+          "regime": "Paired r_u sweeps at two fixed positive r_w values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0c309122d53d3074569752bbe5e6409e0582fb086a85f2d72d1b4193618fa117",
+  "started_at_utc": "2026-12-01T20:06:27.224823+00:00",
+  "ended_at_utc": "2026-12-01T20:07:32.179107+00:00"
+}

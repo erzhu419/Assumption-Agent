@@ -1,0 +1,202 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7b4cc0ff250f4cc58c5669cf6de4ab71",
+  "run_id": "f17660e2095d77a8",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f17660e2095d77a8_c0002_i8nt56lg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7b4cc0ff250f4cc58c5669cf6de4ab71",
+      "attempt_uuid": "d4ff340653f045ad99448f6813ac3430",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9493158483017f3f7ec3b2b43fa2819a22ea721418b9b7992f1e4f40ef962c13",
+      "known_usage": {
+        "input_tokens": 11205,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2178,
+        "scope1_v2_cost_units": 12313.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12313.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f79248f394df5fbf6555131d302d721f26316b40765ac12c9e0a836a5d43e474",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ddc8b8bc310400523ece1a546c3354968e41459d079423acc9ec5475f880178",
+  "mode": "live",
+  "prompt_tokens": 11205,
+  "uncached_prompt_tokens": 2757,
+  "cached_tokens": 8448,
+  "completion_tokens": 2178,
+  "total_tokens": 13383,
+  "proxy_v1_u_025c_1o": 7047,
+  "proxy_v2_u_010c_4o": 12313,
+  "scope1_v2_cost_units": 12313.8,
+  "wall_ms": 67559.64,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response flattens near 1.93 at b_u = 1.20, then falls from 1.699 to 1.672 as b_u increases from 2.24 to 2.32 in the query. A monotone plateau misses that decline. The low-b_u rows are consistent with a zero intercept, and the query response remains ordered by b_u despite nonmonotone variation in b_v. The candidates therefore test a single smooth rise and fall without an offset or a regime boundary; measurements farther along the declining branch would distinguish their tails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*b_u))*exp(-q*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ],
+        "q": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation followed by gradual exponential attenuation produces a smooth peak in b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately in proportion to b_u from zero.",
+          "regime": "Small positive b_u"
+        },
+        {
+          "expected_behavior": "The response declines through the three query values and continues to fall with increasing b_u, regardless of b_v.",
+          "regime": "b_u at and beyond 2.24"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*b_u))/(1+q*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ],
+        "q": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response divided by a linearly increasing attenuation factor can also explain the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling b_u eventually halves the response, rather than reducing it exponentially.",
+          "regime": "Large positive b_u beyond saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*b_u))/(1+q*b_u**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ],
+        "q": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, attenuation may begin quadratically in b_u, leaving the initial curvature to the saturating term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling b_u eventually reduces the response by a factor of four.",
+          "regime": "Large positive b_u beyond saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9493158483017f3f7ec3b2b43fa2819a22ea721418b9b7992f1e4f40ef962c13",
+  "started_at_utc": "2026-12-01T20:54:51.112768+00:00",
+  "ended_at_utc": "2026-12-01T20:55:56.041133+00:00"
+}

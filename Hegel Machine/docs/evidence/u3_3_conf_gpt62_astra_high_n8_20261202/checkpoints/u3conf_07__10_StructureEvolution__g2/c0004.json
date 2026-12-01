@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "a255f73d93c44c3b9dead9b66f5febe6",
+  "run_id": "ece759eab2de6b46",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ece759eab2de6b46_c0004_eo0hds67",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a255f73d93c44c3b9dead9b66f5febe6",
+      "attempt_uuid": "16524278b3884558b9bb7dfe6fd5b45a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "request_sha256": "a7f7747802146633a732f46cd1f8e6c9a29d626138803eb1fe3f8bcd94c44117",
+      "known_usage": {
+        "input_tokens": 18882,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1977,
+        "scope1_v2_cost_units": 19186.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19186.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e66621c87b661e37e4a8c08d08b7b778416e20514344a95e018a342dd56f0030",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 18882,
+  "uncached_prompt_tokens": 10434,
+  "cached_tokens": 8448,
+  "completion_tokens": 1977,
+  "total_tokens": 20859,
+  "proxy_v1_u_025c_1o": 14523,
+  "proxy_v2_u_010c_4o": 19186,
+  "scope1_v2_cost_units": 19186.8,
+  "wall_ms": 54870.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 query nearly holds g_b fixed: at 2.142 and 2.171, raising g_c from 2.03 to 3.52 accompanies a rise in y from 7.22 to 10.30. This supports testing the amplitude modifier already used in dom_4 rather than a pulse in g_b alone. Direct transfer is the simplest test. The alternative shares the gain-modulated pulse while allowing separate calibrations; it reparameterizes the dom_4 expression without changing c_01 or its other callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_43"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_5 can reuse the dom_4 law, with g_b as the pulse driver and g_c as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The increase in y per unit of g_c is similar at these two driver values, despite the different values of g_a.",
+          "regime": "Compare the query rows at g_b near 2.14 and 2.17."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent the common structure as a pulse whose amplitude, but not peak location, changes with a second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between their responses is proportional to c_01 of the scaled driver and vanishes at zero driver.",
+          "regime": "Sweep the driver at two fixed modifier levels within one domain."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_gain"
+    },
+    {
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_43"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_gain_pulse(k1 * s_0, k2 * s_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared concept preserves the existing dom_4 law: A is its pulse gain at s_1 = 0, and A*k2 is the change in gain per unit of s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of s_1 produce equal increments in y, with slope A*k2*c_01(k1*s_0).",
+          "regime": "Vary s_1 at fixed s_0, including s_0 near 2.2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_gain"
+    },
+    {
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_gain_pulse(k1 * g_b, k2 * g_c) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, g_c changes the gain of a pulse driven by g_b. The domain has its own baseline and scales; the law does not require g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, y increases linearly with g_c. Its slope is A*k2*c_01(k1*g_b), independent of g_a.",
+          "regime": "Vary g_c with g_b near 2.15, as in the query batch."
+        },
+        {
+          "expected_behavior": "Responses at different fixed g_c values converge to the same baseline c0.",
+          "regime": "Reduce g_b toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a7f7747802146633a732f46cd1f8e6c9a29d626138803eb1fe3f8bcd94c44117",
+  "started_at_utc": "2026-12-01T20:54:49.616829+00:00",
+  "ended_at_utc": "2026-12-01T20:55:41.856331+00:00"
+}

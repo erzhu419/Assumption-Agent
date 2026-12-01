@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "95c1fa47ebb9444faaaf4b1a0fbc24b4",
+  "run_id": "0dea8cef1a9d78eb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "bf5c448c48477387e6a359a8d892ed867569ff008916054f14d41192d33ddb62",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0dea8cef1a9d78eb_c0002_d3zo6it4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "95c1fa47ebb9444faaaf4b1a0fbc24b4",
+      "attempt_uuid": "a046e0fde7704a5486aebd335b99ba3e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "bf5c448c48477387e6a359a8d892ed867569ff008916054f14d41192d33ddb62",
+      "request_sha256": "4272b8870f48be4121eae4f5bb901b90553fc59f157eded4ac791d832a05fdbb",
+      "known_usage": {
+        "input_tokens": 14186,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1471,
+        "scope1_v2_cost_units": 12466.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12466.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c3f60061ff4240470bf6247fb51d9bc72d1c8dd9b37ad20a6a79e3770b3a8494",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 14186,
+  "uncached_prompt_tokens": 5738,
+  "cached_tokens": 8448,
+  "completion_tokens": 1471,
+  "total_tokens": 15657,
+  "proxy_v1_u_025c_1o": 9321,
+  "proxy_v2_u_010c_4o": 12466,
+  "scope1_v2_cost_units": 12466.8,
+  "wall_ms": 42424.47,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response peaks near d_m = 1.05 and falls to 2.16 at 2.21, supporting reuse of c_01. Direct transfer is the simplest test, but its diagnostic RMSE of 0.0764 exceeds the 0.07 tolerance. The response of 0.444 at d_m = 0.02 motivates a baseline, while the peak location motivates rescaling the driver. A driver shift is a further test if those adaptations do not suffice. Neither adaptation requires changing the validated historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bf5c448c48477387e6a359a8d892ed867569ff008916054f14d41192d33ddb62",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_19"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor transfers directly with d_m as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve must reproduce the low response at 0.02 and the declining responses above 2 within the query batch tolerance.",
+          "regime": "dom_2 active-query endpoints"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bf5c448c48477387e6a359a8d892ed867569ff008916054f14d41192d33ddb62",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established rise-and-decay law applies to d_m with a domain-specific driver scale, amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "d_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "After a single maximum near d_m = 1, the response falls, with the value at 2.21 below that at 2.06 regardless of d_n.",
+          "regime": "Peak and upper query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bf5c448c48477387e6a359a8d892ed867569ff008916054f14d41192d33ddb62",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m + h) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ],
+        "h": [
+          -1.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additional displacement of the driver origin may be needed to align the early rise and the post-peak decline with the same concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One fixed displacement must account for the near-zero response and the peak position without a separate correction to the tail.",
+          "regime": "Full dom_2 driver range, including both query extremes"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4272b8870f48be4121eae4f5bb901b90553fc59f157eded4ac791d832a05fdbb",
+  "started_at_utc": "2026-12-01T20:42:22.292489+00:00",
+  "ended_at_utc": "2026-12-01T20:43:03.428823+00:00"
+}

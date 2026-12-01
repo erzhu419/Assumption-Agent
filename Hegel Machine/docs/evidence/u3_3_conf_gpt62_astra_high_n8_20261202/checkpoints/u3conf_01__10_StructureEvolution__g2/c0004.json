@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "711f7409f5a54102bc31a3bc8974dc8c",
+  "run_id": "2131943328f49e85",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2131943328f49e85_c0004_pni__640",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "711f7409f5a54102bc31a3bc8974dc8c",
+      "attempt_uuid": "d4a8217ae0e0462a9ad0fe602506c695",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "request_sha256": "8a706335d8cb5449639e54cf34193e2955c4d84afe6bfcc1cd402b50faaa8414",
+      "known_usage": {
+        "input_tokens": 18920,
+        "cached_input_tokens": 0,
+        "output_tokens": 1805,
+        "scope1_v2_cost_units": 26140.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26140.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "02c027c1b561e0b506b2bebdbd4a14d10f4c41d18e18204ab5bbbe54130c97a5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18920,
+  "uncached_prompt_tokens": 18920,
+  "cached_tokens": 0,
+  "completion_tokens": 1805,
+  "total_tokens": 20725,
+  "proxy_v1_u_025c_1o": 20725,
+  "proxy_v2_u_010c_4o": 26140,
+  "scope1_v2_cost_units": 26140.0,
+  "wall_ms": 49579.62,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The active-query response is only \u22120.84 at u_y = 0.021 despite u_z = 1.62, but reaches \u221213.60 at u_y = 2.17 and u_z = 3.52. This favors testing u_z as a gain on the u_y response rather than as an additive shift. Dom_4 already supplies that structure, so donor transfer comes first, followed by a domain-specific calibration. The final pair expresses the same hypothesis as a reusable concept, not a distinct physical mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_45"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the dom_4 law with u_y in the role of p_0 and u_z in the role of p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in u_z; its slope approaches zero as u_y approaches zero.",
+          "regime": "Vary u_z at fixed u_y, repeating at progressively smaller u_y."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * u_z) * c_01(k1 * u_y)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_z modulates the amplitude of a c_01 response to u_y. The baseline and input scale are constant across u_z.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response curves reach their minima at the same u_y, despite differing depths.",
+          "regime": "Sweep u_y at several fixed u_z values in the observed range."
+        },
+        {
+          "expected_behavior": "The response approaches a common baseline independent of u_z and u_x.",
+          "regime": "Take u_y toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the response seen in dom_4 and hypothesized in dom_5 into a reusable kernel with a fractional gain input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing fractional gain scales the entire kernel without shifting its extremum; zero fractional gain recovers c_01.",
+          "regime": "Compare driver sweeps at different nonnegative fractional gains."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    },
+    {
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_gain(k1 * u_y, k2 * u_z)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_5 response instantiates the gain kernel with u_y as driver and a positive fractional gain proportional to u_z.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses after subtracting the common baseline is independent of u_y and u_x.",
+          "regime": "Compare two fixed u_z levels over positive u_y."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8a706335d8cb5449639e54cf34193e2955c4d84afe6bfcc1cd402b50faaa8414",
+  "started_at_utc": "2026-12-01T20:09:13.216855+00:00",
+  "ended_at_utc": "2026-12-01T20:10:01.545142+00:00"
+}

@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "0721d9fb99a8420c84805ed828362c78",
+  "run_id": "6d882f8b19c5f738",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "e13debbd4a9bccfae9358fe638bc4e963e8daf54aac5ed5bcf1dd614ca094d4c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6d882f8b19c5f738_c0004_89p20j6y",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0721d9fb99a8420c84805ed828362c78",
+      "attempt_uuid": "8f6a56963419471083ab54e0e11ab0f2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_05",
+      "base_theory_sha256": "e13debbd4a9bccfae9358fe638bc4e963e8daf54aac5ed5bcf1dd614ca094d4c",
+      "request_sha256": "e5afed8d16d1dbbcce422d882f5768773a83f22b1a496dfef41130e58d6500aa",
+      "known_usage": {
+        "input_tokens": 17788,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2045,
+        "scope1_v2_cost_units": 18364.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18364.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9c856c57dcaa13076f363c892e65c6c6c42d7c062b5c2a4b0e41dce42b73b77b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c491545d95b594cf97d02945cb73d587d26077829f04ce389203dad79edbf8bb",
+  "mode": "live",
+  "prompt_tokens": 17788,
+  "uncached_prompt_tokens": 9340,
+  "cached_tokens": 8448,
+  "completion_tokens": 2045,
+  "total_tokens": 19833,
+  "proxy_v1_u_025c_1o": 13497,
+  "proxy_v2_u_010c_4o": 18364,
+  "scope1_v2_cost_units": 18364.8,
+  "wall_ms": 50600.74,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The query gives y = 0.66 at s_1 = 0.021 despite s_2 = 1.62, but y = 12.59 when both inputs are large. Together with the lower response at (s_1, s_2) = (0.62, 0.6) than at (0.35, 1.8), this favors testing s_2 as a gain on the s_1 response rather than treating either input as the sole driver. The dom_4 node already has this structure, so direct transfer comes first. The other candidates test domain-specific calibration and a reusable factorization of the same law; neither requires revising c_01 or introducing a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e13debbd4a9bccfae9358fe638bc4e963e8daf54aac5ed5bcf1dd614ca094d4c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_57"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers with s_1 in the role of r_u and s_2 in the role of r_w; s_0 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing s_2 changes the response amplitude but not the s_1 value at which the response peaks.",
+          "regime": "Sweep s_1 at two fixed positive values of s_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e13debbd4a9bccfae9358fe638bc4e963e8daf54aac5ed5bcf1dd614ca094d4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * s_2) * c_01(k1 * s_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 uses the established pulse shape with its own input scale, baseline, and gain affine in s_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 for every s_2, and the slope with respect to s_2 approaches zero.",
+          "regime": "Take s_1 toward zero at several fixed s_2 values."
+        },
+        {
+          "expected_behavior": "Equal increments of s_2 give equal response increments, independent of s_0.",
+          "regime": "Hold s_1 fixed and positive."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e13debbd4a9bccfae9358fe638bc4e963e8daf54aac5ed5bcf1dd614ca094d4c",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain modulation seen in dom_4 can be expressed as a reusable two-input operation on c_01 without changing the pulse itself.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between the two output curves is proportional to c_01 of the first input over the whole sweep.",
+          "regime": "Sweep the first concept input at two fixed values of the second."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    },
+    {
+      "base_theory_sha256": "e13debbd4a9bccfae9358fe638bc4e963e8daf54aac5ed5bcf1dd614ca094d4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_gain_pulse(k1 * s_1, k2 * s_2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 instantiates the gain-modulated pulse with s_1 driving the pulse and s_2 setting its relative gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0, the ratio of the two responses stays constant as s_1 varies, including beyond the peak.",
+          "regime": "Compare two fixed positive s_2 levels at matched positive s_1 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e5afed8d16d1dbbcce422d882f5768773a83f22b1a496dfef41130e58d6500aa",
+  "started_at_utc": "2026-12-01T20:46:49.425397+00:00",
+  "ended_at_utc": "2026-12-01T20:47:37.484331+00:00"
+}

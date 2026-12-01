@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "dad0c55ba1704412a1a20022a3d3095a",
+  "run_id": "93b84a09f091ae63",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "52c5839e4de78e0fb9383ad580692e85b40a35cadcf2336a3825477f1b05e74d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_93b84a09f091ae63_c0004_3v6zvs_e",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dad0c55ba1704412a1a20022a3d3095a",
+      "attempt_uuid": "35c2d7b281fe4804b645bf6b209be2bd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "52c5839e4de78e0fb9383ad580692e85b40a35cadcf2336a3825477f1b05e74d",
+      "request_sha256": "71655e323ccc10fbdf276222193e49c7b0f46c848a4c00a92b7b5d574e15c6b7",
+      "known_usage": {
+        "input_tokens": 12675,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1870,
+        "scope1_v2_cost_units": 12551.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12551.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3d6f43e2a2bd909c1de69818f8de2561fd960c7ceee0a710335b1c58ea912602",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12675,
+  "uncached_prompt_tokens": 4227,
+  "cached_tokens": 8448,
+  "completion_tokens": 1870,
+  "total_tokens": 14545,
+  "proxy_v1_u_025c_1o": 8209,
+  "proxy_v2_u_010c_4o": 12551,
+  "scope1_v2_cost_units": 12551.8,
+  "wall_ms": 59603.2,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a steep rise followed by flattening, so donor transfer is worth testing first. The main challenge for transfer is the dom_1 baseline: the first two rows give a local slope of about 6.3, which extrapolates below zero at p_1 = 0. The three query responses cluster between 3.53 and 3.55 despite substantial variation in p_0. An offset exponential tests whether p_1 alone explains both ends; the final candidate relaxes only the constant-plateau assumption.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "52c5839e4de78e0fb9383ad580692e85b40a35cadcf2336a3825477f1b05e74d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturating-rise mechanism transfers with p_1 in the role of m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve must explain both the low responses near p_1 = 0.1 and the nearly flat responses near p_1 = 2 within their respective batch tolerances.",
+          "regime": "Low-driver observations and high-driver query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "52c5839e4de78e0fb9383ad580692e85b40a35cadcf2336a3825477f1b05e74d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_1))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the gap to a constant plateau decays exponentially with p_1, from a baseline that need not be zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in p_1 reduce the remaining gap to the plateau by the same fraction, irrespective of p_0.",
+          "regime": "Across the observed and queried p_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "52c5839e4de78e0fb9383ad580692e85b40a35cadcf2336a3825477f1b05e74d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_1)) + B * p_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear residual trend may account for additional flattening beyond the initial exponential rise without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B rather than necessarily vanishing; subtracting B * p_1 leaves an exponential approach to a plateau.",
+          "regime": "Large p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "71655e323ccc10fbdf276222193e49c7b0f46c848a4c00a92b7b5d574e15c6b7",
+  "started_at_utc": "2026-12-01T20:14:43.254576+00:00",
+  "ended_at_utc": "2026-12-01T20:15:40.449695+00:00"
+}

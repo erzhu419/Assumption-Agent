@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5dd3ee4586ff462bab0767056f870a76",
+  "run_id": "edbd89d25becc54b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "77642225581c55ee84b95d09a462f5ee4c468be27a5b1828b9d87647fa9fb0f7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_edbd89d25becc54b_c0002_fh4p1uut",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5dd3ee4586ff462bab0767056f870a76",
+      "attempt_uuid": "5f39a794343c4ccda54e9a507078cd4b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "77642225581c55ee84b95d09a462f5ee4c468be27a5b1828b9d87647fa9fb0f7",
+      "request_sha256": "486c047c99f97d1e0546417350bf4c7e83b93fc385d41e4ccfcdef4ab846b4b1",
+      "known_usage": {
+        "input_tokens": 21961,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1701,
+        "scope1_v2_cost_units": 21161.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21161.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6402c42080c53423e5c2e2689e11783318cd62b1958ad2b62bf88885c05598da",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 21961,
+  "uncached_prompt_tokens": 13513,
+  "cached_tokens": 8448,
+  "completion_tokens": 1701,
+  "total_tokens": 23662,
+  "proxy_v1_u_025c_1o": 17326,
+  "proxy_v2_u_010c_4o": 21161,
+  "scope1_v2_cost_units": 21161.8,
+  "wall_ms": 41591.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near m_0 = 1.6, raising m_1 from 1.20 to 3.65 lowers y from 2.27 to 1.34. Near m_0 = 4, the contrast between low and high m_1 is larger. This favors modulation of the driver response over a constant subtraction. The dom_4 donor tests affine modulation; reciprocal suppression instead predicts that successive increases in m_1 have diminishing effects. The large-m_0 query rows have different m_1 values, so they do not by themselves establish turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "77642225581c55ee84b95d09a462f5ee4c468be27a5b1828b9d87647fa9fb0f7",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_45"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law for a saturating driver with a second feature controlling amplitude transfers to dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_0, equal increments of m_1 produce equal changes in the response if the donor's affine amplitude law transfers.",
+          "regime": "Sweep m_1 at a fixed positive m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77642225581c55ee84b95d09a462f5ee4c468be27a5b1828b9d87647fa9fb0f7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "m_0 drives the shared saturation curve, while m_1 reduces its amplitude by a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every observed m_1.",
+          "regime": "m_0 approaches zero."
+        },
+        {
+          "expected_behavior": "The reciprocal of the response is affine in m_1.",
+          "regime": "Vary m_1 at fixed positive m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77642225581c55ee84b95d09a462f5ee4c468be27a5b1828b9d87647fa9fb0f7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "m_1 suppresses the saturating response to m_0 but leaves a common baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At m_0 = 0 all responses equal c0; at fixed positive m_0 the reciprocal of y minus baseline, 1/(y-c0), is affine in m_1.",
+          "regime": "Sweep m_1 at zero and at positive m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77642225581c55ee84b95d09a462f5ee4c468be27a5b1828b9d87647fa9fb0f7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0)) * exp(-k2 * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The amplitude is reciprocally suppressed by m_1, and the response to m_0 can turn over as in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, the response peaks at the same m_0 for every m_1 and then declines toward c0. If k2 is zero, it plateaus instead.",
+          "regime": "Extend m_0 beyond 4.31 at several fixed values of m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "486c047c99f97d1e0546417350bf4c7e83b93fc385d41e4ccfcdef4ab846b4b1",
+  "started_at_utc": "2026-12-01T20:24:46.791112+00:00",
+  "ended_at_utc": "2026-12-01T20:25:27.157628+00:00"
+}

@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "cf17f9ea56854e7cb7428a44bdeca7e2",
+  "run_id": "17dafb92d9b8a51e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "ae304af6d324e48deec010493808458b58e9e2274fe3182018c76d26536d3044",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_17dafb92d9b8a51e_c0003_rjbq305f",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cf17f9ea56854e7cb7428a44bdeca7e2",
+      "attempt_uuid": "6bab9dd404ab45e39a9a25825afb7d46",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_06",
+      "base_theory_sha256": "ae304af6d324e48deec010493808458b58e9e2274fe3182018c76d26536d3044",
+      "request_sha256": "9052eada54ddfa610c3e8b473284c4d10a0f9740950a8f9b5b9df0b70441f824",
+      "known_usage": {
+        "input_tokens": 16807,
+        "cached_input_tokens": 0,
+        "output_tokens": 2920,
+        "scope1_v2_cost_units": 28487.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28487.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a757ed3fcecbe5f23359e478c44bea717427b35f5ddfe0d22e882f07cb3a9ff4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa34dae7a380e7f380abc834a3564ac07ef50cef60ead209433d12d0c25ccd1c",
+  "mode": "live",
+  "prompt_tokens": 16807,
+  "uncached_prompt_tokens": 16807,
+  "cached_tokens": 0,
+  "completion_tokens": 2920,
+  "total_tokens": 19727,
+  "proxy_v1_u_025c_1o": 19727,
+  "proxy_v2_u_010c_4o": 28487,
+  "scope1_v2_cost_units": 28487.0,
+  "wall_ms": 87114.33,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y rises from 0.36 at f_0 = 0.095 to 2.93 at 2.28, peaks near 3.06, then falls to 2.80 at 5.95. A saturating rise plus a negative linear term explains why the peak is smooth and the late decline nearly linear. The dom_5 donor's current-batch RMSE does not explain that turnover or establish amplitude modulation by f_1. The first candidate tests dom_0 alone; the grouped alternative tests whether the early flattening in dom_1 is consistent with the same scaled curve of opposite sign. A minimum in dom_1 is a prediction, not an observation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ae304af6d324e48deec010493808458b58e9e2274fe3182018c76d26536d3044",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-s * f_0)) + B * f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response starts at zero and rises to a maximum when the diminishing exponential slope balances a negative linear slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with positive slope and is unchanged by varying f_1 at fixed f_0.",
+          "regime": "Near f_0 = 0"
+        },
+        {
+          "expected_behavior": "The slope changes sign near f_0 = 3 and approaches B from above.",
+          "regime": "Across the peak and out to f_0 = 6"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ae304af6d324e48deec010493808458b58e9e2274fe3182018c76d26536d3044",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "After input and output rescaling, dom_0 and dom_1 may share the same ratio of the opposing linear slope to the initial exponential slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The extremum occurs at the same scaled input in both domains, where exp(-__a0) equals h.",
+          "regime": "Comparing domains after input rescaling"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - h * __a0",
+        "parameter_names": [
+          "h"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "h": [
+            0.001,
+            0.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "ae304af6d324e48deec010493808458b58e9e2274fe3182018c76d26536d3044",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_turnover(s * f_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_0 follows the positive-amplitude turnover curve with a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1 the response falls smoothly from its maximum, without a change of law.",
+          "regime": "f_0 between about 3.2 and 6"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "ae304af6d324e48deec010493808458b58e9e2274fe3182018c76d26536d3044",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_turnover(s * r_w)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_1 samples the descending side of a negative-amplitude version of the same response, driven by r_w rather than r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum at the scaled input inferred from dom_0, then increases; varying r_u alone does not shift the minimum.",
+          "regime": "Extending r_w through the predicted turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9052eada54ddfa610c3e8b473284c4d10a0f9740950a8f9b5b9df0b70441f824",
+  "started_at_utc": "2026-12-01T20:40:51.669063+00:00",
+  "ended_at_utc": "2026-12-01T20:42:16.251225+00:00"
+}

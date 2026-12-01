@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "622f19ddf1ff46558e591d4a2f53b2f1",
+  "run_id": "fe1e5fd255509152",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "36c84e90e7fb7ffc0b772aae28e901026add50156fa8a0c280815d618b01b00b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fe1e5fd255509152_c0003_42h0y08m",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "622f19ddf1ff46558e591d4a2f53b2f1",
+      "attempt_uuid": "dbaa2e53f4d94b3c953fa8f31695483d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_05",
+      "base_theory_sha256": "36c84e90e7fb7ffc0b772aae28e901026add50156fa8a0c280815d618b01b00b",
+      "request_sha256": "61ecc4263e005af65747d135216da447517831883139d9310959af5c32fcc6d6",
+      "known_usage": {
+        "input_tokens": 15989,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2725,
+        "scope1_v2_cost_units": 19285.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19285.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "832e9e47b08ce199ec7811ae870302f305a8e947a450452b6b664b37ca1180b7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c491545d95b594cf97d02945cb73d587d26077829f04ce389203dad79edbf8bb",
+  "mode": "live",
+  "prompt_tokens": 15989,
+  "uncached_prompt_tokens": 7541,
+  "cached_tokens": 8448,
+  "completion_tokens": 2725,
+  "total_tokens": 18714,
+  "proxy_v1_u_025c_1o": 12378,
+  "proxy_v2_u_010c_4o": 19285,
+  "scope1_v2_cost_units": 19285.8,
+  "wall_ms": 69028.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test transfer first: the dom_4 match has RMSE 0.09075 against a dom_5 tolerance of 0.095. The low-s_1, high-s_2 query rows are a separate check on whether s_2 changes the amplitude rather than the baseline. A local calibration preserves that distinction if transfer fails. The final candidate also addresses dom_0: its response reaches 1.93 in the earlier batch but falls from 1.70 to 1.67 as b_u increases across the query rows. Positive damping permits this reversal; a monotone saturating rise alone does not.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "36c84e90e7fb7ffc0b772aae28e901026add50156fa8a0c280815d618b01b00b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers to dom_5 with s_1 as the rise variable and s_2 as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between two fixed s_2 levels shrinks toward zero as s_1 approaches zero.",
+          "regime": "Small positive s_1, including the active-query rows"
+        },
+        {
+          "expected_behavior": "Equal increments in s_2 produce equal response increments at fixed s_1, regardless of s_0.",
+          "regime": "Fixed positive s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "36c84e90e7fb7ffc0b772aae28e901026add50156fa8a0c280815d618b01b00b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*s_2)*(1 - exp(-k1*s_1))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the donor calibration does not transfer, dom_5 can retain the same response form with its own baseline, rise rate and amplitude coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All s_2 levels have the same limiting response c0 at zero, but their initial slopes depend affinely on s_2.",
+          "regime": "s_1 approaching zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A + B*s_2 with the same exponential rate at every fixed s_2.",
+          "regime": "Increasing s_1 at fixed s_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "36c84e90e7fb7ffc0b772aae28e901026add50156fa8a0c280815d618b01b00b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the donor explanation for dom_5 while testing a separate repair for the historical turnover in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor adaptation predicts both the six observational responses and the three active-query responses within their respective batch tolerances.",
+          "regime": "Both dom_5 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_turnover"
+    },
+    {
+      "base_theory_sha256": "36c84e90e7fb7ffc0b772aae28e901026add50156fa8a0c280815d618b01b00b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1 - exp(-k1*b_u))*exp(-k2*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise multiplied by a slower decay can explain both the initial increase and the lower responses at extended b_u without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with initial slope A*k1, independently of b_v.",
+          "regime": "Small positive b_u"
+        },
+        {
+          "expected_behavior": "The response has a single maximum and decreases with b_u throughout the active-query interval, even when b_v varies.",
+          "regime": "From the historical peak through b_u between 2.24 and 2.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "61ecc4263e005af65747d135216da447517831883139d9310959af5c32fcc6d6",
+  "started_at_utc": "2026-12-01T20:24:59.946303+00:00",
+  "ended_at_utc": "2026-12-01T20:26:06.520833+00:00"
+}

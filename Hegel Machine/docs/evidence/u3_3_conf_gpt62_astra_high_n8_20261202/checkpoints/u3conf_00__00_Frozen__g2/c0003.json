@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f8079cd10a9048d7917f0d2bf1dda891",
+  "run_id": "b831e542454cbb14",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "50f4eec8395e7c0cd0b67201be8611b453e7ab4ee2e51cadaebebd01476bd75d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b831e542454cbb14_c0003_49osh1l5",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f8079cd10a9048d7917f0d2bf1dda891",
+      "attempt_uuid": "7ff337e3a1f04a99b9f370f685e0ce11",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "50f4eec8395e7c0cd0b67201be8611b453e7ab4ee2e51cadaebebd01476bd75d",
+      "request_sha256": "da14f8a9ca6135dd2d18b24ed5a014af73511686a13df34cb9afb1e48768b44f",
+      "known_usage": {
+        "input_tokens": 16829,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2261,
+        "scope1_v2_cost_units": 18269.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18269.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3c44c2f569ba43a3ca91281c4c56e4125fbbf81c5e57e400014b34f608b02f7c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 16829,
+  "uncached_prompt_tokens": 8381,
+  "cached_tokens": 8448,
+  "completion_tokens": 2261,
+  "total_tokens": 19090,
+  "proxy_v1_u_025c_1o": 12754,
+  "proxy_v2_u_010c_4o": 18269,
+  "scope1_v2_cost_units": 18269.8,
+  "wall_ms": 59675.0,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched m_1, the dom_0 response falls from 2.805 at m_0 = 2.68 to 2.704 at 4.24, whereas the earlier observations rise steeply with m_0. The dom_5 donor is monotone at fixed amplitude, so its batch-level match does not explain this reversal. A negative linear term added to a saturating rise permits one smooth maximum. The alternative shares only the rising component with dom_1: its active-query observations show flattening but do not establish a downturn.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "50f4eec8395e7c0cd0b67201be8611b453e7ab4ee2e51cadaebebd01476bd75d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise and a negative linear trend in m_0 explain both sides of the maximum without a regime switch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and initially increases.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response decreases with a slope approaching B, independent of m_1.",
+          "regime": "m_0 beyond the observed maximum-response region"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "50f4eec8395e7c0cd0b67201be8611b453e7ab4ee2e51cadaebebd01476bd75d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rapidly rising component in dom_0 and dom_1 can be represented by the same normalized exponential response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of scaled input reduce the remaining gap to saturation by the same factor.",
+          "regime": "Positive scaled input, after subtracting the domain baseline and any linear trend"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "50f4eec8395e7c0cd0b67201be8611b453e7ab4ee2e51cadaebebd01476bd75d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * m_0) + B * m_0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared rise in dom_0 is superposed on a linear trend, with the baseline estimated rather than fixed at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is a single smooth maximum in m_0, between the rising active-query observations and the declining extended-range observations; its location does not shift with m_1.",
+          "regime": "m_0 between 2 and 3"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "50f4eec8395e7c0cd0b67201be8611b453e7ab4ee2e51cadaebebd01476bd75d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_rise(k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the same rise with a domain-specific rate, amplitude and baseline accounts for the approach to a plateau in p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise toward A + c0 with diminishing slope. A reproducible downturn would reject this form.",
+          "regime": "p_1 above the active-query range at fixed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "da14f8a9ca6135dd2d18b24ed5a014af73511686a13df34cb9afb1e48768b44f",
+  "started_at_utc": "2026-12-01T20:09:45.293015+00:00",
+  "ended_at_utc": "2026-12-01T20:10:43.765059+00:00"
+}

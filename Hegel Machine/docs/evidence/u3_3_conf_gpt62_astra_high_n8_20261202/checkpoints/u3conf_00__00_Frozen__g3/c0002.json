@@ -1,0 +1,253 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5172ad23f2fd42368211dd3f230b6133",
+  "run_id": "11cedccd29b8fd46",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_11cedccd29b8fd46_c0002_wbczvwge",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5172ad23f2fd42368211dd3f230b6133",
+      "attempt_uuid": "159b7ce3bc5048b8bceda42bd30c41a1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "57c16a5cae876304a5049508a059bb4be298fd70c9c785924e78a6cbafc6c673",
+      "known_usage": {
+        "input_tokens": 17891,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2728,
+        "scope1_v2_cost_units": 21199.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21199.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5f68d43310f2112ccfe7847d1e290f9db5db17c515a4f139395c85c9d1c25b6b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 17891,
+  "uncached_prompt_tokens": 9443,
+  "cached_tokens": 8448,
+  "completion_tokens": 2728,
+  "total_tokens": 20619,
+  "proxy_v1_u_025c_1o": 14283,
+  "proxy_v2_u_010c_4o": 21199,
+  "scope1_v2_cost_units": 21199.8,
+  "wall_ms": 86589.79,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 query gives responses of 2.615 and 0.671 at comparably large h_0 but very different h_1, making an h_0-only plateau implausible. Its near-zero input gives a response close to zero, so the first candidate tests attenuation without an intercept. The grouped alternative uses the clearer evidence for drift in dom_0: the response falls from 2.805 at m_0 = 2.68 to 2.554 at 5.97 after its initial rise. It tests whether that correction also helps dom_6 without assuming that the two domains have the same drift or saturation rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_0 drives a saturating rise from zero, while h_1 reduces its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises toward a plateau without turning downward.",
+          "regime": "Increase h_0 at fixed h_1."
+        },
+        {
+          "expected_behavior": "The ratio of responses at the two h_1 levels is independent of h_0.",
+          "regime": "Repeat an h_0 sweep at two fixed nonnegative h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A unit exponential rise can represent the diminishing gain seen in both dom_0 and dom_6, with the input scale fitted separately in each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive increments of the rise component shrink by a constant ratio.",
+          "regime": "Equal steps in scaled input, after removing drift and amplitude effects."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_drift"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * m_0) + D * m_0",
+      "linear_parameters": [
+        "A",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "D": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a negative linear drift becomes visible as the initial rise saturates, explaining the broad maximum without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope changes smoothly from positive to negative, approaching a constant negative value in the upper part of the range.",
+          "regime": "Sweep m_0 across its observed range at fixed m_1."
+        },
+        {
+          "expected_behavior": "Changing m_1 alone does not shift the predicted maximum.",
+          "regime": "Repeat the sweep at a different m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_drift"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A * c_exp_rise(k1 * h_0) + D * h_0) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ],
+        "D": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 may have the same rise and weak downward drift as dom_0, with h_1 attenuating both contributions.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A nonzero negative drift produces a maximum at the same h_0 for every h_1; h_1 changes its height, not its location.",
+          "regime": "Sweep h_0 through and beyond the apparent plateau at two fixed h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_drift"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "57c16a5cae876304a5049508a059bb4be298fd70c9c785924e78a6cbafc6c673",
+  "started_at_utc": "2026-12-01T20:12:38.491140+00:00",
+  "ended_at_utc": "2026-12-01T20:14:01.411004+00:00"
+}

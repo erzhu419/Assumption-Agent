@@ -1,0 +1,188 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f5e40a8157ea4fe0b7b3d3331890a66c",
+  "run_id": "3a7fa51cecc25b58",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3a7fa51cecc25b58_c0001_od8lggf6",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f5e40a8157ea4fe0b7b3d3331890a66c",
+      "attempt_uuid": "314cf067ce634906a4533b3d4867d755",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "569fd4d28bb4bce1e0357ba0aee4a1b3324beb1caa8d2b95d76bf68a4a6e7dfa",
+      "known_usage": {
+        "input_tokens": 10868,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1419,
+        "scope1_v2_cost_units": 8940.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8940.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a97719ec081d944af4f9acd1826bf4fd1adb05adf91eaa17eb2e376994fa7cbe",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 10868,
+  "uncached_prompt_tokens": 2420,
+  "cached_tokens": 8448,
+  "completion_tokens": 1419,
+  "total_tokens": 12287,
+  "proxy_v1_u_025c_1o": 5951,
+  "proxy_v2_u_010c_4o": 8940,
+  "scope1_v2_cost_units": 8940.8,
+  "wall_ms": 35579.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response gains about 3.3 per unit of f_0 between 0.10 and 0.23, about 2.1 between 0.51 and 0.62, and about 1.0 between 1.06 and 1.20. This decline is consistent with exponential saturation, with no evident need for f_1. The two lowest measurements extrapolate close to zero, favoring the offset-free law first. Measurements at zero would test the baseline; measurements beyond 1.20 would distinguish exponential from reciprocal saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and approaches a plateau exponentially as f_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_0 produce successively smaller response gains in a constant ratio.",
+          "regime": "Equally spaced positive f_0 values at fixed f_1"
+        },
+        {
+          "expected_behavior": "The response tends to zero regardless of f_1.",
+          "regime": "f_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (k1 * f_0) / (1 + k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative, the gap to the plateau decreases reciprocally rather than exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The gap to the plateau is A / (1 + k1 * f_0), so doubling a sufficiently large f_0 approximately halves the gap.",
+          "regime": "f_0 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation can also be tested without assuming a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals the fitted baseline c0, while equal positive increments in f_0 still yield gains in a constant ratio.",
+          "regime": "A measurement at f_0 = 0 followed by equally spaced measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "569fd4d28bb4bce1e0357ba0aee4a1b3324beb1caa8d2b95d76bf68a4a6e7dfa",
+  "started_at_utc": "2026-12-01T20:51:55.468317+00:00",
+  "ended_at_utc": "2026-12-01T20:52:29.755714+00:00"
+}

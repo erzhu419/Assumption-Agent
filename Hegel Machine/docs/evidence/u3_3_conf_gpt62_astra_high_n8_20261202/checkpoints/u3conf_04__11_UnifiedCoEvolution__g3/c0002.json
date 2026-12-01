@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3ed1a0faa61c49659cda7c2b7d845132",
+  "run_id": "a23290c26bd79e99",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "1b330cc4157902d04fff171bc0dad86cca1493edd20d57e2ad8702b792e6b0f2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a23290c26bd79e99_c0002_jq_s_x4p",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3ed1a0faa61c49659cda7c2b7d845132",
+      "attempt_uuid": "8044b90235d94b4e9cbb82c406a8a9de",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "1b330cc4157902d04fff171bc0dad86cca1493edd20d57e2ad8702b792e6b0f2",
+      "request_sha256": "e030cb3ea05a00967e25ffe69a68bc1abff86f5c5887a2c1e819108c98b05e57",
+      "known_usage": {
+        "input_tokens": 20233,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2726,
+        "scope1_v2_cost_units": 23533.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23533.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2d45ad317f60028fd7facb542e42775147a2d5e60224bc72306e61843e627f19",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 20233,
+  "uncached_prompt_tokens": 11785,
+  "cached_tokens": 8448,
+  "completion_tokens": 2726,
+  "total_tokens": 22959,
+  "proxy_v1_u_025c_1o": 16623,
+  "proxy_v2_u_010c_4o": 23533,
+  "scope1_v2_cost_units": 23533.8,
+  "wall_ms": 76981.95,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched f_0 values of 1.60 and 1.59, raising f_1 from 1.20 to 3.65 reduces the response magnitude from 1.98 to 1.11. The same attenuation appears near f_0 = 2.4\u20132.5. This argues against transferring the amplifying dom_5 law unchanged. The candidates retain c_01 as the driver curve and test reciprocal attenuation. Evaluating c_02 at a fixed first input isolates its affine modifier gain up to a constant absorbed by A, allowing the baseline model to test the established gain before fitting a new one.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1b330cc4157902d04fff171bc0dad86cca1493edd20d57e2ad8702b792e6b0f2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * f_0) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, f_0 drives a rescaled c_01 response, and f_1 attenuates its magnitude through a reciprocal gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed f_1.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed f_0, the reciprocal response is affine in f_1.",
+          "regime": "Positive f_0 in the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1b330cc4157902d04fff171bc0dad86cca1493edd20d57e2ad8702b792e6b0f2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * f_0) / c_02(1, f_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has a common baseline, and its departure from baseline is attenuated by the same affine gain that c_02 uses for amplification.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 independently of f_1.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Multiplying the departure from c0 by c_02(1, f_1) gives the same value at each f_1.",
+          "regime": "f_1 varied at fixed f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1b330cc4157902d04fff171bc0dad86cca1493edd20d57e2ad8702b792e6b0f2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * f_0) / (1 + k2 * f_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common baseline and a domain-specific attenuation strength suffice for both dom_6 batches without changing the shared driver curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The responses converge to c0 rather than retaining a difference between modifier levels.",
+          "regime": "f_0 approaches zero at distinct f_1 values"
+        },
+        {
+          "expected_behavior": "The ratio of departures from c0 between two modifier levels is independent of f_0 wherever the departures are nonzero.",
+          "regime": "The same two f_1 levels tested across the driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e030cb3ea05a00967e25ffe69a68bc1abff86f5c5887a2c1e819108c98b05e57",
+  "started_at_utc": "2026-12-01T21:05:53.365627+00:00",
+  "ended_at_utc": "2026-12-01T21:07:07.712502+00:00"
+}

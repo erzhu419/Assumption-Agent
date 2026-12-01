@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "5e9e6209535e4ea1a9927c7192a8853a",
+  "run_id": "3f86f4ec55daf04b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "0f788a9f13ef2db874d27bdba7ced364150936a9af5e122d81d7c4ff87f7ccdc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3f86f4ec55daf04b_c0003_09zprrwg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5e9e6209535e4ea1a9927c7192a8853a",
+      "attempt_uuid": "dd454f4a039e417e973ca93ba32cebc8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "0f788a9f13ef2db874d27bdba7ced364150936a9af5e122d81d7c4ff87f7ccdc",
+      "request_sha256": "f83394d54cc1156b54497fce13c75c3cdf24d02ce683cccae7403cde950a1ba1",
+      "known_usage": {
+        "input_tokens": 18540,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1893,
+        "scope1_v2_cost_units": 18508.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18508.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cb0e80a8ea610c31a563296042f8eff86233c2776c0fa4ee05d9fabbb94fba4c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 18540,
+  "uncached_prompt_tokens": 10092,
+  "cached_tokens": 8448,
+  "completion_tokens": 1893,
+  "total_tokens": 20433,
+  "proxy_v1_u_025c_1o": 14097,
+  "proxy_v2_u_010c_4o": 18508,
+  "scope1_v2_cost_units": 18508.8,
+  "wall_ms": 53506.61,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Ordered by k_b, the raw response falls twice when k_c drops. Dividing y by (1 + k_c) removes both reversals and gives a flattening rise from about 0.96 to 4.38. This points to k_b as the saturation driver and k_c as an amplitude modifier, the same roles already present in dom_4. Direct transfer is the first test. If dom_5 needs its own calibration, reuse c_01 and test a zero baseline before fitting an offset: none of the six rows measures k_b = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0f788a9f13ef2db874d27bdba7ced364150936a9af5e122d81d7c4ff87f7ccdc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_45"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the dom_4 law in dom_5 with k_b in the role of q_m and k_c in the role of q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing k_c raises the response more at high k_b than near zero k_b.",
+          "regime": "Vary k_c at two fixed positive values of k_b, holding k_a constant."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0f788a9f13ef2db874d27bdba7ced364150936a9af5e122d81d7c4ff87f7ccdc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * k_c) * c_01(s * k_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_5 curves share the c_01 shape and a zero baseline; k_c changes their amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses approach zero, and their initial slopes are affine in k_c.",
+          "regime": "Take k_b toward zero at several fixed k_c values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0f788a9f13ef2db874d27bdba7ced364150936a9af5e122d81d7c4ff87f7ccdc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * k_c) * c_01(s * k_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As in dom_4, k_c modulates the saturation amplitude but not the baseline or the input scale. The baseline is fitted for dom_5 rather than assumed zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both curves start at c0 and reach half their respective rises above c0 at the same k_b.",
+          "regime": "Sweep k_b from zero toward saturation at two fixed values of k_c."
+        },
+        {
+          "expected_behavior": "The predicted response does not change.",
+          "regime": "Vary k_a alone at fixed k_b and k_c."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f83394d54cc1156b54497fce13c75c3cdf24d02ce683cccae7403cde950a1ba1",
+  "started_at_utc": "2026-12-01T20:20:38.460244+00:00",
+  "ended_at_utc": "2026-12-01T20:21:30.741654+00:00"
+}

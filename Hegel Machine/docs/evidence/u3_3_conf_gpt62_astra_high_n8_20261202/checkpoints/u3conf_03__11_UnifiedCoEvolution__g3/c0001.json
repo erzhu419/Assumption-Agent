@@ -1,0 +1,212 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8fe172febd9940028265e3886f53e006",
+  "run_id": "c300354c1ec3baf9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c300354c1ec3baf9_c0001_4b3rmmoi",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8fe172febd9940028265e3886f53e006",
+      "attempt_uuid": "394dca271ac54675867001c8b1aaa85a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+      "request_sha256": "267dd0d83e9d7788e65544f8a0fadbe263154ffe3e40ccddd18a103e976a70dc",
+      "known_usage": {
+        "input_tokens": 19280,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3264,
+        "scope1_v2_cost_units": 24732.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24732.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aca7dea2718d99d6254ec52c28f5fa41152d02e4f2c968b35b50e2ab99ea7017",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 19280,
+  "uncached_prompt_tokens": 10832,
+  "cached_tokens": 8448,
+  "completion_tokens": 3264,
+  "total_tokens": 22544,
+  "proxy_v1_u_025c_1o": 16208,
+  "proxy_v2_u_010c_4o": 24732,
+  "scope1_v2_cost_units": 24732.8,
+  "wall_ms": 97346.1,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All six rows vary both inputs, so they do not directly distinguish a baseline shift from amplitude modulation. Subtracting a positive linear contribution from n_q reveals a trough at intermediate n_p and partial recovery by n_p = 2.4, consistent with an inverted c_01 pulse. The clearest test is to vary n_q at n_p = 0: an additive shift persists there, whereas c_02 modulation vanishes. Neither hypothesis requires revising a historical concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_58"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the two-input amplitude law from dom_4 transfers to dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing n_q changes the height of the response excursion but not the n_p value at which it turns.",
+          "regime": "Sweep n_p at two fixed n_q levels with nonzero response amplitudes."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(n_p) + B * n_q + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The n_p response is an inverted c_01 pulse, and n_q shifts its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between the two n_q levels is constant across n_p, including at zero.",
+          "regime": "Compare two fixed n_q levels while sweeping n_p from zero through the trough."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * n_p) + B * n_q + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The additive law transfers with a domain-specific n_p scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Subtracting the response at n_p = 0 leaves the same rescaled pulse at both n_q levels, with a common trough location.",
+          "regime": "Measure the baseline and both sides of the trough at two fixed n_q levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3f019ba8a207d4992b32df6a86867d433787f4f42d0c13109d8d5f28f29d5684",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_02(k1 * n_p, k2 * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          -4.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established c_02 interaction transfers if dom_6 can set the sign and scale of its modulation independently of earlier domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference across n_q levels vanishes at n_p = 0 and is largest in magnitude at the pulse extremum.",
+          "regime": "Vary n_q by the same increment at zero, intermediate, and large n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "267dd0d83e9d7788e65544f8a0fadbe263154ffe3e40ccddd18a103e976a70dc",
+  "started_at_utc": "2026-12-01T20:09:39.970098+00:00",
+  "ended_at_utc": "2026-12-01T20:11:13.638317+00:00"
+}

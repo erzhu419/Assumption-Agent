@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f9bcb48337ce4574b14f075c56af7a1d",
+  "run_id": "5d0eb215108451b4",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5d0eb215108451b4_c0001_q70xwc4n",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f9bcb48337ce4574b14f075c56af7a1d",
+      "attempt_uuid": "bea4987e33324d82a29c977455890abd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+      "request_sha256": "f15cc36dca654365c4c64eec8503f02deb352da4914c4ec37629fefde1c705a1",
+      "known_usage": {
+        "input_tokens": 16289,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3120,
+        "scope1_v2_cost_units": 21165.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21165.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7461193123eeb99b964f6b7888d6c5c69ae14082f43f46f6786102a115acda29",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 16289,
+  "uncached_prompt_tokens": 7841,
+  "cached_tokens": 8448,
+  "completion_tokens": 3120,
+  "total_tokens": 19409,
+  "proxy_v1_u_025c_1o": 13073,
+  "proxy_v2_u_010c_4o": 21165,
+  "scope1_v2_cost_units": 21165.8,
+  "wall_ms": 85588.9,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 contrast between nearby v_a values suggests that sensitivity to v_b grows with v_a: the output gap is much larger near v_a = 1 than near 0.1. Multiplying c_01 by an affine function of v_b tests that interaction without a regime split. A separate offset allows a nonzero baseline without requiring a v_b effect at zero. The first candidate fixes the input scale. The grouped alternative fits that scale and tests whether sign-reversed calls to the unchanged concept also explain dom_2 and dom_3, leaving the validated dom_0 and dom_1 laws intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * v_b) * c_01(v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b changes the amplitude of the response to v_a, while the response at v_a = 0 has a common offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different v_b converge to c0.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "The output is affine in v_b, with a larger slope at v_a = 1 than at v_a = 0.2.",
+          "regime": "Sweep v_b at each of two fixed v_a values, 0.2 and 1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * v_b) * c_01(s * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The amplitude modulation in dom_4 can use the same response shape as the earlier domains with a domain-specific input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between the two outputs follows the same v_a curve, up to a constant factor, as the zero-v_b response minus its offset.",
+          "regime": "Sweep v_a from 0 to 1.2 at two fixed v_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, a negative output scale maps the shared response to the fall and subsequent flattening with k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_a, changing k_b leaves the prediction unchanged. Increasing k_a from 2.0 to 2.2 produces a smaller fall than increasing it from 0.2 to 0.4.",
+          "regime": "Matched k_a increments in the initial batch and extended query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with a sign-reversed response to g_b rather than a response to g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output remains constant as g_a varies at each fixed g_b, and the output at g_b = 0.92 is lower than at 0.38.",
+          "regime": "Independently vary g_a at g_b = 0.38 and 0.92"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f15cc36dca654365c4c64eec8503f02deb352da4914c4ec37629fefde1c705a1",
+  "started_at_utc": "2026-12-01T20:50:24.392547+00:00",
+  "ended_at_utc": "2026-12-01T20:51:47.411606+00:00"
+}

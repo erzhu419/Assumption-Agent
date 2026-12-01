@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "063967e779ba4362b7a2a122648d1c70",
+  "run_id": "e32bbf41388f49ac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "a53bfe9723dd623eeb3292f6d4042719d15f71f489c4036ac4ec20f8adc40447",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e32bbf41388f49ac_c0002_s_vdv996",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "063967e779ba4362b7a2a122648d1c70",
+      "attempt_uuid": "3983857234774fc5a4bf28c3018e7259",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_09",
+      "base_theory_sha256": "a53bfe9723dd623eeb3292f6d4042719d15f71f489c4036ac4ec20f8adc40447",
+      "request_sha256": "f833dc95adbb76b1840e74b6082e90019d7f561a6fb9e20868116e7b52cfd5d6",
+      "known_usage": {
+        "input_tokens": 19293,
+        "cached_input_tokens": 8448,
+        "output_tokens": 779,
+        "scope1_v2_cost_units": 14805.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14805.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d3eea2fae803330132be7354136f3ae868dad794bc3ffb6a96d005a641e17aef",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5cd4d8979250a962707c3ce2a07fb55e38437a1c5e1d230bfee2bb1954f88ff7",
+  "mode": "live",
+  "prompt_tokens": 19293,
+  "uncached_prompt_tokens": 10845,
+  "cached_tokens": 8448,
+  "completion_tokens": 779,
+  "total_tokens": 20072,
+  "proxy_v1_u_025c_1o": 13736,
+  "proxy_v2_u_010c_4o": 14805,
+  "scope1_v2_cost_units": 14805.8,
+  "wall_ms": 26409.05,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The downward zero crossings near u_x = 1.41 and 4.24 imply a period of about 2.83. With amplitude about 1.96, a zero-centered sine predicts an initial slope of 1.96 \u00d7 2\u03c0/2.83 \u2248 4.35, matching the earlier linear fit. The symmetric extrema favor zero offset; the second candidate tests that restriction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a53bfe9723dd623eeb3292f6d4042719d15f71f489c4036ac4ec20f8adc40447",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_1"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A*sin(k*u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.5,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One sinusoid in u_x explains both batches: its slope at the origin is the slope previously attributed to a linear law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k, approximately 4.35.",
+          "regime": "u_x near zero"
+        },
+        {
+          "expected_behavior": "The response reaches another minimum near u_x = 4.94, approximately as deep as the minimum near 2.1.",
+          "regime": "Beyond the observed upper limit of u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a53bfe9723dd623eeb3292f6d4042719d15f71f489c4036ac4ec20f8adc40447",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_1"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A*sin(k*u_x)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.5,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The oscillation has a constant baseline c0 rather than a baseline fixed at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0, which must also equal the midpoint between the maximum and minimum in each full cycle.",
+          "regime": "u_x = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f833dc95adbb76b1840e74b6082e90019d7f561a6fb9e20868116e7b52cfd5d6",
+  "started_at_utc": "2026-12-01T20:23:17.744905+00:00",
+  "ended_at_utc": "2026-12-01T20:23:42.897074+00:00"
+}

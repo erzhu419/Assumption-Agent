@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7b3c1d985f074c0a8196af8ac141dd9a",
+  "run_id": "9778cbac679ec03f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9778cbac679ec03f_c0003_12zss244",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7b3c1d985f074c0a8196af8ac141dd9a",
+      "attempt_uuid": "20fe3b6414f04905abba3a34fa92180b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "request_sha256": "05544985bab81f18ee5f6cc5d8ebc1cb8dc798a3d5a120c02a1028159d4c9a09",
+      "known_usage": {
+        "input_tokens": 12233,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2379,
+        "scope1_v2_cost_units": 14145.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14145.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f94b81b68f251452066469a3aec3c73b6b53609ad129b76c97afc66e5ea95ef3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12233,
+  "uncached_prompt_tokens": 3785,
+  "cached_tokens": 8448,
+  "completion_tokens": 2379,
+  "total_tokens": 14612,
+  "proxy_v1_u_025c_1o": 8276,
+  "proxy_v2_u_010c_4o": 14145,
+  "scope1_v2_cost_units": 14145.8,
+  "wall_ms": 72729.09,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a rise followed by a maximum, so direct donor transfer is the simplest test. The strongest evidence against unmodified transfer is at low input: near 0.05 the responses are 0.066 in dom_1 and 0.261 in dom_0. The alternative keeps one shared shape, fixing the dom_0 exponent near its fitted value of 5.04, but permits a baseline in dom_1. Measurements closer to zero and farther down the dom_1 descending branch would test those two choices separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing dom_0 response transfers directly, with q_n playing the role of n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve must fit both the low response at the first row and the broad maximum near q_n = 1 within the batch tolerance, without a separate baseline.",
+          "regime": "Low q_n and the upper end of the observed q_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common dimensionless response can be represented by a linear rise attenuated by a fifth-power denominator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response has a single maximum at input 1/4 and decreases thereafter.",
+          "regime": "Nonnegative dimensionless input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1+__a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_attenuated_peak(k1*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 rise and its measured descending branch require neither a fitted exponent nor a baseline if the exponent is five.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains below its earlier maximum and declines across the three high-input measurements.",
+          "regime": "n_p from 2.15 to 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_attenuated_peak(k1*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response follows the same peak shape on q_n with its own scale and baseline; it does not require q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to a negative baseline rather than zero.",
+          "regime": "q_n approaching zero from above"
+        },
+        {
+          "expected_behavior": "The slight downturn continues rather than leveling off at the observed maximum.",
+          "regime": "q_n beyond 1.08 at fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "05544985bab81f18ee5f6cc5d8ebc1cb8dc798a3d5a120c02a1028159d4c9a09",
+  "started_at_utc": "2026-12-01T20:15:51.117267+00:00",
+  "ended_at_utc": "2026-12-01T20:17:00.100707+00:00"
+}

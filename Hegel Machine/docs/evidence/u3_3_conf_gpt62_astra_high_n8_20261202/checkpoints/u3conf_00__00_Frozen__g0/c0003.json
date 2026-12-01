@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3303272b9194406f92f030f3b9859d7e",
+  "run_id": "9549427e316aea6c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "36de8c5c6597f631c06146ff707ce90b018a94c743e18030c6745e6ed0e0edf8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9549427e316aea6c_c0003_2922fer9",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3303272b9194406f92f030f3b9859d7e",
+      "attempt_uuid": "43b8a16110dc4ae9a84eda1666aa2646",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "36de8c5c6597f631c06146ff707ce90b018a94c743e18030c6745e6ed0e0edf8",
+      "request_sha256": "3b215391e482c6ec194df72ecb0f69e111547badba1dd2640e4158d44a994672",
+      "known_usage": {
+        "input_tokens": 12295,
+        "cached_input_tokens": 0,
+        "output_tokens": 1877,
+        "scope1_v2_cost_units": 19803.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19803.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e7369423204015202275a58ec8bd4ccb580ed3aa8459af8a6871ac69717681c6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12295,
+  "uncached_prompt_tokens": 12295,
+  "cached_tokens": 0,
+  "completion_tokens": 1877,
+  "total_tokens": 14172,
+  "proxy_v1_u_025c_1o": 14172,
+  "proxy_v2_u_010c_4o": 19803,
+  "scope1_v2_cost_units": 19803.0,
+  "wall_ms": 49296.36,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the response rises monotonically with p_1 despite fluctuations in p_0. Its slope falls from about 6.3 between the first two points to about 1.1 between the last two. The first secant extrapolates below zero, motivating a dom_1 offset. Direct donor transfer is the simplest test. The alternative tests a shared exponential rise against both domains, including the high-m_0 query points that constrain whether dom_0 needs a linear tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "36de8c5c6597f631c06146ff707ce90b018a94c743e18030c6745e6ed0e0edf8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor transfers to dom_1, with p_1 playing the role of m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes little compared with its change across the observed p_1 range.",
+          "regime": "Vary p_0 at fixed p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "36de8c5c6597f631c06146ff707ce90b018a94c743e18030c6745e6ed0e0edf8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both responses may approach a finite plateau with the same exponential shape after rescaling the driver and response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio below one within each domain.",
+          "regime": "Increase the driver in equal positive steps."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp"
+    },
+    {
+      "base_theory_sha256": "36de8c5c6597f631c06146ff707ce90b018a94c743e18030c6745e6ed0e0edf8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_exp_rise(k1*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline exponential rise may explain both dom_0 batches without the donor's linear tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues rising toward a plateau rather than turning downward.",
+          "regime": "Extend m_0 beyond the historical query range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp"
+    },
+    {
+      "base_theory_sha256": "36de8c5c6597f631c06146ff707ce90b018a94c743e18030c6745e6ed0e0edf8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_exp_rise(k1*p_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the exponential rise follows p_1, but its baseline need not be zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero and approaches a negative baseline, independently of p_0.",
+          "regime": "Lower p_1 from its smallest observed value toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3b215391e482c6ec194df72ecb0f69e111547badba1dd2640e4158d44a994672",
+  "started_at_utc": "2026-12-01T20:02:52.894947+00:00",
+  "ended_at_utc": "2026-12-01T20:03:39.753736+00:00"
+}

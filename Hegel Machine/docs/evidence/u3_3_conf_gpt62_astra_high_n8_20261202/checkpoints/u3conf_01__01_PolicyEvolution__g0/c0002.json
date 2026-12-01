@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c01fe64e651c42b398e43e7cd36af94a",
+  "run_id": "9778cbac679ec03f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9778cbac679ec03f_c0002_8ne22qtf",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c01fe64e651c42b398e43e7cd36af94a",
+      "attempt_uuid": "6215cf392c5c4e5db23777168dbeae7a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11206,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3130,
+        "scope1_v2_cost_units": 16122.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16122.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "39f525828a17f450b356734009c0c8244705c4f63e5ac78d77bdba7cb3f2624e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11206,
+  "uncached_prompt_tokens": 2758,
+  "cached_tokens": 8448,
+  "completion_tokens": 3130,
+  "total_tokens": 14336,
+  "proxy_v1_u_025c_1o": 8000,
+  "proxy_v2_u_010c_4o": 16122,
+  "scope1_v2_cost_units": 16122.8,
+  "wall_ms": 88525.37,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises to 1.947 at n_p = 1.152, but the three historical query points fall from 1.681 to 1.655 as n_p increases from 2.156 to 2.230. A monotone saturation law would miss this reversal. Both batches support testing a single smooth peak driven by n_p; neither shows a clear residual dependence on n_q. Measurements farther along the descending branch would distinguish power-law attenuation from exponential decay.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k1*n_p)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise opposed by fourth-power attenuation can produce a broad peak without a regime switch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at n_p = 1/(3*k1) and then declines; varying n_q at fixed n_p does not shift the peak.",
+          "regime": "Positive n_p spanning the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating growth multiplied by exponential attenuation explains both the early rise and the lower responses at larger n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with slope A*k1.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response declines beyond a single maximum, with its logarithmic slope tending to -k2.",
+          "regime": "Increasing n_p beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k1*n_p)**h",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          3.0
+        ],
+        "h": [
+          1.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuation exponent can be estimated rather than fixed if the fourth-power model misplaces the descending branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines with a power-law tail proportional to n_p**(1-h), rather than an exponential tail.",
+          "regime": "n_p much larger than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponentially attenuated response may sit above a constant baseline not directly measured at zero driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 at both limits.",
+          "regime": "Near zero and at very large n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T20:14:24.212248+00:00",
+  "ended_at_utc": "2026-12-01T20:15:50.329547+00:00"
+}

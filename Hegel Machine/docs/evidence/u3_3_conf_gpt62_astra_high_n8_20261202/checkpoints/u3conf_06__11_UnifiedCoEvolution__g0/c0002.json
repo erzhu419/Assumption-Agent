@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d1a422af1812487b8bc8d04a0d4880d5",
+  "run_id": "c1e32e9299fa5dfe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c1e32e9299fa5dfe_c0002_9qkq_swk",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d1a422af1812487b8bc8d04a0d4880d5",
+      "attempt_uuid": "20af0a8aa5344290a910979dadeb340d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "37a73efa93c76d2af98060610167083a233e5e2c8ac6d6a2000e238b5f62a670",
+      "known_usage": {
+        "input_tokens": 11210,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1940,
+        "scope1_v2_cost_units": 11366.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11366.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "50d474e7b451873579cb35908e093c543a1ec315c357cc7e43695a99a6b01484",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "52736c91e3942e56427485928a5e33a34e517460bcb56f846d92bea71ab20397",
+  "mode": "live",
+  "prompt_tokens": 11210,
+  "uncached_prompt_tokens": 2762,
+  "cached_tokens": 8448,
+  "completion_tokens": 1940,
+  "total_tokens": 13150,
+  "proxy_v1_u_025c_1o": 6814,
+  "proxy_v2_u_010c_4o": 11366,
+  "scope1_v2_cost_units": 11366.8,
+  "wall_ms": 59103.76,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises by about 0.18 as q_m increases from 0.077 to 0.122, but by only 0.028 across the much wider query interval from 1.970 to 2.267. Both batches therefore support a smooth saturating law, with no evident need for a q_n term or a regime boundary. The small-q_m trend is compatible with a zero baseline. The query points test whether a single exponential fitted to the early rise closes the gap quickly enough.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*q_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response approaches a plateau exponentially in q_m, starting at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of q_m remove the same fraction of the remaining gap to the plateau.",
+          "regime": "Across the observed q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*q_m))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The approach to the plateau is exponential, but the baseline need not be zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of q_n.",
+          "regime": "q_m approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-q_m*(k1+k2*q_m)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional rate of gap closure can increase linearly with q_m, allowing a flatter upper tail without shifting the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, each equal increment removes a larger fraction of the remaining gap than the preceding increment.",
+          "regime": "Increasing q_m toward and beyond the query points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*q_m))/(1+B*exp(-k1*q_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "B"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "B": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the fractional gap-closure rate increases toward a finite limit rather than increasing indefinitely.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The log of the gap to A approaches a straight line with slope -k1.",
+          "regime": "Large q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "37a73efa93c76d2af98060610167083a233e5e2c8ac6d6a2000e238b5f62a670",
+  "started_at_utc": "2026-12-01T20:26:31.827696+00:00",
+  "ended_at_utc": "2026-12-01T20:27:28.424658+00:00"
+}

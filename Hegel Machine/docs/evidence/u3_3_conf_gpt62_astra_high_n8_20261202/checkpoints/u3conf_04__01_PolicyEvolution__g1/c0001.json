@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "790279c1a02d4138848050617c7f7296",
+  "run_id": "8b4c32c0acfd1e50",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b4c32c0acfd1e50_c0001_ukdhii3z",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "790279c1a02d4138848050617c7f7296",
+      "attempt_uuid": "df3b67c4df96410c8a1db39fc7185bd5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4185e0cb73dd504c3eb839fc000c35c9df16216ee515cd52a6054a494ca0817c",
+      "known_usage": {
+        "input_tokens": 13084,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1230,
+        "scope1_v2_cost_units": 10400.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10400.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c5a4b57d1229e662b05c5776b4e7bd4f1b324b65af79891f05c788bbcc8c184f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "72514842a1b77d9952a27185fc95ed5c77dd36f517e7fa120278cac0d366f8dc",
+  "mode": "live",
+  "prompt_tokens": 13084,
+  "uncached_prompt_tokens": 4636,
+  "cached_tokens": 8448,
+  "completion_tokens": 1230,
+  "total_tokens": 14314,
+  "proxy_v1_u_025c_1o": 7978,
+  "proxy_v2_u_010c_4o": 10400,
+  "scope1_v2_cost_units": 10400.8,
+  "wall_ms": 36288.72,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All three response magnitudes grow nearly proportionally to the driver near zero and then grow more slowly. In dom_0, increasing v_a from about 0.79 to 2.26 raises the response only from 1.73 to 2.48, supporting saturation over a wider range. A single exponential response with a fitted rate and signed amplitude per domain tests this pattern without an offset, a regime boundary, or a second driver.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Across the three domains, equal increases in scaled driver close a constant fraction of the remaining distance to the response plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing the response by its signed plateau, successive equal driver steps reduce the remaining gap to one by the same factor.",
+          "regime": "Equally spaced driver measurements within any one domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_response",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_response(k1 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The positive response in dom_0 saturates with v_a; the high-v_a query measures the flatter part of the same curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues toward a positive plateau with smaller gains per equal increment of v_a, independent of v_b.",
+          "regime": "v_a at and above the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_response(k1 * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The driver in dom_1 is u_y, with a negative output scale and no additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below for each fixed u_x.",
+          "regime": "u_y approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_exp_response(k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response in dom_2 saturates with h_0 rather than h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative but flattens toward a finite plateau; varying h_1 at fixed h_0 does not shift that plateau.",
+          "regime": "h_0 increasing beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4185e0cb73dd504c3eb839fc000c35c9df16216ee515cd52a6054a494ca0817c",
+  "started_at_utc": "2026-12-01T20:43:02.035389+00:00",
+  "ended_at_utc": "2026-12-01T20:43:37.025661+00:00"
+}

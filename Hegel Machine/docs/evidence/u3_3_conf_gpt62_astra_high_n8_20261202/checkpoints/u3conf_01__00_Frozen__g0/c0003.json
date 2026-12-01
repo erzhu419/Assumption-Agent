@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "04fa115d76294e60bd7ec94f7da64e0c",
+  "run_id": "b18f2f41e86b9585",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "594834b7fac77ad664c5eec11630efc2b5c2d84b1779f55457ca7cbcc6af269a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b18f2f41e86b9585_c0003_41cdgdv1",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "04fa115d76294e60bd7ec94f7da64e0c",
+      "attempt_uuid": "de962b6d79ed4c129966b94e3341b961",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "594834b7fac77ad664c5eec11630efc2b5c2d84b1779f55457ca7cbcc6af269a",
+      "request_sha256": "2d1bc6794094dad7f675e6ab2fc8cd9c1d19e1d164eca17e61331e98a917cffb",
+      "known_usage": {
+        "input_tokens": 12255,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1974,
+        "scope1_v2_cost_units": 12547.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12547.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c5f9630c7168ff48857082c6671497b991e570a77f4d8f501b0efa6f6a403747",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12255,
+  "uncached_prompt_tokens": 3807,
+  "cached_tokens": 8448,
+  "completion_tokens": 1974,
+  "total_tokens": 14229,
+  "proxy_v1_u_025c_1o": 7893,
+  "proxy_v2_u_010c_4o": 12547,
+  "scope1_v2_cost_units": 12547.8,
+  "wall_ms": 55135.39,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As q_n increases from 0.0515 to 0.1029, the response rises from 0.066 to 0.386. It peaks near q_n = 0.99 and then falls slightly, despite fluctuations in q_m. The peak motivates testing the dom_0 law directly. The steep initial rise extrapolates below zero, motivating a second candidate that shares the curve structure but fits a dom_1 baseline and rates while preserving the historical dom_0 form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "594834b7fac77ad664c5eec11630efc2b5c2d84b1779f55457ca7cbcc6af269a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing dom_0 response law transfers directly to dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce the low response near q_n = 0.05 as well as the maximum near q_n = 1, within the batch tolerance.",
+          "regime": "Low and high ends of the observed q_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "594834b7fac77ad664c5eec11630efc2b5c2d84b1779f55457ca7cbcc6af269a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a saturating rise multiplied by exponential attenuation, with separate input scales for rise and attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response starts at zero, reaches exactly one maximum, and then declines toward zero.",
+          "regime": "Both inputs proportional to the same nonnegative driver with positive scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "594834b7fac77ad664c5eec11630efc2b5c2d84b1779f55457ca7cbcc6af269a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_attenuated_rise(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared operator represents the existing dom_0 law exactly, without adding an offset or a dependence on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains on the declining side of the peak across the observed variation in n_q.",
+          "regime": "Historical intervention at n_p between 2.15 and 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "594834b7fac77ad664c5eec11630efc2b5c2d84b1779f55457ca7cbcc6af269a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_attenuated_rise(k1*q_n,k2*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the rise and attenuation track q_n, but the response at zero need not equal the dom_0 baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of q_m; the steep rise through the first two observations suggests c0 is negative.",
+          "regime": "q_n approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to fall toward c0 rather than rising to a second peak.",
+          "regime": "q_n above the observed maximum near 1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2d1bc6794094dad7f675e6ab2fc8cd9c1d19e1d164eca17e61331e98a917cffb",
+  "started_at_utc": "2026-12-01T20:53:37.848937+00:00",
+  "ended_at_utc": "2026-12-01T20:54:30.409451+00:00"
+}

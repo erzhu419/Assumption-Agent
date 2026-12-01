@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "cbe9c3009dd24a79ac0ddade074205fc",
+  "run_id": "5a0382fcd5e5cc29",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5a0382fcd5e5cc29_c0001_f63_1wli",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cbe9c3009dd24a79ac0ddade074205fc",
+      "attempt_uuid": "cc5823d223af4b50b9f6ae34ae833907",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "183c0bc03ffd80bb32866464487f8b74bda19544c710c43be629d7b06f09c285",
+      "known_usage": {
+        "input_tokens": 13523,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3713,
+        "scope1_v2_cost_units": 20771.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20771.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a777917275a98d54064b2df0856e0cef07bcc1a45c87bdde69fba0a862017a59",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 13523,
+  "uncached_prompt_tokens": 5075,
+  "cached_tokens": 8448,
+  "completion_tokens": 3713,
+  "total_tokens": 17236,
+  "proxy_v1_u_025c_1o": 10900,
+  "proxy_v2_u_010c_4o": 20771,
+  "scope1_v2_cost_units": 20771.8,
+  "wall_ms": 104190.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The high-driver queries distinguish a peak from monotone saturation: dom_0 falls from about 1.60 to 1.57 as r_u increases from 2.20 to 2.28, and dom_1 falls from 2.05 to 1.97 as w_q increases from 1.80 to 2.04. Dom_2 shows flattening but not yet a decline. The atomic candidate tests one smooth response shape across all three domains while letting each fit its own rise and decline rates. Offsets are included in dom_1 and dom_2 because their low-driver trends extrapolate below zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by a slower exponential decline can explain both the initial growth and the later turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above baseline has exactly one maximum and then decreases toward zero.",
+          "regime": "Both inputs increase in fixed positive proportion to the driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decline"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_transient(k1 * r_u, k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, r_u drives a transient response from a zero baseline; r_w is not needed to explain the decline at high r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases as r_u increases, with no systematic shift when only r_w changes.",
+          "regime": "r_u near 2.2"
+        },
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "r_u approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decline"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_transient(k1 * w_q, k2 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the same response depends on w_q, with a negative baseline consistent with the observation at w_q = 0.02.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing w_q lowers the response, even if w_p is held fixed.",
+          "regime": "w_q between 1.8 and 2.05"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decline"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_transient(k1 * n_p, k2 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, n_p drives the rise from a fitted baseline. The flattening near the largest observed n_p is hypothesized to precede a decline rather than a permanent plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope becomes negative beyond the fitted maximum; changing only n_q does not move that maximum.",
+          "regime": "n_p extended above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decline"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "183c0bc03ffd80bb32866464487f8b74bda19544c710c43be629d7b06f09c285",
+  "started_at_utc": "2026-12-01T21:11:25.070846+00:00",
+  "ended_at_utc": "2026-12-01T21:13:03.955326+00:00"
+}

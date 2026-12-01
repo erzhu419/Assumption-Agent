@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3a529b31ba0f473091fe8884d0c0f7f9",
+  "run_id": "2fea197c5639b2c1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2fea197c5639b2c1_c0001__unh_k7d",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3a529b31ba0f473091fe8884d0c0f7f9",
+      "attempt_uuid": "11010919d6bf435ca8a25c5085f9f7b7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "request_sha256": "317e8bd5da6b7e4a2282504afdb6b04da39fcaf68afac3c897c049ad80571118",
+      "known_usage": {
+        "input_tokens": 15912,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2909,
+        "scope1_v2_cost_units": 19944.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19944.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6d94e9069fedff05b18ec371556ec693f5bdc7dc54c7bc90cf04e0cf2480bd90",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 15912,
+  "uncached_prompt_tokens": 7464,
+  "cached_tokens": 8448,
+  "completion_tokens": 2909,
+  "total_tokens": 18821,
+  "proxy_v1_u_025c_1o": 12485,
+  "proxy_v2_u_010c_4o": 19944,
+  "scope1_v2_cost_units": 19944.8,
+  "wall_ms": 78866.32,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, the response changes from \u22122.69 to \u22125.50 as u_x changes only from 0.857 to 0.883 but u_y rises from 0.227 to 1.279. A one-input transfer would miss this contrast. The first candidate tests a fixed gain law; the atomic alternative lets the data distinguish gain from a baseline shift. It also tests whether the same established c_01 shape explains the high-g_a recovery in dom_2 and the slowing rise with v_b in dom_3, without revising the validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * (1 + u_y) * c_01(s * u_x)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_y multiplies the amplitude of the u_x response by 1 + u_y without changing its shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_y has vanishing effect on the response.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "After subtracting c0 and dividing by 1 + u_y, all responses follow the same curve in u_x.",
+          "regime": "Across the observed u_y range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response in dom_2 is a sign-reversed, rescaled c_01 curve driven by g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is less negative at the larger g_a, on the recovering side of the trough.",
+          "regime": "g_a from 2.12 to 2.27 at fixed g_b"
+        },
+        {
+          "expected_behavior": "The response remains unchanged within noise.",
+          "regime": "Vary g_b at fixed g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve_debt"
+    },
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_01(s * v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations sample the rising side of c_01, with v_b as its input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope, independently of v_a.",
+          "regime": "v_b from 0.12 to 1.15"
+        },
+        {
+          "expected_behavior": "The response turns over and declines toward c0 rather than remaining at a plateau.",
+          "regime": "v_b extended beyond the fitted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve_debt"
+    },
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + C * u_y + (A + B * u_y) * c_01(s * u_x)",
+      "linear_parameters": [
+        "c0",
+        "C",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_y can change the baseline and amplitude independently while preserving the u_x scale of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of u_y produce equal response increments, with slope C + B * c_01(s * u_x).",
+          "regime": "Sweep u_y at fixed u_x"
+        },
+        {
+          "expected_behavior": "The trough occurs at the same u_x for each u_y despite its changing depth.",
+          "regime": "Sweep u_x past the trough at several observed u_y levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve_debt"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "317e8bd5da6b7e4a2282504afdb6b04da39fcaf68afac3c897c049ad80571118",
+  "started_at_utc": "2026-12-01T20:05:20.750741+00:00",
+  "ended_at_utc": "2026-12-01T20:06:35.968298+00:00"
+}

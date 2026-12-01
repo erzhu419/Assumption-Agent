@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1dcd6cddd365406cbcb911668a6a6381",
+  "run_id": "63c89a3336e9b519",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_63c89a3336e9b519_c0002_tjj2x24f",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1dcd6cddd365406cbcb911668a6a6381",
+      "attempt_uuid": "2aec2b493a8c475f81d276aa4f8a75a3",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "request_sha256": "b0b5f4091da38540995e68b6f91f92df636fd45fbfc42d56df36b6ca49b7541d",
+      "known_usage": {
+        "input_tokens": 14222,
+        "cached_input_tokens": 0,
+        "output_tokens": 811,
+        "scope1_v2_cost_units": 17466.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17466.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d7db6cd6849980ad7fff66120196c817143194b8214f671fecd24f0557f4271e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 14222,
+  "uncached_prompt_tokens": 14222,
+  "cached_tokens": 0,
+  "completion_tokens": 811,
+  "total_tokens": 15033,
+  "proxy_v1_u_025c_1o": 15033,
+  "proxy_v2_u_010c_4o": 17466,
+  "scope1_v2_cost_units": 17466.0,
+  "wall_ms": 30171.64,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response falls to \u22122.944 at g_a = 1.181 but recovers to \u22122.588 at 2.272. This reversal favors an inverted c_01 pulse over monotone saturation. Test donor unification first. Its reported match RMSE of 0.078607 exceeds the 0.07 tolerance, so the second candidate lets dom_2 adjust the location of the minimum without changing either validated domain. The low-driver query constrains the offset independently of the recovery.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor explains dom_2 with g_a as its driver and a reversed output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred response turns upward and explains the three query rows with RMSE at most 0.07.",
+          "regime": "dom_2 active query, including g_a above 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 uses c_01 with a domain-specific input scale, negative output gain, and offset; g_b is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At g_a = 0 the response equals c0, and its initial slope is negative regardless of g_b.",
+          "regime": "Near zero driver"
+        },
+        {
+          "expected_behavior": "The response has a single minimum between g_a = 1.18 and 2.12, then rises toward c0 without a second turning point.",
+          "regime": "Beyond the falling branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b0b5f4091da38540995e68b6f91f92df636fd45fbfc42d56df36b6ca49b7541d",
+  "started_at_utc": "2026-12-01T20:04:48.701826+00:00",
+  "ended_at_utc": "2026-12-01T20:05:17.688541+00:00"
+}

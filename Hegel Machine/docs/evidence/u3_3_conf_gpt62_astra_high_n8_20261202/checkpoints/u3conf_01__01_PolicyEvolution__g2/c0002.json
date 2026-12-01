@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4edbec829d8047debe42b9ab32a159ae",
+  "run_id": "8dcdb448fe50b528",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "fefcc42b10d454b68a19177adfe9d41992ec52aec51dbd01c4958c5f127b5461",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8dcdb448fe50b528_c0002_c2r74peh",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4edbec829d8047debe42b9ab32a159ae",
+      "attempt_uuid": "47a75fb37ff24d41a67cf835c1f02939",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "fefcc42b10d454b68a19177adfe9d41992ec52aec51dbd01c4958c5f127b5461",
+      "request_sha256": "d234133735174019b7a75aa1d56f535562e2e016a8e49fd6e9b0ef1e602f6d85",
+      "known_usage": {
+        "input_tokens": 15949,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2330,
+        "scope1_v2_cost_units": 17665.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17665.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5cce5fd6ea2c2d3c5144684c372952f6a4b266e4fd7d7867e879014296b8d2ce",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 15949,
+  "uncached_prompt_tokens": 7501,
+  "cached_tokens": 8448,
+  "completion_tokens": 2330,
+  "total_tokens": 18279,
+  "proxy_v1_u_025c_1o": 11943,
+  "proxy_v2_u_010c_4o": 17665,
+  "scope1_v2_cost_units": 17665.8,
+  "wall_ms": 66107.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "From u_y = 0.88 to 1.05 the output becomes less negative as u_z falls from 2.0 to 1.1; it becomes more negative again when u_z rises to 1.4. This supports testing amplitude modulation before attributing either reversal to the driver alone. The dom_4 node already has that structure, so test transfer first. If its calibration does not transfer, compare equal versus independently fitted amplitude coefficients in dom_5. The six rows do not independently establish the peak location.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fefcc42b10d454b68a19177adfe9d41992ec52aec51dbd01c4958c5f127b5461",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers to dom_5 with u_y as the driver and u_z as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in u_z, and its slope does not depend on u_x.",
+          "regime": "Vary u_z at fixed u_y."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fefcc42b10d454b68a19177adfe9d41992ec52aec51dbd01c4958c5f127b5461",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A*(1 + u_z)*u_y*exp(-k*u_y)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "After subtracting a common baseline, dividing by 1 + u_z gives a single response curve in u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_z from 0 to 1 doubles the departure from baseline.",
+          "regime": "Hold u_y fixed above zero."
+        },
+        {
+          "expected_behavior": "All u_z levels approach the same baseline.",
+          "regime": "Take u_y toward zero at fixed u_z."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fefcc42b10d454b68a19177adfe9d41992ec52aec51dbd01c4958c5f127b5461",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the driver dependence of the dom_4 law into a reusable pulse with unit peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The pulse increases up to input 1 and decreases thereafter.",
+          "regime": "Sweep the nonnegative scaled input."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0*exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_pulse"
+    },
+    {
+      "base_theory_sha256": "fefcc42b10d454b68a19177adfe9d41992ec52aec51dbd01c4958c5f127b5461",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*u_z)*c_pulse(k*u_y)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_5 pulse has a locally fitted driver scale and an affine amplitude in u_z; the amplitude intercept and slope need not coincide.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The largest absolute departure from baseline occurs at u_y = 1/k for every u_z with nonzero amplitude.",
+          "regime": "Sweep u_y at several fixed u_z levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d234133735174019b7a75aa1d56f535562e2e016a8e49fd6e9b0ef1e602f6d85",
+  "started_at_utc": "2026-12-01T20:21:59.671499+00:00",
+  "ended_at_utc": "2026-12-01T20:23:03.285324+00:00"
+}

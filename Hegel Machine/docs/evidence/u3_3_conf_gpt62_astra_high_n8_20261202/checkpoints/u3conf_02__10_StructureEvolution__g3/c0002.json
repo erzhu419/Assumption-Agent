@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "05da9d2b5bcc494cbc7d3dbe9dac844a",
+  "run_id": "c0ed884135fb735e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c0ed884135fb735e_c0002_rsdj2n_c",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "05da9d2b5bcc494cbc7d3dbe9dac844a",
+      "attempt_uuid": "7503de3a41f74fadbf2f732aac3693a9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "request_sha256": "1acc1894ee791536c7e119b146d63a65c2f5ff3a79fb1b8da4196c40839e8f0f",
+      "known_usage": {
+        "input_tokens": 19298,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2738,
+        "scope1_v2_cost_units": 22646.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22646.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "44e3e21d651af720256ab89380ad3682bda020fa841275932a4c7fb13cc88308",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 19298,
+  "uncached_prompt_tokens": 10850,
+  "cached_tokens": 8448,
+  "completion_tokens": 2738,
+  "total_tokens": 22036,
+  "proxy_v1_u_025c_1o": 15700,
+  "proxy_v2_u_010c_4o": 22646,
+  "scope1_v2_cost_units": 22646.8,
+  "wall_ms": 107527.48,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 query supplies a near-matched comparison: at m_0 near 0.15, lowering m_1 from 1.60 to 0.85 raises y from 0.678 to 0.804. This argues against simply transferring a one-driver donor. The query response of 0.340 at m_0 = 0.02 also motivates a fitted baseline. The first candidate tests reciprocal attenuation without changing c_01. The joint candidate tests whether dom_4 and dom_5 also reuse c_01, but with amplification rather than attenuation: their large second-input values accompany large responses at high driver values, yet produce little response near zero driver.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * m_0) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "B"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, m_1 attenuates the amplitude of the c_01 response to m_0, leaving its baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different m_1 values converge to c0.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Increasing m_1 from zero to 1/B halves the response above baseline at both driver settings.",
+          "regime": "Two distinct positive m_0 settings"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * m_0) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "B"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_6 member of the joint hypothesis has reciprocal attenuation of the shared driver response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses above c0 at the two m_1 settings is independent of m_0.",
+          "regime": "Crossed positive m_0 and m_1 settings"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    },
+    {
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_01(k1 * q_m)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_n changes the gain on the c_01 response to q_m rather than adding a driver-independent signal.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in q_n give equal increments in y at each fixed q_m, but the increment vanishes as q_m approaches zero.",
+          "regime": "Sweep q_n at several q_m settings"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    },
+    {
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * k_c) * c_01(k1 * k_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, k_b drives the same response shape with gain set by k_c; k_a is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing the change in y by the change in k_c yields a slope proportional to c_01(k1 * k_b), independent of k_a.",
+          "regime": "Paired k_c measurements at fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1acc1894ee791536c7e119b146d63a65c2f5ff3a79fb1b8da4196c40839e8f0f",
+  "started_at_utc": "2026-12-01T21:04:12.690693+00:00",
+  "ended_at_utc": "2026-12-01T21:05:56.280939+00:00"
+}

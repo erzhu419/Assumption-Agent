@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "bad58fd84ab34f6faac59ba96cdfc440",
+  "run_id": "9233c7aff60e77f0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9233c7aff60e77f0_c0001_ihbxaw9z",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bad58fd84ab34f6faac59ba96cdfc440",
+      "attempt_uuid": "d008c2bcfd0d449e8bdf5596417ba23d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9929d7ee1097d9c84756ebf2e93a70f0f4b7d62eb71b08e3a66491b5681bd5f1",
+      "known_usage": {
+        "input_tokens": 10863,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2423,
+        "scope1_v2_cost_units": 12951.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12951.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ba1a0dffac2513b3d004b57b6fdc82f71de5b41e1799fcc4304f2b4a23e1404f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ddc8b8bc310400523ece1a546c3354968e41459d079423acc9ec5475f880178",
+  "mode": "live",
+  "prompt_tokens": 10863,
+  "uncached_prompt_tokens": 2415,
+  "cached_tokens": 8448,
+  "completion_tokens": 2423,
+  "total_tokens": 13286,
+  "proxy_v1_u_025c_1o": 6950,
+  "proxy_v2_u_010c_4o": 12951,
+  "scope1_v2_cost_units": 12951.8,
+  "wall_ms": 79290.23,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations nearest zero are consistent with a response through the origin. Across roughly equal b_u intervals from 0.3 to 0.6, 0.9 and 1.2, the gains shrink from about 0.54 to 0.25 to 0.07. The first candidate tests a plateau; the second allows a turnover while retaining smoothly decaying curvature. Since b_v was not varied at fixed b_u, its possible effect is a separate, lower-priority hypothesis.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential in b_u explains the diminishing gains without an offset or a b_v term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling b_u approximately doubles y, independently of b_v.",
+          "regime": "Small positive b_u"
+        },
+        {
+          "expected_behavior": "Equal increments of b_u produce progressively smaller positive gains as y approaches A.",
+          "regime": "Increasing b_u beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) + B * b_u",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines exponential saturation with a linear trend, allowing the upper-end slope to fall to zero before the exponential has fully saturated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive second differences form a geometric sequence with ratio exp(-k1 * h), where h is the step in b_u.",
+          "regime": "Equally spaced b_u at fixed b_v"
+        },
+        {
+          "expected_behavior": "The slope approaches B rather than necessarily zero; a negative fitted B predicts an eventual decline.",
+          "regime": "Large positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) + (B + D * b_v) * b_u",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A weak dependence of the linear slope on b_v could explain the small differences in gain between nearby upper-range observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing b_v by a fixed increment shifts y in proportion to b_u; the shift vanishes at b_u = 0.",
+          "regime": "Matched b_v contrasts at several fixed b_u values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9929d7ee1097d9c84756ebf2e93a70f0f4b7d62eb71b08e3a66491b5681bd5f1",
+  "started_at_utc": "2026-12-01T20:38:33.752401+00:00",
+  "ended_at_utc": "2026-12-01T20:39:49.156787+00:00"
+}

@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "784d1701c664474989d42a32ff0cbe96",
+  "run_id": "17dafb92d9b8a51e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_17dafb92d9b8a51e_c0002_7bmi0b39",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "784d1701c664474989d42a32ff0cbe96",
+      "attempt_uuid": "f653858cdec44c239f105467099658fe",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "cdc18eec939f6b1fb7e15280b7339c80c54e5670c91642ff6c178cdf0e085f99",
+      "known_usage": {
+        "input_tokens": 15589,
+        "cached_input_tokens": 0,
+        "output_tokens": 3152,
+        "scope1_v2_cost_units": 28197.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28197.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "059902903f2c57e822b153128a4cebb0d3ca1930bb868d3d181e9dcf19e84462",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 15589,
+  "uncached_prompt_tokens": 15589,
+  "cached_tokens": 0,
+  "completion_tokens": 3152,
+  "total_tokens": 18741,
+  "proxy_v1_u_025c_1o": 18741,
+  "proxy_v2_u_010c_4o": 28197,
+  "scope1_v2_cost_units": 28197.0,
+  "wall_ms": 86046.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_5, the response falls from 6.38 to 5.32 as k_b increases from 0.35 to 0.62 and k_c falls from 1.8 to 0.6. Dividing by 1 + k_c restores a rising sequence with diminishing increments per unit k_b. This motivates the first candidate; a fitted baseline avoids forcing the unobserved zero-driver response to zero. Dom_4 offers a historical test: the two rows near q_n = 1.45 show a much steeper rise at low q_m than the rows near q_n = 1.8 at higher q_m. The joint candidate tests a common saturation shape without requiring equal rates or amplitudes across domains. The single-driver histories in dom_0 through dom_3 are consistent with saturation but do not establish amplitude modulation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * (1 + k_c) * (1 - exp(-s * k_b))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, k_b drives a saturating response whose amplitude is proportional to 1 + k_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 for every k_c; the difference between two k_c levels vanishes.",
+          "regime": "k_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "Changing k_a alone has no effect, while equal increments in k_c produce equal response increments.",
+          "regime": "Fixed positive k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau can serve as a common response fraction, leaving the baseline, amplitude, and driver scale to each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each increment removes the same fraction of the remaining gap to the plateau.",
+          "regime": "Equal increments of the scaled driver at fixed amplitude"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_sat(s * q_m)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_n changes the amplitude of the q_m response without changing its saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response contrast is proportional to c_sat(s * q_m): it vanishes at zero and approaches a finite limit.",
+          "regime": "Compare two fixed q_n levels while increasing q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * k_c) * c_sat(s * k_b)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, k_c changes the amplitude of the k_b response, but its coefficient need not equal the amplitude at k_c = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at k_c = 1 minus baseline need not be twice that at k_c = 0 minus baseline, but their ratio must be constant across positive k_b.",
+          "regime": "Paired k_c = 0 and k_c = 1 measurements across k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cdc18eec939f6b1fb7e15280b7339c80c54e5670c91642ff6c178cdf0e085f99",
+  "started_at_utc": "2026-12-01T20:39:28.917474+00:00",
+  "ended_at_utc": "2026-12-01T20:40:51.130287+00:00"
+}

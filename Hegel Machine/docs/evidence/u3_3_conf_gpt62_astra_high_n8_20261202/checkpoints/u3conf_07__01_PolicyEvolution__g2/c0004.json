@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "4368b843754a4c4fb18214df2dafcf15",
+  "run_id": "2d63be47dbfb1573",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "21bbdf01d74c949ac65dfbac0d82dae07f663976c475affd4fe35fbee95c7178",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2d63be47dbfb1573_c0004_8yty7ihh",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4368b843754a4c4fb18214df2dafcf15",
+      "attempt_uuid": "90c4373ae50f45faa18d29c35b4d370e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "21bbdf01d74c949ac65dfbac0d82dae07f663976c475affd4fe35fbee95c7178",
+      "request_sha256": "f0a16bf248fafc82a8056395f8269b52c3bfc732eba18506e34c6507bd1d9cf4",
+      "known_usage": {
+        "input_tokens": 17744,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3474,
+        "scope1_v2_cost_units": 24036.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24036.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1a6a06cf4565469483472fe9f8923a35bfef93ef931e463fc33f99b02eebad60",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 17744,
+  "uncached_prompt_tokens": 9296,
+  "cached_tokens": 8448,
+  "completion_tokens": 3474,
+  "total_tokens": 21218,
+  "proxy_v1_u_025c_1o": 14882,
+  "proxy_v2_u_010c_4o": 24036,
+  "scope1_v2_cost_units": 24036.8,
+  "wall_ms": 106150.69,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y rises from about 0.07 at r_u = 0.02 to above 1.7, then falls to 0.57 by r_u = 5.88. The two queries at r_u = 0.02 differ substantially in r_w but by less than 0.002 in y, arguing against transferring the donor's second-feature amplitude modulation. A saturating rise times exponential decay gives a near-linear onset and a falling tail without a regime boundary. The independent candidate tests that law in dom_0. The atomic alternative also tests it in dom_1, where the negative near-origin observation motivates an offset and the lower response at w_q = 2.04 than at 1.80 provides a check on the falling limb.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "21bbdf01d74c949ac65dfbac0d82dae07f663976c475affd4fe35fbee95c7178",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains both limbs of the dom_0 response using r_u alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite slope A*k1, independently of r_w.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "The response decreases after a single maximum, and its logarithmic slope approaches -k2.",
+          "regime": "Increasing r_u beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "21bbdf01d74c949ac65dfbac0d82dae07f663976c475affd4fe35fbee95c7178",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decay can be represented by one dimensionless pulse function, with rates fitted by each calling domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The pulse has exactly one maximum and tends to zero at large driver values.",
+          "regime": "Both inputs increase proportionally to the same positive driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "21bbdf01d74c949ac65dfbac0d82dae07f663976c475affd4fe35fbee95c7178",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * r_u, k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, r_u sets both pulse arguments and the baseline is zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing r_w leaves the predicted response unchanged on both the rising and falling limbs.",
+          "regime": "Matched r_u with different r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "21bbdf01d74c949ac65dfbac0d82dae07f663976c475affd4fe35fbee95c7178",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k1 * w_q, k2 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, w_q drives the same pulse above a domain-specific baseline; w_p is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline rather than zero.",
+          "regime": "w_q approaches zero"
+        },
+        {
+          "expected_behavior": "The response continues falling toward that same baseline, regardless of w_p.",
+          "regime": "w_q increases beyond the observed descending limb"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f0a16bf248fafc82a8056395f8269b52c3bfc732eba18506e34c6507bd1d9cf4",
+  "started_at_utc": "2026-12-01T21:18:21.025320+00:00",
+  "ended_at_utc": "2026-12-01T21:20:03.059107+00:00"
+}

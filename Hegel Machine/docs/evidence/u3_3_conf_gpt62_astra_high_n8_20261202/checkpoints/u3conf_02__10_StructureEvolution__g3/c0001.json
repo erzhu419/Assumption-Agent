@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a3c1555dc5d54d188bdda3bf400e018f",
+  "run_id": "c0ed884135fb735e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c0ed884135fb735e_c0001_1w1ad3i4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a3c1555dc5d54d188bdda3bf400e018f",
+      "attempt_uuid": "4180f39b99a646758568b0dae24f6588",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "request_sha256": "0a6bf7858bbf026b4954a75ba297c104392c2430a4c496728fc65c37ee4105d6",
+      "known_usage": {
+        "input_tokens": 18959,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3721,
+        "scope1_v2_cost_units": 26239.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26239.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fd60013ca66be9a29a31d0bd94b0650b547149ebd5ff69c876060220d75a0f72",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 18959,
+  "uncached_prompt_tokens": 10511,
+  "cached_tokens": 8448,
+  "completion_tokens": 3721,
+  "total_tokens": 22680,
+  "proxy_v1_u_025c_1o": 16344,
+  "proxy_v2_u_010c_4o": 26239,
+  "scope1_v2_cost_units": 26239.8,
+  "wall_ms": 100099.45,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, raising m_0 from 0.45 to 0.8 lowers the observed response when m_1 rises, and the reversal recurs from 1.1 to 1.6. A gain that decreases with m_1 can explain both reversals without a regime boundary. The zero-baseline candidate is the simpler test; measurements near m_0 = 0 distinguish it from an unattenuated offset. The joint candidate also tests gain modulation in dom_4 and dom_5, where the second input appears to amplify rather than attenuate the response. All three adaptations leave the validated c_01 callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, m_1 attenuates the c_01 response to m_0 without adding a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at every fixed m_1.",
+          "regime": "m_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, m_1 attenuates the driver-dependent response but not the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 for different m_1 values.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The ratio of baseline-subtracted responses at the two m_1 levels is independent of m_0.",
+          "regime": "Two fixed m_1 levels tested across positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    },
+    {
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_01(s * q_m)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_n increases the amplitude of the c_01 response to q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of q_n give equal response increments at fixed q_m; this increment vanishes as q_m approaches zero.",
+          "regime": "A q_n sweep repeated at several q_m values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    },
+    {
+      "base_theory_sha256": "49c51f87c34bbae797be2ee15132f003ebedde93f8823a6c53a5636e6f8aef09",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * k_c) * c_01(s * k_b)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, k_c increases the amplitude of the response to k_b through the same gain form as in dom_4; k_a is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Sensitivity to k_c approaches zero with k_b, even at the larger k_c values in the query batch.",
+          "regime": "Vary k_c at successively smaller positive k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0a6bf7858bbf026b4954a75ba297c104392c2430a4c496728fc65c37ee4105d6",
+  "started_at_utc": "2026-12-01T21:02:37.277181+00:00",
+  "ended_at_utc": "2026-12-01T21:04:12.032467+00:00"
+}

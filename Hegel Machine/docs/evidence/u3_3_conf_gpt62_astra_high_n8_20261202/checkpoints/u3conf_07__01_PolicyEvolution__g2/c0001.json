@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d98734877d334f0d95f61084b80c18c3",
+  "run_id": "2d63be47dbfb1573",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2d63be47dbfb1573_c0001_l40ovefn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d98734877d334f0d95f61084b80c18c3",
+      "attempt_uuid": "4436e5b14aa9403182398b37a8b76c95",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5457398dfdd689d12cf52bf5b8968cdf124da4682ee0b7993ae09c20bd1bf1bb",
+      "known_usage": {
+        "input_tokens": 15181,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3771,
+        "scope1_v2_cost_units": 22661.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22661.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "51f5d77f7d68d5682227471ed4328415237f66beae92a94b7bbdfb9682df5c55",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15181,
+  "uncached_prompt_tokens": 6733,
+  "cached_tokens": 8448,
+  "completion_tokens": 3771,
+  "total_tokens": 18952,
+  "proxy_v1_u_025c_1o": 12616,
+  "proxy_v2_u_010c_4o": 22661,
+  "scope1_v2_cost_units": 22661.8,
+  "wall_ms": 122778.83,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, the rows near s_0 = 0.20 differ by about 1.11 in y for a 1.93 difference in s_1. Near s_0 = 1.10, y differs by about 1.62 for only a 0.98 difference in s_1. These contrasts suggest a growing sensitivity to s_1 rather than a constant additive effect. The first candidate tests that interaction with one shape parameter. The atomic alternative also tests dom_0, where y reaches about 1.73 but falls to 1.57 at r_u = 2.28. That decline motivates a shared peaked kernel; a turnover in dom_4 remains a prediction, not an observation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*s_1)*s_0*exp(-k*s_0)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, s_1 changes the amplitude of a smooth response to s_0. A separate baseline allows the response at zero drive to be nonzero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to s_1 approaches zero, and y approaches c0.",
+          "regime": "s_0 approaches zero at fixed s_1"
+        },
+        {
+          "expected_behavior": "The difference between the two responses is proportional to s_0*exp(-k*s_0), with its largest magnitude at s_0 = 1/k.",
+          "regime": "Sweep s_0 at two distinct fixed values of s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay gives a reusable single-peaked response. The rate ratio is shared; the driver scale can differ between domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The kernel starts at zero, peaks once at log1p(h)/h, and then decreases toward zero.",
+          "regime": "Increasing nonnegative scaled drive"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "exp(-__a0)*(1-exp(-h*__a0))",
+        "parameter_names": [
+          "h"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "h": [
+            0.05,
+            8.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(k*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise in the original dom_0 batch and the decline at the larger query drives are two parts of one response to r_u, without a term in r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Further increases in r_u lower the response regardless of r_w.",
+          "regime": "Beyond the largest dom_0 query drive"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*s_1)*c_rise_decay(k*s_0)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same peak shape can govern dom_4 if s_1 changes its amplitude but not its location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Positive-amplitude curves peak at the same s_0 and return toward the same baseline c0 at large drive.",
+          "regime": "Sweep s_0 through and beyond the peak at several fixed s_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5457398dfdd689d12cf52bf5b8968cdf124da4682ee0b7993ae09c20bd1bf1bb",
+  "started_at_utc": "2026-12-01T21:14:12.696888+00:00",
+  "ended_at_utc": "2026-12-01T21:16:10.152559+00:00"
+}

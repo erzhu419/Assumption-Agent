@@ -1,0 +1,251 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b8c3195b3da4465db5101a5afebd2667",
+  "run_id": "22dd73bd8ef48368",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "651b6d3654431636a0573f235a233f4f878c02ffc0ba9e241f3825d589b66b06",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_22dd73bd8ef48368_c0003_hrs0ql3i",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b8c3195b3da4465db5101a5afebd2667",
+      "attempt_uuid": "1869ee60fb714d4d85f5083636f9dfef",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_08",
+      "base_theory_sha256": "651b6d3654431636a0573f235a233f4f878c02ffc0ba9e241f3825d589b66b06",
+      "request_sha256": "da7fb310dcbcb9baa5b087a770a68674e33aab5e6f60bb3c81e1c4e01c591514",
+      "known_usage": {
+        "input_tokens": 21738,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2656,
+        "scope1_v2_cost_units": 24758.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24758.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5e88192adbd66f0c2c593edca880ccf64ca9bcff7f6ec3e433ea86bd4e662773",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a51606e7a22ea750b9481e76157f3710ce47cf2343c91e10f37f2de43cdebc4a",
+  "mode": "live",
+  "prompt_tokens": 21738,
+  "uncached_prompt_tokens": 13290,
+  "cached_tokens": 8448,
+  "completion_tokens": 2656,
+  "total_tokens": 24394,
+  "proxy_v1_u_025c_1o": 18058,
+  "proxy_v2_u_010c_4o": 24758,
+  "scope1_v2_cost_units": 24758.8,
+  "wall_ms": 70313.77,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 donor matches dom_7 with RMSE 0.003309 against a tolerance of 0.06. The five near-zero b_u values support transfer but do not distinguish donor curvature from a straight line. The unresolved histories suggest a separate test: at nearly equal, high v_a, dom_4 output rises from 7.44 to 10.15 as v_b rises from 1.64 to 2.80. In dom_5, output stays low near zero c_1 even with substantial c_2. A gain on c_01, rather than an additive effect of the second feature, accounts for that contrast and gives both domains a common testable law without revising c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "651b6d3654431636a0573f235a233f4f878c02ffc0ba9e241f3825d589b66b06",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response transfers to dom_7 with b_u in the driver role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope decreases rather than remaining constant as the donor response bends.",
+          "regime": "Increase b_u beyond the sampled interval at fixed b_v."
+        },
+        {
+          "expected_behavior": "The predicted response does not change.",
+          "regime": "Vary b_v at fixed b_u."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    },
+    {
+      "base_theory_sha256": "651b6d3654431636a0573f235a233f4f878c02ffc0ba9e241f3825d589b66b06",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second input can change the amplitude of c_01 by a linear gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reduces to c_01 of the first input.",
+          "regime": "Set the gain input to zero."
+        },
+        {
+          "expected_behavior": "The effect of varying the gain input vanishes.",
+          "regime": "Take the first input to zero."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    },
+    {
+      "base_theory_sha256": "651b6d3654431636a0573f235a233f4f878c02ffc0ba9e241f3825d589b66b06",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_gain(s * v_a, k * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b amplifies the v_a response but not its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output increases linearly with v_b.",
+          "regime": "Hold v_a near the high-driver query values and sweep v_b."
+        },
+        {
+          "expected_behavior": "Curves measured at different v_b converge to the same baseline c0.",
+          "regime": "Decrease v_a toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    },
+    {
+      "base_theory_sha256": "651b6d3654431636a0573f235a233f4f878c02ffc0ba9e241f3825d589b66b06",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_gain(s * c_1, k * c_2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, c_1 drives the response and c_2 controls its gain; c_0 is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same increment in c_2 produces a smaller output change at the lower c_1.",
+          "regime": "Compare c_2 sweeps at c_1 near zero and c_1 near two."
+        },
+        {
+          "expected_behavior": "The output remains unchanged.",
+          "regime": "Vary c_0 at fixed c_1 and c_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "da7fb310dcbcb9baa5b087a770a68674e33aab5e6f60bb3c81e1c4e01c591514",
+  "started_at_utc": "2026-12-01T20:57:59.537441+00:00",
+  "ended_at_utc": "2026-12-01T20:59:05.881721+00:00"
+}

@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9729257db503496b93ab2ebd8d5b16f7",
+  "run_id": "aca8d06390c3afc5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "b029b616d26e9e14c13035c7b2653204d4235ab8932655d305aa085778adf677",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aca8d06390c3afc5_c0003_fsiheima",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9729257db503496b93ab2ebd8d5b16f7",
+      "attempt_uuid": "2b450f33163c4514bbe45aa15c445f2e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_05",
+      "base_theory_sha256": "b029b616d26e9e14c13035c7b2653204d4235ab8932655d305aa085778adf677",
+      "request_sha256": "06131ff94f1bc4286ae8ae4767f5838224c2eeb3da0c4c6e911cdb1b9a2685d9",
+      "known_usage": {
+        "input_tokens": 18157,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1802,
+        "scope1_v2_cost_units": 17761.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17761.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "87c1a415fa1d53bc2adeabe6c3e723a5847ebe90be2ff8def842464b2235ce4f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54493fdfa73f58afc243d873ac39a4773115dddf1175231cb413611aa606f689",
+  "mode": "live",
+  "prompt_tokens": 18157,
+  "uncached_prompt_tokens": 9709,
+  "cached_tokens": 8448,
+  "completion_tokens": 1802,
+  "total_tokens": 19959,
+  "proxy_v1_u_025c_1o": 13623,
+  "proxy_v2_u_010c_4o": 17761,
+  "scope1_v2_cost_units": 17761.8,
+  "wall_ms": 46768.71,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As d_n increases from 0.35 to 0.62 to 0.88, d_l falls from 1.8 to 0.6 and rises to 2.0; y becomes less negative and then more negative. The reversal recurs when d_l drops at d_n = 1.05. This favors testing the amplitude modulation already observed in dom_4 before changing the pulse shape. The six rows do not establish the role mapping: sweeps at fixed d_l can test whether trough depth changes while trough location stays fixed. The grouped candidate encodes that same hypothesis as a reusable concept without revising c_01 or earlier fits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b029b616d26e9e14c13035c7b2653204d4235ab8932655d305aa085778adf677",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_32"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the dom_4 law with d_n in the role of u_x and d_l in the role of u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing d_l deepens the trough without moving its location along d_n.",
+          "regime": "Sweep d_n at two fixed d_l values in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b029b616d26e9e14c13035c7b2653204d4235ab8932655d305aa085778adf677",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * d_l) * c_01(s * d_n) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 mechanism transfers with domain-specific calibration: d_l scales the c_01 response to d_n about a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference in y between the two d_l levels approaches zero, even if the common baseline is nonzero.",
+          "regime": "Decrease d_n toward zero at d_l = 0.3 and d_l = 2."
+        },
+        {
+          "expected_behavior": "At fixed positive d_n, equal increments of d_l produce equal decrements in y.",
+          "regime": "Vary d_l independently of d_n and d_m."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b029b616d26e9e14c13035c7b2653204d4235ab8932655d305aa085778adf677",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An amplitude-modulated pulse can be represented by one reusable two-input concept built from c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing the second input rescales the pulse but leaves its extremum at the same first input.",
+          "regime": "Compare pulse profiles at two nonnegative modulation levels."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modpulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_pulse"
+    },
+    {
+      "base_theory_sha256": "b029b616d26e9e14c13035c7b2653204d4235ab8932655d305aa085778adf677",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_modpulse(s * d_n, k * d_l) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, d_n supplies the pulse input and d_l supplies the modulation input; d_m is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed d_n and d_l, changing d_m has no systematic effect on y.",
+          "regime": "Independently vary d_m over its observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "06131ff94f1bc4286ae8ae4767f5838224c2eeb3da0c4c6e911cdb1b9a2685d9",
+  "started_at_utc": "2026-12-01T20:48:21.247660+00:00",
+  "ended_at_utc": "2026-12-01T20:49:06.749732+00:00"
+}

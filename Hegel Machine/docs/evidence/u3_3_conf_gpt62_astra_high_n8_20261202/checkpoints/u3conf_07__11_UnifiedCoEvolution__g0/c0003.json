@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "26272cebef5d493f8d4c7600d8dbc404",
+  "run_id": "a231d3b5384b2842",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "9cbce0a8cccb668f1df4e6fa5e0720d6db6ebfd1051913596d01afa58ca1c6d0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a231d3b5384b2842_c0003_i23rees9",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "26272cebef5d493f8d4c7600d8dbc404",
+      "attempt_uuid": "2842272c7694476ca77b112c1989305a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "9cbce0a8cccb668f1df4e6fa5e0720d6db6ebfd1051913596d01afa58ca1c6d0",
+      "request_sha256": "964869815f40bfcbb310cf649241ca96cf28f1a24f550c342c03aac76083194c",
+      "known_usage": {
+        "input_tokens": 12230,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2624,
+        "scope1_v2_cost_units": 15122.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15122.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a333e8cb0153e98098482c344f2e16f455a2d35c8f475582bfa8b2e99c444fcc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12230,
+  "uncached_prompt_tokens": 3782,
+  "cached_tokens": 8448,
+  "completion_tokens": 2624,
+  "total_tokens": 14854,
+  "proxy_v1_u_025c_1o": 8518,
+  "proxy_v2_u_010c_4o": 15122,
+  "scope1_v2_cost_units": 15122.8,
+  "wall_ms": 80532.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the first two points give a secant slope of about 4.25 in w_q, versus about 0.46 for the last two. The first secant extrapolates below zero at w_q = 0, so a fitted baseline matters even if the pulse shape transfers. The data show flattening but not yet a peak: observations beyond the predicted turnover would distinguish exponential from algebraic decay. Neither alternative requires changing the verified dom_0 fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9cbce0a8cccb668f1df4e6fa5e0720d6db6ebfd1051913596d01afa58ca1c6d0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the rising part of the existing dom_0 response transfers to dom_1 without a new law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor must account for both the near-zero first response and the flattening near the upper end within the batch tolerance.",
+          "regime": "Observed w_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9cbce0a8cccb668f1df4e6fa5e0720d6db6ebfd1051913596d01afa58ca1c6d0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*w_q*exp(-k*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponentially attenuated response to w_q, measured relative to a fitted baseline, accounts for the declining slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 with initial slope A, independently of w_p.",
+          "regime": "w_q approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response turns over at w_q = 1/k rather than rising indefinitely.",
+          "regime": "Extended positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9cbce0a8cccb668f1df4e6fa5e0720d6db6ebfd1051913596d01afa58ca1c6d0",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the donor's algebraic attenuation shape into a reusable dimensionless response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized pulse peaks at input 1/(p-1) and subsequently decays algebraically.",
+          "regime": "Positive normalized input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_algebraic_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1+__a0)**p",
+        "parameter_names": [
+          "p"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p": [
+            1.01,
+            20.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "algebraic_transfer"
+    },
+    {
+      "base_theory_sha256": "9cbce0a8cccb668f1df4e6fa5e0720d6db6ebfd1051913596d01afa58ca1c6d0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_algebraic_pulse(k*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_1 has the donor's pulse form with its own input scale, amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Above the peak, the displacement from c0 eventually decays as w_q to the power 1-p, unlike the exponential alternative.",
+          "regime": "Large positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "algebraic_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "964869815f40bfcbb310cf649241ca96cf28f1a24f550c342c03aac76083194c",
+  "started_at_utc": "2026-12-01T20:14:24.740334+00:00",
+  "ended_at_utc": "2026-12-01T20:15:42.865097+00:00"
+}

@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a42b6f98e2a6408fab08aa8d7b2bf8af",
+  "run_id": "1e9ccffd9257ad67",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1e9ccffd9257ad67_c0002_zj781kw_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a42b6f98e2a6408fab08aa8d7b2bf8af",
+      "attempt_uuid": "02118ff2788a4c86bfd605b654517284",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11206,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2953,
+        "scope1_v2_cost_units": 15414.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15414.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "26f6e80a1c6c7da988cf282447a912e3f825b94af4ddf9cb0a11edf29ba38dc8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11206,
+  "uncached_prompt_tokens": 2758,
+  "cached_tokens": 8448,
+  "completion_tokens": 2953,
+  "total_tokens": 14159,
+  "proxy_v1_u_025c_1o": 7823,
+  "proxy_v2_u_010c_4o": 15414,
+  "scope1_v2_cost_units": 15414.8,
+  "wall_ms": 85177.75,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises from 0.26 to 1.95 as n_p increases to 1.15, but falls from 1.68 to 1.66 as n_p increases from 2.16 to 2.23 in the earlier query. A monotone saturation law misses that decline. Both batches support testing a single smooth turnover before introducing a regime boundary or an n_q term. The low-input values suggest a near-zero baseline, but no row measures it directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p*exp(-k*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise in n_p multiplied by exponential decay can produce the observed turnover with two parameters.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at n_p = 1/k and then decreases, with no change in the peak location as n_q varies.",
+          "regime": "Sweep n_p through the gap between 1.15 and 2.15 at fixed n_q."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise and a separate exponential decay allow the low-input curvature and the high-input decline to have different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is one maximum at n_p = log1p(k1/k2)/k1.",
+          "regime": "Sweep n_p across the turnover at fixed n_q."
+        },
+        {
+          "expected_behavior": "The fractional decline per unit n_p approaches the constant rate k2.",
+          "regime": "At n_p well above the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k*n_p)**m",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "m"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.03,
+          3.0
+        ],
+        "m": [
+          1.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Power-law attenuation is an alternative to exponential decay that also permits a smooth maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at 2*n_p and n_p approaches 2**(1-m), rather than zero as for an exponential tail.",
+          "regime": "Double n_p repeatedly above the observed range at fixed n_q."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating-rise model may have a constant baseline, which is not directly measured in the current range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero and the limiting response at high input equal the same fitted baseline c0.",
+          "regime": "Compare n_p = 0 with n_p far above the turnover."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T20:31:25.163885+00:00",
+  "ended_at_utc": "2026-12-01T20:32:47.838485+00:00"
+}

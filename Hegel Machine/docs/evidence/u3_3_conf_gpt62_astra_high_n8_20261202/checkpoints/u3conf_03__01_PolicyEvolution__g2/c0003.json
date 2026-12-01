@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "fb72e88d6d824eaab8731b0f505cc6ee",
+  "run_id": "1b7764b716ec61bb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "07d1dcbc9c53799ee6f36b14e6a82efd933b0d830aec575672b6b5020ba59302",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1b7764b716ec61bb_c0003_71rlrk38",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fb72e88d6d824eaab8731b0f505cc6ee",
+      "attempt_uuid": "20cc56c2bb1e42b4b32b3448a2caaabc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_05",
+      "base_theory_sha256": "07d1dcbc9c53799ee6f36b14e6a82efd933b0d830aec575672b6b5020ba59302",
+      "request_sha256": "b104dfd800a2d9fd89a6a026a4cc8d2fcd18cc87a5aefaa29e719eda51b7596b",
+      "known_usage": {
+        "input_tokens": 15985,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2092,
+        "scope1_v2_cost_units": 16749.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16749.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8228e8bdd41daec2d9f562dce28b038a95837af6aaa6bd5d4bccd5db6e347c9f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c491545d95b594cf97d02945cb73d587d26077829f04ce389203dad79edbf8bb",
+  "mode": "live",
+  "prompt_tokens": 15985,
+  "uncached_prompt_tokens": 7537,
+  "cached_tokens": 8448,
+  "completion_tokens": 2092,
+  "total_tokens": 18077,
+  "proxy_v1_u_025c_1o": 11741,
+  "proxy_v2_u_010c_4o": 16749,
+  "scope1_v2_cost_units": 16749.8,
+  "wall_ms": 55844.81,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test direct transfer first: the reported donor-match RMSE of 0.09075 is below the dom_5 tolerance of 0.095, but does not establish that the intervention batch passes. The compound alternative shares only the rising factor. This lets dom_5 retain an s_2-dependent amplitude while dom_0 can turn downward, as its high-driver observations require.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "07d1dcbc9c53799ee6f36b14e6a82efd933b0d830aec575672b6b5020ba59302",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers to dom_5 with s_1 as the driver and s_2 as the amplitude modifier; no s_0 term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different s_2 values converge to a common baseline. The same calibration must predict the low-s_1 intervention batch within its 0.095 tolerance.",
+          "regime": "s_1 approaching zero, including at elevated s_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "07d1dcbc9c53799ee6f36b14e6a82efd933b0d830aec575672b6b5020ba59302",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A first-order rise can be reused separately from the factors that set or attenuate its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each equal increment removes the same fraction of the rise still remaining to unity.",
+          "regime": "Equal positive increments of the scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_with_domain_amplitudes"
+    },
+    {
+      "base_theory_sha256": "07d1dcbc9c53799ee6f36b14e6a82efd933b0d830aec575672b6b5020ba59302",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*s_2)*c_rise(k1*s_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, s_2 scales the rise above a common offset without changing its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in s_2. Doubling the s_2 contrast doubles the output contrast, and that contrast vanishes as s_1 tends to zero.",
+          "regime": "Matched s_1 with varied s_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_with_domain_amplitudes"
+    },
+    {
+      "base_theory_sha256": "07d1dcbc9c53799ee6f36b14e6a82efd933b0d830aec575672b6b5020ba59302",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise(k1*b_u)*exp(-k2*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, smooth attenuation of the rising response explains why the high-b_u query lies below the earlier maximum, without a threshold or a b_v effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, reaches one maximum, then declines across the high-b_u query range and continues toward zero.",
+          "regime": "Increasing nonnegative b_u at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_with_domain_amplitudes"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b104dfd800a2d9fd89a6a026a4cc8d2fcd18cc87a5aefaa29e719eda51b7596b",
+  "started_at_utc": "2026-12-01T21:01:09.317781+00:00",
+  "ended_at_utc": "2026-12-01T21:02:03.853114+00:00"
+}

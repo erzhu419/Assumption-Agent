@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5612ecfd95e0424caf856a51e975a11d",
+  "run_id": "6046bd97bd5ade5a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6046bd97bd5ade5a_c0002_jvtxm5rt",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5612ecfd95e0424caf856a51e975a11d",
+      "attempt_uuid": "e2b0b573e6e54b359704e6085936084e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+      "request_sha256": "e4917e24dc8b00bc8c6d4cb1f8aba5292f189ae9e1c8747b4562ec6f90c256a0",
+      "known_usage": {
+        "input_tokens": 16689,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2405,
+        "scope1_v2_cost_units": 18705.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18705.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "05015e167f770cf2c5d62de15044fd9827104b5e2ab66e7cc860e3f7722d775b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16689,
+  "uncached_prompt_tokens": 8241,
+  "cached_tokens": 8448,
+  "completion_tokens": 2405,
+  "total_tokens": 19094,
+  "proxy_v1_u_025c_1o": 12758,
+  "proxy_v2_u_010c_4o": 18705,
+  "scope1_v2_cost_units": 18705.8,
+  "wall_ms": 70167.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.92, raising r_w from 0.15 to 0.71 accompanies a response increase from 3.50 to 4.82. Yet the query at r_u = 0.02 gives only 0.66 despite r_w exceeding 2. This favors a gain that depends on r_u over a constant additive effect of r_w. The candidates test the established c_01 shape first, then relax its input scale and finally its rate ratio, without revising the four validated domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w changes the amplitude of the established r_u response without changing its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of r_w.",
+          "regime": "r_u approaching zero at fixed r_w"
+        },
+        {
+          "expected_behavior": "The slope with respect to r_w peaks at the same r_u as c_01(r_u).",
+          "regime": "Vary r_w at successive positive values of r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(k1 * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The amplitude modulation follows c_01 on a domain-specific input scale shared across all r_w levels.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between the two responses is proportional to c_01(k1 * r_u), tending to zero near the origin and declining beyond its peak.",
+          "regime": "Sweep r_u at two fixed r_w levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bc47cbf1f373e655bec7bb96d548d51ada3f3e68e7703cf0f99a00bf0290e97f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response retains the rise-and-decay form, but its rise and decay rates need not have the ratio imposed by c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the rise has saturated, the excess above c0 decays at the same exponential rate for every fixed r_w.",
+          "regime": "Extend r_u beyond the queried range at several r_w levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e4917e24dc8b00bc8c6d4cb1f8aba5292f189ae9e1c8747b4562ec6f90c256a0",
+  "started_at_utc": "2026-12-01T20:07:32.783361+00:00",
+  "ended_at_utc": "2026-12-01T20:08:39.384080+00:00"
+}

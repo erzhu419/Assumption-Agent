@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "2c1c42a8c6ce40d0a232275775963eeb",
+  "run_id": "ece759eab2de6b46",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ece759eab2de6b46_c0003_04m8h5xq",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2c1c42a8c6ce40d0a232275775963eeb",
+      "attempt_uuid": "0ef8f29809394f18874875ec7bc76b79",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "request_sha256": "38b2a2046a98c43e7d9a3073c76351d02152b0144f9ddd34766aa9eeb7d06af5",
+      "known_usage": {
+        "input_tokens": 18503,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2559,
+        "scope1_v2_cost_units": 21135.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21135.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c38d3886daeb3158148be113b64c83f8a20160aded71c5cd620a0bbc8603fc99",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 18503,
+  "uncached_prompt_tokens": 10055,
+  "cached_tokens": 8448,
+  "completion_tokens": 2559,
+  "total_tokens": 21062,
+  "proxy_v1_u_025c_1o": 14726,
+  "proxy_v2_u_010c_4o": 21135,
+  "scope1_v2_cost_units": 21135.8,
+  "wall_ms": 73252.13,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As g_b rises from 0.88 to 1.05, g_c falls from 2.0 to 1.1 and the response falls from 6.51 to 5.11. The response rises again when both inputs increase. This pattern favors testing the dom_4 amplitude-modulated pulse before introducing a new law. The six rows do not establish the baseline or peak location, so the alternatives test those separately while leaving the established c_01 unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_43"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law may transfer to dom_5 with g_b in the pulse-driver role of s_0 and g_c in the amplitude role of s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in g_c, with a larger slope near the pulse peak than near g_b = 0.",
+          "regime": "Sweep g_c at several fixed positive values of g_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * g_c) * c_01(g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine gain in g_c may suffice without a baseline or a change to the reference pulse scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses approach zero, regardless of g_c.",
+          "regime": "Decrease g_b toward zero at fixed g_c."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * g_c) * c_01(g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The reference-scale pulse may require a common baseline in addition to the gain in g_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at the same driver value as in dom_0, and the response returns toward its g_b = 0 baseline beyond the peak.",
+          "regime": "Sweep g_b beyond the sampled range at fixed positive gain."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "da76d56d8a1e886c3dddf93167e0e27abe8c7ed332cd9d8778d516fd86686fc4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * g_c) * c_01(k1 * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 may share the amplitude-modulated pulse structure of dom_4 but require its own driver scale, gain coefficients, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing g_c changes peak height but not peak location. The peak driver value is the dom_0 peak driver value divided by k1.",
+          "regime": "Sweep g_b at two fixed values of g_c with positive fitted gains."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "38b2a2046a98c43e7d9a3073c76351d02152b0144f9ddd34766aa9eeb7d06af5",
+  "started_at_utc": "2026-12-01T20:53:37.758503+00:00",
+  "ended_at_utc": "2026-12-01T20:54:48.435753+00:00"
+}

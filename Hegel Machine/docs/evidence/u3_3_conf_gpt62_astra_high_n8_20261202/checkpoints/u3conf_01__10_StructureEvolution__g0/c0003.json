@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d95c31ff079e4811aca1555d4ab1e3f4",
+  "run_id": "fc3a4f72d37ded5b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "25963940d67a8b95549ea14affff33948442635bee01900a4bb8adf7bc14f292",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc3a4f72d37ded5b_c0003_gzrdj0pv",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d95c31ff079e4811aca1555d4ab1e3f4",
+      "attempt_uuid": "724c1c59ba9b4464b568c0a0aaea24d9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "25963940d67a8b95549ea14affff33948442635bee01900a4bb8adf7bc14f292",
+      "request_sha256": "ba7abac6672baaf6bb744d08a859b31c5a09373698f45acea62d3ebad89d28d4",
+      "known_usage": {
+        "input_tokens": 12255,
+        "cached_input_tokens": 0,
+        "output_tokens": 1500,
+        "scope1_v2_cost_units": 18255.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18255.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4212f0419124c61420f7fe386a29592c548a5908d205deb5a1812c02cef767c5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12255,
+  "uncached_prompt_tokens": 12255,
+  "cached_tokens": 0,
+  "completion_tokens": 1500,
+  "total_tokens": 13755,
+  "proxy_v1_u_025c_1o": 13755,
+  "proxy_v2_u_010c_4o": 18255,
+  "scope1_v2_cost_units": 18255.0,
+  "wall_ms": 41316.79,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with q_n, peaks near 0.99, and then falls slightly even as q_m fluctuates. That favors testing the existing dom_0 law first. Direct transfer need not fit: at nearly the same low driver value, dom_1 gives 0.066 while dom_0 gives 0.261. The atomic alternative tests whether affine calibration explains that difference while preserving both the historical dom_0 tail and a common rate ratio. The short dom_1 decline does not yet establish that ratio; measurements farther past the peak would test it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "25963940d67a8b95549ea14affff33948442635bee01900a4bb8adf7bc14f292",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-turnover law transfers directly, with q_n playing the role of n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls as q_n increases, with no systematic dependence on q_m at fixed q_n.",
+          "regime": "q_n beyond the observed peak near 1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "25963940d67a8b95549ea14affff33948442635bee01900a4bb8adf7bc14f292",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both curves may share a ratio of attenuation rate to saturation rate after calibration of their driver axes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at log1p(1/r) on the calibrated driver axis in both domains.",
+          "regime": "Positive calibrated driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.01,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "calibrated_turnover"
+    },
+    {
+      "base_theory_sha256": "25963940d67a8b95549ea14affff33948442635bee01900a4bb8adf7bc14f292",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_turnover(s * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical dom_0 mechanism is recovered by setting the input scale to its saturation rate and the shared ratio to its attenuation rate divided by its saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The descending response in the historical intervention batch is preserved without a term in n_q.",
+          "regime": "n_p between 2.15 and 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "calibrated_turnover"
+    },
+    {
+      "base_theory_sha256": "25963940d67a8b95549ea14affff33948442635bee01900a4bb8adf7bc14f292",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_turnover(s * q_n + h) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ],
+        "h": [
+          -1.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Input and output offsets allow dom_1 to have a different low-driver response without changing the shared turnover shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the peak, the response approaches c0 from above, with the tail attenuation rate fixed by r times the dom_1 input scale.",
+          "regime": "Increasing q_n beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "calibrated_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ba7abac6672baaf6bb744d08a859b31c5a09373698f45acea62d3ebad89d28d4",
+  "started_at_utc": "2026-12-01T20:03:28.070399+00:00",
+  "ended_at_utc": "2026-12-01T20:04:06.975627+00:00"
+}

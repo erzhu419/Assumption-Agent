@@ -1,0 +1,256 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a6e02892327947e9b74b3d0dd60e0993",
+  "run_id": "b3af28fad776ecd5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b3af28fad776ecd5_c0001_qj6s2_9x",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a6e02892327947e9b74b3d0dd60e0993",
+      "attempt_uuid": "c485b18dedd94e378983a461c30417eb",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ca9f4af5a5846bc29ef5edd28b4f00a45641749f73d94fd1776562977bf96978",
+      "known_usage": {
+        "input_tokens": 17575,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3803,
+        "scope1_v2_cost_units": 25183.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25183.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "750aa36543c70a37c2e6c0106be9b00353e130b76f7edf00a7df07feb5813fa1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 17575,
+  "uncached_prompt_tokens": 9127,
+  "cached_tokens": 8448,
+  "completion_tokens": 3803,
+  "total_tokens": 21378,
+  "proxy_v1_u_025c_1o": 15042,
+  "proxy_v2_u_010c_4o": 25183,
+  "scope1_v2_cost_units": 25183.8,
+  "wall_ms": 113808.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_0 gives the clearest evidence for a turnover: y rises from 0.075 at p_0 = 0.02 to about 1.86 near 2.2, then falls to 0.23 at 11.4. Dom_6 is less decisive because no two rows hold either feature fixed. The parsimonious candidate tests multiplicative attenuation there without an offset. The grouped alternative tests an additive baseline and uses the same rise-and-decay curve to address all four unresolved dom_0 batches. Measuring dom_6 near b_u = 0 at two b_v levels would distinguish the baseline predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*b_u))*exp(-k2*b_u-k3*b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ],
+        "k3": [
+          0.001,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, b_u drives a response that rises from zero and then declines; b_v attenuates its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as b_u approaches zero and has one maximum at positive b_u.",
+          "regime": "Sweep b_u at fixed b_v."
+        },
+        {
+          "expected_behavior": "The higher b_v reduces the response by the same fraction at every positive b_u.",
+          "regime": "Repeat the sweep at a higher b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation provides a common response curve without requiring identical rates across domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve rises linearly near zero, reaches a single maximum, and decays toward zero at large driver values.",
+          "regime": "Both arguments are positive multiples of the same driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(k1*p_0,k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, p_0 alone drives both the initial rise and the long decline, with no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero on both ends; on the high side its logarithmic slope approaches a negative constant.",
+          "regime": "Extend p_0 toward zero and beyond its observed maximum."
+        },
+        {
+          "expected_behavior": "The predicted response does not change.",
+          "regime": "Vary p_1 at fixed p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_rise_decay(k1*b_u,k2*b_u)+B*b_v+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, dom_6 shares the rise-and-decay curve of dom_0, but b_v shifts the baseline rather than scaling the amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference is constant across b_u, including near zero, rather than proportional to the response.",
+          "regime": "Compare matched b_u sweeps at two fixed b_v levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ca9f4af5a5846bc29ef5edd28b4f00a45641749f73d94fd1776562977bf96978",
+  "started_at_utc": "2026-12-01T21:12:18.697599+00:00",
+  "ended_at_utc": "2026-12-01T21:14:07.110883+00:00"
+}

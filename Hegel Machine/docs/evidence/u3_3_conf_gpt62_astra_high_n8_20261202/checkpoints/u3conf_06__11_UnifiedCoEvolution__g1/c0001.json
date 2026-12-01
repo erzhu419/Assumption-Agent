@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1869309e0cf846e493bf033821a61dc9",
+  "run_id": "95601ec231095fec",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_95601ec231095fec_c0001_og1tdhfs",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1869309e0cf846e493bf033821a61dc9",
+      "attempt_uuid": "8d05fb59f0b34922a5ee2cb0446fc011",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+      "request_sha256": "c6321017e4553392d6c51946e97436b79a4822ab720872d65468654863d3110a",
+      "known_usage": {
+        "input_tokens": 14119,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1205,
+        "scope1_v2_cost_units": 11335.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11335.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cab69f143c52740fd5014a6e091a377ce13d43da8ca34fe5d645d1132a82f67e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 14119,
+  "uncached_prompt_tokens": 5671,
+  "cached_tokens": 8448,
+  "completion_tokens": 1205,
+  "total_tokens": 15324,
+  "proxy_v1_u_025c_1o": 8988,
+  "proxy_v2_u_010c_4o": 11335,
+  "scope1_v2_cost_units": 11335.8,
+  "wall_ms": 33370.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response increases throughout the m_0 sweep, but its slope falls from about 5.9 over the first interval to 0.86 over the last. This matches the shape of the dom_0 donor despite fluctuations in m_1. Extrapolating the first interval back to zero suggests a positive baseline, so a scaled concept call should be tested both with and without an offset. Measurements near zero distinguish those variants; measurements farther into saturation test whether the gap to the plateau decays at a constant fractional rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the increasing saturation law in dom_0 transfers to dom_2 with m_0 as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise with diminishing increments, independently of m_1.",
+          "regime": "m_0 above its observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Input and output rescaling alone suffice to transfer c_01 to dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every m_1.",
+          "regime": "m_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 follows the scaled c_01 response above a positive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive c0 rather than zero.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A times the plateau of c_01, with no dependence on m_1.",
+          "regime": "large positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative to c_01, dom_2 may approach its plateau at a constant fractional rate per unit m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in m_0 remove the same fraction of the remaining gap to the plateau, unlike the increasing fractional rate in scaled c_01.",
+          "regime": "equally spaced positive m_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c6321017e4553392d6c51946e97436b79a4822ab720872d65468654863d3110a",
+  "started_at_utc": "2026-12-01T20:29:34.783818+00:00",
+  "ended_at_utc": "2026-12-01T20:30:06.860568+00:00"
+}

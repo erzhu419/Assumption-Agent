@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f35fa52f6da04226ab78d10dfdf35d0c",
+  "run_id": "fd1ba1b751226e8b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fd1ba1b751226e8b_c0001_nx6qc0kx",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f35fa52f6da04226ab78d10dfdf35d0c",
+      "attempt_uuid": "77f45c9c001745fd81516dc6cea9f78c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "request_sha256": "c2547f04fe0f53038fb73f901c9fbd54392b722bee37a1744405cf436e23d9d3",
+      "known_usage": {
+        "input_tokens": 18426,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4486,
+        "scope1_v2_cost_units": 28766.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28766.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ba7250758b3b4759811f1eea0928b3b5bae4279e238deca360903b4db05268c1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18426,
+  "uncached_prompt_tokens": 9978,
+  "cached_tokens": 8448,
+  "completion_tokens": 4486,
+  "total_tokens": 22912,
+  "proxy_v1_u_025c_1o": 16576,
+  "proxy_v2_u_010c_4o": 28766,
+  "scope1_v2_cost_units": 28766.8,
+  "wall_ms": 120779.86,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, increasing p_0 from 0.45 to 0.8 makes the response less negative as p_1 rises, whereas the next increase in p_0 makes it more negative as p_1 falls. A univariate donor misses these reversals. The first candidate tests whether multiplying the deviation from a common baseline by 1+p_1 recovers a single sign-reversed c_01 curve. The joint alternative fits the attenuation scale and tests the same unchanged concept against the dom_2 turnover and the possible dom_3 minimum. The latter is a prediction, not an observed reversal.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * p_0) / (1 + p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, p_0 drives a negative scaled copy of c_01. The second feature attenuates that response by 1/(1+p_1), but does not attenuate the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Raising p_1 from 0 to 1 halves the deviation from c0 without moving the response minimum along p_0.",
+          "regime": "Sweep p_0 at two fixed values of p_1."
+        },
+        {
+          "expected_behavior": "The curves approach the same baseline c0 for every fixed p_1.",
+          "regime": "p_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * p_0) / (1 + k2 * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuation scale in dom_6 may be domain-specific; it can be fitted without changing c_01 or its validated callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal of the deviation from c0 is affine in p_1.",
+          "regime": "Vary p_1 at fixed positive p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_transfers"
+    },
+    {
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and subsequent decline in dom_2 are opposite sides of the c_01 peak, with n_p as the driver and a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to fall toward c0, independently of n_q.",
+          "regime": "Increase n_p beyond the active-query range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_transfers"
+    },
+    {
+      "base_theory_sha256": "f10c3b33231faf550310c1b17374a84b0e34fd4838c73df3dc1ff3a1aead7d50",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_01(k1 * q_n)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening negative response in dom_3 is consistent with approaching the minimum of a sign-reversed c_01 curve driven by q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve turns upward rather than remaining at a negative plateau.",
+          "regime": "Extend q_n past the fitted minimum while holding q_m fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_transfers"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c2547f04fe0f53038fb73f901c9fbd54392b722bee37a1744405cf436e23d9d3",
+  "started_at_utc": "2026-12-01T20:21:43.710475+00:00",
+  "ended_at_utc": "2026-12-01T20:23:39.443378+00:00"
+}

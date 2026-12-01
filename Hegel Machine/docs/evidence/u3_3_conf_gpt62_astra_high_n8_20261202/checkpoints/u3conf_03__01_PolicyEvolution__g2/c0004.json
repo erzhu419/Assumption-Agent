@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "36bfc0b919e0450bb40f211f2b7e1e0e",
+  "run_id": "1b7764b716ec61bb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "54c5052723f7d69c190f6ce91c27c188b4ae10c79961c8fd8ded913ce248e4d6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1b7764b716ec61bb_c0004_ap3bqnxa",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "36bfc0b919e0450bb40f211f2b7e1e0e",
+      "attempt_uuid": "65b9f9a545244b53aacf7ed136bfd83f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "54c5052723f7d69c190f6ce91c27c188b4ae10c79961c8fd8ded913ce248e4d6",
+      "request_sha256": "17bbef4e3ee3e7cffebc159b50a67b9ac8367ace0c159b15bfd89d05f4cc4d33",
+      "known_usage": {
+        "input_tokens": 17182,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1832,
+        "scope1_v2_cost_units": 16906.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16906.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1220012a084384bc490b29d362d8efee7ae6eb8af14363a79994c56f3184b4af",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 17182,
+  "uncached_prompt_tokens": 8734,
+  "cached_tokens": 8448,
+  "completion_tokens": 1832,
+  "total_tokens": 19014,
+  "proxy_v1_u_025c_1o": 12678,
+  "proxy_v2_u_010c_4o": 16906,
+  "scope1_v2_cost_units": 16906.8,
+  "wall_ms": 46663.59,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0 the response rises from 0.24 to about 1.93, falls to about 1.69 in the active query, and reaches 0.68 by b_u = 5.98. From b_u near 4 to 5 and from 5 to 6, the response loses roughly the same fraction per unit, favoring an exponential tail. Multiplying that tail by a saturating rise gives a single peak without a regime boundary or a b_v term. The validated donor law lacks this turnover at fixed modifier. The first candidate tests a zero baseline; the grouped alternative allows an offset and tests whether dom_2 shares the shape. Its shorter observed range makes a decline there a prediction, not an established fact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "54c5052723f7d69c190f6ce91c27c188b4ae10c79961c8fd8ded913ce248e4d6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise multiplied by exponential decay explains both the early increase and the late decline without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope independent of b_v.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to fall, with its logarithmic slope approaching -k2.",
+          "regime": "b_u beyond the current upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "54c5052723f7d69c190f6ce91c27c188b4ae10c79961c8fd8ded913ce248e4d6",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decay can be represented by one response function with separate inputs for the two rate-scaled driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above baseline has exactly one maximum, then decays toward zero.",
+          "regime": "Both inputs grow in fixed positive proportion to one driver, with positive output amplitude"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "54c5052723f7d69c190f6ce91c27c188b4ae10c79961c8fd8ded913ce248e4d6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_rise_decay(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, b_u sets both the rise and decay, with the same baseline at zero and at large b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward the baseline c0 inferred from the low-b_u measurements.",
+          "regime": "b_u above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "54c5052723f7d69c190f6ce91c27c188b4ae10c79961c8fd8ded913ce248e4d6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_rise_decay(k1 * d_m, k2 * d_m)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening of dom_2 with increasing d_m is the approach to a peak of the same response function, with domain-specific rates and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the fitted peak, the response falls toward c0 rather than remaining on an elevated plateau; changing d_n at fixed d_m does not shift the peak.",
+          "regime": "Extend d_m beyond the historical range while varying d_n independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "17bbef4e3ee3e7cffebc159b50a67b9ac8367ace0c159b15bfd89d05f4cc4d33",
+  "started_at_utc": "2026-12-01T21:02:04.537482+00:00",
+  "ended_at_utc": "2026-12-01T21:02:48.596422+00:00"
+}

@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "8eb3ad0a840345cc9a45951b06dd3cd2",
+  "run_id": "1e9ccffd9257ad67",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1e9ccffd9257ad67_c0004_larvjfs4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8eb3ad0a840345cc9a45951b06dd3cd2",
+      "attempt_uuid": "62394cbf6c5440909aa5636a0dc58129",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+      "request_sha256": "530da8cf4d7532123a6c7edaf29904b4c391530b8ea715b626553c3266360c3c",
+      "known_usage": {
+        "input_tokens": 12562,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2150,
+        "scope1_v2_cost_units": 13558.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13558.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "73e9b4f58fd479e41866d97b8009ec82dfd361687a9285b3f3115bdb333d26c1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12562,
+  "uncached_prompt_tokens": 4114,
+  "cached_tokens": 8448,
+  "completion_tokens": 2150,
+  "total_tokens": 14712,
+  "proxy_v1_u_025c_1o": 8376,
+  "proxy_v2_u_010c_4o": 13558,
+  "scope1_v2_cost_units": 13558.8,
+  "wall_ms": 65280.02,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise and decline, making donor transfer worth testing. The strongest evidence against unmodified transfer is the dom_1 sign change: y rises from \u22120.149 at q_n = 0.02 to 0.066 at 0.052, whereas the donor law has a fixed sign for positive input. The offset alternatives retain one smooth law across that crossing, the peak near 0.99, and the decline to 1.575 at 2.085. Measurements farther down the declining branch can distinguish power-law from exponential attenuation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decline law transfers to dom_1 before adding domain-specific structure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must accommodate the negative response at q_n = 0.02 as well as the decline beyond the peak.",
+          "regime": "dom_1 active-query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*q_n/(1+k*q_n)**m+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "m"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          4.0
+        ],
+        "m": [
+          1.05,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific baseline and power-law attenuation can explain both the low-input sign change and the smooth maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline and initially rises with slope A.",
+          "regime": "q_n approaching zero from above"
+        },
+        {
+          "expected_behavior": "The peak occurs at q_n = 1/(k*(m-1)); beyond it the excess above baseline decays as a power of q_n.",
+          "regime": "q_n near and beyond the observed maximum of the response"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-h*q_n))*exp(-k*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "h",
+        "k"
+      ],
+      "parameter_constraints": {
+        "h": [
+          0.02,
+          12.0
+        ],
+        "k": [
+          0.02,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An initially increasing factor that saturates, multiplied by exponential attenuation, gives an alternative smooth peak above a negative baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from c0 with initial slope A*h, independently of q_m.",
+          "regime": "Small nonnegative q_n"
+        },
+        {
+          "expected_behavior": "Once the rising factor saturates, equal increments in q_n reduce the excess above c0 by approximately the same fraction, unlike a power-law tail.",
+          "regime": "Large q_n beyond the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "530da8cf4d7532123a6c7edaf29904b4c391530b8ea715b626553c3266360c3c",
+  "started_at_utc": "2026-12-01T20:34:02.397036+00:00",
+  "ended_at_utc": "2026-12-01T20:35:05.176660+00:00"
+}

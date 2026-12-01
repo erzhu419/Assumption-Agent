@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "749461b8e4db4cf8a8df31c93997db6d",
+  "run_id": "fed805f9a90aae36",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "aba69a3a23a7b9f2b6cb0f5128a428f9fb1ff2fab26ea1405caa64176cdd7860",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fed805f9a90aae36_c0003_h7l_9j22",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "749461b8e4db4cf8a8df31c93997db6d",
+      "attempt_uuid": "5181cb4249c14ca39331757c29b5f435",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "aba69a3a23a7b9f2b6cb0f5128a428f9fb1ff2fab26ea1405caa64176cdd7860",
+      "request_sha256": "f7f00ce6724a65d5cf39282afb7d3d73a75a05952f06aa4eed710415a867db2e",
+      "known_usage": {
+        "input_tokens": 17052,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2695,
+        "scope1_v2_cost_units": 20228.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20228.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d7350009b95220d58148f1ff15047d6fd2b1dcef41bc36b59e80b97fed8837a6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 17052,
+  "uncached_prompt_tokens": 8604,
+  "cached_tokens": 8448,
+  "completion_tokens": 2695,
+  "total_tokens": 19747,
+  "proxy_v1_u_025c_1o": 13411,
+  "proxy_v2_u_010c_4o": 20228,
+  "scope1_v2_cost_units": 20228.8,
+  "wall_ms": 77512.89,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match is marginal on the current batch, and its proposed amplitude input, v_b, is inconsistent with the earlier query: near v_a = 2.2, a unit change in v_b accompanies less than 0.01 change in output. Driving both inputs of c_01 with v_a instead lets saturation explain the early rise and a declining affine amplitude explain the late fall. The same concept with constant amplitude gives simpler tests for dom_1 through dom_3. These domain-specific calls leave the validated dom_4 and dom_5 laws unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aba69a3a23a7b9f2b6cb0f5128a428f9fb1ff2fab26ea1405caa64176cdd7860",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * v_a, k * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          -0.2,
+          0.0
+        ],
+        "k": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, v_a drives both saturation and a gradual decrease in amplitude. No change of law at the peak is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as v_a approaches zero, regardless of v_b.",
+          "regime": "Small nonnegative v_a"
+        },
+        {
+          "expected_behavior": "At fixed v_b, the response peaks near v_a = 2.8 and is lower at v_a = 5.8. Changing v_b at fixed v_a does not move the peak.",
+          "regime": "Across the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "aba69a3a23a7b9f2b6cb0f5128a428f9fb1ff2fab26ea1405caa64176cdd7860",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, k * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the saturation factor alone, with negative output scale, explains the response to u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in u_y produce smaller decreases in output toward the upper end of the range; varying u_x at fixed u_y has no effect.",
+          "regime": "Observed u_y range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "aba69a3a23a7b9f2b6cb0f5128a428f9fb1ff2fab26ea1405caa64176cdd7860",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, k * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, h_0 plays the same driver role as u_y in dom_1; h_1 need not modulate the amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output approaches zero from below as h_0 approaches zero. At matched h_0, changing h_1 does not shift the response.",
+          "regime": "Low h_0 with independently varied h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "aba69a3a23a7b9f2b6cb0f5128a428f9fb1ff2fab26ea1405caa64176cdd7860",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, k * b_v) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, b_v drives a negative saturating response from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to a negative baseline rather than zero, independently of b_u.",
+          "regime": "b_v approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f7f00ce6724a65d5cf39282afb7d3d73a75a05952f06aa4eed710415a867db2e",
+  "started_at_utc": "2026-12-01T20:46:41.893217+00:00",
+  "ended_at_utc": "2026-12-01T20:47:56.864303+00:00"
+}

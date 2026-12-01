@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e1cb544733a241199dadc9016bf81617",
+  "run_id": "be8d6dadf3354a7e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_be8d6dadf3354a7e_c0002_97rt0sqy",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e1cb544733a241199dadc9016bf81617",
+      "attempt_uuid": "153802e84d214cdcb593331e112607f0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+      "request_sha256": "c6e841cda033353afc928cd3c412782fab309e15ad02ff56b044dda42c22159d",
+      "known_usage": {
+        "input_tokens": 19359,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2719,
+        "scope1_v2_cost_units": 22631.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22631.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b8a121a0a84de0a560cc17887c698d5cfd591f1a960d82e5428b574882e00afc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 19359,
+  "uncached_prompt_tokens": 10911,
+  "cached_tokens": 8448,
+  "completion_tokens": 2719,
+  "total_tokens": 22078,
+  "proxy_v1_u_025c_1o": 15742,
+  "proxy_v2_u_010c_4o": 22631,
+  "scope1_v2_cost_units": 22631.8,
+  "wall_ms": 77994.72,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At h_0=1.60 and 1.59, the observed and query responses differ by more than a factor of two, but y*(1+h_1) is about 3.14 and 3.08, respectively. This corrected response rises from about 0.14 at h_0=0.02 to 3.21 at 2.4, then falls to 2.91 at 4.46. That supports testing c_01 with divisive attenuation rather than transferring a one-driver donor unchanged. The second candidate also tests whether sign reversal and input rescaling explain the flattening negative series in dom_2 and dom_3, without changing c_01 or its validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*h_0)/(1+h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_0 drives the established c_01 response, while h_1 attenuates its amplitude by the factor 1/(1+h_1).",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Multiplying y by 1+h_1 removes its dependence on h_1; the location of the peak along h_0 does not shift.",
+          "regime": "Vary h_1 at fixed positive h_0, then repeat across h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*h_0)/(1+d*h_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "d": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_6 response has a domain-specific attenuation strength and a baseline independent of both drivers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All h_1 levels approach the same baseline c0. At fixed positive h_0, (y-c0)*(1+d*h_1) is constant across h_1.",
+          "regime": "Cross several h_1 levels with near-zero and positive h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*c_01(s*k_a)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decreasing, flattening response in dom_2 is a sign-reversed c_01 response to k_a with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes less per unit of k_a than near the low end of its observed range and is invariant to k_b at fixed k_a.",
+          "regime": "Vary k_a around 2 while independently varying k_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A*c_01(s*g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 series is consistent with a sign-reversed c_01 response driven by g_b, without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The responses converge to zero independently of g_a; a reproducible nonzero intercept would reject this adaptation.",
+          "regime": "Reduce g_b below 0.12 at several values of g_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c6e841cda033353afc928cd3c412782fab309e15ad02ff56b044dda42c22159d",
+  "started_at_utc": "2026-12-01T20:22:43.057423+00:00",
+  "ended_at_utc": "2026-12-01T20:23:58.499253+00:00"
+}

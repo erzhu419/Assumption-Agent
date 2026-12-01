@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "43ce71b4c23b4a8bad7bf70fb2180c22",
+  "run_id": "be8d6dadf3354a7e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "5fd53a932ddca1ef7c0ae0057ea64d3752692fa4d76a7676a765c87b8ca0da5b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_be8d6dadf3354a7e_c0003_4zz3qglv",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "43ce71b4c23b4a8bad7bf70fb2180c22",
+      "attempt_uuid": "3a2680752e094a5bad08d4a95516b076",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_08",
+      "base_theory_sha256": "5fd53a932ddca1ef7c0ae0057ea64d3752692fa4d76a7676a765c87b8ca0da5b",
+      "request_sha256": "4e8da9b053df191875b9a9fce0a227327c25ca9e10e74f8b31536e45d64a5f85",
+      "known_usage": {
+        "input_tokens": 21690,
+        "cached_input_tokens": 0,
+        "output_tokens": 2084,
+        "scope1_v2_cost_units": 30026.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30026.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e28e1fd2cc91f4b6115a759c922d5e7a043d4fa143b9f13e22f05f9b6dcf8349",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a51606e7a22ea750b9481e76157f3710ce47cf2343c91e10f37f2de43cdebc4a",
+  "mode": "live",
+  "prompt_tokens": 21690,
+  "uncached_prompt_tokens": 21690,
+  "cached_tokens": 0,
+  "completion_tokens": 2084,
+  "total_tokens": 23774,
+  "proxy_v1_u_025c_1o": 23774,
+  "proxy_v2_u_010c_4o": 30026,
+  "scope1_v2_cost_units": 30026.0,
+  "wall_ms": 57351.64,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 donor gives the lowest reported dom_7 match RMSE (0.003309 versus tolerance 0.06), but the narrow b_u range cannot distinguish its near-zero behavior from a straight line. The unresolved dom_4 and dom_5 queries suggest a different test: the second driver has a substantial effect at high first-driver values, yet dom_5 retains a small response at c_1 near zero even with elevated c_2. A single multiplicative gain on c_01 tests that interaction in both domains without changing previously validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5fd53a932ddca1ef7c0ae0057ea64d3752692fa4d76a7676a765c87b8ca0da5b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_28"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response is a plausible local model for dom_7 when b_u takes the role of m_0. The five rows do not establish that the curvature transfers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope rather than remaining proportional to b_u.",
+          "regime": "Increase b_u beyond the observed interval at fixed b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    },
+    {
+      "base_theory_sha256": "5fd53a932ddca1ef7c0ae0057ea64d3752692fa4d76a7676a765c87b8ca0da5b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second input can amplify the c_01 response by a factor linear in that input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response change from an equal increment of the second input is proportional to c_01 of the first input and vanishes at zero first input.",
+          "regime": "Step the second input at several fixed first-input values."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_linear_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0)*(1+__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    },
+    {
+      "base_theory_sha256": "5fd53a932ddca1ef7c0ae0057ea64d3752692fa4d76a7676a765c87b8ca0da5b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*c_linear_gain(s*v_a,d*v_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "d": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b amplifies the v_a-dependent response but not the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves approach the same baseline; their separation grows as the initial v_a response rises.",
+          "regime": "Compare two fixed v_b levels as v_a approaches zero from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    },
+    {
+      "base_theory_sha256": "5fd53a932ddca1ef7c0ae0057ea64d3752692fa4d76a7676a765c87b8ca0da5b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*c_linear_gain(s*c_1,d*c_2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "d": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, c_1 drives the response and c_2 amplifies it, with no additional dependence on c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal c_2 increments produce equal response increments at each fixed c_1, with a smaller effect near zero c_1, regardless of c_0.",
+          "regime": "Sweep c_2 separately at c_1 near zero and at c_1 near one."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4e8da9b053df191875b9a9fce0a227327c25ca9e10e74f8b31536e45d64a5f85",
+  "started_at_utc": "2026-12-01T20:23:59.192740+00:00",
+  "ended_at_utc": "2026-12-01T20:24:54.102299+00:00"
+}

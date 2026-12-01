@@ -1,0 +1,237 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "78e096a0aab0473fb1223b7d6bd0e024",
+  "run_id": "6784d8c445deeecb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6784d8c445deeecb_c0002_bf_5yin4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "78e096a0aab0473fb1223b7d6bd0e024",
+      "attempt_uuid": "e9e5788523d04d2781da434584ea5493",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_04",
+      "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+      "request_sha256": "e12acfa7f1eb3f07006e43909e1c1c8fd02f1c175cc3bb6657fec4edd8c51508",
+      "known_usage": {
+        "input_tokens": 16605,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4892,
+        "scope1_v2_cost_units": 28569.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28569.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5b0be222789f07c277323aec3271706b618a8d15b20323e06384d6022e35b01f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06cde3e8e3050e961595289ab34b3d1dbfa78d4d2434f0b9d0068cdf6ab18254",
+  "mode": "live",
+  "prompt_tokens": 16605,
+  "uncached_prompt_tokens": 8157,
+  "cached_tokens": 8448,
+  "completion_tokens": 4892,
+  "total_tokens": 21497,
+  "proxy_v1_u_025c_1o": 15161,
+  "proxy_v2_u_010c_4o": 28569,
+  "scope1_v2_cost_units": 28569.8,
+  "wall_ms": 141694.43,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near q_m = 0.96, changing q_n from 0.17 to 1.89 accompanies an output increase from 4.27 to 10.44. Yet at q_m = 0.02 the output is only 0.87 even with q_n above 3. This favors a q_n-dependent gain on c_01 over either a one-driver donor or a constant additive q_n effect. The first candidate tests that interaction directly. The atomic alternative also addresses the earlier unexplained domains using the same concept, and allows the extended dom_4 rows to test one additional curvature coefficient without changing either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_01(k * q_m)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_m drives saturation, while q_n changes the amplitude of that response rather than its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Outputs at different fixed q_n values converge to the same baseline.",
+          "regime": "q_m approaches zero"
+        },
+        {
+          "expected_behavior": "The output difference between two fixed q_n values grows with q_m and approaches a constant proportional to their separation.",
+          "regime": "Increasing q_m at fixed pairs of q_n values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k * w_p)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decreasing response in dom_2 is a signed, offset copy of the established saturation law driven by w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing w_q leaves the predicted response unchanged at fixed w_p; increasing w_p lowers the response with diminishing slope magnitude.",
+          "regime": "Across the original and extended w_p ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_debt"
+    },
+    {
+      "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_01(k * n_q)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 rows are consistent with an offset saturation curve in n_q alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of n_q give progressively smaller positive increments in output, independent of n_p.",
+          "regime": "Extending n_q beyond the five observed levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_debt"
+    },
+    {
+      "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_01(k * q_m) + D * q_m**2",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The q_n contrast follows the shared saturation law; a quadratic term tests for residual curvature common to all q_n levels over the measured q_m range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The quadratic correction cancels in an output difference, so the difference divided by the q_n separation follows a single saturation curve.",
+          "regime": "Matched q_m with different q_n values"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted baseline and gain-modulated saturation term, the residual divided by q_m squared is constant across q_n levels.",
+          "regime": "Testing the correction at the upper end of the observed q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_debt"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e12acfa7f1eb3f07006e43909e1c1c8fd02f1c175cc3bb6657fec4edd8c51508",
+  "started_at_utc": "2026-12-01T20:56:49.773142+00:00",
+  "ended_at_utc": "2026-12-01T20:59:04.915382+00:00"
+}

@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fbfcc147bba54c1fa2955ae2fde90239",
+  "run_id": "b04e7aaa794646ee",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b04e7aaa794646ee_c0002_zsppil5k",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fbfcc147bba54c1fa2955ae2fde90239",
+      "attempt_uuid": "942753fea1b04271bced49f1db54cb87",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+      "request_sha256": "19e7e93a2d69c2dc52a6062c0942a1f02fe6e0bc437ad824eec6eededf794f56",
+      "known_usage": {
+        "input_tokens": 20242,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1840,
+        "scope1_v2_cost_units": 19998.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19998.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a3a120208cc94fd29a5b5176f5a2bb6ca692479cfc2222632271174055f3e83e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 20242,
+  "uncached_prompt_tokens": 11794,
+  "cached_tokens": 8448,
+  "completion_tokens": 1840,
+  "total_tokens": 22082,
+  "proxy_v1_u_025c_1o": 15746,
+  "proxy_v2_u_010c_4o": 19998,
+  "scope1_v2_cost_units": 19998.8,
+  "wall_ms": 51896.41,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched f_0 (1.60 and 1.59), raising f_1 from 1.20 to 3.65 changes y from \u22121.98 to \u22121.12. The other high-f_1 query responses also remain negative and close to \u22121.2 despite a wider span of f_0. This suggests testing reciprocal attenuation rather than transferring the increasing affine gain of c_02. The candidates retain the established c_01 driver shape and test whether a baseline and input rescaling are needed, without changing any historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * f_0) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, f_1 attenuates the magnitude of a negatively scaled c_01 response through a reciprocal gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at every fixed f_1.",
+          "regime": "f_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(f_0) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the c_01 response but not on a domain-specific baseline; the f_0 input scale is unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All f_1 levels have the same baseline c0, and attenuation does not move the f_0 turning point from that of c_01.",
+          "regime": "Sweeping f_0 from zero through the peak of c_01 at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * f_0) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated response has a common baseline and a dom_6-specific f_0 scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes less negative toward c0 with diminishing increments; (y - c0) * (1 + k2 * f_1) stays constant.",
+          "regime": "Increasing f_1 at fixed f_0 near 1.6"
+        },
+        {
+          "expected_behavior": "The most negative response occurs at the same f_0 for both sweeps, even though their amplitudes differ.",
+          "regime": "Sweeping f_0 through the turning point at two f_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "19e7e93a2d69c2dc52a6062c0942a1f02fe6e0bc437ad824eec6eededf794f56",
+  "started_at_utc": "2026-12-01T20:31:53.023760+00:00",
+  "ended_at_utc": "2026-12-01T20:32:42.417019+00:00"
+}

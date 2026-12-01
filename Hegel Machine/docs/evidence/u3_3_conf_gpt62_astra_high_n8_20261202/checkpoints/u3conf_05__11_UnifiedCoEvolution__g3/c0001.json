@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1e7ab4ee188a47e09019bb1bfc82b4df",
+  "run_id": "d542fe35198de0d7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "c591a90e2ac06b095b48f6c736799264866420e4cfdaf995f2f05ba98a589b64",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d542fe35198de0d7_c0001_zhvgjvlw",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1e7ab4ee188a47e09019bb1bfc82b4df",
+      "attempt_uuid": "d20868290ff04114a82c4f5c99e0c582",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "c591a90e2ac06b095b48f6c736799264866420e4cfdaf995f2f05ba98a589b64",
+      "request_sha256": "9c402947d9882912ab3fffc19efc66b1e3c1fcf3dd359d2c47feb1a6d8b56f5f",
+      "known_usage": {
+        "input_tokens": 18600,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5032,
+        "scope1_v2_cost_units": 31124.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31124.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "29879f51cda7c36ccc1bb1de4d824bb2bfeee598b809ea490f54521f5b657602",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 18600,
+  "uncached_prompt_tokens": 10152,
+  "cached_tokens": 8448,
+  "completion_tokens": 5032,
+  "total_tokens": 23632,
+  "proxy_v1_u_025c_1o": 17296,
+  "proxy_v2_u_010c_4o": 31124,
+  "scope1_v2_cost_units": 31124.8,
+  "wall_ms": 145753.16,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, output falls from 1.95 to 1.21 as b_u rises from 0.45 to 0.8, then rebounds to 2.03 at 1.1. The middle row also has the largest b_v. With no fixed-input pairs, this suggests but does not establish a second-driver effect. Donor transfer is the simplest test. The alternatives distinguish a second pulse from a linear baseline by their predictions for a b_v sweep. The baseline candidate also tests the established pulse against dom_2, where the high-g_a query shows recovery from the trough. Neither transfer requires changing the validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c591a90e2ac06b095b48f6c736799264866420e4cfdaf995f2f05ba98a589b64",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 pulse transfers to dom_6 without a second driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Holding the mapped driver fixed should remove any systematic response to the other feature.",
+          "regime": "Vary the two dom_6 features independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c591a90e2ac06b095b48f6c736799264866420e4cfdaf995f2f05ba98a589b64",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(k1*b_u) + B*c_01(k2*b_v)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.05,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two drivers may contribute independently through the same pulse at different input scales, without a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as both inputs approach zero.",
+          "regime": "Joint low-input limit."
+        },
+        {
+          "expected_behavior": "The b_v contribution turns over and tends back to zero; the location of its extremum does not shift with b_u.",
+          "regime": "Sweep b_v from zero to well beyond its current range at two fixed b_u values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c591a90e2ac06b095b48f6c736799264866420e4cfdaf995f2f05ba98a589b64",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(k1*b_u) + B*b_v + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative is a pulse in b_u with a baseline that decreases linearly with b_v over the measured range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in b_v produce equal output changes at both b_u settings.",
+          "regime": "Sweep b_v at fixed low and high b_u."
+        },
+        {
+          "expected_behavior": "The output approaches B*b_v + c0 rather than necessarily vanishing.",
+          "regime": "Take b_u toward zero at fixed b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "affine_pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "c591a90e2ac06b095b48f6c736799264866420e4cfdaf995f2f05ba98a589b64",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*c_01(k1*g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative trough and subsequent recovery in dom_2 are consistent with a sign-reversed pulse about a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output recovers toward its low-input baseline without a second trough.",
+          "regime": "Increase g_a beyond the observed trough."
+        },
+        {
+          "expected_behavior": "The trough location and depth do not change.",
+          "regime": "Repeat the g_a sweep at a different fixed g_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "affine_pulse_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9c402947d9882912ab3fffc19efc66b1e3c1fcf3dd359d2c47feb1a6d8b56f5f",
+  "started_at_utc": "2026-12-01T20:49:53.673024+00:00",
+  "ended_at_utc": "2026-12-01T20:52:14.231443+00:00"
+}

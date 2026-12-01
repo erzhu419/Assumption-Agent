@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "0b5619641a65442d9408218f74b95443",
+  "run_id": "22dd73bd8ef48368",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "0675f8c9b3ee406598567c8277a7e15f3daba1fcae212915de319afd1a04ce22",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_22dd73bd8ef48368_c0004_5xh319it",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0b5619641a65442d9408218f74b95443",
+      "attempt_uuid": "048117f776ac400eb63cd3aeaa2a7ad6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_09",
+      "base_theory_sha256": "0675f8c9b3ee406598567c8277a7e15f3daba1fcae212915de319afd1a04ce22",
+      "request_sha256": "08c40de35ac391b06e2a284346a50348be6d245f6519f172f3ea6f4bcfdda8d6",
+      "known_usage": {
+        "input_tokens": 23554,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2273,
+        "scope1_v2_cost_units": 25042.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25042.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aa5c1053cc48f7c26408fa14df067d8219045c0f7e458e8a5026ff2759ae6792",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g3/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fdbd35fdcbcfa0e0a3293e4c77378fd84b6886c583462fa5ec2aafece9bb7196",
+  "mode": "live",
+  "prompt_tokens": 23554,
+  "uncached_prompt_tokens": 15106,
+  "cached_tokens": 8448,
+  "completion_tokens": 2273,
+  "total_tokens": 25827,
+  "proxy_v1_u_025c_1o": 19491,
+  "proxy_v2_u_010c_4o": 25042,
+  "scope1_v2_cost_units": 25042.8,
+  "wall_ms": 64231.29,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_7, zero crossings near b_u = 1.26, 2.53 and 3.79 imply a half-period near 1.26. With amplitude near 2.2, a sine through the origin predicts an initial slope near 5.5, independently matching the earlier five rows. This accounts for both batches without a regime boundary; an affine adaptation of c_01 cannot produce repeated extrema. The second candidate also tests the unresolved dom_4 and dom_5 batches: their high-driver query rows suggest that the second input amplifies, rather than attenuates, the response. It reuses c_01 with separate domain calibrations and leaves validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0675f8c9b3ee406598567c8277a7e15f3daba1fcae212915de319afd1a04ce22",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_41"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.8,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The earlier linear response in dom_7 is the near-zero limit of a sinusoid in b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k, consistent with the historical slope of about 5.5.",
+          "regime": "b_u approaching zero"
+        },
+        {
+          "expected_behavior": "The response crosses zero near b_u = 5.05 while rising, regardless of b_v.",
+          "regime": "Beyond the observed trough near b_u = 4.4"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0675f8c9b3ee406598567c8277a7e15f3daba1fcae212915de319afd1a04ce22",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_41"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k * b_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.8,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The oscillation in dom_7 may have a small constant baseline, measurable from both the near-zero observations and the midpoint of its extrema.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The limiting output equals c0, which must also equal the midpoint between the peak and trough outputs.",
+          "regime": "b_u approaching zero"
+        },
+        {
+          "expected_behavior": "Successive troughs remain about 2.5 units of b_u apart, with no systematic amplitude change.",
+          "regime": "Additional cycles at larger b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_historical_debt"
+    },
+    {
+      "base_theory_sha256": "0675f8c9b3ee406598567c8277a7e15f3daba1fcae212915de319afd1a04ce22",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + D * v_b) * c_01(s * v_a) + B * v_b + c0",
+      "linear_parameters": [
+        "A",
+        "D",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b changes the gain of the c_01 response to v_a and may also shift its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of v_b produce equal output increments. The slope is B + D * c_01(s * v_a), so it can differ between driver settings.",
+          "regime": "Sweep v_b at each of two fixed v_a values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_historical_debt"
+    },
+    {
+      "base_theory_sha256": "0675f8c9b3ee406598567c8277a7e15f3daba1fcae212915de319afd1a04ce22",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + D * c_2) * c_01(s * c_1) + B * c_2 + c0",
+      "linear_parameters": [
+        "A",
+        "D",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 admits the same gain modulation as dom_4, with c_1 as driver and c_2 as modulator, without requiring c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output is affine in c_2. Its slope changes with c_1 according to the scaled c_01 response, not with c_0.",
+          "regime": "Sweep c_2 at several fixed c_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_historical_debt"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "08c40de35ac391b06e2a284346a50348be6d245f6519f172f3ea6f4bcfdda8d6",
+  "started_at_utc": "2026-12-01T20:59:06.563600+00:00",
+  "ended_at_utc": "2026-12-01T21:00:08.187155+00:00"
+}

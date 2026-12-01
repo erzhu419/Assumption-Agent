@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ffcb0e99ca7744baaf6f6968009f7ce1",
+  "run_id": "95601ec231095fec",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_95601ec231095fec_c0002_crez_b39",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ffcb0e99ca7744baaf6f6968009f7ce1",
+      "attempt_uuid": "09473ae91fc74f6cbe4b0fae732cd11f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+      "request_sha256": "5ab40db339aa07d15ed89a4bac26df590377e475537a4ba13e0d83d57fe3c0be",
+      "known_usage": {
+        "input_tokens": 14456,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1431,
+        "scope1_v2_cost_units": 12576.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12576.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "919c94b13107f5b15fb355bc3135d35ad702f3d0f71b5c5b5c91c5ad0b01efef",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 14456,
+  "uncached_prompt_tokens": 6008,
+  "cached_tokens": 8448,
+  "completion_tokens": 1431,
+  "total_tokens": 15887,
+  "proxy_v1_u_025c_1o": 9551,
+  "proxy_v2_u_010c_4o": 12576,
+  "scope1_v2_cost_units": 12576.8,
+  "wall_ms": 39701.17,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises with m_0 and flattens, as in dom_0. Two rows near m_0 = 0.069 give nearly identical responses despite substantially different m_1 values. The low-driver query distinguishes direct transfer from a shifted curve: extrapolating the rows at 0.020 and 0.033 back to zero suggests a baseline near 0.31, whereas c_01(0) is zero. The alternatives therefore test an output offset and amplitude before adding an input scale, without revising either validated historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the increasing saturating response in dom_0 transfers directly to dom_2, with m_0 in the driver role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce the low-driver responses, including y near 0.44 at m_0 = 0.02, within the query batch tolerance.",
+          "regime": "Low-m_0 query batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturation curve retains its input scale in dom_2 but has a different baseline and response amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline c0 independently of m_1.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "After subtracting the baseline and dividing by the amplitude, the response follows c_01(m_0) without horizontal rescaling.",
+          "regime": "Across the observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2201a790eea394fcf18271c421a0f1720884ad2bdf0e4b04a361f93237c78007",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific input scale changes how quickly dom_2 approaches saturation while preserving the shape of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single positive input scale must fit both the steep rise above the baseline and the shallow slope near m_0 = 1.15.",
+          "regime": "Low-driver query rows and upper end of the current batch"
+        },
+        {
+          "expected_behavior": "The predicted response is unchanged when only m_1 varies.",
+          "regime": "Fixed nonnegative m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5ab40db339aa07d15ed89a4bac26df590377e475537a4ba13e0d83d57fe3c0be",
+  "started_at_utc": "2026-12-01T20:30:07.767701+00:00",
+  "ended_at_utc": "2026-12-01T20:30:46.182565+00:00"
+}

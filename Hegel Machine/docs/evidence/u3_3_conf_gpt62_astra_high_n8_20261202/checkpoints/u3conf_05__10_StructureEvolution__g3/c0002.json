@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3bea9ad2cd914a0195811075f618f034",
+  "run_id": "ae19056e36b221b1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "f8bf2ff0a2073b92eae9dd05055ea4fb7fd34a5c974a4c338d602d6e2a74cf31",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ae19056e36b221b1_c0002_m9x94vmt",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3bea9ad2cd914a0195811075f618f034",
+      "attempt_uuid": "1e96c9859e004602822850a715824107",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "f8bf2ff0a2073b92eae9dd05055ea4fb7fd34a5c974a4c338d602d6e2a74cf31",
+      "request_sha256": "b0c434dcf041743272ff4de40176f7cc83c35a1ea19a1f6c61f92804d9a682e0",
+      "known_usage": {
+        "input_tokens": 20350,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2259,
+        "scope1_v2_cost_units": 21782.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21782.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "78e09029bb78fd7074d43e3cd94d79ddadf53fca9105089b2c874840b502be4c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 20350,
+  "uncached_prompt_tokens": 11902,
+  "cached_tokens": 8448,
+  "completion_tokens": 2259,
+  "total_tokens": 22609,
+  "proxy_v1_u_025c_1o": 16273,
+  "proxy_v2_u_010c_4o": 21782,
+  "scope1_v2_cost_units": 21782.8,
+  "wall_ms": 53295.14,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched b_u (1.60 and 1.59), raising b_v from 1.20 to 3.65 lowers the response from 1.60 to 0.91. Yet at similarly high b_v, the response falls further to 0.69 at b_u = 3.63. This supports retaining the declining tail of c_01 while testing how b_v changes its amplitude. The dom_4 donor supplies the simplest affine comparison; reciprocal attenuation with a baseline allows suppression to weaken at high b_v without reversing the peak. No observation at b_u = 0 fixes the baseline, so the zero-baseline restriction is tested separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f8bf2ff0a2073b92eae9dd05055ea4fb7fd34a5c974a4c338d602d6e2a74cf31",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_31"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 peak with affine amplitude modulation transfers to dom_6, with b_u as driver and b_v as modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of b_v give equal output changes.",
+          "regime": "Hold b_u fixed near the peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f8bf2ff0a2073b92eae9dd05055ea4fb7fd34a5c974a4c338d602d6e2a74cf31",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * b_u) / (1 + k * b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Increasing b_v attenuates the c_01 response to b_u by a reciprocal factor, with zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at every fixed b_v.",
+          "regime": "b_u approaches zero from above."
+        },
+        {
+          "expected_behavior": "The reciprocal of the response is affine in b_v.",
+          "regime": "Sweep b_v at fixed positive b_u."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f8bf2ff0a2073b92eae9dd05055ea4fb7fd34a5c974a4c338d602d6e2a74cf31",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * b_u) / (1 + k * b_v) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the peaked response but not on its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach the same c0, independent of b_v.",
+          "regime": "Compare near-zero b_u with the far declining tail at fixed b_v."
+        },
+        {
+          "expected_behavior": "The peak stays at the same b_u, and the reciprocal of peak height above c0 is affine in b_v.",
+          "regime": "Measure the b_u peak at several b_v levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f8bf2ff0a2073b92eae9dd05055ea4fb7fd34a5c974a4c338d602d6e2a74cf31",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * b_u) * exp(-k * b_v) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative is exponential attenuation of the same peaked response above a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Every equal increment of b_v multiplies the response above c0 by the same factor, unlike reciprocal attenuation.",
+          "regime": "Sweep b_v at fixed positive b_u."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b0c434dcf041743272ff4de40176f7cc83c35a1ea19a1f6c61f92804d9a682e0",
+  "started_at_utc": "2026-12-01T20:09:56.894917+00:00",
+  "ended_at_utc": "2026-12-01T20:10:47.763527+00:00"
+}

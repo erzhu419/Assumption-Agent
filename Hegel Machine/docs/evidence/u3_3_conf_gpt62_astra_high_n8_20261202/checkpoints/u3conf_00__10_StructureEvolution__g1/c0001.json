@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a1c84b622d2247be8307c0de3c4bc26e",
+  "run_id": "b735f71155adcfa9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b735f71155adcfa9_c0001_rkjr3nn2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a1c84b622d2247be8307c0de3c4bc26e",
+      "attempt_uuid": "093ee63c638049ac811c0c3e0d641075",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+      "request_sha256": "193281150e812be1a7a104d9d4cf08f2bade61f32233333200af85f31f444c16",
+      "known_usage": {
+        "input_tokens": 14175,
+        "cached_input_tokens": 0,
+        "output_tokens": 1192,
+        "scope1_v2_cost_units": 18943.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18943.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b4671623cc5906c7c963d1b9e5134a4fc96e26a7c0ff9e07b8114e82538f3029",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 14175,
+  "uncached_prompt_tokens": 14175,
+  "cached_tokens": 0,
+  "completion_tokens": 1192,
+  "total_tokens": 15367,
+  "proxy_v1_u_025c_1o": 15367,
+  "proxy_v2_u_010c_4o": 18943,
+  "scope1_v2_cost_units": 18943.0,
+  "wall_ms": 30835.6,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response falls by 0.237 as k_a rises from 0.084 to 0.142, but by only 0.042 as it rises from 1.140 to 1.183. This flattening resembles a sign reversal of c_01, while the low-input trend suggests a negative baseline. Test donor transfer first, then distinguish an output-only adaptation from one that also rescales the input. Neither explicit adaptation requires changing the validated historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_28"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 relation transfers to dom_2 with k_a as the driver and a reversal of output sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with k_a, but equal increments in k_a produce smaller drops near the upper end of the observed range.",
+          "regime": "0.08 < k_a < 1.19"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established concept applies directly to k_a, with only the output scale and baseline fitted for dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The ratio of the curvature at the larger input to that at the smaller input is exp(-p2), using the established c_01 rate.",
+          "regime": "Two nonnegative k_a values one unit apart"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "66769b66cf86bacc5c6e56643990edb217ff9ae15b93a9542ff2baa66f2a00a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific input scale changes how rapidly the response flattens without changing c_01 for either historical domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curvature decays at rate s times the established c_01 rate; changing k_b at fixed k_a does not change the prediction.",
+          "regime": "Positive k_a"
+        },
+        {
+          "expected_behavior": "With the negative output scale indicated by the observations, the response eventually reaches a minimum and starts rising rather than approaching a horizontal asymptote.",
+          "regime": "k_a extended well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "193281150e812be1a7a104d9d4cf08f2bade61f32233333200af85f31f444c16",
+  "started_at_utc": "2026-12-01T20:15:41.807992+00:00",
+  "ended_at_utc": "2026-12-01T20:16:11.388039+00:00"
+}

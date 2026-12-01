@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ddaec9ead5ec48d28b6d23867bf2179a",
+  "run_id": "3f86f4ec55daf04b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3f86f4ec55daf04b_c0001_nsp64p5r",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ddaec9ead5ec48d28b6d23867bf2179a",
+      "attempt_uuid": "3115034b270c48038b4fd14816945d0c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_04",
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "request_sha256": "f1d3c97b4b3f4e6f07b60f7e9ba2f35e0f493a0fb31f7c3a57cf6ecdace3d471",
+      "known_usage": {
+        "input_tokens": 16279,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2251,
+        "scope1_v2_cost_units": 17679.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17679.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "058c59ed9eb88d5ff92649e0c07cd0fe8ce998856b096d006ccc9edbdedabef6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06cde3e8e3050e961595289ab34b3d1dbfa78d4d2434f0b9d0068cdf6ab18254",
+  "mode": "live",
+  "prompt_tokens": 16279,
+  "uncached_prompt_tokens": 7831,
+  "cached_tokens": 8448,
+  "completion_tokens": 2251,
+  "total_tokens": 18530,
+  "proxy_v1_u_025c_1o": 12194,
+  "proxy_v2_u_010c_4o": 17679,
+  "scope1_v2_cost_units": 17679.8,
+  "wall_ms": 64196.24,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near q_m = 0.96, the response changes from 4.27 to 10.44 as q_n changes from 0.17 to 1.89. A donor law using q_m alone would miss this contrast. The candidates instead let q_n scale the established saturation curve. The first tests a zero baseline; the joint candidate allows an offset and tests the same curve on two unresolved domains. In dom_2, the response flattens even as w_q spans both signs in the extended-range query. In dom_3, successive increases in n_q yield smaller gains despite reversals in n_p. Neither candidate changes the validated dom_0 or dom_1 mappings.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * q_n) * c_01(s * q_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_m drives saturation and q_n sets its amplitude, with zero response at q_m = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both the response and the difference between the two responses approach zero.",
+          "regime": "Decrease q_m toward zero at two fixed values of q_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_01(s * q_m)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The q_n-dependent amplitude in dom_4 acts above a common baseline that need not be zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to q_n approaches zero, while the response approaches c0.",
+          "regime": "Sweep q_n at progressively smaller q_m."
+        },
+        {
+          "expected_behavior": "The response approaches a plateau whose height is affine in q_n.",
+          "regime": "Extend q_m beyond the observed range at several fixed q_n values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * w_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response falls toward a plateau with w_p; the same scaled saturation curve applies to the original batch and the extended-range query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in w_p produce progressively smaller decreases in response, with no systematic change from varying w_q at fixed w_p.",
+          "regime": "Cross a high-w_p sweep with several w_q values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_01(s * n_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with a rising saturation curve driven by n_q alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise with diminishing increments, independently of n_p.",
+          "regime": "Extend n_q above 1.15 while varying n_p independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f1d3c97b4b3f4e6f07b60f7e9ba2f35e0f493a0fb31f7c3a57cf6ecdace3d471",
+  "started_at_utc": "2026-12-01T20:18:39.281964+00:00",
+  "ended_at_utc": "2026-12-01T20:19:41.029389+00:00"
+}

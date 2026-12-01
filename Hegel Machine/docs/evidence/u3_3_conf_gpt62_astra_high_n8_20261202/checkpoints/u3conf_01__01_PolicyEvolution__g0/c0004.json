@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "380112a8d1264641a12c338a8fbe541c",
+  "run_id": "9778cbac679ec03f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9778cbac679ec03f_c0004_w4l99urj",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "380112a8d1264641a12c338a8fbe541c",
+      "attempt_uuid": "504c482bc5f842008f3b6ac27cffb8f4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "request_sha256": "b19e7dea5ddb8a763d65414aaef193fd1444282fd267e18ae209932f8ae4e7d9",
+      "known_usage": {
+        "input_tokens": 12573,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2589,
+        "scope1_v2_cost_units": 15325.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15325.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7558e3126efea081f47639137bd6783137ad4f8cec193b1bd3a2327639b83629",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12573,
+  "uncached_prompt_tokens": 4125,
+  "cached_tokens": 8448,
+  "completion_tokens": 2589,
+  "total_tokens": 15162,
+  "proxy_v1_u_025c_1o": 8826,
+  "proxy_v2_u_010c_4o": 15325,
+  "scope1_v2_cost_units": 15325.8,
+  "wall_ms": 73527.19,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains rise to a single peak and decline at larger driver values, so direct donor transfer is the simplest test. Its weak point is the negative dom_1 response at q_n = 0.02: a positive-amplitude donor curve cannot cross zero on a positive driver range. The alternative retains one peak shape, fixing the exponent at five because dom_0 fitted it near 5.04, while allowing dom_1 its own baseline. The high-driver queries test the shared shape on the descending branch, where a saturating law would predict too little decline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing single-peaked donor law transfers to dom_1 without a structural change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce both the low response near zero and the decline beyond the peak within the query tolerance.",
+          "regime": "dom_1 active-query batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fifth-power attenuation law can represent the common peak shape after rescaling the driver and response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling the driver from its peak location reduces the response above baseline to 2*(5/6)**5 of its peak value, independent of domain scales.",
+          "regime": "Twice the peak driver in either domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1+__a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_attenuated_peak(k1*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 exponent can be fixed at five without losing accuracy on either historical batch; no output offset is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted peak lies below this interval, and the common shape predicts the three descending-branch responses within the batch tolerance of 0.06.",
+          "regime": "Historical query at n_p between 2.15 and 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "93593737751359e54887e53a49899f7d8fd4ca071269e0ae5e6b0b873febd908",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_attenuated_peak(k1*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the same peak shape acts on q_n above a negative baseline; it does not require a q_m term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted curve crosses zero between these driver values, reproducing the sign change despite the large change in q_m.",
+          "regime": "q_n from 0.02 to 0.058"
+        },
+        {
+          "expected_behavior": "The response falls from its peak near 2.12 toward the observed 1.57 rather than remaining on a plateau.",
+          "regime": "q_n increasing from about 0.99 to 2.08"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b19e7dea5ddb8a763d65414aaef193fd1444282fd267e18ae209932f8ae4e7d9",
+  "started_at_utc": "2026-12-01T20:17:00.603105+00:00",
+  "ended_at_utc": "2026-12-01T20:18:11.704955+00:00"
+}

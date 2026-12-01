@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "184b5e82e8c84a9b811a25860fe6fa79",
+  "run_id": "f8969f4ae8e5673b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f8969f4ae8e5673b_c0002_jtr7rxap",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "184b5e82e8c84a9b811a25860fe6fa79",
+      "attempt_uuid": "7d7b6b86f9de428795933d7886a4b410",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_03",
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "request_sha256": "6badabc0d199319be7b85f4ad317480929bbf2e6e0d89d6dd899bbd5b36335da",
+      "known_usage": {
+        "input_tokens": 14211,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2469,
+        "scope1_v2_cost_units": 16483.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16483.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3649ceee1efb51ddf20facd5fb851c57db27ce1d4149894aa012d0c0f560e3de",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f594c3018fd2ba189f041fbefd390697496333b4d07832e104797602ca62db5c",
+  "mode": "live",
+  "prompt_tokens": 14211,
+  "uncached_prompt_tokens": 5763,
+  "cached_tokens": 8448,
+  "completion_tokens": 2469,
+  "total_tokens": 16680,
+  "proxy_v1_u_025c_1o": 10344,
+  "proxy_v2_u_010c_4o": 16483,
+  "scope1_v2_cost_units": 16483.8,
+  "wall_ms": 71301.2,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "For dom_3, the donor quadratic mapped to m_1 has a reported RMSE of 0.06724, below the 0.075 tolerance; five rows do not justify a new mechanism there. For the unresolved histories, dom_0 supplies the clearest evidence against a monotone plateau: its response peaks near 1.95 but falls to about 1.66 at the largest n_p. The proposed kernel tests that turnover while allowing dom_1 to sample mainly the rising part. Only dom_1 needs an offset to account for negative responses at small positive driver values. The patches are grouped so the donor match and both historical explanations can be verified together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_2 quadratic structure with m_1 as the driver in dom_3. This tests a shared shape over the observed range, not identical coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response should fall more steeply near the low end of m_1 than near the high end, with no systematic dependence on m_0 at fixed m_1.",
+          "regime": "Additional dom_3 rows within the sampled m_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "joint_history"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by a slower decay can explain both a flattening response and a subsequent decline without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The kernel starts at zero, has exactly one maximum, and then decays toward zero.",
+          "regime": "Both inputs proportional to the same nonnegative driver with positive rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "joint_history"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The initial rise and the lower responses near n_p = 2.2 are two parts of one smooth peak in n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response should approach zero approximately in proportion to n_p.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response should continue to decrease as n_p increases, regardless of n_q.",
+          "regime": "Just beyond the high-n_p query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "joint_history"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_rise_decay(k1*q_n,k2*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response follows the same rise-and-decay form with its own rates and a baseline below zero, as suggested by the low-q_n query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response should remain negative near zero and rise through zero as q_n increases, without a shift when q_m varies at fixed q_n.",
+          "regime": "q_n between zero and the first positive-response rows"
+        },
+        {
+          "expected_behavior": "The response should eventually turn downward rather than remain on a positive plateau.",
+          "regime": "q_n extended beyond the observed flattening region"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "joint_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6badabc0d199319be7b85f4ad317480929bbf2e6e0d89d6dd899bbd5b36335da",
+  "started_at_utc": "2026-12-01T20:57:09.412316+00:00",
+  "ended_at_utc": "2026-12-01T20:58:18.048031+00:00"
+}

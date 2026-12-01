@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e7cee885e27d4339a48723eba6de9549",
+  "run_id": "1e9ccffd9257ad67",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1e9ccffd9257ad67_c0003_0oupvp9i",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e7cee885e27d4339a48723eba6de9549",
+      "attempt_uuid": "d93fe4d2813040be9c293e48ec639685",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+      "request_sha256": "3e82a603ec8eeea085d020b1ba6dd0d89f6c20be650bb3558318480d11c6def9",
+      "known_usage": {
+        "input_tokens": 12226,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2648,
+        "scope1_v2_cost_units": 15214.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15214.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5e940f98ffe9867439678dc2b8673a2579fa2d05ca28940350f4ac3fb59a9325",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12226,
+  "uncached_prompt_tokens": 3778,
+  "cached_tokens": 8448,
+  "completion_tokens": 2648,
+  "total_tokens": 14874,
+  "proxy_v1_u_025c_1o": 8538,
+  "proxy_v2_u_010c_4o": 15214,
+  "scope1_v2_cost_units": 15214.8,
+  "wall_ms": 77162.24,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response peaks near q_n = 0.99 and then declines slightly despite large changes in q_m. This supports testing the dom_0 donor first. The main challenge to direct transfer is the baseline: extrapolating the first two dom_1 points linearly to zero gives an intercept near \u22120.25, whereas the donor passes through zero. The alternative retains the donor's shape, fits an offset only in dom_1, and tests the shared exponent against the historical post-peak measurements as well as the new batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing single-peak law transfers from n_p to q_n without a new mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines as q_n increases past the peak, independently of q_m.",
+          "regime": "q_n beyond the observed maximum near 0.99"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share the attenuation exponent even if their peak locations, amplitudes, and baselines differ.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the baseline and scaling each axis by its value at the peak, the two curves coincide on both sides of the peak.",
+          "regime": "Overlapping peak-normalized driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1+__a0)**m",
+        "parameter_names": [
+          "m"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "m": [
+            1.05,
+            12.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_attenuation(k*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.03,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical law is the zero-baseline case of the shared attenuation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly in n_p, with no dependence on n_q at fixed n_p.",
+          "regime": "Small positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "1407d251f0e6ae2927698dd18926398dbced9ff56410eba742be549f8efbc7e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_attenuation(k*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.03,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, q_n drives the shared curve above a fitted baseline; q_m is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls below the first observed value and approaches c0 rather than being forced to zero.",
+          "regime": "q_n approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response declines smoothly toward the same baseline c0, without a second peak.",
+          "regime": "q_n increasing beyond 1.08"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3e82a603ec8eeea085d020b1ba6dd0d89f6c20be650bb3558318480d11c6def9",
+  "started_at_utc": "2026-12-01T20:32:48.545797+00:00",
+  "ended_at_utc": "2026-12-01T20:34:01.906611+00:00"
+}

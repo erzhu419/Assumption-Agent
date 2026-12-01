@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "493ca713c7754702886bddccdc1dc2f6",
+  "run_id": "5ee6a0a62cf402e7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8b699004069d24c37cb1dae56d630176cfcac735f689267623f89fca7b2370df",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5ee6a0a62cf402e7_c0002_qgfcb49x",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "493ca713c7754702886bddccdc1dc2f6",
+      "attempt_uuid": "89c89d6ba79a4abba456013e06834a3a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "8b699004069d24c37cb1dae56d630176cfcac735f689267623f89fca7b2370df",
+      "request_sha256": "ce5a439cd86f87201aaa882f4ee242017965ebd3054216ef3ae0672e6a83b49d",
+      "known_usage": {
+        "input_tokens": 14580,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1824,
+        "scope1_v2_cost_units": 14272.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14272.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "be366da4071748e79c5bd85a9c9f1d3a14f587c2f9821fbd8c2d2edb12c9eb4f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 14580,
+  "uncached_prompt_tokens": 6132,
+  "cached_tokens": 8448,
+  "completion_tokens": 1824,
+  "total_tokens": 16404,
+  "proxy_v1_u_025c_1o": 10068,
+  "proxy_v2_u_010c_4o": 14272,
+  "scope1_v2_cost_units": 14272.8,
+  "wall_ms": 53836.27,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The strongest evidence for m_0 as the driver is the pair near m_0 = 0.069: m_1 changes by about 0.66, yet the outputs differ by less than 0.004. The response rises with diminishing slope, as in dom_0, so direct transfer is the simplest test. Its main challenge is the low-input query: the responses at m_0 = 0.020 and 0.033 locally extrapolate to about 0.31 at zero, whereas c_01(0) is zero. A dom_2-specific offset addresses that discrepancy without revising either validated caller. The remaining alternatives test whether the linear drift tied to the concept's scales is needed or should vary independently.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8b699004069d24c37cb1dae56d630176cfcac735f689267623f89fca7b2370df",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the increasing, concave response in dom_2 transfers directly from the dom_0 donor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transfer must reproduce the response near 0.44 at m_0 = 0.02 as well as the rise to 3.71 at the upper end of the batch.",
+          "regime": "Low-input query and upper end of the observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8b699004069d24c37cb1dae56d630176cfcac735f689267623f89fca7b2370df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established concept describes dom_2 after rescaling m_0 and the output and allowing a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline near 0.3 rather than zero.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "Varying m_1 at fixed m_0 leaves the predicted response unchanged.",
+          "regime": "Repeated measurements near m_0 = 0.07"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8b699004069d24c37cb1dae56d630176cfcac735f689267623f89fca7b2370df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau from a nonzero baseline may suffice without the concept's linear drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive output gains have a constant ratio below one for equally spaced inputs and decay toward zero without a downturn.",
+          "regime": "Equally spaced increases of m_0 through and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8b699004069d24c37cb1dae56d630176cfcac735f689267623f89fca7b2370df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + B * m_0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established response shape transfers, but dom_2 may require an independent adjustment to its linear drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The added drift changes the slope but not the curvature: second differences at equally spaced inputs should decay geometrically in magnitude.",
+          "regime": "An equally spaced sweep of m_0 with m_1 held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ce5a439cd86f87201aaa882f4ee242017965ebd3054216ef3ae0672e6a83b49d",
+  "started_at_utc": "2026-12-01T21:03:52.742232+00:00",
+  "ended_at_utc": "2026-12-01T21:04:43.932620+00:00"
+}

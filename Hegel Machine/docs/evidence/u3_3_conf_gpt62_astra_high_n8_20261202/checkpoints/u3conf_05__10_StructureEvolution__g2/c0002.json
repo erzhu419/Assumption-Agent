@@ -1,0 +1,236 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "eb4e8e8188ff41c7be5ac8fed27fe9d3",
+  "run_id": "2fea197c5639b2c1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2fea197c5639b2c1_c0002_rticv6mn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eb4e8e8188ff41c7be5ac8fed27fe9d3",
+      "attempt_uuid": "0433d0063d8643c8baad45133f05ae12",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "request_sha256": "beb82d7bfd7097c0e618a3efec49483ce6395421cd97f6827a9cc46221d2193b",
+      "known_usage": {
+        "input_tokens": 16247,
+        "cached_input_tokens": 0,
+        "output_tokens": 3518,
+        "scope1_v2_cost_units": 30319.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30319.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c8ca58fe7e28de9c331bd4ca41fddd5d9381c9007c11a42b6157bf223e8b5a79",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 16247,
+  "uncached_prompt_tokens": 16247,
+  "cached_tokens": 0,
+  "completion_tokens": 3518,
+  "total_tokens": 19765,
+  "proxy_v1_u_025c_1o": 19765,
+  "proxy_v2_u_010c_4o": 30319,
+  "scope1_v2_cost_units": 30319.0,
+  "wall_ms": 89606.91,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, u_y near 3 gives a response of only \u22120.21 at u_x = 0.02 but \u22129.84 at u_x = 2.14. Near u_x = 1, increasing u_y also makes the response substantially more negative. Multiplying the established c_01 curve by an affine function of u_y accounts for both contrasts without imposing a regime boundary. The grouped candidate tests the same curve against dom_2's observed recovery and dom_3's still-rising response, leaving the validated callers unchanged. The independent dom_4 candidate relaxes only the rise-to-decay rate ratio.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * u_y) * c_01(s * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_y changes the amplitude of the c_01 response to u_x, not its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope of the response against u_y tends to zero, and all u_y levels approach the same offset.",
+          "regime": "u_x approaching zero"
+        },
+        {
+          "expected_behavior": "The response is affine in u_y, with the largest slope magnitude near the peak of the rescaled c_01 curve.",
+          "regime": "Vary u_y at several fixed positive values of u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed, rescaled c_01 response to g_a explains both the initial decline and the recovery in the active query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_a the response is independent of g_b; beyond its minimum it rises toward c0 from below.",
+          "regime": "Scan g_b at fixed g_a, then extend g_a beyond the observed minimum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations sample the rising side of c_01 on v_b; no offset or v_a dependence is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, reaches a single positive maximum, then decreases rather than approaching a positive plateau.",
+          "regime": "Sweep v_b from zero to beyond the fitted peak at fixed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "df0e8a20b0cf75488a2df6ec8369b12c0c7ac54471558428dce5f0696c4e7647",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * u_y) * (1 - exp(-k1 * u_x)) * exp(-k2 * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.03,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, dom_4 has the same amplitude modulation but its rise and decay rates need not have the ratio fixed by c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Differences between responses at two fixed u_y levels grow from zero in magnitude, peak once, and decay to zero. The tail's decay rate can be estimated independently of the initial rise.",
+          "regime": "Extend u_x from zero through the peak into the tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "beb82d7bfd7097c0e618a3efec49483ce6395421cd97f6827a9cc46221d2193b",
+  "started_at_utc": "2026-12-01T20:06:36.603889+00:00",
+  "ended_at_utc": "2026-12-01T20:08:03.833450+00:00"
+}

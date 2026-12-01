@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8f62b1a1c5574c129b877f621380d77c",
+  "run_id": "ad4a45440e571b09",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "7ca0f02b7720fa1bcf3095c905fbdcdb78bc571315837ce4184e31eb7cb478bb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ad4a45440e571b09_c0003_9vdvqdns",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8f62b1a1c5574c129b877f621380d77c",
+      "attempt_uuid": "5e3f19b7535346e985c1b3435609c0eb",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_08",
+      "base_theory_sha256": "7ca0f02b7720fa1bcf3095c905fbdcdb78bc571315837ce4184e31eb7cb478bb",
+      "request_sha256": "52302b4c84fbe81d41fa2c6a581fc3ad85746344345d01b132cf88b2dcdf2758",
+      "known_usage": {
+        "input_tokens": 21614,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2393,
+        "scope1_v2_cost_units": 23582.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23582.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b846f6a303fd3d29b9c5ca299902175c2c141df28808d6b42505322e771b8607",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a6c553ca5fac2054de416fe7515881e16e439cee111a4aa5492a6b1b80fe5b42",
+  "mode": "live",
+  "prompt_tokens": 21614,
+  "uncached_prompt_tokens": 13166,
+  "cached_tokens": 8448,
+  "completion_tokens": 2393,
+  "total_tokens": 24007,
+  "proxy_v1_u_025c_1o": 17671,
+  "proxy_v2_u_010c_4o": 23582,
+  "scope1_v2_cost_units": 23582.8,
+  "wall_ms": 59693.35,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 donor matches the five dom_7 rows with RMSE 0.004643 against tolerance 0.06. Those rows test only the initial rise, not the predicted turnover. The unresolved domains suggest a different extension of the same peak: in dom_4, increasing p_1 from 0.677 to 1.466 at nearly matched p_0 (0.193 and 0.201) lowers the response from \u22122.44 to \u22123.50. In dom_5, high u_z likewise accompanies a deep response near u_y = 0.88, but not near u_y = 0.02. A gain on the peak rather than on the baseline makes that distinction testable in both domains without changing c_01 or its validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7ca0f02b7720fa1bcf3095c905fbdcdb78bc571315837ce4184e31eb7cb478bb",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_33"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response to n_p transfers to dom_7 with v_a as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a maximum and then declines rather than continuing its near-linear rise.",
+          "regime": "Extend v_a beyond the observed interval at fixed v_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    },
+    {
+      "base_theory_sha256": "7ca0f02b7720fa1bcf3095c905fbdcdb78bc571315837ce4184e31eb7cb478bb",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second input can scale the amplitude of the c_01 peak without shifting its location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to the second input follows c_01 in the first input and vanishes at zero.",
+          "regime": "Sweep the second input at several fixed first-input values."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_peak_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    },
+    {
+      "base_theory_sha256": "7ca0f02b7720fa1bcf3095c905fbdcdb78bc571315837ce4184e31eb7cb478bb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_peak_gain(s * p_0, k * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_1 amplifies a negative peak driven by p_0, leaving the zero-driver baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The higher-p_1 curve has a deeper minimum at the same p_0; both curves approach c0 as p_0 approaches zero.",
+          "regime": "Sweep p_0 at two fixed positive values of p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    },
+    {
+      "base_theory_sha256": "7ca0f02b7720fa1bcf3095c905fbdcdb78bc571315837ce4184e31eb7cb478bb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_peak_gain(s * u_y, k * u_z)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_y drives the negative peak and u_z controls its amplitude; u_x is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in u_z cause equal decreases in response at each fixed u_y, with a larger decrease near the trough than near u_y = 0.",
+          "regime": "Vary u_z at fixed u_x, first near zero u_y and then near the trough."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "52302b4c84fbe81d41fa2c6a581fc3ad85746344345d01b132cf88b2dcdf2758",
+  "started_at_utc": "2026-12-01T20:43:29.495347+00:00",
+  "ended_at_utc": "2026-12-01T20:44:26.654946+00:00"
+}

@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "358eba21fe054ddeb672afa5991d0dd7",
+  "run_id": "4f4e647b160361fe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4f4e647b160361fe_c0001_0c5favg2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "358eba21fe054ddeb672afa5991d0dd7",
+      "attempt_uuid": "9ac0551e5cef487fae516bf7431b7f04",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_02",
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "request_sha256": "9b069509d8772c096652a1ea1cae601dff47ec0d505eb973c93ef6b1640fcaf7",
+      "known_usage": {
+        "input_tokens": 14170,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1156,
+        "scope1_v2_cost_units": 11190.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11190.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1d5f2f570068470bb6317b1d3fd537c04bfd6fe845a6523038ab6d58fc8a600e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7179c22a63b712c90e65b250406fa43d6ad97afe23abd3e64cce91888b3ab905",
+  "mode": "live",
+  "prompt_tokens": 14170,
+  "uncached_prompt_tokens": 5722,
+  "cached_tokens": 8448,
+  "completion_tokens": 1156,
+  "total_tokens": 15326,
+  "proxy_v1_u_025c_1o": 8990,
+  "proxy_v2_u_010c_4o": 11190,
+  "scope1_v2_cost_units": 11190.8,
+  "wall_ms": 31692.95,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first two dom_2 rows give a slope near \u22124.27; the last two give about \u22121.39. Extrapolating the first slope back to zero suggests a positive baseline near 0.27, so forcing the curve through zero is not warranted. The decreasing slope magnitude favors reuse of the dom_1 saturation mechanism with w_p as driver. Equally spaced measurements beyond the current range can distinguish a constant exponential decay rate from the quadratic exponent in c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test dom_1 as the donor for dom_2: the response decreases and flattens with w_p, as it does with r_w in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing w_p by a fixed amount produces a smaller drop in y at high w_p than at low w_p.",
+          "regime": "Matched w_q across the observed w_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 on w_p without changing its input scale; fit only the response amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of the slopes at two w_p values equals the corresponding slope ratio of c_01 at those same inputs.",
+          "regime": "Slope measurements at low and high w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_2 its own input scale while retaining the established c_01 shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After one fixed input rescaling and affine output calibration, new responses continue to follow c_01 toward its plateau, independently of w_q.",
+          "regime": "w_p above the observed maximum, with w_q varied"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "de106508c183f1aaab2ff8dc076860730a166ed0a6bf949316ceb4d04dec5d13",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * exp(-k * w_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative to the quadratic exponent in c_01, test a single exponential approach to a finite plateau in dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive drops in y have a constant ratio exp(-k * h), where h is the input spacing.",
+          "regime": "Equally spaced positive w_p values at fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9b069509d8772c096652a1ea1cae601dff47ec0d505eb973c93ef6b1640fcaf7",
+  "started_at_utc": "2026-12-01T20:17:26.428826+00:00",
+  "ended_at_utc": "2026-12-01T20:17:56.915841+00:00"
+}

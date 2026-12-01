@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d012fa2b96264f5e95f17e3b06f99710",
+  "run_id": "ac566812836e56af",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "f73a833c4467d981ff5e0e82bbb4af8f8e0c331590b6d1872739a0a06129e372",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ac566812836e56af_c0003_0o_rv8m0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d012fa2b96264f5e95f17e3b06f99710",
+      "attempt_uuid": "189cb0020e3b480681dc705d0fada3a0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_01",
+      "base_theory_sha256": "f73a833c4467d981ff5e0e82bbb4af8f8e0c331590b6d1872739a0a06129e372",
+      "request_sha256": "d905ffb57c5b4dd9956e97c090a0299b5a43a01268447726dd946fe43e8dd235",
+      "known_usage": {
+        "input_tokens": 12265,
+        "cached_input_tokens": 0,
+        "output_tokens": 2010,
+        "scope1_v2_cost_units": 20305.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20305.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e9c29cbecb3f8eafa4a36e34336deead9d755c0d57d0c11b0c53a379b7415ce7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7298d65afcaf7532c3f5364b7b48f4ea6edc8017b04652de033ec7c75f30fc1e",
+  "mode": "live",
+  "prompt_tokens": 12265,
+  "uncached_prompt_tokens": 12265,
+  "cached_tokens": 0,
+  "completion_tokens": 2010,
+  "total_tokens": 14275,
+  "proxy_v1_u_025c_1o": 14275,
+  "proxy_v2_u_010c_4o": 20305,
+  "scope1_v2_cost_units": 20305.0,
+  "wall_ms": 54462.95,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, y rises smoothly with k_b despite large changes in k_a. The slope falls from about 5 near the lower endpoint to about 0.6 near the upper endpoint. This is compatible with the rising branch of the dom_0 law, but dom_1 has not yet shown a turnover. Direct transfer is the simplest test. The near-zero response at k_b = 0.054, where the slope is still steep, motivates a free baseline in the alternatives. Extending k_b distinguishes a saturation plateau from the decline predicted by attenuation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f73a833c4467d981ff5e0e82bbb4af8f8e0c331590b6d1872739a0a06129e372",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rising branch of the dom_0 response may also explain dom_1, with k_b playing the role of p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a maximum and then declines, as in dom_0.",
+          "regime": "k_b extended beyond the observed rising branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f73a833c4467d981ff5e0e82bbb4af8f8e0c331590b6d1872739a0a06129e372",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*k_b))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation with a free baseline can explain the diminishing slope without predicting a turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio less than one, and the response approaches a plateau without declining.",
+          "regime": "Equally spaced increases in k_b at fixed k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f73a833c4467d981ff5e0e82bbb4af8f8e0c331590b6d1872739a0a06129e372",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the donor's response into a saturating rise and exponential attenuation, using separate dimensionless inputs so each domain can set its own rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response has a single maximum and tends back to zero.",
+          "regime": "Both inputs proportional to the same increasing driver with positive rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "adapted_rise"
+    },
+    {
+      "base_theory_sha256": "f73a833c4467d981ff5e0e82bbb4af8f8e0c331590b6d1872739a0a06129e372",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_attenuated_rise(k1*k_b,k2*k_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_1 follows the donor's attenuated-rise form with domain-specific rates, amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "k_b approaching zero"
+        },
+        {
+          "expected_behavior": "The slope changes sign once and the response declines toward c0, independent of k_a.",
+          "regime": "k_b extended sufficiently far above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "adapted_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d905ffb57c5b4dd9956e97c090a0299b5a43a01268447726dd946fe43e8dd235",
+  "started_at_utc": "2026-12-01T20:03:12.101737+00:00",
+  "ended_at_utc": "2026-12-01T20:04:04.153131+00:00"
+}

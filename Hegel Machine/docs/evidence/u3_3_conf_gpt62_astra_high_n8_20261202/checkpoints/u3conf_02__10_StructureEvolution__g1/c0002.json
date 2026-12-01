@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "eb5315bfc3a54062804c54f9d7a0449c",
+  "run_id": "d6a493b839436e7f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d6a493b839436e7f_c0002__ylp5h47",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eb5315bfc3a54062804c54f9d7a0449c",
+      "attempt_uuid": "3aac7330c3984896a4e0cfca90301b3a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_02",
+      "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+      "request_sha256": "28fea6b6dff70bd0680c78beb30ed898ab4658e8b5ad9892e611e3dc97e32255",
+      "known_usage": {
+        "input_tokens": 14498,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1107,
+        "scope1_v2_cost_units": 11322.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11322.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1982182f14dfd4d550333abca90684ae5787a5d814b68e443cb6dc5cac34dc52",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7179c22a63b712c90e65b250406fa43d6ad97afe23abd3e64cce91888b3ab905",
+  "mode": "live",
+  "prompt_tokens": 14498,
+  "uncached_prompt_tokens": 6050,
+  "cached_tokens": 8448,
+  "completion_tokens": 1107,
+  "total_tokens": 15605,
+  "proxy_v1_u_025c_1o": 9269,
+  "proxy_v2_u_010c_4o": 11322,
+  "scope1_v2_cost_units": 11322.8,
+  "wall_ms": 33251.01,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, y decreases smoothly with w_p despite fluctuations in w_q. The query extends that pattern: y is positive at w_p = 0.021, and falls by only 0.057 between w_p = 2.128 and 2.276. This favors testing the dom_1 saturation mechanism first. If its calibration does not transfer, a domain-specific offset and input/output scales can account for the positive baseline and flattening without changing either historical caller of c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_28"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 can reuse the decreasing saturation response from dom_1, with w_p in the driver role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in w_p produce progressively smaller decreases in y.",
+          "regime": "Increasing w_p at fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3c060c309746ffb6a7891d8334753b749e18948fe6f45661ae25db074a018771",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established c_01 curve describes dom_2 with its own rate, negative output scale, and positive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline rather than zero.",
+          "regime": "w_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite negative plateau from above, with no systematic shift as w_q varies at fixed w_p.",
+          "regime": "Large positive w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "28fea6b6dff70bd0680c78beb30ed898ab4658e8b5ad9892e611e3dc97e32255",
+  "started_at_utc": "2026-12-01T20:54:50.771692+00:00",
+  "ended_at_utc": "2026-12-01T20:55:22.716699+00:00"
+}

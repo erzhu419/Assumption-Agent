@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a39c910190c541719ae5e890f355b92e",
+  "run_id": "d6dde7926dcfc87f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d6dde7926dcfc87f_c0001_7o5euuh5",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a39c910190c541719ae5e890f355b92e",
+      "attempt_uuid": "d6b5d4aa6e004733a2d2fe926f58e0b5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7cf2e6d74914ac366fa46319d62889d1da8a32a185400883ef278cd647591874",
+      "known_usage": {
+        "input_tokens": 13539,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2257,
+        "scope1_v2_cost_units": 14963.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14963.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "17555ff0a891cfb99ce87ee9665f0414be701ab08020ed54340879bb01ba28be",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 13539,
+  "uncached_prompt_tokens": 5091,
+  "cached_tokens": 8448,
+  "completion_tokens": 2257,
+  "total_tokens": 15796,
+  "proxy_v1_u_025c_1o": 9460,
+  "proxy_v2_u_010c_4o": 14963,
+  "scope1_v2_cost_units": 14963.8,
+  "wall_ms": 71823.99,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response changes smoothly with m_0, p_1, and k_a despite scatter in the companion features. The historical high-driver queries show little further gain in dom_0 and dom_1; dom_2 shows a diminishing slope of the opposite sign but has not yet been probed as far. A shared exponential saturation law tests whether scale, sign, and baseline suffice to explain those differences without introducing regime boundaries.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The three responses share an exponential approach to a plateau after rescaling the driver and response in each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equal successive increments of the scaled driver, each response change is the same fraction of the preceding change.",
+          "regime": "Equally spaced measurements within one domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_plateau",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_plateau(s * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises from approximately zero toward a plateau as m_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero independently of m_1.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "Increasing m_0 produces a smaller gain than an equal increment below m_0 = 1, even when m_1 varies.",
+          "regime": "m_0 near 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_plateau(s * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response rises toward a plateau with p_1; its near-zero trend calls for a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains near its high-driver plateau and has no systematic dependence on p_0 at fixed p_1.",
+          "regime": "p_1 near 2 with p_0 varied"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_plateau(s * k_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response follows the same curve with a negative amplitude: it falls steeply at low k_a and more slowly at high k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of k_a produce successively smaller decreases toward a finite lower plateau, with no systematic shift at fixed k_a when k_b varies.",
+          "regime": "k_a above the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7cf2e6d74914ac366fa46319d62889d1da8a32a185400883ef278cd647591874",
+  "started_at_utc": "2026-12-01T20:33:14.131703+00:00",
+  "ended_at_utc": "2026-12-01T20:34:23.407062+00:00"
+}

@@ -1,0 +1,188 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "a5429369fff146369de82565612df3a7",
+  "run_id": "0c07b744c57f70a9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0c07b744c57f70a9_c0004_cfyz679a",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a5429369fff146369de82565612df3a7",
+      "attempt_uuid": "eb3dd9428f4b4ec6b61ec112c8462256",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+      "request_sha256": "2bea214a18ffe4e803f4fe6f9d6649c92a51f52b6c0249bb2223ffffe06f9ea8",
+      "known_usage": {
+        "input_tokens": 17836,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2073,
+        "scope1_v2_cost_units": 18524.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18524.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "389b783d140665abb783652efe14ff12a1b38fabf693e82ec260f4927250feb5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 17836,
+  "uncached_prompt_tokens": 9388,
+  "cached_tokens": 8448,
+  "completion_tokens": 2073,
+  "total_tokens": 19909,
+  "proxy_v1_u_025c_1o": 13573,
+  "proxy_v2_u_010c_4o": 18524,
+  "scope1_v2_cost_units": 18524.8,
+  "wall_ms": 59103.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match has RMSE 0.059034 against a tolerance of 0.06, so it is worth testing but is not validated for dom_0. The clearest evidence for a different role mapping is the pair of queries at v_a = 0.02: changing v_b from 1.24 to 1.87 changes y by only 0.002. Across batches, y rises from about 0.07 to 2.51 near v_a = 2.8, then falls to 2.29 by v_a = 5.87. The two alternatives explain that turnover with one smooth driver-only law each, retain the near-zero limit, and leave the validated dom_4 and dom_5 callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the diagnosed dom_4 transfer against all four dom_0 batches, not just the high-driver batch on which it narrowly meets tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same donor mapping fits each batch with RMSE at most 0.06, including the low-driver queries.",
+          "regime": "Full dom_0 history"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * v_a, k * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          -1.0,
+          0.0
+        ],
+        "k": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with v_a in both roles: the driver raises the saturation factor while reducing its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive initial slope, independently of v_b.",
+          "regime": "v_a near zero"
+        },
+        {
+          "expected_behavior": "After a broad maximum near v_a = 2.8, the response declines with a slope approaching a negative constant.",
+          "regime": "Upper driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1a3289f78c0e2447ad178c39f3b0fc1c05edda79ea49ec078449b60262b99f87",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(0, k * v_a) * exp(-q * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          5.0
+        ],
+        "q": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A slowly decaying amplitude multiplies the saturation response. Unlike a linearly decreasing amplitude, this gives a positive tail that flattens toward zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b the response rises from zero to one maximum and then falls. Changing v_b at fixed v_a does not shift the maximum.",
+          "regime": "Across the observed rise and turnover"
+        },
+        {
+          "expected_behavior": "Once the saturation factor is nearly constant, equal increments of v_a produce nearly equal fractional losses rather than equal absolute losses.",
+          "regime": "Beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2bea214a18ffe4e803f4fe6f9d6649c92a51f52b6c0249bb2223ffffe06f9ea8",
+  "started_at_utc": "2026-12-01T20:09:01.012971+00:00",
+  "ended_at_utc": "2026-12-01T20:09:57.661591+00:00"
+}

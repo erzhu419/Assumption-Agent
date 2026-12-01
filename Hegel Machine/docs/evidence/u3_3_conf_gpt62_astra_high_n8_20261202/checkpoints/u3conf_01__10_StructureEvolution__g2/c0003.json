@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "724c311bf4464d04a329ce8d2e0e9efa",
+  "run_id": "2131943328f49e85",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2131943328f49e85_c0003_q8eiij0b",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "724c311bf4464d04a329ce8d2e0e9efa",
+      "attempt_uuid": "432c4eeb90bf4099bf985c5f126c7c6b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "request_sha256": "d0497d9fe691328f60f3a11c49ceb648bdb497da5ab968cf2e275e3c51fc03b1",
+      "known_usage": {
+        "input_tokens": 18543,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2075,
+        "scope1_v2_cost_units": 19239.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19239.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a2be4b81e42631383b9840ef6cd8d0c97bb316125adfbf2e8c1a419419b2626a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18543,
+  "uncached_prompt_tokens": 10095,
+  "cached_tokens": 8448,
+  "completion_tokens": 2075,
+  "total_tokens": 20618,
+  "proxy_v1_u_025c_1o": 14282,
+  "proxy_v2_u_010c_4o": 19239,
+  "scope1_v2_cost_units": 19239.8,
+  "wall_ms": 52795.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response is more negative at (u_y, u_z) = (0.88, 2.0) than at (1.05, 1.1), despite the larger u_y in the latter row. This suggests testing the amplitude modulation already seen in dom_4 before introducing a dependence on u_x. The direct fit and the reusable operator test the same pulse shape with domain-specific calibration; neither requires revising c_01. Six unpaired rows do not establish the role assignment, so a sweep at fixed u_z is the discriminating test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_45"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 is the closest donor: u_y is the candidate counterpart of p_0, and u_z of the amplitude modifier p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing u_z deepens the minimum without shifting its location along u_y.",
+          "regime": "Sweep u_y at several fixed positive u_z values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * u_z) * c_01(k1 * u_y)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 has its own baseline and scales, with u_z changing the amplitude of the c_01 response to u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to the same baseline at all u_z.",
+          "regime": "u_y approaches zero from above."
+        },
+        {
+          "expected_behavior": "Equal increments in u_z produce equal response changes, regardless of u_x.",
+          "regime": "Hold u_y fixed at a positive value."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input response separates the c_01 pulse from its fractional change in amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is exactly c_01 of the first input.",
+          "regime": "Zero fractional amplitude change."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    },
+    {
+      "base_theory_sha256": "1217f8e6770a17ef6a10538abc3c2125d4b1b6b5db5f7c540e118677e65a02d9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_gain_pulse(k1 * u_y, k2 * u_z)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, scaled u_y sets the pulse position and scaled u_z gives the fractional amplitude change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline subtraction, the ratio of the two response curves is constant across u_y.",
+          "regime": "Compare two fixed u_z levels at positive u_y."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d0497d9fe691328f60f3a11c49ceb648bdb497da5ab968cf2e275e3c51fc03b1",
+  "started_at_utc": "2026-12-01T20:08:21.921572+00:00",
+  "ended_at_utc": "2026-12-01T20:09:12.319747+00:00"
+}

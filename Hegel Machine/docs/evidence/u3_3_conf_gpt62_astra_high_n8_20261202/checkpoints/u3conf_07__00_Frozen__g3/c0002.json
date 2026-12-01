@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "af6993cc2d3447069aad7c668b1f04bf",
+  "run_id": "5f1db74a60f8438c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "0a30c16b6d6ac9826530b2dc434a68b5217e4a06f8de484abdc1c4e372f7eb89",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5f1db74a60f8438c_c0002_q1rd4obu",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "af6993cc2d3447069aad7c668b1f04bf",
+      "attempt_uuid": "289491865f1c4f258aef73e5326c07ab",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_08",
+      "base_theory_sha256": "0a30c16b6d6ac9826530b2dc434a68b5217e4a06f8de484abdc1c4e372f7eb89",
+      "request_sha256": "772434f7e4f4eaa7c48fb8ff0c0cbce862e63065c040105523d0681b88ebb20e",
+      "known_usage": {
+        "input_tokens": 18487,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1730,
+        "scope1_v2_cost_units": 17803.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17803.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9fb61fbc091fa8061111e10ba92e08d10308d11e22e7a4675add23f0a615b5f3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "700d75fec7d4a0f8f552fd5a849bdb5507defe0a241f1a3bb4567f193deb65d6",
+  "mode": "live",
+  "prompt_tokens": 18487,
+  "uncached_prompt_tokens": 10039,
+  "cached_tokens": 8448,
+  "completion_tokens": 1730,
+  "total_tokens": 20217,
+  "proxy_v1_u_025c_1o": 13881,
+  "proxy_v2_u_010c_4o": 17803,
+  "scope1_v2_cost_units": 17803.8,
+  "wall_ms": 52425.81,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test the existing donor first: its reported dom_7 RMSE is 0.037669, below the 0.06 tolerance. That match does not identify the mechanism: across the five rows, y/k_a stays between 4.27 and 4.36 despite substantial variation in k_b. The alternative draws on dom_0, where the response first rises and then falls from about 1.44 at r_u = 2.69 to 0.57 at 5.88 and 0.10 at 11.59. Those last two intervals give similar fractional decay rates per unit r_u, motivating an exponential tail. Dom_7 is consistent with the early portion of such a curve, but its narrow driver range does not establish a future peak.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0a30c16b6d6ac9826530b2dc434a68b5217e4a06f8de484abdc1c4e372f7eb89",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_2"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_6 exponential-plus-linear law may also explain dom_7 after affine adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The change in response per unit change in k_b is independent of k_a.",
+          "regime": "Vary k_b at two fixed values of k_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0a30c16b6d6ac9826530b2dc434a68b5217e4a06f8de484abdc1c4e372f7eb89",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation can describe both an initial nearly proportional response and a later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive amplitude, the response starts at zero, has exactly one maximum, and then decays toward zero.",
+          "regime": "Both inputs increase proportionally to the same nonnegative driver with positive rates."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decay"
+    },
+    {
+      "base_theory_sha256": "0a30c16b6d6ac9826530b2dc434a68b5217e4a06f8de484abdc1c4e372f7eb89",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k1 * r_u, k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth curve in r_u explains the initial rise and the declining tail without a regime boundary or dependence on r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in r_u reduce the response by approximately the same fraction, independently of r_w.",
+          "regime": "Beyond the peak, once the rising factor is close to one."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decay"
+    },
+    {
+      "base_theory_sha256": "0a30c16b6d6ac9826530b2dc434a68b5217e4a06f8de484abdc1c4e372f7eb89",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_attenuated_rise(k1 * k_a, k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_7 observations may sample only the initial rise of the same response family, with domain-specific rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with k_a regardless of k_b; varying k_b alone produces no systematic shift.",
+          "regime": "Sweep k_a toward zero at several fixed values of k_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "772434f7e4f4eaa7c48fb8ff0c0cbce862e63065c040105523d0681b88ebb20e",
+  "started_at_utc": "2026-12-01T20:40:02.739324+00:00",
+  "ended_at_utc": "2026-12-01T20:40:52.642295+00:00"
+}

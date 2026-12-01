@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "08b32408dc6f4efea8d5715f75c43ec6",
+  "run_id": "933942bdc557dd86",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_933942bdc557dd86_c0001_0hh3d78j",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "08b32408dc6f4efea8d5715f75c43ec6",
+      "attempt_uuid": "83d38fa515d4498fa9edf86d0c192f55",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c00eecdfeb9ff4773550b7f153351cab039cd2596bfd73e7c560c619fd0e0584",
+      "known_usage": {
+        "input_tokens": 17533,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4129,
+        "scope1_v2_cost_units": 26445.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26445.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c16824077543b4de51f86b9feb9492477ed6e972cf46bd8a99dec3285519a44b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 17533,
+  "uncached_prompt_tokens": 9085,
+  "cached_tokens": 8448,
+  "completion_tokens": 4129,
+  "total_tokens": 21662,
+  "proxy_v1_u_025c_1o": 15326,
+  "proxy_v2_u_010c_4o": 26445,
+  "scope1_v2_cost_units": 26445.8,
+  "wall_ms": 116861.43,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, increasing f_0 from 0.45 to 0.8 makes the response less negative as f_1 rises, whereas increasing f_0 from 0.8 to 1.1 makes it more negative as f_1 falls. A saturating driver with attenuation by f_1 can explain these reversals without a regime boundary. No row measures the baseline at f_0 = 0, so the candidates distinguish a zero baseline from an attenuated offset. The shared candidate also tests saturation against both dom_1 batches. It does not impose a monotone plateau on dom_0, whose extended range shows a decline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*f_0))/(1+k2*f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, f_0 drives a saturating negative response and f_1 attenuates its magnitude. The simplest version has zero response at f_0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at every fixed nonnegative f_1.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "At fixed f_1 the response approaches a negative plateau; increasing f_1 moves that plateau toward zero.",
+          "regime": "Large f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a shared saturation shape, leaving the sign, input scale, and any second-feature effect to each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of scaled input close equal fractions of the remaining gap to saturation.",
+          "regime": "Nonnegative scaled input at fixed gain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_sat(k1*u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response saturates with u_y alone, including at the higher u_y values in the active query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays near a negative plateau and does not systematically change with u_x.",
+          "regime": "Large u_y with independently varied u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(c0+A*c_sat(k1*f_0))/(1+k2*f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6 the same saturation shape can act on top of a baseline, with f_1 attenuating both baseline and driven response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is c0/(1+k2*f_1); measurements here distinguish a baseline from the zero-origin alternative.",
+          "regime": "f_0 = 0 with varied nonnegative f_1"
+        },
+        {
+          "expected_behavior": "Multiplying the response by 1+k2*f_1 collapses the curves onto one function of f_0, with a common plateau of c0+A.",
+          "regime": "Independent sweeps of f_0 at several fixed f_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c00eecdfeb9ff4773550b7f153351cab039cd2596bfd73e7c560c619fd0e0584",
+  "started_at_utc": "2026-12-01T20:09:58.212220+00:00",
+  "ended_at_utc": "2026-12-01T20:11:50.243287+00:00"
+}

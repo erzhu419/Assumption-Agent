@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "233d4d6dbdac4c38947204840f086ae5",
+  "run_id": "8b8eea29aed4ff29",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "b239e36876d7db46587e65aedbc0f023379b11ef336296ecc296bae8a5964428",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b8eea29aed4ff29_c0004_mq9yh40s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "233d4d6dbdac4c38947204840f086ae5",
+      "attempt_uuid": "3aac4680e3724fb39572dc080aefd300",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "b239e36876d7db46587e65aedbc0f023379b11ef336296ecc296bae8a5964428",
+      "request_sha256": "bf5d520707678434aa40875236276f1096d26d209e966cc5d57d5008d0aab898",
+      "known_usage": {
+        "input_tokens": 12671,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1479,
+        "scope1_v2_cost_units": 10983.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10983.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f771dcd128b4044394f90fd18cf65df9222671ab02b623eff0de37f59543cdf4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12671,
+  "uncached_prompt_tokens": 4223,
+  "cached_tokens": 8448,
+  "completion_tokens": 1479,
+  "total_tokens": 14150,
+  "proxy_v1_u_025c_1o": 7814,
+  "proxy_v2_u_010c_4o": 10983,
+  "scope1_v2_cost_units": 10983.8,
+  "wall_ms": 49173.04,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains flatten as their driver increases, so donor reuse is worth testing first. The main distinction is the baseline: in dom_1 the response is already \u22120.461 at r_w = 0.0213 and falls to \u22120.986 at 0.0946. That local slope suggests a negative intercept, unlike the donor\u2019s zero intercept. An exponential with a free plateau and amplitude tests this distinction without adding an r_u effect or a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b239e36876d7db46587e65aedbc0f023379b11ef336296ecc296bae8a5964428",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law also describes dom_1, with r_w as the driver and the response approaching its plateau from above rather than below.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing r_w produces progressively smaller decreases in the response, regardless of r_u.",
+          "regime": "dom_1, from the upper end of the observational batch to the query at r_w near 2.06"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b239e36876d7db46587e65aedbc0f023379b11ef336296ecc296bae8a5964428",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A*exp(-k1*r_w)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the gap above a negative plateau decays exponentially with r_w. The response at zero is not constrained to vanish.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A + c0, predicted to be negative, rather than returning to zero.",
+          "regime": "r_w approaching zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments of r_w multiply the gap above c0 by the same factor, including when r_u differs between observations.",
+          "regime": "Across the observed and queried r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bf5d520707678434aa40875236276f1096d26d209e966cc5d57d5008d0aab898",
+  "started_at_utc": "2026-12-01T20:16:35.712482+00:00",
+  "ended_at_utc": "2026-12-01T20:17:23.639177+00:00"
+}

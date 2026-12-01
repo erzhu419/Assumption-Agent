@@ -1,0 +1,262 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4b56b69e0345464f9d71b0806bcb03b8",
+  "run_id": "42e74a0c7360d72a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_42e74a0c7360d72a_c0001_n0ejl1zg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4b56b69e0345464f9d71b0806bcb03b8",
+      "attempt_uuid": "905e587234f24eceb1f5cdf952d93614",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "49c5ef7f09bdcaab49bbcc5c437a98011a3d2058f6bea669a8b3af1bf6ee19a5",
+      "known_usage": {
+        "input_tokens": 13081,
+        "cached_input_tokens": 0,
+        "output_tokens": 2923,
+        "scope1_v2_cost_units": 24773.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24773.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a3aa2a90a45046662318d5f9eeb92bfafa09bd7387fe181afeaacc8e1a16258f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_03__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 13081,
+  "uncached_prompt_tokens": 13081,
+  "cached_tokens": 0,
+  "completion_tokens": 2923,
+  "total_tokens": 16004,
+  "proxy_v1_u_025c_1o": 16004,
+  "proxy_v2_u_010c_4o": 24773,
+  "scope1_v2_cost_units": 24773.0,
+  "wall_ms": 73015.81,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 query distinguishes a peak from a plateau: responses at b_u above 2.2 fall below the earlier maximum and decrease across the query despite nonmonotonic changes in b_v. Dom_2 shows a smaller downturn near d_m = 1.05. Dom_1 shows diminishing slope but not a confirmed decline, so its turnover is a prediction. The atomic candidate tests one curve shape with domain-specific rates and amplitudes. Only dom_2 gets an offset because its low-driver trend extrapolates appreciably above zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by gradual attenuation can explain both a flattening response and a later decline without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs scale positively with the same driver, the response above baseline has exactly one maximum and then declines.",
+          "regime": "Increasing nonnegative driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decline"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The initial rise and the lower high-driver query responses in dom_0 belong to the same curve in b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response decreases as b_u increases, even if b_v is held fixed.",
+          "regime": "b_u between 2.2 and 2.4"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decline"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_attenuated_rise(k1 * c_1, k2 * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 measurements sample the rising portion of the shared response, driven by c_1 rather than c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope independent of c_0.",
+          "regime": "c_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "A sufficiently extended sweep reveals a maximum rather than a permanent positive plateau.",
+          "regime": "c_1 beyond its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decline"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_attenuated_rise(k1 * d_m, k2 * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2 the response rises from a domain-specific baseline and reaches a shallow maximum near the upper end of the d_m sweep.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches a positive baseline rather than zero.",
+          "regime": "d_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "Response falls below the observed maximum rather than resuming its initial rise.",
+          "regime": "d_m increasing beyond 1.15 at fixed d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decline"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "49c5ef7f09bdcaab49bbcc5c437a98011a3d2058f6bea669a8b3af1bf6ee19a5",
+  "started_at_utc": "2026-12-01T20:20:11.514089+00:00",
+  "ended_at_utc": "2026-12-01T20:21:22.068752+00:00"
+}

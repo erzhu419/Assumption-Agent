@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8365de672a1340c3a223548cfc36e43a",
+  "run_id": "42c7e6667549b9cd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "000a2c2b11087bf21d559a239c36cdaf8d70d2e17c87fad5c314d34cd3d08ff1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_42c7e6667549b9cd_c0001_k9dev72e",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8365de672a1340c3a223548cfc36e43a",
+      "attempt_uuid": "6945be13084849fc9a27a102a26ca244",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_04",
+      "base_theory_sha256": "000a2c2b11087bf21d559a239c36cdaf8d70d2e17c87fad5c314d34cd3d08ff1",
+      "request_sha256": "64508591baf545ad7edf0e54d508bca32af1e4127a0c982c86f1410e640a87d0",
+      "known_usage": {
+        "input_tokens": 15764,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1869,
+        "scope1_v2_cost_units": 15636.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15636.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9c3fe4dd28d88af47c51d38165616989d4882b188213cbe41efe7a086d97ca66",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7a33e5d00cc28209a59aa75f81da55e747e21e08a1cb5464e2dc9ef832ee417f",
+  "mode": "live",
+  "prompt_tokens": 15764,
+  "uncached_prompt_tokens": 7316,
+  "cached_tokens": 8448,
+  "completion_tokens": 1869,
+  "total_tokens": 17633,
+  "proxy_v1_u_025c_1o": 11297,
+  "proxy_v2_u_010c_4o": 15636,
+  "scope1_v2_cost_units": 15636.8,
+  "wall_ms": 49612.65,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At c_0 near 1.15, y rises from 2.80 to 6.24 as c_1 rises from 0.01 to 1.51. Near c_0 = 0.2, a comparable c_1 contrast produces a smaller response difference. This favors c_1 modulating the gain rather than adding a fixed offset. The first candidate tests that interaction with the established c_01 shape unchanged. The atomic alternative also fits the input scale and tests whether the same concept explains the two outstanding historical declines, allowing a baseline shift for the five-point dom_3 curve. Neither candidate alters the validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "000a2c2b11087bf21d559a239c36cdaf8d70d2e17c87fad5c314d34cd3d08ff1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * c_1) * c_01(c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, c_1 changes the amplitude of the established c_0 response without changing its shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope of y against c_1 is positive and proportional to c_01(c_0), so it vanishes as c_0 approaches zero.",
+          "regime": "Vary c_1 at several fixed positive values of c_0 in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "000a2c2b11087bf21d559a239c36cdaf8d70d2e17c87fad5c314d34cd3d08ff1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * c_1) * c_01(s * c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 response has a domain-specific c_0 scale and a gain that is affine in c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two response curves differ by a constant amplitude ratio and both extrapolate to zero at c_0 = 0.",
+          "regime": "Sweep c_0 at two fixed levels of c_1 within its observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_across_open_domains"
+    },
+    {
+      "base_theory_sha256": "000a2c2b11087bf21d559a239c36cdaf8d70d2e17c87fad5c314d34cd3d08ff1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 decline is a sign-reversed, rescaled c_01 response to h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response approaches zero from below, independently of h_1.",
+          "regime": "Reduce h_0 toward zero at different fixed values of h_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_across_open_domains"
+    },
+    {
+      "base_theory_sha256": "000a2c2b11087bf21d559a239c36cdaf8d70d2e17c87fad5c314d34cd3d08ff1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * b_v) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, changes from baseline follow a sign-reversed c_01 response to b_v; the baseline need not be zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline c0 at each b_u, with a negative initial slope in b_v.",
+          "regime": "Extend b_v below 0.12 toward zero at fixed b_u, then repeat at a different b_u."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_across_open_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "64508591baf545ad7edf0e54d508bca32af1e4127a0c982c86f1410e640a87d0",
+  "started_at_utc": "2026-12-01T21:01:04.610927+00:00",
+  "ended_at_utc": "2026-12-01T21:01:51.568531+00:00"
+}

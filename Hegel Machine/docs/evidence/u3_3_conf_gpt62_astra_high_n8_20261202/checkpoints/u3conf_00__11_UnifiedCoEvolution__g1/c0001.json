@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "411cdc7a758c40888049400fbea59fdc",
+  "run_id": "fce513b36b274182",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fce513b36b274182_c0001_zeqn19yp",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "411cdc7a758c40888049400fbea59fdc",
+      "attempt_uuid": "f5f04d8376064e2fa94cad354dab101e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+      "request_sha256": "8a86b6308332470cee395c7c759c0acef884ec98ea11f4e4d3951a972ff1f53d",
+      "known_usage": {
+        "input_tokens": 14169,
+        "cached_input_tokens": 8448,
+        "output_tokens": 936,
+        "scope1_v2_cost_units": 10309.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10309.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "363afcabff25504be97fd9c9267292593d03c42e53f2715595a4ad2c253b9ad8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 14169,
+  "uncached_prompt_tokens": 5721,
+  "cached_tokens": 8448,
+  "completion_tokens": 936,
+  "total_tokens": 15105,
+  "proxy_v1_u_025c_1o": 8769,
+  "proxy_v2_u_010c_4o": 10309,
+  "scope1_v2_cost_units": 10309.8,
+  "wall_ms": 24857.89,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 secant slope changes from about \u22124.1 over the first interval to \u22121.0 over the last, while k_b fluctuates without a visible response pattern. This is consistent with a sign-reversed c_01. Extrapolating the first interval back to zero suggests a negative intercept, so both explicit concept calls retain an offset. Comparing them tests whether dom_2 also needs a different input scale while preserving the validated historical fits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor also explains dom_2 with k_a as its driver and the output orientation reversed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases steeply at first and more slowly toward the upper end.",
+          "regime": "Increasing k_a across its observed range at fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The inherited response curve needs only an output scale and offset in dom_2; its input scale is unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of curvatures at two driver values equals the corresponding ratio for c_01 at those same inputs, independent of output scale and offset.",
+          "regime": "Comparing curvature near the low and high ends of the observed k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9554f805d8a8e33a4986d8c70f955923214fe07c181491dee58a517bcbfae306",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific input scale sets how quickly the dom_2 slope flattens, without changing the shared concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative offset rather than zero, regardless of k_b.",
+          "regime": "k_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "With the predicted negative output scale, the descent reaches a minimum and eventually reverses as the linear term in c_01 dominates.",
+          "regime": "Extending k_a sufficiently far beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8a86b6308332470cee395c7c759c0acef884ec98ea11f4e4d3951a972ff1f53d",
+  "started_at_utc": "2026-12-01T20:49:21.536408+00:00",
+  "ended_at_utc": "2026-12-01T20:49:45.132660+00:00"
+}

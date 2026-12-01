@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a8f49567d2244d8b950b49c6e0aa8633",
+  "run_id": "c0ed884135fb735e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "48e12be7d6b9b8211d4c517247f22285cca95442005e4e6981b9826707cf235b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c0ed884135fb735e_c0003_kset_dph",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a8f49567d2244d8b950b49c6e0aa8633",
+      "attempt_uuid": "f1c216b644994befba0e55dd0d96d342",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_08",
+      "base_theory_sha256": "48e12be7d6b9b8211d4c517247f22285cca95442005e4e6981b9826707cf235b",
+      "request_sha256": "c0ce685f2c15bc4b7478c19a70e4a456192ca5721067d17d09b818e63e706ed3",
+      "known_usage": {
+        "input_tokens": 21794,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1273,
+        "scope1_v2_cost_units": 19282.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19282.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8aecec29bf63e47c0ee264f8fc87196c8d39dcb5c8e8e5462325a6ebcbfdbabb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48442d626f3ad7f37c159210434b5d145be7aee87cdf8f0738994c2930133c41",
+  "mode": "live",
+  "prompt_tokens": 21794,
+  "uncached_prompt_tokens": 13346,
+  "cached_tokens": 8448,
+  "completion_tokens": 1273,
+  "total_tokens": 23067,
+  "proxy_v1_u_025c_1o": 16731,
+  "proxy_v2_u_010c_4o": 19282,
+  "scope1_v2_cost_units": 19282.8,
+  "wall_ms": 33637.45,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The unary dom_0 donor has the lowest reported transfer RMSE (0.003082 versus tolerance 0.06), without a p_1 gain term. The five dom_7 ratios y/p_0 are also nearly constant, so this narrow interval does not identify curvature. The joint alternative tests proportionality there while using the established c_01 shape to address the unresolved dom_2 and dom_3 batches. Neither candidate requires changing c_01 for its validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "48e12be7d6b9b8211d4c517247f22285cca95442005e4e6981b9826707cf235b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unary response from dom_0 transfers to dom_7 with p_0 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response bends below its initial linear trend; changing p_1 at fixed p_0 does not shift it.",
+          "regime": "Extend p_0 above the observed range and vary p_1 independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "48e12be7d6b9b8211d4c517247f22285cca95442005e4e6981b9826707cf235b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_7 response is proportional to p_0, without an offset or p_1 dependence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling p_0 doubles the expected response, even beyond the sampled interval.",
+          "regime": "Paired positive p_0 values at fixed p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "linear7_recover23"
+    },
+    {
+      "base_theory_sha256": "48e12be7d6b9b8211d4c517247f22285cca95442005e4e6981b9826707cf235b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, a negative gain on c_01 with a positive baseline accounts for both the low-w_p sign change and the flattening at larger w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases more steeply near zero than near w_p = 2, with no systematic shift at fixed w_p as w_q varies.",
+          "regime": "Vary w_p across both dom_2 batches while independently varying w_q."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "linear7_recover23"
+    },
+    {
+      "base_theory_sha256": "48e12be7d6b9b8211d4c517247f22285cca95442005e4e6981b9826707cf235b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, the same concept with positive gain and a domain-specific baseline explains the diminishing increments in y as n_q increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with decreasing slope across the sampled interval, and measurements at the same n_q agree regardless of n_p.",
+          "regime": "Sample n_q between 0.12 and 1.15 at multiple n_p values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "linear7_recover23"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c0ce685f2c15bc4b7478c19a70e4a456192ca5721067d17d09b818e63e706ed3",
+  "started_at_utc": "2026-12-01T21:05:57.072934+00:00",
+  "ended_at_utc": "2026-12-01T21:06:29.391308+00:00"
+}

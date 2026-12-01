@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f438daad4c6449e5a03f9f9f1d7e6e14",
+  "run_id": "6c6c5b27ed0f305e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "eb13eb60c3ebd79278e4ba2a6ba2dfb0d69c3a81b47a63d9550ebbc94f013fce",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6c6c5b27ed0f305e_c0003_0wu7ykwe",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f438daad4c6449e5a03f9f9f1d7e6e14",
+      "attempt_uuid": "d19b0678dfb84a788745157e98682fea",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_05",
+      "base_theory_sha256": "eb13eb60c3ebd79278e4ba2a6ba2dfb0d69c3a81b47a63d9550ebbc94f013fce",
+      "request_sha256": "afbcd571a8ce5d3f1ea21d71ad3ea9d1f70590f157dcd74211657249d2a12b21",
+      "known_usage": {
+        "input_tokens": 17845,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1718,
+        "scope1_v2_cost_units": 17113.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17113.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9f3c7a0b750872c4989d5d54ecd3615a94a4c92076219c6286f72839482b0979",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1bf5a1c24824c8bd8e5ce00cb2b9946fcba9942a8768542ab8ebd25028289d0",
+  "mode": "live",
+  "prompt_tokens": 17845,
+  "uncached_prompt_tokens": 9397,
+  "cached_tokens": 8448,
+  "completion_tokens": 1718,
+  "total_tokens": 19563,
+  "proxy_v1_u_025c_1o": 13227,
+  "proxy_v2_u_010c_4o": 17113,
+  "scope1_v2_cost_units": 17113.8,
+  "wall_ms": 47783.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 donor has the right driver and modifier roles, but the reported permutation RMSE of 0.104 exceeds the dom_5 tolerance of 0.095. Test unification first, then a joint candidate that allows domain-specific scales while leaving both established concepts unchanged. The same candidate addresses the historical gaps with c_01. In dom_2, the response rises from 0.442 at m_0 = 0.020 to 0.529 at 0.033, suggesting a positive intercept. Near m_0 = 0.069 the two batches give nearly identical responses despite different m_1 values, favoring a common baseline over an m_1 correction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "eb13eb60c3ebd79278e4ba2a6ba2dfb0d69c3a81b47a63d9550ebbc94f013fce",
+      "operation": "Unify",
+      "target_node_ids": [
+        "gen_c2_dom_4_42"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 may reuse the dom_4 law, with h_1 as the driver and h_2 as the gain modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in h_2 produce equal response increments, independent of h_0.",
+          "regime": "Fixed positive h_1, varying h_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "eb13eb60c3ebd79278e4ba2a6ba2dfb0d69c3a81b47a63d9550ebbc94f013fce",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_02(k1 * h_1, k2 * h_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The driver and gain modifier can have dom_5-specific scales without changing c_02 for dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response and its slope with respect to h_2 both approach zero.",
+          "regime": "h_1 approaches zero with bounded h_2"
+        },
+        {
+          "expected_behavior": "The ratio of the two responses is independent of h_1.",
+          "regime": "Two fixed h_2 levels compared across positive h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_family"
+    },
+    {
+      "base_theory_sha256": "eb13eb60c3ebd79278e4ba2a6ba2dfb0d69c3a81b47a63d9550ebbc94f013fce",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 responses follow the unmodulated c_01 driver curve after input and output scaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero independently of p_0.",
+          "regime": "p_1 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_family"
+    },
+    {
+      "base_theory_sha256": "eb13eb60c3ebd79278e4ba2a6ba2dfb0d69c3a81b47a63d9550ebbc94f013fce",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 follows the same driver curve above a positive baseline; m_1 is not needed to explain the low-driver query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common positive intercept, rather than zero or an m_1-dependent baseline.",
+          "regime": "m_0 approaches zero at different m_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_family"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "afbcd571a8ce5d3f1ea21d71ad3ea9d1f70590f157dcd74211657249d2a12b21",
+  "started_at_utc": "2026-12-01T21:07:41.462719+00:00",
+  "ended_at_utc": "2026-12-01T21:08:26.612381+00:00"
+}

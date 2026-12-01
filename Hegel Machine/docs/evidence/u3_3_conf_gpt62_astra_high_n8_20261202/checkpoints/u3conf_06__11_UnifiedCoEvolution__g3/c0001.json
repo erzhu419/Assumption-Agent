@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fe75a15be31e40d9b0a9692925913cee",
+  "run_id": "4ffb49e3a1231443",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "d8c7c107371efd5cb2435381d8324ec5822b6b15c7299853842009cd9c16fcb4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4ffb49e3a1231443_c0001_p12up_0i",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fe75a15be31e40d9b0a9692925913cee",
+      "attempt_uuid": "988c02518e6c4912a800193d47b239cf",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "d8c7c107371efd5cb2435381d8324ec5822b6b15c7299853842009cd9c16fcb4",
+      "request_sha256": "926e84ffbd67fee9b3543dfcda990c60bd8a540c79c93ca4888ac51877f7ddaa",
+      "known_usage": {
+        "input_tokens": 24263,
+        "cached_input_tokens": 20096,
+        "output_tokens": 1833,
+        "scope1_v2_cost_units": 13508.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13508.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "330153780434fb1f3afa1eda69127039cd923a7fc9464af0089945e4f0bcb5ec",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 24263,
+  "uncached_prompt_tokens": 4167,
+  "cached_tokens": 20096,
+  "completion_tokens": 1833,
+  "total_tokens": 26096,
+  "proxy_v1_u_025c_1o": 11024,
+  "proxy_v2_u_010c_4o": 13508,
+  "scope1_v2_cost_units": 13508.6,
+  "wall_ms": 200279.12,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows suggest that v_a drives the negative response while v_b weakens it. After scaling by c_01, the amplitude is more consistent with reciprocal attenuation about an offset than with a constant change per unit v_b. No row measures the baseline directly. A v_b sweep at fixed v_a distinguishes reciprocal attenuation from c_02's affine modulation, and a measurement at v_a = 0 tests the offset without fitting either input scale. Neither test requires revising the historical concepts.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d8c7c107371efd5cb2435381d8324ec5822b6b15c7299853842009cd9c16fcb4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "gen_c2_dom_5_39"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the two-input response in dom_5 transfers to dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred response is affine in v_b.",
+          "regime": "Sweep v_b at fixed positive v_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d8c7c107371efd5cb2435381d8324ec5822b6b15c7299853842009cd9c16fcb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * v_a) / (1 + k2 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "v_b attenuates a negative c_01 response by division, with no baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed nonnegative v_b.",
+          "regime": "v_a approaches zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d8c7c107371efd5cb2435381d8324ec5822b6b15c7299853842009cd9c16fcb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_02(k1 * v_a, k2 * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          -5.0,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established c_02 interaction may transfer with a reversed modifier scale and a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in v_b produce equal output increments, even when v_b is large.",
+          "regime": "Hold v_a fixed and positive."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d8c7c107371efd5cb2435381d8324ec5822b6b15c7299853842009cd9c16fcb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * v_a) / (1 + k2 * v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "v_a drives a negative excursion from a common baseline; v_b divides its amplitude rather than subtracting a fixed fraction per unit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses meet at c0, independent of v_b.",
+          "regime": "Set v_a to zero."
+        },
+        {
+          "expected_behavior": "The output approaches c0 from below with diminishing increments; the reciprocal of its distance from c0 is affine in v_b.",
+          "regime": "Increase v_b at fixed positive v_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "926e84ffbd67fee9b3543dfcda990c60bd8a540c79c93ca4888ac51877f7ddaa",
+  "started_at_utc": "2026-12-01T20:33:32.603235+00:00",
+  "ended_at_utc": "2026-12-01T20:36:45.270885+00:00"
+}

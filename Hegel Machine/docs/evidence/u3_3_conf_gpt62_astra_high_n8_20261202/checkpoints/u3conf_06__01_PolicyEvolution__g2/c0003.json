@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "2d4660fc3ae14531bed5611a89dff1ff",
+  "run_id": "2020f11ac45bf841",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2020f11ac45bf841_c0003_z62zv_xo",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2d4660fc3ae14531bed5611a89dff1ff",
+      "attempt_uuid": "7a018ff083584823a35c5465e857c8fb",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "11e208b27693013be2618991b0377ce9e65e343b0b9cc5bd61dd0c40a436b424",
+      "known_usage": {
+        "input_tokens": 16280,
+        "cached_input_tokens": 0,
+        "output_tokens": 2772,
+        "scope1_v2_cost_units": 27368.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27368.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eaa7e53c2055ec15046f73bf611c4480662935be5c1114a7fd0dee6d18e1f921",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 16280,
+  "uncached_prompt_tokens": 16280,
+  "cached_tokens": 0,
+  "completion_tokens": 2772,
+  "total_tokens": 19052,
+  "proxy_v1_u_025c_1o": 19052,
+  "proxy_v2_u_010c_4o": 27368,
+  "scope1_v2_cost_units": 27368.0,
+  "wall_ms": 74418.72,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A line fits the current dom_0 batch but has the wrong slope for its early history: the response rises from 0.334 at q_m = 0.077 to about 2.82 near q_m = 2.6, then falls to 2.57. Both candidates explain the turnover smoothly and predict zero at zero, consistent with the earliest rows. They differ on a measurable question: does the tail retain a negative slope or flatten toward zero? The dom_1 history supports testing the attenuated curve with reversed sign, but does not yet establish a turnover there.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) + B * q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise plus a negative linear trend can explain both sides of the dom_0 peak without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive slope.",
+          "regime": "q_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "The decline approaches a constant negative slope, independent of q_n.",
+          "regime": "q_m beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A competing explanation is that the response rises toward saturation while its amplitude is progressively attenuated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response has one maximum and then decays toward zero rather than continuing along a line.",
+          "regime": "Both inputs increase in fixed positive proportion from zero"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k1 * q_m, k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, q_m controls both the rise and attenuation; q_n is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays positive and eventually declines approximately as the inverse of q_m, unlike the additive linear-trend candidate.",
+          "regime": "q_m well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_attenuated_rise(k1 * s_1, k2 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response in dom_1 may be the same curve with reversed output sign and domain-specific input scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum and then moves back toward zero; changing s_0 at fixed s_1 does not move that minimum.",
+          "regime": "Extending s_1 beyond the nearly flat active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "attenuated_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "11e208b27693013be2618991b0377ce9e65e343b0b9cc5bd61dd0c40a436b424",
+  "started_at_utc": "2026-12-01T20:18:11.408658+00:00",
+  "ended_at_utc": "2026-12-01T20:19:23.397098+00:00"
+}

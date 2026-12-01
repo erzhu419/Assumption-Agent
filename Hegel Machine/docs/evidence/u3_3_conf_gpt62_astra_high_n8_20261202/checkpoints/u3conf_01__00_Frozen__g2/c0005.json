@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "2c570b4455b14646b7048e78538bbaae",
+  "run_id": "f7a1cce51b36f281",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "a2d7377061494a8edd1e28068c0ba4501a31b712ad06c5ce4c5d59f669718bd9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f7a1cce51b36f281_c0005_54fhxuxm",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2c570b4455b14646b7048e78538bbaae",
+      "attempt_uuid": "f7dc12756d074dfb92c13dea538ad7ae",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_06",
+      "base_theory_sha256": "a2d7377061494a8edd1e28068c0ba4501a31b712ad06c5ce4c5d59f669718bd9",
+      "request_sha256": "5a0dada6e7c9fd5b5c7c76ca618abd5f0c609e5eabadbdf5d2ded25dc9ae8f68",
+      "known_usage": {
+        "input_tokens": 17371,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2581,
+        "scope1_v2_cost_units": 20091.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20091.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a00f33c221fd1446181ca4d08fda548f0c725051f039b0a20570d2d069c869b2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c400a9f67a645da4804c2fdc1aa0084d89ec354c287741b964e3a130536e276d",
+  "mode": "live",
+  "prompt_tokens": 17371,
+  "uncached_prompt_tokens": 8923,
+  "cached_tokens": 8448,
+  "completion_tokens": 2581,
+  "total_tokens": 19952,
+  "proxy_v1_u_025c_1o": 13616,
+  "proxy_v2_u_010c_4o": 20091,
+  "scope1_v2_cost_units": 20091.8,
+  "wall_ms": 66858.07,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 tail falls by nearly the same fraction per unit of n_p: the response is about 1.00 at 3.99, 0.70 at 5.12, and 0.55 at 5.90. An exponential envelope captures that tail, while a saturating activation accounts for the earlier rise from near zero. At n_p = 0.02, two different n_q values give responses separated by only 0.002, so the amplitude modulation used in dom_4 is unnecessary here. The grouped alternative tests the same shape in dom_1, where low-q_n observations support a negative baseline. A declining limb in dom_1 is a prediction, not an established observation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a2d7377061494a8edd1e28068c0ba4501a31b712ad06c5ce4c5d59f669718bd9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, exponential activation followed by slower exponential decay explains both sides of the peak without an offset or an n_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1, independent of n_q.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decline, with its logarithmic slope approaching -k2.",
+          "regime": "n_p beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a2d7377061494a8edd1e28068c0ba4501a31b712ad06c5ce4c5d59f669718bd9",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating activation multiplied by a decaying envelope is a candidate shared response shape for dom_0 and dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response has exactly one maximum and then returns toward zero.",
+          "regime": "Both inputs increase in fixed positive proportion from zero"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_transient"
+    },
+    {
+      "base_theory_sha256": "a2d7377061494a8edd1e28068c0ba4501a31b712ad06c5ce4c5d59f669718bd9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_transient(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, n_p drives both activation and decay; changing n_q alone does not shift the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains unchanged at fixed n_p, on both the rising and falling portions of the curve.",
+          "regime": "Vary n_q while holding n_p fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_transient"
+    },
+    {
+      "base_theory_sha256": "a2d7377061494a8edd1e28068c0ba4501a31b712ad06c5ce4c5d59f669718bd9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*c_transient(k1*q_n,k2*q_n)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, q_n drives the same transient above a domain-specific baseline rather than toward a permanent plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, independent of q_m.",
+          "regime": "q_n approaching zero from above"
+        },
+        {
+          "expected_behavior": "After the maximum, the response declines toward the same c0 measured at zero.",
+          "regime": "Extend q_n well beyond its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_transient"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5a0dada6e7c9fd5b5c7c76ca618abd5f0c609e5eabadbdf5d2ded25dc9ae8f68",
+  "started_at_utc": "2026-12-01T21:03:22.184265+00:00",
+  "ended_at_utc": "2026-12-01T21:04:26.328764+00:00"
+}

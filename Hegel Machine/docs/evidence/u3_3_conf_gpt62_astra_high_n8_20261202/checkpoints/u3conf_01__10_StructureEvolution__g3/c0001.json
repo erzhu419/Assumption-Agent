@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e9987a367f2c404fbeb7dd6897e6b6da",
+  "run_id": "43b36d1dc2edfc69",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "aabcf4733f12a13457f3755e72fb14e08881cff6926dde8168dadf142dfc0c26",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_43b36d1dc2edfc69_c0001__5klkbe2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e9987a367f2c404fbeb7dd6897e6b6da",
+      "attempt_uuid": "4cb80331a73245428f65262c3c037667",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "aabcf4733f12a13457f3755e72fb14e08881cff6926dde8168dadf142dfc0c26",
+      "request_sha256": "43aaca22eebbe1d7d5cc0fb08b5c9d14d172727eb964b64470f9d27700a843e5",
+      "known_usage": {
+        "input_tokens": 18929,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5115,
+        "scope1_v2_cost_units": 31785.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31785.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "85e11e79dc3925b6176054061619946d670a002eea32585ac093d9b957a4218e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 18929,
+  "uncached_prompt_tokens": 10481,
+  "cached_tokens": 8448,
+  "completion_tokens": 5115,
+  "total_tokens": 24044,
+  "proxy_v1_u_025c_1o": 17708,
+  "proxy_v2_u_010c_4o": 31785,
+  "scope1_v2_cost_units": 31785.8,
+  "wall_ms": 141612.58,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A single-driver transfer misses a contrast in dom_6: the response falls from 1.97 to 1.25 and then returns to 1.93 as g_a increases and g_b goes from low to high to low. In dom_4 and dom_5, larger second inputs instead accompany larger negative excursions, yet even large second inputs produce modest responses when the driver is near zero. These observations motivate testing gain on the pulse rather than an additive second-input effect. The proposal leaves both validated c_01 callers unchanged. Fixed-driver sweeps would distinguish reciprocal attenuation in dom_6 from the affine gains proposed for dom_4 and dom_5.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aabcf4733f12a13457f3755e72fb14e08881cff6926dde8168dadf142dfc0c26",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second input can scale the amplitude of the established c_01 response without changing its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the domain baseline, the ratio of the two responses is constant across positive driver values.",
+          "regime": "Sweep the driver at two fixed, nonzero gains."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "conditional_gain"
+    },
+    {
+      "base_theory_sha256": "aabcf4733f12a13457f3755e72fb14e08881cff6926dde8168dadf142dfc0c26",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_gain(s * g_a, 1 / (1 + k * g_b)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, g_a drives the pulse and g_b attenuates its amplitude through a reciprocal gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak stays at the same g_a but moves closer to the baseline at higher g_b.",
+          "regime": "Sweep g_a at low and high fixed g_b."
+        },
+        {
+          "expected_behavior": "The reciprocal of the baseline-subtracted response is affine in g_b.",
+          "regime": "Vary g_b at fixed positive g_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "conditional_gain"
+    },
+    {
+      "base_theory_sha256": "aabcf4733f12a13457f3755e72fb14e08881cff6926dde8168dadf142dfc0c26",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_gain(s * p_0, 1 + k * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_1 amplifies a negative-going c_01 response driven by p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to p_1 tends to zero as p_0 tends to zero and is most negative at the pulse maximum in magnitude.",
+          "regime": "Repeat a p_1 sweep at several fixed p_0 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "conditional_gain"
+    },
+    {
+      "base_theory_sha256": "aabcf4733f12a13457f3755e72fb14e08881cff6926dde8168dadf142dfc0c26",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_gain(s * u_y, 1 + k * u_z) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_y drives the negative-going pulse and u_z controls its gain; u_x is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in u_z with a negative slope, even when u_x is held fixed.",
+          "regime": "Vary u_z at fixed positive u_y."
+        },
+        {
+          "expected_behavior": "All u_z settings approach the same baseline.",
+          "regime": "Take u_y toward zero at several fixed u_z values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "conditional_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "43aaca22eebbe1d7d5cc0fb08b5c9d14d172727eb964b64470f9d27700a843e5",
+  "started_at_utc": "2026-12-01T20:10:04.055341+00:00",
+  "ended_at_utc": "2026-12-01T20:12:19.628200+00:00"
+}

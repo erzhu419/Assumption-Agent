@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f711890c71e04c61be03119f44148aee",
+  "run_id": "b04e7aaa794646ee",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b04e7aaa794646ee_c0001_xb3_zu87",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f711890c71e04c61be03119f44148aee",
+      "attempt_uuid": "36339bfea75a494ca6aca8b6d3d39fba",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+      "request_sha256": "97d533911c6f0e80dce11bdb0d7df0bb5cc962d31de13428e14562222e14ce19",
+      "known_usage": {
+        "input_tokens": 19896,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2916,
+        "scope1_v2_cost_units": 23956.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23956.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "03b81957da70618e34c82d28ee46216cc3230d470ad99526ead20ce9171d8e72",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_high_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 19896,
+  "uncached_prompt_tokens": 11448,
+  "cached_tokens": 8448,
+  "completion_tokens": 2916,
+  "total_tokens": 22812,
+  "proxy_v1_u_025c_1o": 16476,
+  "proxy_v2_u_010c_4o": 23956,
+  "scope1_v2_cost_units": 23956.8,
+  "wall_ms": 80322.77,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6 the response becomes less negative from (0.45, 0.3) to (0.8, 2.0) despite the larger driver, suggesting that f_1 attenuates the negative response. Six unmatched rows do not establish the shape of that attenuation. The dom_4 donor tests affine modulation; the alternatives test reciprocal modulation without revising either historical concept. Fixing the first argument of c_02 at one isolates its affine modifier up to a constant absorbed by A. Measurements near f_0 = 0 distinguish the baseline models, while a sweep of f_1 at fixed f_0 distinguishes affine from reciprocal gain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_45"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 two-input law transfers with f_0 as the driver and f_1 as an affine gain modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_1 produce equal changes in y.",
+          "regime": "Hold f_0 fixed and vary f_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * f_0) / c_02(1, f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_6 response starts at zero and is attenuated by the reciprocal of the gain encoded in c_02.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For every fixed nonnegative f_1, y approaches zero.",
+          "regime": "Decrease f_0 toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * f_0) / c_02(1, f_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the driver response but leaves a domain-specific baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All f_1 levels converge to the same baseline c0.",
+          "regime": "Decrease f_0 toward zero."
+        },
+        {
+          "expected_behavior": "The ratio of y minus c0 at f_1 = 1 to its value at f_1 = 0 is c_02(1, 0) / c_02(1, 1), independent of f_0.",
+          "regime": "Compare matched positive f_0 values at two modifier levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fdd6675cada808649a2f8b5c15ac5aa1fb10092c472c3d95603be6ab9d263e7c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * f_0) / c_02(1, k2 * f_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuation remains reciprocal, but the scale of f_1 in dom_6 need not match the modifier scale in dom_5.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal of y minus c0 is affine in f_1 wherever the driver response is nonzero.",
+          "regime": "Sweep f_1 at fixed positive f_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "97d533911c6f0e80dce11bdb0d7df0bb5cc962d31de13428e14562222e14ce19",
+  "started_at_utc": "2026-12-01T20:30:34.327566+00:00",
+  "ended_at_utc": "2026-12-01T20:31:52.171203+00:00"
+}
