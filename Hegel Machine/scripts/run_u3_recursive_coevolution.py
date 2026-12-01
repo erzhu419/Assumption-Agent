@@ -32,7 +32,9 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
+from decimal import Decimal
 import fcntl
+from fractions import Fraction
 import hashlib
 import inspect
 import json
@@ -96,6 +98,8 @@ from run_u1_unified_kernel_validation import (  # noqa: E402
     exact_sign_test_two_sided,
     exact_wilcoxon_signed_rank,
     paired_bootstrap_ci,
+    scaled_decimal_units,
+    scaled_paired_bootstrap_ci,
     sha256_bytes,
     write_sha256sums,
 )
@@ -2936,39 +2940,45 @@ def _run_matched_interventions_on_stream(
 
 
 def _paired(deltas: list[float], *, primary_interaction: bool = True) -> dict[str, Any]:
-    bootstrap = paired_bootstrap_ci(deltas, full_precision_ci=primary_interaction) if deltas else None
+    units, scale = scaled_decimal_units(deltas)
+    return _paired_units(units, scale, primary_interaction=primary_interaction, full_precision_ci=primary_interaction)
+
+
+def _paired_units(
+    units: list[int], scale: int, *, primary_interaction: bool, full_precision_ci: bool,
+) -> dict[str, Any]:
+    bootstrap, low, high = scaled_paired_bootstrap_ci(units, scale, full_precision_ci=full_precision_ci)
     result = {
-        "n_lineages": len(deltas),
-        "mean": round(float(np.mean(deltas)), 6) if deltas else None,
-        "bootstrap": bootstrap,
-        "sign_test": exact_sign_test_two_sided(deltas) if deltas else None,
-        "wilcoxon": exact_wilcoxon_signed_rank(deltas) if deltas else None,
+        "n_lineages": len(units),
+        "mean": bootstrap["mean_delta"] if units else None,
+        "bootstrap": bootstrap if units else None,
+        "sign_test": exact_sign_test_two_sided(units, eps=0) if units else None,
+        "wilcoxon": exact_wilcoxon_signed_rank(units, eps=0) if units else None,
     }
     if primary_interaction:
         outcome = None
-        if bootstrap is not None:
-            if bootstrap["ci95_low"] > 0:
+        if units:
+            if low > 0:
                 outcome = "positive_interaction"
-            elif bootstrap["ci95_high"] < 0:
+            elif high < 0:
                 outcome = "negative_interaction"
             else:
                 outcome = "inconclusive_direction"
         result.update(
             primary_decision_rule="paired_bootstrap_95pct_ci",
             primary_decision_outcome=outcome,
-            mcid_005_supported=bootstrap is not None and bootstrap["ci95_low"] >= 0.05,
+            mcid_005_supported=bool(units) and low >= Fraction(1, 20),
             secondary_sensitivity_tests=["exact_sign_test", "exact_wilcoxon_signed_rank"],
         )
     return result
 
 
 def _compute_complete_block_contrasts(
-    y: dict[str, dict[str, float]], lids: list[str], *, formal_primary: bool = True,
+    y: dict[str, dict[str, float | Decimal]], lids: list[str], *, formal_primary: bool = True,
 ) -> dict[str, Any]:
-    def col(a: str) -> list[float]:
-        return [float(y[lid][a]) for lid in lids]
-
-    y00, y10, y01, y11 = (col(a) for a in U3_ARMS)
+    units, scale = scaled_decimal_units(y[lid][arm] for lid in lids for arm in U3_ARMS)
+    columns = {arm: units[i::len(U3_ARMS)] for i, arm in enumerate(U3_ARMS)}
+    y00, y10, y01, y11 = (columns[arm] for arm in U3_ARMS)
     inter = [a - b - c + d for a, b, c, d in zip(y11, y10, y01, y00)]
     sec = {
         "11_minus_00": [a - b for a, b in zip(y11, y00)],
@@ -2978,14 +2988,18 @@ def _compute_complete_block_contrasts(
         "01_minus_00": [a - b for a, b in zip(y01, y00)],
     }
     return {
-        "arm_means": {a: round(float(np.mean(col(a))), 6) if lids else None for a in U3_ARMS},
+        "arm_means": {a: round(sum(col) / (len(lids) * scale), 6) if lids else None for a, col in columns.items()},
         "primary_interaction": {
             "estimand": "mean_l (Y11 - Y10 - Y01 + Y00) at S_G",
-            "per_lineage": [round(v, 6) for v in inter],
-            **_paired(inter, primary_interaction=formal_primary),
+            "per_lineage": [round(v / scale, 6) for v in inter],
+            **_paired_units(inter, scale, primary_interaction=formal_primary, full_precision_ci=True),
         },
         "secondary": {
-            k: {"per_lineage": [round(v, 6) for v in d], **_paired(d, primary_interaction=False)} for k, d in sec.items()
+            k: {
+                "per_lineage": [round(v / scale, 6) for v in d],
+                **_paired_units(d, scale, primary_interaction=False, full_precision_ci=False),
+            }
+            for k, d in sec.items()
         },
     }
 
@@ -3029,10 +3043,11 @@ def _collect_valid_factorial_cells(
 
 
 def factorial_inference(
-    y: dict[str, dict[str, float]],
+    y: dict[str, dict[str, float | Decimal]],
     *,
     expected_lineages: list[str] | tuple[str, ...] | None = None,
     invalid_terminal_streams: list[dict[str, Any]] | None = None,
+    cell_role: str | None = None,
 ) -> dict[str, Any]:
     """`y[lineage][arm]` -> primary interaction + secondary contrasts (`P0-05` + `P1-09`: NEVER silently drop incomplete/errored cells)."""
     expected = list(dict.fromkeys(expected_lineages)) if expected_lineages is not None else sorted(y.keys())
@@ -3048,19 +3063,31 @@ def factorial_inference(
         missing_arms = [
             a
             for a in U3_ARMS
-            if a not in row or row[a] is None or not isinstance(row[a], (int, float)) or not math.isfinite(float(row[a]))
+            if not isinstance(row.get(a), (int, float, Decimal))
+            or isinstance(row[a], bool)
+            or not Decimal(str(row[a])).is_finite()
         ]
         if missing_arms:
             missing_arms_by_lineage[lid] = missing_arms
 
     missing_lineages = sorted(missing_arms_by_lineage.keys())
     complete_lineages = [lid for lid in expected if lid not in missing_arms_by_lineage]
-    primary_valid = len(expected) > 0 and len(missing_lineages) == 0 and len(inv_streams) == 0
+    blocks_valid = bool(expected) and not missing_lineages and not inv_streams
+    formal_primary_eligible = cell_role != "secondary_descriptive"
+    scope = {
+        "cell_role": cell_role,
+        "formal_primary_decision_applicable": formal_primary_eligible,
+        "primary_inference_valid": blocks_valid and formal_primary_eligible,
+    }
+    descriptive_decision = {} if formal_primary_eligible else {
+        "primary_decision_rule": "reserved_for_primary_confirmation_cell_5_sol_high_n48",
+        "primary_decision_outcome": None,
+        "mcid_005_supported": None,
+    }
 
-    if primary_valid:
-        contrasts = _compute_complete_block_contrasts(y, expected)
-        contrasts["primary_interaction"]["status"] = "valid"
-        contrasts["primary_interaction"]["primary_inference_valid"] = True
+    if blocks_valid:
+        contrasts = _compute_complete_block_contrasts(y, expected, formal_primary=formal_primary_eligible)
+        contrasts["primary_interaction"].update(status="valid", **scope, **descriptive_decision)
         return {
             "expected_lineages": expected,
             "lineages": expected,
@@ -3070,7 +3097,7 @@ def factorial_inference(
             "invalid_terminal_streams": [],
             "n_expected_lineages": len(expected),
             "n_complete_lineages": len(complete_lineages),
-            "primary_inference_valid": True,
+            **scope,
             **contrasts,
         }
 
@@ -3102,15 +3129,16 @@ def factorial_inference(
         "invalid_terminal_streams": inv_streams,
         "n_expected_lineages": len(expected),
         "n_complete_lineages": len(complete_lineages),
-        "primary_inference_valid": False,
+        **scope,
         "arm_means": {a: None for a in U3_ARMS},
         "primary_interaction": {
             "estimand": "mean_l (Y11 - Y10 - Y01 + Y00) at S_G",
             "status": invalid_reason,
-            "primary_inference_valid": False,
             "n_expected_lineages": len(expected),
             "n_complete_lineages": len(complete_lineages),
-            **_paired([]),
+            **_paired([], primary_interaction=formal_primary_eligible),
+            **scope,
+            **descriptive_decision,
             "n_lineages": len(expected),
             "per_lineage": None,
             "worst_case_missing_bounds": {
@@ -3431,9 +3459,16 @@ def _zero_token_dispatch(job: tuple[Any, ...]) -> dict[str, Any]:
     raise ValueError(kind)
 
 
-def _primary_decision_markdown(interaction: dict[str, Any]) -> str:
+def _primary_decision_markdown(interaction: dict[str, Any], *, cell_role: str | None = None) -> str:
     sign = interaction["sign_test"] or {}
     rank = interaction["wilcoxon"] or {}
+    if (cell_role or interaction.get("cell_role")) == "secondary_descriptive":
+        return (
+            "- The formal primary decision and 0.05 MCID assessment are reserved for "
+            "Cell 5 (`gpt-6.2-sol @ high, N=48`).\n"
+            f"- Descriptive two-sided p-values are `{sign.get('p_value_two_sided')}` (sign test) "
+            f"and `{rank.get('p_value_two_sided')}` (Wilcoxon signed-rank)."
+        )
     if "primary_decision_rule" not in interaction:
         return (
             f"- The archived summary reports two-sided sign p `{sign.get('p_value_two_sided')}` "
@@ -3600,6 +3635,7 @@ def run_zero_token(
             y,
             expected_lineages=expected_lids,
             invalid_terminal_streams=invalid_terminal_streams,
+            cell_role=_cli_cell_role(manifest),
         ),
         "invalid_terminal_streams": invalid_terminal_streams,
         "curves": curves,
@@ -4208,9 +4244,25 @@ def _run_u3_diagnostics_pool(
     )
 
 
-def render_cli_markdown(summary: dict[str, Any]) -> str:
+def _cli_cell_role(protocol: dict[str, Any]) -> str:
+    if protocol["suite"] != "confirmation":
+        return protocol["suite"]
+    if (
+        protocol["model"] == "gpt-6.2-sol"
+        and protocol["reasoning_effort"] == "high"
+        and len(protocol["lineage_ids"]) == 48
+    ):
+        return "primary_confirmation"
+    return "secondary_descriptive"
+
+
+def render_cli_markdown(summary: dict[str, Any], *, cell_role: str | None = None) -> str:
     fi = summary["factorial"]
     pi_ = fi["primary_interaction"]
+    cell_role = cell_role or fi.get("cell_role") or _cli_cell_role(summary["protocol"])
+    descriptive = cell_role == "secondary_descriptive"
+    primary_valid = False if descriptive else fi.get("primary_inference_valid", "unreported")
+    interaction_heading = "Descriptive paired 95% CI for interaction" if descriptive else "Primary Interaction"
     cost = summary["cost"]
     tot = cost["total"]
     uni = cost["unified_uncached_total_prompt_plus_4O"]
@@ -4218,9 +4270,10 @@ def render_cli_markdown(summary: dict[str, Any]) -> str:
     lines = [
         f"# Stage U3 Parallel CLI Recursive Co-Evolution (`mode = {summary['protocol']['transport_mode']}`, `workers = {summary['protocol']['workers']}`)",
         "",
-        f"- **Status**: `{summary['status']}` (`{summary['n_streams']}` streams, `primary_inference_valid = {fi['primary_inference_valid']}`, Call-UUID conservation = `{cost['conservation']['conserved']}`)",
+        f"- **Status**: `{summary['status']}` (`{summary['n_streams']}` streams, `primary_inference_valid = {primary_valid}`, Call-UUID conservation = `{cost['conservation']['conserved']}`)",
+        f"- **Cell role** `{cell_role}`",
         f"- **Model**: `{summary['protocol']['model']} @ {summary['protocol']['reasoning_effort']}`; suite `{summary['protocol']['suite']}`; lineages `{summary['protocol']['lineage_ids']}`; generations `{summary['protocol']['generations']}`",
-        f"- **Main 4-Arm Calls / Scope-1 v2**: `{tot['call_count']}` calls, Scope-1 v2 = `{tot['scope1_v2_display']}` (soft-cap overshoots = `{cost['soft_cap_overshoot_stream_generations']}`)",
+        f"- **Main 4-Arm Calls / Scope-1 v2**: `{tot['call_count']}` calls, Scope-1 v2 = `{tot['scope1_v2_display']}` (soft-cap overshoots = `{cost.get('soft_cap_overshoot_stream_generations', 'unreported')}`)",
         f"- **Unified No-Cache `P_total + 4*O`**: `{uni['total']}`; **Literal Uncached `P_uncached + 4*O`**: `{lit['total']}`",
         "",
         "| Arm | Mean Y | Calls | Scope-1 v2 | Unified `P_total+4O` | Literal `P_uncached+4O` |",
@@ -4235,10 +4288,10 @@ def render_cli_markdown(summary: dict[str, Any]) -> str:
     bs = pi_["bootstrap"] or {}
     lines += [
         "",
-        f"## Primary Interaction `I = Y11 - Y10 - Y01 + Y00` = **`{pi_['mean']}`** "
-        f"(status = `{pi_.get('status')}`, 95% CI `[{bs.get('ci95_low')}, {bs.get('ci95_high')}]`, N = `{pi_['n_lineages']}`, missing = `{fi['missing_lineages']}`)",
+        f"## {interaction_heading} `I = Y11 - Y10 - Y01 + Y00` = **`{pi_['mean']}`** "
+        f"(status = `{pi_.get('status')}`, 95% CI `[{bs.get('ci95_low')}, {bs.get('ci95_high')}]`, N = `{pi_['n_lineages']}`, missing = `{fi.get('missing_lineages', 'unreported')}`)",
         "",
-        _primary_decision_markdown(pi_),
+        _primary_decision_markdown(pi_, cell_role=cell_role),
         "",
     ]
     if summary.get("diagnostics") is not None:
@@ -4452,6 +4505,7 @@ def run_cli_suite(
             y,
             expected_lineages=expected_lids,
             invalid_terminal_streams=invalid_terminal_streams,
+            cell_role=_cli_cell_role(protocol),
         ),
         "invalid_terminal_streams": invalid_terminal_streams,
         "g5b_policy_divergence": g5b_cli,

@@ -32,7 +32,10 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Iterable
 from datetime import datetime, timezone
+from decimal import Decimal
+from fractions import Fraction
 import hashlib
 import json
 import math
@@ -174,9 +177,10 @@ def _average_ranks(abs_vals: np.ndarray, tol: float = 1e-12) -> np.ndarray:
 
 
 def exact_wilcoxon_signed_rank(deltas: list[float], eps: float = 1e-12) -> dict[str, Any]:
-    nz = np.asarray([float(d) for d in deltas if abs(d) > eps], dtype=float)
+    # Preserve the ordering and ties of exact scaled integers, including values above 2**53.
+    nz = np.asarray([d for d in deltas if abs(d) > eps], dtype=object if eps == 0 else float)
     m = len(nz)
-    ranks = _average_ranks(np.abs(nz))
+    ranks = _average_ranks(np.abs(nz), tol=0 if eps == 0 else 1e-12)
     w_plus = float(np.sum(ranks[nz > 0.0]))
     w_minus = float(np.sum(ranks[nz < 0.0]))
     if m <= 64:
@@ -210,11 +214,19 @@ def exact_wilcoxon_signed_rank(deltas: list[float], eps: float = 1e-12) -> dict[
     }
 
 
-def paired_bootstrap_ci(
-    deltas: list[float], seed: int = 202701, n_boot: int = 10000, *, full_precision_ci: bool = False
-) -> dict[str, float]:
-    arr = np.asarray(deltas, dtype=float)
-    if arr.size == 0:
+def scaled_decimal_units(values: Iterable[float | Decimal]) -> tuple[list[int], int]:
+    """Use micro-units for recorded utilities and a finer common scale when necessary."""
+    ratios = [Decimal(str(value)).as_integer_ratio() for value in values]
+    scale = math.lcm(1_000_000, *(den for _, den in ratios))
+    return [num * (scale // den) for num, den in ratios], scale
+
+
+def scaled_paired_bootstrap_ci(
+    units: list[int], scale: int, seed: int = 202701, n_boot: int = 10000, *, full_precision_ci: bool = False
+) -> tuple[dict[str, float], Fraction, Fraction]:
+    """Return the display statistics and the exact two-sided CI on the mean."""
+    n = len(units)
+    if n == 0:
         return {
             "mean_delta": 0.0,
             "median_delta": 0.0,
@@ -223,20 +235,40 @@ def paired_bootstrap_ci(
             "ci95_high": 0.0,
             "ci95_one_sided_low": 0.0,
             "ci95_one_sided_high": 0.0,
-        }
+        }, Fraction(0), Fraction(0)
     rng = np.random.default_rng(seed)
-    idx = rng.integers(0, arr.size, size=(n_boot, arr.size))
-    means = arr[idx].mean(axis=1)
-    lo2, lo5, hi95, hi97 = np.percentile(means, [2.5, 5.0, 95.0, 97.5])
+    idx = rng.integers(0, n, size=(n_boot, n))
+    # NumPy's int64 reductions may silently wrap. Fall back to Python integers for finer scales.
+    dtype = np.int64 if n * max(map(abs, units)) <= np.iinfo(np.int64).max else object
+    sums = np.asarray(units, dtype=dtype)[idx].sum(axis=1)
+    sums.sort()
+
+    def percentile(permille: int) -> Fraction:
+        position = Fraction(permille, 1000) * (n_boot - 1)
+        lo = math.floor(position)
+        lower = int(sums[lo])
+        upper = int(sums[math.ceil(position)])
+        return (lower + (position - lo) * (upper - lower)) / (n * scale)
+
+    lo2, lo5, hi95, hi97 = (percentile(q) for q in (25, 50, 950, 975))
+    arr = np.asarray([value / scale for value in units])
     return {
-        "mean_delta": round(float(np.mean(arr)), 6),
+        "mean_delta": round(sum(units) / (n * scale), 6),
         "median_delta": round(float(np.median(arr)), 6),
         "std_delta": round(float(np.std(arr, ddof=1)) if arr.size > 1 else 0.0, 6),
         "ci95_low": float(lo2) if full_precision_ci else round(float(lo2), 6),
         "ci95_high": float(hi97) if full_precision_ci else round(float(hi97), 6),
         "ci95_one_sided_low": round(float(lo5), 6),
         "ci95_one_sided_high": round(float(hi95), 6),
-    }
+    }, lo2, hi97
+
+
+def paired_bootstrap_ci(
+    deltas: list[float], seed: int = 202701, n_boot: int = 10000, *, full_precision_ci: bool = False
+) -> dict[str, float]:
+    units, scale = scaled_decimal_units(deltas)
+    summary, _, _ = scaled_paired_bootstrap_ci(units, scale, seed, n_boot, full_precision_ci=full_precision_ci)
+    return summary
 
 
 def summarize_paired_comparison(

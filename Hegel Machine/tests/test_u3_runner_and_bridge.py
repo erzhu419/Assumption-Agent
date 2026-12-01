@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import asdict, fields, replace
+from decimal import Decimal
 import hashlib
 import json
 import os
@@ -50,6 +51,7 @@ from hegel_machine.cognition.m11_theory_state import GlobalTheoryState  # noqa: 
 from hegel_machine.cognition.m12_revision_policy import LearnedRevisionPolicy, PolicyGuidedRevisionEngine  # noqa: E402
 
 import run_u3_recursive_coevolution as u3  # noqa: E402
+from run_u1_unified_kernel_validation import paired_bootstrap_ci  # noqa: E402
 
 _READY = u3.TrackA.status()["ready"]
 _needs_track_a = pytest.mark.skipif(not _READY, reason="Waiting for Track A U3.2.1 core contract")
@@ -757,6 +759,96 @@ def test_r9_p1_04_exact_signed_rank_and_formal_ci_decision() -> None:
         assert paired["primary_decision_rule"] == "paired_bootstrap_95pct_ci"
         assert paired["primary_decision_outcome"] == outcome
         assert paired["mcid_005_supported"] is mcid
+
+
+@pytest.mark.parametrize(
+    ("rows", "bound", "outcome", "mcid"),
+    [
+        ([(0.10, 0.20, 0.20, 0.30)] * 48, 0, "inconclusive_direction", False),
+        ([(0.20, 0.30, 0.30, 0.40)] * 48, 0, "inconclusive_direction", False),
+        ([
+            (0.10, 0.15, 0.12, 0.17), (0.20, 0.23, 0.29, 0.32),
+            (0.20, 0.30, 0.30, 0.40), (0.40, 0.45, 0.49, 0.54),
+            (0.50, 0.57, 0.59, 0.66), (0.60, 0.70, 0.69, 0.79),
+        ] * 8, 0, "inconclusive_direction", False),
+        ([(0, 0, 0, 0.05)] * 48, 0.05, "positive_interaction", True),
+        ([(0, 0, 0, 0.049999)] * 48, 0.049999, "positive_interaction", False),
+        ([(0, 1e-9, 0, 0)] * 48, -1e-9, "negative_interaction", False),
+        ([(0, 0, 0, Decimal("0.049999999999999999999"))] * 48, 0.05, "positive_interaction", False),
+    ],
+    ids=["zero-from-0.10", "zero-from-0.20", "mixed-exact-zeros", "at-mcid", "below-mcid",
+         "sub-micro-unit", "below-mcid-displayed-at-mcid"],
+)
+def test_r10_p1_01_exact_factorial_interaction(
+    rows: list[tuple[float | Decimal, ...]], bound: float, outcome: str, mcid: bool,
+) -> None:
+    values = {f"u3conf_{i:02d}": dict(zip(u3.U3_ARMS, row)) for i, row in enumerate(rows)}
+    interaction = u3.factorial_inference(values)["primary_interaction"]
+    assert interaction["status"] == "valid"
+    assert interaction["bootstrap"]["ci95_low"] == interaction["bootstrap"]["ci95_high"] == bound
+    assert interaction["primary_decision_outcome"] == outcome
+    assert interaction["mcid_005_supported"] is mcid
+    assert interaction["sign_test"]["n_ties"] == (48 if bound == 0 else 0)
+    assert interaction["wilcoxon"]["n_nonzero"] == (0 if bound == 0 else 48)
+
+
+def test_r10_p1_01_bootstrap_interpolates_between_integer_sums() -> None:
+    # Seed 2 gives sorted sums [2, 3, 4, 6, 7] in tenths. The two-sided
+    # quantiles interpolate to 2.1 and 6.9 before division by 3 pairs.
+    bootstrap = paired_bootstrap_ci([0, 0.1, 0.3], seed=2, n_boot=5, full_precision_ci=True)
+    assert bootstrap["ci95_low"] == 0.07
+    assert bootstrap["ci95_high"] == 0.23
+    assert bootstrap["ci95_one_sided_low"] == 0.073333
+    assert bootstrap["ci95_one_sided_high"] == 0.226667
+
+
+@pytest.mark.parametrize(
+    ("model", "effort", "n_lineages", "primary"),
+    [
+        ("gpt-6.2-astra", "max", 8, False), ("gpt-6.2-sol", "high", 48, True),
+        ("gpt-6.1-terra", "high", 8, False), ("gpt-6.2-sol", "high", 8, False),
+        ("gpt-6.2-sol", "medium", 48, False), ("gpt-6.1-terra", "high", 48, False),
+    ],
+    ids=["cell-1", "cell-5", "cell-6", "sol-subset", "sol-medium", "terra-full"],
+)
+def test_r10_p1_02_confirmation_cell_reporting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model: str, effort: str, n_lineages: int, primary: bool,
+) -> None:
+    def completed_pool(jobs: list[u3._StreamJob], workers: int, **kwargs: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                "lineage_id": f"u3conf_{idx:02d}", "arm": arm, "status": "completed",
+                "terminal_holdout_details": {"status": "ok", "engine_error_count": 0},
+                "Y_terminal": 0.05 if arm == "11_UnifiedCoEvolution" else 0.0,
+            }
+            for _, idx, arm, _, _, _ in jobs
+        ]
+
+    monkeypatch.setattr(u3, "_run_u3_dynamic_cli_pool", completed_pool)
+    u3.run_cli_suite(
+        out_dir=tmp_path, transport="mock", suite="confirmation", n_lineages=n_lineages,
+        generations=1, workers=1, model=model, reasoning_effort=effort, resume=False,
+    )
+    summary = json.loads((tmp_path / "u3_cli_summary.json").read_text(encoding="utf-8"))
+    report = (tmp_path / "u3_cli_report.md").read_text(encoding="utf-8")
+    fi = summary["factorial"]
+    interaction = fi["primary_interaction"]
+    assert summary["status"] == "completed"
+    assert fi["cell_role"] == ("primary_confirmation" if primary else "secondary_descriptive")
+    assert fi["formal_primary_decision_applicable"] is primary
+    assert fi["primary_inference_valid"] is interaction["primary_inference_valid"] is primary
+    assert interaction["status"] == "valid" and interaction["n_lineages"] == n_lineages
+    assert interaction["mean"] == interaction["bootstrap"]["ci95_low"] == interaction["bootstrap"]["ci95_high"] == 0.05
+    assert interaction["sign_test"]["n_positive"] == interaction["wilcoxon"]["n_nonzero"] == n_lineages
+    assert interaction["primary_decision_outcome"] == ("positive_interaction" if primary else None)
+    assert interaction["mcid_005_supported"] is (True if primary else None)
+    assert "[0.05, 0.05]" in report
+    if primary:
+        assert "positive_interaction" in report and "MCID 0.05 supported = `True`" in report
+    else:
+        assert "descriptive" in report.lower() and "Cell 5" in report
+        assert "gpt-6.2-sol @ high" in report and "N=48" in report
+        assert "positive_interaction" not in report
 
 
 def test_p1_09_explicit_lineage_indices_and_incomplete_block_never_silently_dropped() -> None:
