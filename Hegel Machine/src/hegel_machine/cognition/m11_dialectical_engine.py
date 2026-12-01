@@ -7045,8 +7045,10 @@ class DialecticalRevisionEngine:
         metadata: dict[str, Any] = {"tolerance": dom_tol, "created_step": obs.step_index}
         if patch.requested_dependencies:
             metadata["dependency_node_ids"] = list(patch.requested_dependencies)
-        if c_pbinds:
-            metadata["concept_param_bindings"] = deepcopy(c_pbinds)
+        if exec_ctx.get("domain_parameter_bindings"):
+            metadata["domain_param_bindings"] = deepcopy(exec_ctx["domain_parameter_bindings"])
+        if exec_ctx.get("instance_parameter_bindings"):
+            metadata["instance_param_bindings"] = deepcopy(exec_ctx["instance_parameter_bindings"])
         terms = list(patch.basis_terms)
         parameters: set[str] = set()
         if patch.proposed_expression:
@@ -9140,6 +9142,27 @@ class DialecticalRevisionEngine:
                 if tgt_col not in env_t:
                     raise KeyError(f"Missing target feature {tgt_col!r} for concept wormhole {edge.wormhole_id!r}")
                 c_env[role_name] = float(d_sc[role_name]) * np.asarray(env_t[tgt_col], dtype=float) + float(d_sh[role_name])
+            if c_obj.applicability_guard or s_nd.scope_guard:
+                z_c_cols = tuple(c_obj.input_roles)
+                z_c_mat = (
+                    np.column_stack([np.broadcast_to(np.asarray(c_env[r], dtype=float), (n_rows,)) for r in z_c_cols])
+                    if z_c_cols
+                    else np.zeros((n_rows, 0), dtype=float)
+                )
+                if c_obj.applicability_guard:
+                    c_mask = evaluate_scope_guard_mask(list(c_obj.applicability_guard), z_c_cols, z_c_mat)
+                    if not np.all(c_mask):
+                        raise ValueError(
+                            f"Transported inputs on {edge.wormhole_id!r} fall outside concept applicability_guard of {c_obj.concept_id!r}"
+                        )
+                if s_nd.scope_guard:
+                    s_mask = evaluate_scope_guard_mask(
+                        list(s_nd.scope_guard), z_c_cols, z_c_mat, feature_role_map=s_nd.feature_role_map
+                    )
+                    if not np.all(s_mask):
+                        raise ValueError(
+                            f"Transported inputs on {edge.wormhole_id!r} fall outside donor scope_guard on {s_nd.node_id!r}"
+                        )
             call_expr = f"{c_obj.concept_id}(" + ", ".join(c_obj.input_roles) + ")"
             raw_pred = np.asarray(
                 np.broadcast_to(
@@ -9175,6 +9198,14 @@ class DialecticalRevisionEngine:
                 src_col_names.append(str(s_nd.feature_role_map.get(sv, sv)))
                 src_cols.append(z_col)
             z_mat = np.column_stack(src_cols) if src_cols else np.zeros((n_rows, 0), dtype=float)
+            if s_nd.scope_guard:
+                d_in_scope, d_invalid = theory._routing_guard_assessment(
+                    s_nd, s_nd.domain, tuple(src_col_names), z_mat
+                )
+                if np.any(d_invalid) or not np.all(d_in_scope):
+                    raise ValueError(
+                        f"Transported inputs on {edge.wormhole_id!r} fall outside donor scope_guard on {s_nd.node_id!r}"
+                    )
             raw_pred = theory.evaluate_single_node(
                 s_nd,
                 s_nd.domain,

@@ -7,7 +7,7 @@ and executes Codex inside bubblewrap.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
@@ -32,6 +32,37 @@ DEFAULT_FORBIDDEN_HOST_PATHS: tuple[str, ...] = (
 )
 
 _PROFILE_MOUNT = "/run/hegel-codex-profile"
+ALLOWED_BWRAP_PASSTHROUGH_ENV_KEYS: frozenset[str] = frozenset(
+    {
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "USER",
+        "LOGNAME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "CODEX_ROUTER_ACCOUNT",
+    }
+)
+
+
+def _sanitized_bwrap_host_env(env_source: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Build a scrubbed host environment for launching `bwrap` (`P1-10` — zero arbitrary host env inheritance)."""
+    src = os.environ if env_source is None else env_source
+    out: dict[str, str] = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
+    for key in sorted(ALLOWED_BWRAP_PASSTHROUGH_ENV_KEYS):
+        val = src.get(key)
+        if isinstance(val, str) and val:
+            out[key] = val
+    return out
 _PINNED_CONFIG = (
     'cli_auth_credentials_store = "file"\n'
     "\n"
@@ -335,8 +366,9 @@ class BwrapCodexIsolationWrapper:
         staged_profile: Path | None = None,
         unshare_net: bool = False,
         mount_codex_runtime: bool = True,
+        env_source: Mapping[str, str] | None = None,
     ) -> list[str]:
-        """Construct the exact `bwrap` command line enforcing `--tmpfs /home` and `--tmpfs /tmp`."""
+        """Construct the exact `bwrap` command line enforcing `--clearenv`, `--tmpfs /home`, and `--tmpfs /tmp`."""
         if not inner_argv:
             raise ValueError("inner_argv must be non-empty")
 
@@ -426,11 +458,19 @@ class BwrapCodexIsolationWrapper:
             ):
                 argv.extend(["--symlink", real_bin, orig_bin])
 
-        argv.extend(["--dir", "/home/hegel-codex"])
+        argv.extend(["--dir", "/home/hegel-codex", "--clearenv"])
+        src_env = os.environ if env_source is None else env_source
+        lang_val = src_env.get("LANG") or "C.UTF-8"
+        argv.extend(["--setenv", "LANG", str(lang_val)])
+        for env_key in sorted(ALLOWED_BWRAP_PASSTHROUGH_ENV_KEYS):
+            if env_key == "LANG":
+                continue
+            env_val = src_env.get(env_key)
+            if isinstance(env_val, str) and env_val:
+                argv.extend(["--setenv", env_key, env_val])
+
         if staged_profile is not None:
             argv.extend(["--bind", str(staged_profile), _PROFILE_MOUNT, "--setenv", "CODEX_HOME", _PROFILE_MOUNT])
-        else:
-            argv.extend(["--unsetenv", "CODEX_HOME"])
 
         s_dir = str(self.sandbox_dir)
         argv.extend(
@@ -446,6 +486,9 @@ class BwrapCodexIsolationWrapper:
                 "--setenv",
                 "HOME",
                 "/home/hegel-codex",
+                "--setenv",
+                "TMPDIR",
+                "/tmp",
                 "--setenv",
                 "PWD",
                 s_dir,
@@ -493,8 +536,11 @@ class BwrapCodexIsolationWrapper:
         env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         cmd = self.build_bwrap_argv(
-            inner_argv, staged_profile=staged_profile, unshare_net=unshare_net,
+            inner_argv,
+            staged_profile=staged_profile,
+            unshare_net=unshare_net,
             mount_codex_runtime=mount_codex_runtime,
+            env_source=env,
         )
         return subprocess.run(
             cmd,
@@ -503,7 +549,7 @@ class BwrapCodexIsolationWrapper:
             encoding="utf-8",
             timeout=timeout_seconds,
             cwd=self.sandbox_dir,
-            env=env if env is not None else {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+            env=_sanitized_bwrap_host_env(env),
             check=False,
         )
 
@@ -601,9 +647,7 @@ def _launch_routed_codex(sandbox_dir: str, options: dict[str, Any], args: list[s
     scratch_dir = Path(launcher).parent if launcher and Path(launcher).name == "codex_bwrap_exec.sh" else None
     with wrapper.verified_codex_argv(args, codex_home=account, scratch_dir=scratch_dir) as cmd:
         print(wrapper.PREFLIGHT_MARKER, file=sys.stderr, flush=True)
-        env = dict(os.environ)
-        env.pop("CODEX_REAL_BIN", None)
-        return subprocess.run(cmd, cwd=wrapper.sandbox_dir, env=env, check=False).returncode
+        return subprocess.run(cmd, cwd=wrapper.sandbox_dir, env=_sanitized_bwrap_host_env(os.environ), check=False).returncode
 
 
 def run_python_in_bwrap_sandbox(

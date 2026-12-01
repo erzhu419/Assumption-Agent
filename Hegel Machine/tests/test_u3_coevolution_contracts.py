@@ -19,9 +19,11 @@ Covers Track A closures from `04_neon_chief_architect_final_ruling.md`:
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import json
+import os
 from pathlib import Path
+import subprocess
 from typing import Any
 
 import numpy as np
@@ -46,6 +48,10 @@ from hegel_machine.cognition.m11_contracts import (
 from hegel_machine.cognition.m11_dialectical_engine import (
     DialecticalRevisionEngine,
     select_generation_exploration_targets,
+)
+from hegel_machine.cognition.m11_os_isolation import (
+    ALLOWED_BWRAP_PASSTHROUGH_ENV_KEYS,
+    BwrapCodexIsolationWrapper,
 )
 from hegel_machine.cognition.m11_revision_blanket import (
     ContradictionEngine,
@@ -2402,3 +2408,372 @@ def test_u321_p1_05_and_p1_08_bidirectional_coupling_normalized_disagreement_and
     assert pol_from_h_plus.policy_digest() != pol_from_h_minus.policy_digest()
 
 
+# ============================================================================
+# Stage U3.2.1b — Batch 005 Surgical Closure Regression Tests
+# ============================================================================
+
+
+def test_u321b_p0_02_wormhole_bound_target_refit_and_donor_guard_recertification() -> None:
+    """`P0-02`: Bound target revision invalidates `v1` wormhole cert; donor guard checked on transported inputs."""
+    eng = DialecticalRevisionEngine(arm="FullHegel", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE)
+
+    # 1. Bound target refit (`x -> 2x`, `v1 -> v2`) MUST invalidate `v1` wormhole certificate
+    th = GlobalTheoryState()
+    th.upsert_node(
+        TheoryNode(
+            node_id="n_src",
+            domain="dom_src",
+            layer_role="scoped_branch",
+            claim="Donor linear",
+            basis_terms=["u"],
+            weights=[1.0],
+            version=1,
+        )
+    )
+    th.upsert_node(
+        TheoryNode(
+            node_id="n_tgt",
+            domain="dom_tgt",
+            layer_role="scoped_branch",
+            claim="Target linear",
+            basis_terms=["x"],
+            weights=[1.0],
+            version=1,
+            metadata={"bound_wormhole_id": "wh_st"},
+        )
+    )
+    rec0 = th.verification_receipts.record("wormhole_edge_reverified", wormhole_id="wh_st")
+    th.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="wh_st",
+            source_node_id="n_src",
+            source_node_version=1,
+            target_node_id="n_tgt",
+            target_node_version=1,
+            morphism_kind="affine_scale",
+            input_mapping={"role_map": {"__r0": "x"}, "scales": {}, "shifts": {}},
+            output_mapping={"scale": 1.0, "shift": 0.0},
+            epistemic_status="validated",
+            preservation_contract={"guarantees_valid": True, "requires_verification_receipt": True},
+            verification_receipt_ids=[rec0],
+        )
+    )
+    assert th.wormholes["wh_st"].has_certified_cross_domain_transport is True
+
+    # Revise target to `2x` (`v2`) while keeping `bound_wormhole_id="wh_st"`
+    th.upsert_node(
+        TheoryNode(
+            node_id="n_tgt",
+            domain="dom_tgt",
+            layer_role="scoped_branch",
+            claim="Target refitted 2x",
+            basis_terms=["x"],
+            weights=[2.0],
+            version=2,
+            metadata={"bound_wormhole_id": "wh_st"},
+        )
+    )
+    wh_after = th.wormholes["wh_st"]
+    assert wh_after.epistemic_status == "stale_requires_reverify"
+    assert wh_after.has_certified_cross_domain_transport is False
+    assert list(wh_after.verification_receipt_ids) == []
+
+    x_tgt = np.array([[1.0], [2.0], [3.0]], dtype=float)
+    obs_tgt_2x = _make_obs("ev_tgt_2x", "dom_tgt", ("x",), x_tgt, 2.0 * x_tgt[:, 0], step_index=1, tolerance=0.05)
+    th.append_observation(obs_tgt_2x)
+    eng._recertify_stale_wormholes_with_independent_witnesses(th, evidence_id="ev_tgt_2x")
+    assert th.wormholes["wh_st"].has_certified_cross_domain_transport is False
+
+    # 2. Donor scope-guard tightening (`u > 10`) MUST block recertification on out-of-scope target inputs (`u = 1, 2`)
+    th_g = GlobalTheoryState()
+    th_g.upsert_node(
+        TheoryNode(
+            node_id="d_src",
+            domain="dom_src",
+            layer_role="scoped_branch",
+            claim="Donor 3u",
+            basis_terms=["u"],
+            weights=[3.0],
+            version=1,
+        )
+    )
+    th_g.upsert_node(
+        TheoryNode(
+            node_id="d_tgt",
+            domain="dom_tgt",
+            layer_role="scoped_branch",
+            claim="Target 3x",
+            basis_terms=["x"],
+            weights=[3.0],
+            version=1,
+        )
+    )
+    rec_g = th_g.verification_receipts.record("wormhole_edge_reverified", wormhole_id="wh_guard")
+    th_g.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="wh_guard",
+            source_node_id="d_src",
+            source_node_version=1,
+            target_node_id="d_tgt",
+            target_node_version=1,
+            morphism_kind="affine_scale",
+            input_mapping={"role_map": {"__r0": "x"}, "scales": {}, "shifts": {}},
+            output_mapping={"scale": 1.0, "shift": 0.0},
+            epistemic_status="validated",
+            preservation_contract={"guarantees_valid": True, "requires_verification_receipt": True},
+            verification_receipt_ids=[rec_g],
+        )
+    )
+    x_low = np.array([[1.0], [2.0]], dtype=float)
+    th_g.append_observation(_make_obs("ev_low", "dom_tgt", ("x",), x_low, 3.0 * x_low[:, 0], step_index=1, tolerance=0.05))
+
+    # Tighten donor `scope_guard` to `u > 10.0` (`v2`)
+    th_g.upsert_node(
+        replace(
+            th_g.nodes["d_src"],
+            version=2,
+            scope_guard=[{"field": "u", "op": ">", "value": 10.0}],
+        )
+    )
+    assert th_g.wormholes["wh_guard"].epistemic_status == "stale_requires_reverify"
+    eng._recertify_stale_wormholes_with_independent_witnesses(th_g, evidence_id="ev_low")
+    assert th_g.wormholes["wh_guard"].has_certified_cross_domain_transport is False
+
+    # Restricting edge `applicability_guard` to `x > 10.0` with in-scope witness `x = [12, 15]` recertifies cleanly
+    th_g.wormholes["wh_guard"] = replace(
+        th_g.wormholes["wh_guard"],
+        applicability_guard=({"field": "x", "op": ">", "value": 10.0},),
+    )
+    x_hi = np.array([[12.0], [15.0]], dtype=float)
+    th_g.append_observation(_make_obs("ev_hi", "dom_tgt", ("x",), x_hi, 3.0 * x_hi[:, 0], step_index=2, tolerance=0.05))
+    eng._recertify_stale_wormholes_with_independent_witnesses(th_g, evidence_id="ev_hi")
+    assert th_g.wormholes["wh_guard"].has_certified_cross_domain_transport is True
+
+
+def test_u321b_p0_03_live_policy_mutation_changes_policy_and_checkpoint_digests() -> None:
+    """`P0-03`: Live in-memory policy mutations immediately change `policy_digest()` and `full_checkpoint_digest(H, pi)`."""
+    th = GlobalTheoryState()
+    th.lineage_id = "u321b_p003"
+    th.generation_index = 1
+    pol = update_policy_from_generation_trajectories(None, [])
+    assert len(pol.weights_sha256) == 64
+
+    dig_pol_0 = pol.policy_digest()
+    dig_ckpt_0 = th.full_checkpoint_digest(pol)
+
+    # Mutate live weight WITHOUT clearing `pol.weights_sha256`
+    pol.pass_weights["LocalRefit"][0] += 0.25
+    dig_pol_1 = pol.policy_digest()
+    dig_ckpt_1 = th.full_checkpoint_digest(pol)
+    assert dig_pol_1 != dig_pol_0
+    assert dig_ckpt_1 != dig_ckpt_0
+
+    # Sub-10-decimal IEEE-754 perturbation also changes `full_checkpoint_digest(H, pi)` via `policy_live_state`
+    pol.pass_weights["LocalRefit"][0] += 1e-13
+    assert th.full_checkpoint_digest(pol) != dig_ckpt_1
+
+
+def test_u321b_p1_02_shared_scope_ownership_shadow_mdl_and_gauge_restore() -> None:
+    """`P1-02`: Shared-scope ownership enforced; instance overrides never shadowed in MDL; scale-free gauge rejected on restore."""
+    # 1. Shared-scope parameter cannot be bound in `instance_param_bindings`, `domain_param_bindings`, or divergent branch bindings
+    th_sh = GlobalTheoryState()
+    c_sh = ConceptContract(
+        concept_id="c_sh",
+        version=1,
+        input_roles=("u0",),
+        body_ir="u0 / (p0 + u0)",
+        parameter_names=("p0",),
+        parameter_values={"p0": 1.0},
+        parameter_scopes={"p0": "shared"},
+        epistemic_status="transfer_validated",
+    )
+    th_sh.register_concept_node(c_sh)
+    th_sh.upsert_node(
+        TheoryNode(
+            node_id="b_lo",
+            domain="dom_s",
+            layer_role="scoped_branch",
+            claim="Lo",
+            basis_terms=["c_sh(x)"],
+            weights=[2.0],
+            scope_guard=[{"field": "x", "op": "<=", "value": 2.0}],
+            metadata={"concept_param_bindings": {"c_sh": {"p0": 1.0}}, "bound_concept_versions": {"c_sh": 1}},
+        )
+    )
+    th_sh.upsert_node(
+        TheoryNode(
+            node_id="b_hi",
+            domain="dom_s",
+            layer_role="scoped_branch",
+            claim="Hi",
+            basis_terms=["c_sh(x)"],
+            weights=[2.0],
+            scope_guard=[{"field": "x", "op": ">", "value": 2.0}],
+            metadata={"concept_param_bindings": {"c_sh": {"p0": 2.0}}, "bound_concept_versions": {"c_sh": 1}},
+        )
+    )
+    with pytest.raises(ValueError, match="Shared parameter c_sh.p0"):
+        th_sh.execution_context(domain="dom_s")
+    with pytest.raises(ValueError, match="Shared parameter c_sh.p0"):
+        th_sh.execution_context(domain="dom_s", node_id="b_lo")
+
+    th_sh_inst = GlobalTheoryState()
+    th_sh_inst.register_concept_node(c_sh)
+    th_sh_inst.upsert_node(
+        TheoryNode(
+            node_id="b_inst",
+            domain="dom_s",
+            layer_role="scoped_branch",
+            claim="Inst illegal",
+            basis_terms=["c_sh(x)"],
+            weights=[2.0],
+            metadata={"instance_param_bindings": {"c_sh": {"p0": 1.0}}, "bound_concept_versions": {"c_sh": 1}},
+        )
+    )
+    with pytest.raises(ValueError, match="Shared parameter c_sh.p0"):
+        th_sh_inst.execution_context(domain="dom_s", node_id="b_inst")
+
+    # 2. Shadow MDL accounting: decoy `domain_param_bindings` NEVER discounts active `instance_param_bindings`
+    c_inst = replace(c_sh, concept_id="c_inst", parameter_scopes={"p0": "instance"})
+    th_clean = GlobalTheoryState()
+    th_clean.register_concept_node(c_inst)
+    for nid_k, op_k, val_k in (("n_1", "<=", 2.345), ("n_2", ">", 6.789)):
+        th_clean.upsert_node(
+            TheoryNode(
+                node_id=nid_k,
+                domain="dom_i",
+                layer_role="scoped_branch",
+                claim=nid_k,
+                basis_terms=["c_inst(x)"],
+                weights=[2.0],
+                scope_guard=[{"field": "x", "op": op_k, "value": 2.0}],
+                metadata={"instance_param_bindings": {"c_inst": {"p0": val_k}}, "bound_concept_versions": {"c_inst": 1}},
+            )
+        )
+    mdl_clean = th_clean.canonical_graph_mdl_bits()
+
+    th_shadow = th_clean.clone(purpose="isolated_branch")
+    for nid_k in ("n_1", "n_2"):
+        th_shadow.nodes[nid_k].metadata["domain_param_bindings"] = {"c_inst": {"p0": 1.0}}
+    mdl_shadow = th_shadow.canonical_graph_mdl_bits()
+    assert mdl_shadow >= mdl_clean
+    assert th_shadow.nodes["n_1"].mdl_bits() >= th_clean.nodes["n_1"].mdl_bits()
+
+    # 3. `ConceptContract.from_dict` and `GlobalTheoryState.from_dict` reject `reference_gauge` on scale-free `body_ir`
+    bad_cc_dict = c_sh.to_dict()
+    bad_cc_dict["reference_gauge"] = build_reference_gauge("dom_a")
+    with pytest.raises(ValueError, match="without a free multiplicative scale parameter"):
+        ConceptContract.from_dict(bad_cc_dict)
+
+    raw_state = th_clean.to_dict()
+    raw_state["nodes"]["concept:c_inst"]["metadata"]["concept_contract"]["reference_gauge"] = build_reference_gauge("dom_i")
+    with pytest.raises(ValueError, match="without a free multiplicative scale parameter"):
+        GlobalTheoryState.from_dict(raw_state)
+
+
+def test_u321b_p1_10_bwrap_clearenv_blocks_host_env_canary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`P1-10`: `bwrap` enforces `--clearenv` + minimal allowlist so `HEGEL_HOST_ENV_CANARY` never leaks into sandbox."""
+    monkeypatch.setenv("HEGEL_HOST_ENV_CANARY", "secret123")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-host-secret-canary")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+
+    sbox = tmp_path / "iso_sbox"
+    sbox.mkdir()
+    wrapper = BwrapCodexIsolationWrapper(sbox, codex_real_bin="/usr/bin/python3", discover_runtime=False)
+    argv = wrapper.build_bwrap_argv(["/bin/true"])
+    assert "--clearenv" in argv
+    assert "secret123" not in argv
+
+    probe_code = "import json, os; print(json.dumps(dict(os.environ)))"
+    res = wrapper.run_inside_bwrap(
+        ["/usr/bin/python3", "-I", "-c", probe_code],
+        mount_codex_runtime=False,
+    )
+    assert res.returncode == 0, res.stderr
+    inner_env = json.loads(res.stdout.strip())
+    assert "HEGEL_HOST_ENV_CANARY" not in inner_env
+    assert "OPENAI_API_KEY" not in inner_env
+    allowed_inner = set(ALLOWED_BWRAP_PASSTHROUGH_ENV_KEYS) | {"PATH", "HOME", "TMPDIR", "PWD", "CODEX_HOME"}
+    assert set(inner_env.keys()) <= allowed_inner
+
+    # Also verify routed launcher execution path blocks `HEGEL_HOST_ENV_CANARY` while staging `CODEX_HOME`
+    account = tmp_path / "acct"
+    account.mkdir()
+    (account / "auth.json").write_text('{"ok": true}', encoding="utf-8")
+    router = tmp_path / "router_canary.py"
+    router.write_text(
+        "import os, sys\n"
+        f"os.environ['CODEX_HOME'] = {str(account)!r}\n"
+        "launcher = os.environ['CODEX_REAL_BIN']\n"
+        "os.execv(launcher, [launcher, *sys.argv[1:]])\n",
+        encoding="utf-8",
+    )
+    cli = tmp_path / "cli_canary"
+    cli.write_text(
+        "#!/usr/bin/python3\n"
+        "import json, os\n"
+        "print(json.dumps({'canary': os.environ.get('HEGEL_HOST_ENV_CANARY'), 'codex_home': os.environ.get('CODEX_HOME')}))\n",
+        encoding="utf-8",
+    )
+    cli.chmod(0o700)
+    monkeypatch.setenv("HEGEL_CODEX_REAL_BIN", str(cli))
+    monkeypatch.setenv("HEGEL_CODEX_ROUTER_PY", str(router))
+    routed_wrap = BwrapCodexIsolationWrapper(sbox, discover_runtime=False)
+    with routed_wrap.routed_launcher_context() as (launcher_path, prefix):
+        host_env = {**os.environ, "CODEX_REAL_BIN": str(launcher_path), "HEGEL_HOST_ENV_CANARY": "secret123"}
+        proc = subprocess.run(prefix, capture_output=True, text=True, env=host_env, timeout=20, check=False)
+    assert proc.returncode == 0, proc.stderr
+    routed_out = json.loads(proc.stdout.strip())
+    assert routed_out["canary"] is None
+    assert routed_out["codex_home"] == "/run/hegel-codex-profile"
+
+
+def test_u321b_p2_01_02_idempotent_delta_retention_and_unhashable_override() -> None:
+    """`P2-01` & `P2-02`: Duplicate delta retention is idempotent; unhashable callable override exports cleanly."""
+    # 1. `P2-01`: Applying identical `actual_delta` twice does not duplicate retained cost receipts or history
+    th_before = GlobalTheoryState()
+    th_after = th_before.clone(purpose="isolated_branch")
+    obs_new = _make_obs(
+        "ev_p201",
+        "dom_p2",
+        ("x",),
+        np.array([[1.0], [2.0]], dtype=float),
+        np.array([2.0, 4.0], dtype=float),
+        step_index=1,
+        tolerance=0.05,
+    )
+    th_after.append_observation(obs_new)
+    th_after.verification_receipts.record("candidate_evaluated", evidence_id="ev_p201", candidate_id="cand_1")
+    th_after.active_query_ledger["q_1"] = {"attempts": 1, "rows_acquired": 2, "generation_index": 1}
+
+    delta = collect_public_evidence_delta(th_before, th_after)
+    assert len(delta["delta_id"]) == 64
+
+    th_target = GlobalTheoryState()
+    th_target.retain_with_new_evidence(actual_delta=delta, failed_receipts=[{"failed_id": "fp_1"}])
+    counts_1 = th_target.verification_receipts.counts()
+    hist_len_1 = len(th_target.revision_history)
+    dig_1 = th_target.full_checkpoint_digest()
+    assert counts_1.get("retained_cost_record", 0) == 1
+    assert counts_1.get("retained_failed_promotion", 0) == 1
+
+    # Re-applying the exact same delta + failed receipt is a strict no-op on receipts and history
+    th_target = retain_with_new_evidence(th_target, actual_delta=delta, failed_receipts=[{"failed_id": "fp_1"}])
+    assert th_target.verification_receipts.counts() == counts_1
+    assert len(th_target.revision_history) == hist_len_1
+    assert th_target.full_checkpoint_digest() == dig_1
+
+    # 2. `P2-02`: Unhashable callable override (`__hash__ is None`) fails closed without `TypeError`
+    @dataclass(eq=True)
+    class _UnhashableProposerOverride:
+        tag: str = "custom"
+
+        def __call__(self, *args: Any, **kwargs: Any) -> list[Any]:
+            return []
+
+    assert _UnhashableProposerOverride.__hash__ is None
+    eng = DialecticalRevisionEngine(arm="FullHegel", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE)
+    eng._propose_local_refit = _UnhashableProposerOverride(tag="unhashable_hook")  # type: ignore[method-assign]
+    cfg = extract_engine_replay_config(eng)
+    assert cfg["config_supported_for_exact_replay"] is False
+    assert "unregistered_engine_method_override:_propose_local_refit" in cfg["unsupported_config_reason"]

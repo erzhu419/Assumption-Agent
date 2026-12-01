@@ -339,14 +339,54 @@ def test_dynamic_32cli_pool_no_16_core_cap_and_upfront_skip(tmp_path: Path, monk
 
     ckpt_dir = tmp_path / "checkpoints"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
-    jobs = [("confirmation", i, arm, {}, str(tmp_path), None) for i in range(9) for arm in u3.U3_ARMS]
-    for i in range(1):
-        for arm in u3.U3_ARMS:
-            lid = f"u3conf_{i:02d}"
-            (ckpt_dir / f"{lid}__{arm}.json").write_text(
-                json.dumps({"status": "completed", "result_data": {"lineage_id": lid, "arm": arm, "status": "completed", "from_pool": False}}),
-                encoding="utf-8",
-            )
+    proto = {"transport_mode": "mock"}
+    jobs = [("confirmation", i, arm, proto, str(tmp_path), 1) for i in range(9) for arm in u3.U3_ARMS]
+
+    # Bare unverified cache without S_0..S_G chain MUST fail closed (`P0-04`)
+    bad_cache = ckpt_dir / "u3conf_00__00_Frozen.json"
+    bad_cache.write_text(
+        json.dumps({"status": "completed", "result_data": {"lineage_id": "u3conf_00", "arm": "00_Frozen", "status": "completed"}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(u3.U3ProtocolError, match="generation chain"):
+        u3._run_u3_dynamic_cli_pool(jobs, workers=32)
+
+    # Write genuinely verified S_0..S_1 generation chains + bound `u3_completed_stream_cache_v2` headers for `u3conf_00`
+    spec0 = u3.build_lineage("confirmation", 0, generations=1)
+    ctx0 = u3.StreamContext(transport="mock", protocol=proto, out_dir=tmp_path)
+    manifest_dig = u3._manifest_scientific_digest(proto)
+    for arm in u3.U3_ARMS:
+        lid = spec0.lineage_id
+        dec_dig = u3._stream_decision_config_digest(spec0, arm, ctx0)
+        h0 = u3.TrackA.new_state(lid, 0)
+        pi0 = u3.TrackA.initial_policy()
+        sha0 = u3._save_stream_generation_checkpoint(
+            tmp_path, lineage_id=lid, arm=arm, gen_idx=0, parent_ckpt_sha256="",
+            decision_config_digest=dec_dig, theory=h0, policy=pi0, trajectory=[], gates=[], costs=[],
+        )
+        h1 = u3.TrackA.set_generation(h0.clone(purpose="isolated_branch"), 1)
+        costs1 = [{"generation_index": 0, "status": "completed"}]
+        sha1 = u3._save_stream_generation_checkpoint(
+            tmp_path, lineage_id=lid, arm=arm, gen_idx=1, parent_ckpt_sha256=sha0,
+            decision_config_digest=dec_dig, theory=h1, policy=pi0, trajectory=[], gates=[], costs=costs1,
+        )
+        empty_traj_dig = hashlib.sha256(json.dumps([[], []], sort_keys=True).encode("utf-8")).hexdigest()
+        rd = {"lineage_id": lid, "arm": arm, "status": "completed", "trajectory_digest": empty_traj_dig, "from_pool": False}
+        (ckpt_dir / f"{lid}__{arm}.json").write_text(
+            json.dumps(
+                {
+                    "cache_schema": "u3_completed_stream_cache_v2",
+                    "status": "completed",
+                    "lineage_id": lid,
+                    "arm": arm,
+                    "manifest_digest": manifest_dig,
+                    "final_checkpoint_sha256": sha1,
+                    "trajectory_digest": empty_traj_dig,
+                    "result_data": rd,
+                }
+            ),
+            encoding="utf-8",
+        )
 
     rows = u3._run_u3_dynamic_cli_pool(jobs, workers=32)
     assert len(rows) == 36
@@ -703,15 +743,28 @@ def test_p1_07_and_p1_08_mock_cli_live_counterfactuals_and_manifest_budgets(tmp_
     assert cost_b["budget_exhaustion"] == "logical_calls"
     assert cost_b["soft_scope1_v2_overshoot"] is True and cost_b["soft_scope1_v2_overshoot_units"] > 0.0
 
-    # 2. `P1-07`: `concept_withdrawal` preserves unrelated validated wormholes
-    h_prev = u3.TrackA.new_state(spec_b.lineage_id, 0)
+    # 2. `P1-07`: `concept_withdrawal` preserves unrelated validated wormholes on a prior-generation (`g_intro < G - 1`) concept
+    spec_w = u3.build_lineage("dev_pilot", 6, generations=2)
+    ctx_w = u3.StreamContext(
+        transport="mock",
+        protocol={
+            **u3.build_protocol_manifest(
+                [spec_w], suite="dev_pilot", transport="mock", model="gpt-6.2-sol",
+                reasoning_effort="high", workers=1, budget_vector=tight_bv,
+            ),
+            "run_nonce": "withdrawal_wormhole_nonce",
+        },
+        out_dir=b_dir,
+    )
+    h_prev = u3.TrackA.new_state(spec_w.lineage_id, 0)
     h_prev.register_concept_node(ConceptContract(
         concept_id="c_withdrawn", version=1, input_roles=("__a0",), output_role="y",
         body_ir="(__a0 / (1.0 + p0 * __a0))", parameter_names=("p0",), parameter_values={"p0": 1.0},
         parameter_constraints={"p0": (0.01, 20.0)}, epistemic_status="active",
+        introduced_generation=0,
     ))
-    f0 = spec_b.explore[0][0].feature_names[0]
-    f1 = spec_b.explore[0][1].feature_names[1]
+    f0 = spec_w.explore[0][0].feature_names[0]
+    f1 = spec_w.explore[0][1].feature_names[1]
     nd_a = TheoryNode(node_id="plain_a", layer_role="mechanism", domain="dom_0", claim="test_a", basis_terms=(f0,), weights=[1.0], epistemic_status="active")
     nd_b = TheoryNode(node_id="plain_b", layer_role="mechanism", domain="dom_1", claim="test_b", basis_terms=(f1,), weights=[1.0], epistemic_status="active")
     h_prev.upsert_node(nd_a)
@@ -726,8 +779,14 @@ def test_p1_07_and_p1_08_mock_cli_live_counterfactuals_and_manifest_budgets(tmp_
         preservation_contract={"guarantees_valid": True, "requires_verification_receipt": True},
     )
     pi0 = u3.TrackA.initial_policy()
-    fake_stream = {"states": [(h_prev.clone(purpose="isolated_branch"), pi0), (h_prev.clone(purpose="isolated_branch"), pi0)]}
-    wd = u3.concept_withdrawal(spec_b, fake_stream, ctx=ctx_b)
+    fake_stream = {
+        "states": [
+            (h_prev.clone(purpose="isolated_branch"), pi0),
+            (u3.TrackA.set_generation(h_prev.clone(purpose="isolated_branch"), 1), pi0),
+            (u3.TrackA.set_generation(h_prev.clone(purpose="isolated_branch"), 2), pi0),
+        ]
+    }
+    wd = u3.concept_withdrawal(spec_w, fake_stream, ctx=ctx_w)
     assert wd["applicable"] is True and wd["transport"] == "mock"
     assert wd["unrelated_wormholes_preserved_count"] == 1
     assert {"Y_full_prior", "Y_matched_projection", "Y_mechanical_withdrawal", "Y_fair_rediscovery"} <= set(wd)
@@ -739,7 +798,7 @@ def test_p1_07_and_p1_08_mock_cli_live_counterfactuals_and_manifest_budgets(tmp_
         transport="mock",
         suite="dev_pilot",
         lineage_indices=[6],
-        generations=1,
+        generations=2,
         workers=4,
         model="gpt-6.2-sol",
         reasoning_effort="high",
@@ -747,9 +806,12 @@ def test_p1_07_and_p1_08_mock_cli_live_counterfactuals_and_manifest_budgets(tmp_
         run_diagnostics_subset=True,
     )
     assert s_cli["status"] == "completed"
+    assert s_cli["diagnostics_status"] == "completed"
     assert s_cli["cost"]["conservation"]["conserved"] is True
+    assert s_cli["cost"]["conservation"]["primary_diagnostic_uuid_disjoint"] is True
     assert s_cli["diagnostics_cost"]["conservation"]["conserved"] is True
     assert s_cli["diagnostics"]["u3dev_06"]["one_shot"]["transport"] == "mock"
+    assert s_cli["diagnostics"]["u3dev_06"]["matched_interventions"]["paid_llm_calls"] == 0
     os_calls = s_cli["diagnostics"]["u3dev_06"]["one_shot"]["call_ledger"]["call_count"]
     wd_calls = (s_cli["diagnostics"]["u3dev_06"]["withdrawal"].get("call_ledger") or {}).get("call_count", 0)
     assert os_calls > 0
@@ -821,3 +883,392 @@ def test_g4_dev_pilot_monotonic_steps_and_mock_cli_completion(tmp_path: Path) ->
     assert s["status"] == "completed"
     assert all(st["status"] == "completed" for st in s["streams"])
     assert s["cost"]["conservation"]["conserved"] is True
+
+
+# ============================================================================
+# 4. Stage U3.2.1b Offline Fault-Injection & Resume Closure Tests (Batch 005)
+# ============================================================================
+
+
+@_needs_track_a
+def test_u321b_p0_04_crash_recovery_normalizer_result_cache_and_unknown_usage(tmp_path: Path) -> None:
+    # 1. Exact Codex counterexample: 5 schema-valid live patches with group members at positions 1 and 5 (`idx=0, 4`)
+    #    and `max_patches=4` -> BOTH normal path and crash-recovery path MUST return the exact same 3 singletons!
+    def _mk_patch(claim: str, gid: str | None) -> dict[str, Any]:
+        return {
+            "operation": "Specialize",
+            "target_node_ids": [],
+            "domain": "dom_0",
+            "proposed_expression": "A * x0",
+            "linear_parameters": ["A"],
+            "nonlinear_parameters": [],
+            "parameter_constraints": [],
+            "basis_terms": [],
+            "proposed_guard": [{"field": "x0", "op": ">=", "value": -100.0}],
+            "requested_dependencies": [],
+            "feature_role_map": [],
+            "claim": claim,
+            "falsifiable_predictions": [{"regime": "ood", "expected_behavior": "bounded"}],
+            "concept_spec": None,
+            "compound_group_id": gid,
+        }
+
+    five_patches = [
+        _mk_patch("grp_member_pos1", "grp_split"),
+        _mk_patch("singleton_pos2", None),
+        _mk_patch("singleton_pos3", None),
+        _mk_patch("singleton_pos4", None),
+        _mk_patch("grp_member_pos5", "grp_split"),
+    ]
+    base_sha = "b" * 64
+    normal_valid, normal_rej = bridge.normalize_raw_patch_portfolio(
+        five_patches, max_patches=4, base_theory_sha256=base_sha, default_domain="dom_0"
+    )
+    assert [p.claim for p in normal_valid] == ["singleton_pos2", "singleton_pos3", "singleton_pos4"]
+    assert len(normal_rej) == 1
+
+    ops = (*u3.r24._LIVE_BASE_OPS, "InventOperator")
+    intent = {
+        "intent_uuid": "intent_p004_split",
+        "run_id": "run_p004",
+        "arm": "FullHegel",
+        "mode": "live",
+        "model": "gpt-6.2-sol",
+        "reasoning_effort": "high",
+        "evidence_id": "u3dev_06_obs_00",
+        "domain": "dom_0",
+        "step_index": 0,
+        "observation_digest": "c" * 64,
+        "base_theory_sha256": base_sha,
+        "call_seq": 1,
+        "in_flight": 1,
+        "sandbox_dir": "/tmp/fake_sbx",
+    }
+    raw_ev = {
+        "call_uuid": "call_p004_uuid",
+        "attempt_uuid": "att_p004_uuid",
+        "attempt_index": 1,
+        "evidence_id": "u3dev_06_obs_00",
+        "base_theory_sha256": base_sha,
+        "request_sha256": "d" * 64,
+        "known_usage": {"input_tokens": 500, "cached_input_tokens": 100, "output_tokens": 80, "scope1_v2_cost_units": 730.0},
+        "usage_known": True,
+        "scope1_v2_cost_units": 730.0,
+        "returncode": 0,
+        "timed_out": False,
+        "bwrap_kernel_isolated": True,
+        "transport_error": "",
+        "response_read_error": "",
+        "response": json.dumps({"scientific_rationale": "five-patch portfolio", "patches": five_patches}),
+    }
+    for label, journal in (
+        ("u3", u3.U3EpisodeJournal(tmp_path / "rec_u3", "ep_split", max_patches=4)),
+        ("u2", u3.u2r.U2EpisodeJournal(tmp_path / "rec_u2", "ep_split", max_patches=4, generation_context=True)),
+    ):
+        journal.save_call(1, intent)
+        journal.attempt_path(1, 1).write_text(json.dumps(raw_ev) + "\n", encoding="utf-8")
+        with u3._generation_schema_for_recovery():
+            recovered = journal.saved_calls(ops, True)
+        assert len(recovered) == 1, label
+        rec0 = recovered[0]
+        assert rec0["status"] == "ok", label
+        assert [p["claim"] for p in rec0["proposed_patches"]] == ["singleton_pos2", "singleton_pos3", "singleton_pos4"], label
+        assert rec0["raw_patches_returned"] == 5 and rec0["valid_patches_parsed"] == 3 and rec0["rejected_patches_count"] == 1
+
+    # 2. Swapped completed-result cache MUST fail closed even when generation chain S_0..S_G is valid!
+    cache_dir = tmp_path / "swap_cache_run"
+    kw = dict(
+        out_dir=cache_dir, transport="mock", suite="zero_token", n_lineages=1, generations=1,
+        workers=2, model="gpt-6.2-sol", reasoning_effort="high",
+    )
+    u3.run_cli_suite(**kw, resume=False)
+    c00 = cache_dir / "checkpoints" / "u3z_00__00_Frozen.json"
+    c11 = cache_dir / "checkpoints" / "u3z_00__11_UnifiedCoEvolution.json"
+    orig_c11_bytes = c11.read_bytes()
+    c11.write_bytes(c00.read_bytes())
+    with pytest.raises(u3.U3ProtocolError, match="Swapped"):
+        u3.run_cli_suite(**kw, resume=True)
+    # Also reject tampered `final_checkpoint_sha256` inside an unswapped header
+    tampered = json.loads(orig_c11_bytes)
+    tampered["final_checkpoint_sha256"] = "f" * 64
+    c11.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(u3.U3ProtocolError, match="checkpoint digest mismatch"):
+        u3.run_cli_suite(**kw, resume=True)
+
+    # 3. Interrupted attempt with unknown usage MUST fail closed (`paused_unknown_usage`), never silently completing!
+    unk_dir = tmp_path / "unknown_usage_run"
+    spec_u = u3.build_lineage("zero_token", 0, generations=1)
+    proto_u = {
+        **u3.build_protocol_manifest(
+            [spec_u], suite="zero_token", transport="mock", model="gpt-6.2-sol", reasoning_effort="high", workers=1
+        ),
+        "run_nonce": "unk_nonce",
+    }
+    u3.write_json_checkpoint(unk_dir / "checkpoints" / "protocol.json", proto_u, allow_nan=False)
+    j_unk = u3.U3EpisodeJournal(unk_dir, "u3z_00__11_UnifiedCoEvolution__g0", max_patches=4)
+    j_unk.save_call(
+        1,
+        {
+            **intent,
+            "mode": "mock",
+            "evidence_id": spec_u.explore[0][0].evidence_id,
+            "observation_digest": spec_u.explore[0][0].observation_digest(),
+        },
+    )
+    # Missing raw attempt receipt -> recovered as `status="interrupted"`, `usage_known=False`, `usage_unknown_attempt_count=1`
+    s_unk = u3.run_cli_suite(
+        out_dir=unk_dir, transport="mock", suite="zero_token", n_lineages=1, generations=1,
+        workers=1, model="gpt-6.2-sol", reasoning_effort="high", resume=True,
+    )
+    st_11 = next(r for r in s_unk["streams"] if r["arm"] == "11_UnifiedCoEvolution")
+    assert st_11["status"] == "paused_unknown_usage"
+    assert s_unk["status"] == "paused_unknown_usage"
+    assert s_unk["factorial"]["primary_inference_valid"] is False
+
+
+@_needs_track_a
+def test_u321b_p0_05_execution_error_never_masked_or_promoted_or_inferred(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hegel_machine.cognition.m11_contracts import EXECUTION_ERROR, PredictionResult
+
+    spec = u3.build_lineage("zero_token", 0, generations=1)
+    h0 = u3.TrackA.new_state(spec.lineage_id, 0)
+    pi0 = u3.TrackA.initial_policy()
+
+    # 1. `EXECUTION_ERROR` with EMPTY `explanation_path = []` MUST be classified as engine error in BOTH evaluators!
+    def _fault_predict(
+        self: GlobalTheoryState,
+        domain: str,
+        feature_names: Any,
+        x_rows: Any,
+        is_interventional: bool = False,
+        intervened_var: str | None = None,
+        *,
+        allow_extrapolation: bool = True,
+        _executed_node_ids: list[str | None] | None = None,
+    ) -> PredictionResult:
+        n = len(x_rows)
+        return PredictionResult(
+            np.full(n, np.nan), (False,) * n, (False,) * n, [], {}, EXECUTION_ERROR, "injected_empty_path_exec_error"
+        )
+
+    with monkeypatch.context() as mp:
+        mp.setattr(GlobalTheoryState, "predict_rows_detailed", _fault_predict)
+        pu = u3.panel_utility(h0, pi0, spec.promotion[0])
+        assert pu["status"] == "engine_contract_error"
+        assert pu["engine_error_count"] == sum(len(t.probes) for t in spec.promotion[0])
+        assert pu["scientific_abstention_count"] == 0
+        assert set(pu["task_classifications"].values()) == {"prediction_execution_error"}
+
+        assert spec.promotion_pi_oracle is not None
+        dcu = u3.decision_calibration_utility(h0, pi0, spec.promotion_pi[0], calibration_oracle=spec.promotion_pi_oracle)
+        assert dcu["status"] == "engine_contract_error"
+        assert dcu["engine_error_count"] == sum(len(t.probes) for t in spec.promotion_pi[0])
+        assert dcu["scientific_abstention_count"] == 0
+        assert dcu["calibration_errors"]
+
+    # 2. Incumbent failure (`incumbent_engine_errors > 0`) MUST block BOTH `H` and `pi` promotion!
+    with monkeypatch.context() as mp:
+        pu_calls = {"n": 0}
+
+        def _fake_panel_utility(th: Any, pol: Any, tasks: Any, **kwargs: Any) -> dict[str, Any]:
+            pu_calls["n"] += 1
+            # Odd call = candidate (ok, utility 0.75); even call = incumbent (engine error, utility 0.0)
+            is_inc = (pu_calls["n"] % 2) == 0
+            return {
+                "status": "engine_contract_error" if is_inc else "ok",
+                "utility": 0.0 if is_inc else 0.75,
+                "per_task_loss": {},
+                "task_classifications": {},
+                "verification_cost": 4,
+                "scientific_abstention_count": 0,
+                "local_stale_edge_count": 0,
+                "engine_error_count": 1 if is_inc else 0,
+                "calibration_errors": [{"stage": "incumbent_fault"}] if is_inc else [],
+            }
+
+        dcu_calls = {"n": 0}
+
+        def _fake_dcu(th: Any, pol: Any, tasks: Any, **kwargs: Any) -> dict[str, Any]:
+            dcu_calls["n"] += 1
+            is_inc = (dcu_calls["n"] % 2) == 0
+            return {
+                "status": "engine_contract_error" if is_inc else "ok",
+                "utility": 0.0 if is_inc else 0.80,
+                "per_task_loss": {},
+                "task_classifications": {},
+                "verification_cost": 2,
+                "candidate_eval_cost": 2,
+                "queries_issued": 0,
+                "decision_cost": 4 if not is_inc else 20,
+                "selected_meta_actions": [],
+                "chosen_actions": [],
+                "scientific_abstention_count": 0,
+                "engine_error_count": 1 if is_inc else 0,
+                "calibration_errors": [{"stage": "incumbent_pi_fault"}] if is_inc else [],
+            }
+
+        mp.setattr(u3, "panel_utility", _fake_panel_utility)
+        mp.setattr(u3, "decision_calibration_utility", _fake_dcu)
+        st_blocked = u3.run_arm_stream(spec, "11_UnifiedCoEvolution")
+        g0 = st_blocked["gates"][0]
+        assert g0["H"]["incumbent_engine_errors"] == 1 and g0["H"]["promoted"] is False
+        assert g0["pi"]["incumbent_engine_errors"] == 1 and g0["pi"]["promoted"] is False
+
+    # 3. Completed stream with terminal holdout `engine_error_count > 0` MUST be excluded from primary factorial inference!
+    rows_fake = [
+        {
+            "lineage_id": "u3z_00",
+            "arm": a,
+            "status": "completed",
+            "Y_terminal": 0.5,
+            "terminal_holdout_details": {
+                "status": "engine_contract_error" if a == "11_UnifiedCoEvolution" else "ok",
+                "engine_error_count": 1 if a == "11_UnifiedCoEvolution" else 0,
+            },
+        }
+        for a in u3.U3_ARMS
+    ]
+    y_cells, inv_streams = u3._collect_valid_factorial_cells(rows_fake, ["u3z_00"])
+    assert len(inv_streams) == 1 and inv_streams[0]["arm"] == "11_UnifiedCoEvolution"
+    assert "11_UnifiedCoEvolution" not in y_cells["u3z_00"]
+    fi = u3.factorial_inference(y_cells, expected_lineages=["u3z_00"], invalid_terminal_streams=inv_streams)
+    assert fi["primary_inference_valid"] is False
+    assert fi["primary_interaction"]["status"] == "invalid_terminal_engine_error"
+    assert fi["arm_means"]["11_UnifiedCoEvolution"] is None
+
+
+def test_u321b_p0_06_uuid_deduplicated_scope1_v2_tenths_and_disjoint_partitions() -> None:
+    # Exact Codex counterexample: 2 identical receipts with 1 UUID (`u=12, c=2, o=0 -> 122 tenths = 12.2 units`)
+    rec = {
+        "call_uuid": "dup-uuid-122",
+        "prompt_tokens": 14,
+        "cached_tokens": 2,
+        "completion_tokens": 0,
+        "wall_ms": 15.0,
+        "usage_unknown_attempt_count": 0,
+        "usage_known": True,
+    }
+    led = u3.u2r._u2_cost_ledger([rec, dict(rec)])
+    assert led["call_count"] == 1
+    assert led["scope1_v2_known_tenths"] == 122
+    assert led["scope1_v2_known"] == 12.2
+    assert led["scope1_v2_display"] == "12.2"
+
+    # Conflicting token or usage payload under same `call_uuid` MUST raise ValueError
+    with pytest.raises(ValueError, match="Conflicting usage vectors"):
+        u3.u2r._u2_cost_ledger([rec, {**rec, "completion_tokens": 1}])
+    with pytest.raises(ValueError, match="Conflicting usage vectors"):
+        u3.u2r._u2_cost_ledger([rec, {**rec, "usage_known": False}])
+
+    # `scope1_v2_known_tenths` is enforced in hierarchical conservation (double-counted 244 vs 122 MUST fail!)
+    cons_ok = u3.cost_policy.assert_hierarchical_ledger_conservation(
+        reference_arm_ledger=led,
+        named_partition_ledgers={"single": [led]},
+        context_label="p006_ok",
+    )
+    assert cons_ok["conserved"] is True
+    assert cons_ok["reference_totals"]["scope1_v2_known_tenths"] == 122
+    with pytest.raises(AssertionError, match="scope1_v2_known_tenths"):
+        u3.cost_policy.assert_hierarchical_ledger_conservation(
+            reference_arm_ledger={**led, "scope1_v2_known_tenths": 244},
+            named_partition_ledgers={"single": [led]},
+            context_label="p006_double_counted",
+        )
+
+
+@_needs_track_a
+def test_u321b_p1_07_and_p1_05_diagnostics_budget_withdrawal_interventions_and_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. One-Shot Batch matches arm `11`'s cumulative proposal ceiling (`G * per_gen`) AND acquires 0 extra rows when `11` acquired none
+    spec_g4 = u3.build_lineage("zero_token", 0, generations=3)
+    sched_only = [o for gen in spec_g4.explore for o in gen]
+    os_res = u3.one_shot_batch(spec_g4, actual_observations=sched_only)
+    assert os_res["matched_proposal_max_logical_calls"] == 3 * int(u3.U3_BUDGET_VECTOR["max_logical_calls_per_generation_stream"])
+    assert os_res["matched_soft_scope1_v2_cap"] == 3 * float(u3.U3_BUDGET_VECTOR["soft_scope1_v2_cap_per_generation_stream"])
+    assert os_res["additional_active_query_cap"] == 0
+    assert os_res["queries_used"] == 0
+
+    # 2. Terminal-generation-only concept (`g_intro >= G - 1`) -> `concept_withdrawal` marks `applicable=False` cleanly
+    spec_g2 = u3.build_lineage("zero_token", 0, generations=2)
+    h_s0 = u3.TrackA.new_state(spec_g2.lineage_id, 0)
+    h_s1 = u3.TrackA.new_state(spec_g2.lineage_id, 1)
+    h_s2 = u3.TrackA.new_state(spec_g2.lineage_id, 2)
+    h_s2.register_concept_node(ConceptContract(
+        concept_id="c_term_only", version=1, input_roles=("__a0",), output_role="y",
+        body_ir="(__a0 / (1.0 + p0 * __a0))", parameter_names=("p0",), parameter_values={"p0": 1.0},
+        parameter_constraints={"p0": (0.01, 20.0)}, epistemic_status="active",
+        introduced_generation=1,  # G - 1 == 1 -> terminal generation only!
+    ))
+    pi0 = u3.TrackA.initial_policy()
+    wd_term = u3.concept_withdrawal(spec_g2, {"states": [(h_s0, pi0), (h_s1, pi0), (h_s2, pi0)]})
+    assert wd_term["applicable"] is False
+    assert wd_term["reason"] == "terminal_generation_only_no_cross_gen_reuse"
+
+    # 3. `run_diagnostics_subset` bound in resume manifest + paused diagnostic blocks overall `status="completed"` + UUID disjointness
+    d_out = tmp_path / "diag_manifest_and_pause"
+    kw = dict(
+        out_dir=d_out, transport="mock", suite="zero_token", n_lineages=1, generations=2,
+        workers=2, model="gpt-6.2-sol", reasoning_effort="high",
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            u3,
+            "_run_u3_diagnostics_pool",
+            lambda jobs, workers: [{"lineage_id": "u3z_00", "status": "paused", "one_shot": {"status": "paused:net"}}],
+        )
+        s_paused = u3.run_cli_suite(**kw, resume=False, run_diagnostics_subset=True)
+        assert s_paused["diagnostics_status"] == "paused"
+        assert s_paused["status"] == "paused"
+
+    # Flipping `run_diagnostics_subset` on `--resume` MUST fail scientific manifest check!
+    with pytest.raises(u3.U3ProtocolError, match="run_diagnostics_subset"):
+        u3.run_cli_suite(**kw, resume=True, run_diagnostics_subset=False)
+
+    # Resuming with `run_diagnostics_subset=True` completes cleanly and populates matched interventions + funnel labels
+    s_done = u3.run_cli_suite(**kw, resume=True, run_diagnostics_subset=True)
+    assert s_done["status"] == "completed" and s_done["diagnostics_status"] == "completed"
+    mi = s_done["diagnostics"]["u3z_00"]["matched_interventions"]
+    assert mi["paid_llm_calls"] == 0 and "do_pi_swap" in mi and "do_H_withdrawal" in mi
+    f11 = s_done["g5b_policy_divergence"]["u3z_00"]["11_vs_10"]["opportunity_funnel"]
+    assert "unmatched_cross_arm_divergences" in f11 and f11["matched_state_policy_divergences"] is not None
+
+    # Injecting a primary call_uuid into a diagnostic journal MUST fail primary/diagnostic UUID disjointness!
+    prim_rec = json.loads((d_out / "u3_cli_call_receipts.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    j_overlap = u3.U3EpisodeJournal(d_out, "diag__u3z_00__one_shot_batch__g0", max_patches=4)
+    j_overlap.save_call(99, {**prim_rec, "call_seq": 99})
+    with pytest.raises(AssertionError, match="overlap"):
+        u3.run_cli_suite(**kw, resume=True, run_diagnostics_subset=True)
+
+
+@_needs_track_a
+def test_u321b_p1_11_sealed_output_guard_and_sensitivity_fallback_provenance(tmp_path: Path) -> None:
+    # 1. Both sealed evidence directories (including `u3_2_1_zero_token_closure_and_sensitivity_20261201`) are write-protected
+    for sealed in (u3.DEFAULT_U3_ZERO_TOKEN_DIR, u3.SEALED_U3_2_PILOT_DIR):
+        with pytest.raises(u3.U3ProtocolError, match="sealed evidence directory"):
+            u3.assert_writable_output_dir(sealed, allow_cli_resume=False)
+        with pytest.raises(u3.U3ProtocolError, match="sealed evidence directory"):
+            u3.assert_writable_output_dir(sealed, allow_cli_resume=True)
+
+    # 2. Any arbitrary directory already containing `SHA256SUMS.txt` is protected unless valid CLI `--resume`
+    arb_sealed = tmp_path / "already_sealed_bundle"
+    arb_sealed.mkdir(parents=True)
+    (arb_sealed / "SHA256SUMS.txt").write_text("", encoding="utf-8")
+    with pytest.raises(u3.U3ProtocolError, match="SHA256SUMS.txt"):
+        u3.assert_writable_output_dir(arb_sealed, allow_cli_resume=False)
+    with pytest.raises(u3.U3ProtocolError, match="protocol.json"):
+        u3.assert_writable_output_dir(arb_sealed, allow_cli_resume=True)
+
+    # 3. Honest sensitivity fallback provenance: when `exact_anchor=None`, `Y_sealed_anchor_reproduced` MUST be `None`!
+    sealed_row = {
+        "lineage_id": "u3dev_00",
+        "arm": "00_Frozen",
+        "Y_terminal": 0.442621,
+        "actions": [],
+        "gates": [{"H": {"promoted": False}, "pi": {"promoted": False}} for _ in range(4)],
+    }
+    res = u3._sensitivity_stream_job((0, "00_Frozen", {}, sealed_row, None))
+    assert res["Y_sealed"] == 0.442621
+    assert res["Y_sealed_anchor_reproduced"] is None
+    assert res["anchor_reproduced"] is False
+    assert res["fallback_used"] is True

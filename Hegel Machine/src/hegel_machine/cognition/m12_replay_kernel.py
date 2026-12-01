@@ -129,7 +129,10 @@ _HOST_REGISTERED_OVERRIDES: "weakref.WeakKeyDictionary[Any, tuple[weakref.Refere
 def _register_host_engine_override(callable_obj: Any, *, engine: Any, owner_kind: str) -> None:
     """Register a host-constructed method wrapper bound to a specific `DialecticalRevisionEngine` instance."""
     raw_fn = getattr(callable_obj, "__func__", callable_obj)
-    _HOST_REGISTERED_OVERRIDES[raw_fn] = (weakref.ref(engine), str(owner_kind))
+    try:
+        _HOST_REGISTERED_OVERRIDES[raw_fn] = (weakref.ref(engine), str(owner_kind))
+    except TypeError:
+        pass
 
 
 def _is_host_registered_engine_override(
@@ -140,7 +143,10 @@ def _is_host_registered_engine_override(
     exporting_guided: bool,
 ) -> bool:
     raw_fn = getattr(callable_obj, "__func__", callable_obj)
-    entry = _HOST_REGISTERED_OVERRIDES.get(raw_fn)
+    try:
+        entry = _HOST_REGISTERED_OVERRIDES.get(raw_fn)
+    except TypeError:
+        return False
     if entry is None:
         return False
     eng_ref, owner_kind = entry

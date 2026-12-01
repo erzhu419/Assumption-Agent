@@ -1735,10 +1735,10 @@ class LearnedRevisionPolicy:
 
     @property
     def canonical_weights_sha256(self) -> str:
-        return self.weights_sha256
+        return self.compute_weights_sha256()
 
     def policy_digest(self) -> str:
-        return self.weights_sha256 or self.compute_weights_sha256()
+        return self.compute_weights_sha256()
 
     @property
     def schema_version(self) -> str:
@@ -2299,8 +2299,8 @@ class LearnedRevisionPolicy:
             "empirical_utility_over_cost_prior": deepcopy(self.empirical_utility_over_cost_prior),
             "train_snapshot_count": int(self.train_snapshot_count),
             "training_seed_tag": self.training_seed_tag,
-            "canonical_weights_sha256": self.weights_sha256,
-            "weights_sha256": self.weights_sha256,
+            "canonical_weights_sha256": self.compute_weights_sha256(),
+            "weights_sha256": self.compute_weights_sha256(),
             "hash_semantics_note": (
                 "canonical_weights_sha256 hashes 10-decimal rounded canonical JSON parameters; "
                 "use compute_file_bytes_sha256(path) for raw JSON file byte digest."
@@ -2334,8 +2334,7 @@ class LearnedRevisionPolicy:
     def save_json(self, path: str | Path) -> Path:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not self.weights_sha256:
-            self.weights_sha256 = self.compute_weights_sha256()
+        self.weights_sha256 = self.compute_weights_sha256()
         target.write_text(json.dumps(self.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
         return target
 

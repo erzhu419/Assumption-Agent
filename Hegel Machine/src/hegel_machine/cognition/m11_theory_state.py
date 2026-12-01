@@ -1871,6 +1871,62 @@ class GlobalTheoryState:
         if eff_domain is None and nd_target is not None and nd_target.domain not in {"*", "global", "abstract", "concept"}:
             eff_domain = nd_target.domain
 
+        # Global shared-scope integrity check (`P1-02`): a parameter declared `scope == "shared"` on `ConceptContract`
+        # is owned exclusively by `ConceptContract.parameter_values` and must NEVER be overridden in `domain_param_bindings`,
+        # `instance_param_bindings`, or with divergent per-node/per-branch `concept_param_bindings`.
+        seen_shared_vals: dict[tuple[str, str], tuple[float, str]] = {}
+        nodes_to_check: list[TheoryNode] = [
+            self.nodes[nid_k]
+            for nid_k in sorted(self.nodes.keys())
+            if self.nodes[nid_k].epistemic_status == "active" and self.nodes[nid_k].layer_role != "concept"
+        ]
+        if nd_target is not None and nd_target.layer_role != "concept" and all(n.node_id != nd_target.node_id for n in nodes_to_check):
+            nodes_to_check.append(nd_target)
+
+        for nd_chk in nodes_to_check:
+            for meta_key in ("domain_param_bindings", "instance_param_bindings", "concept_param_bindings"):
+                raw_m = nd_chk.metadata.get(meta_key)
+                if not isinstance(raw_m, dict):
+                    continue
+                for b_cid, b_map in raw_m.items():
+                    if not isinstance(b_map, dict):
+                        continue
+                    c_ref = reg.get(str(b_cid))
+                    if c_ref is None:
+                        continue
+                    for p_k, p_v in b_map.items():
+                        p_scope = c_ref.parameter_scopes.get(str(p_k), "shared")
+                        f_val = float(p_v)
+                        if p_scope == "shared":
+                            if meta_key in {"domain_param_bindings", "instance_param_bindings"}:
+                                raise ValueError(
+                                    f"Shared parameter {b_cid}.{p_k} cannot be bound in {meta_key} on {nd_chk.node_id!r}"
+                                )
+                            auth_val = c_ref.parameter_values.get(str(p_k))
+                            if auth_val is not None and abs(f_val - float(auth_val)) > 1e-12:
+                                raise ValueError(
+                                    f"Shared parameter {b_cid}.{p_k} cannot be overridden per-node on {nd_chk.node_id!r} "
+                                    f"({f_val} != shared {float(auth_val)})"
+                                )
+                            s_key = (str(b_cid), str(p_k))
+                            if s_key in seen_shared_vals:
+                                prev_s_val, prev_s_nid = seen_shared_vals[s_key]
+                                if abs(f_val - prev_s_val) > 1e-12:
+                                    raise ValueError(
+                                        f"Conflicting shared parameter binding for {b_cid}.{p_k}: "
+                                        f"{prev_s_nid}={prev_s_val} vs {nd_chk.node_id}={f_val}"
+                                    )
+                            else:
+                                seen_shared_vals[s_key] = (f_val, nd_chk.node_id)
+                        elif p_scope == "domain" and meta_key == "instance_param_bindings":
+                            raise ValueError(
+                                f"Domain-scoped parameter {b_cid}.{p_k} cannot be overridden in instance_param_bindings on {nd_chk.node_id!r}"
+                            )
+                        elif p_scope == "instance" and meta_key == "domain_param_bindings":
+                            raise ValueError(
+                                f"Instance-scoped parameter {b_cid}.{p_k} cannot be bound in domain_param_bindings on {nd_chk.node_id!r}"
+                            )
+
         if eff_domain is not None:
             seen_dom_vals: dict[tuple[str, str], tuple[float, str]] = {}
             for nid_cand in sorted(self.nodes.keys()):
@@ -1894,7 +1950,7 @@ class GlobalTheoryState:
                             p_scope = c_ref.parameter_scopes.get(str(p_k), "shared") if c_ref is not None else "domain"
                             if not is_explicit_dom and p_scope != "domain":
                                 continue
-                            if is_explicit_dom and c_ref is not None and p_scope not in {"domain", "shared"}:
+                            if is_explicit_dom and c_ref is not None and p_scope != "domain":
                                 raise ValueError(
                                     f"Parameter {b_cid}.{p_k} has scope {p_scope!r} and cannot be bound in domain_param_bindings"
                                 )
@@ -1933,7 +1989,12 @@ class GlobalTheoryState:
             if isinstance(raw_t_dom, dict):
                 for b_cid, b_map in raw_t_dom.items():
                     if isinstance(b_map, dict):
+                        c_ref = reg.get(str(b_cid))
                         for p_k, p_v in b_map.items():
+                            if c_ref is not None and c_ref.parameter_scopes.get(str(p_k), "shared") != "domain":
+                                raise ValueError(
+                                    f"Parameter {b_cid}.{p_k} cannot be bound in domain_param_bindings on {nd_target.node_id!r}"
+                                )
                             f_val = float(p_v)
                             if (
                                 str(b_cid) in domain_bindings
@@ -1951,9 +2012,9 @@ class GlobalTheoryState:
                     if isinstance(b_map, dict):
                         c_ref = reg.get(str(b_cid))
                         for p_k, p_v in b_map.items():
-                            if c_ref is not None and c_ref.parameter_scopes.get(str(p_k), "instance") == "domain":
+                            if c_ref is not None and c_ref.parameter_scopes.get(str(p_k), "instance") in {"domain", "shared"}:
                                 raise ValueError(
-                                    f"Domain-scoped parameter {b_cid}.{p_k} cannot be overridden in instance_param_bindings on {nd_target.node_id!r}"
+                                    f"Non-instance parameter {b_cid}.{p_k} cannot be overridden in instance_param_bindings on {nd_target.node_id!r}"
                                 )
                             f_val = float(p_v)
                             instance_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
@@ -1967,6 +2028,12 @@ class GlobalTheoryState:
                         for p_k, p_v in b_map.items():
                             f_val = float(p_v)
                             p_scope = c_ref.parameter_scopes.get(str(p_k), "shared") if c_ref is not None else "instance"
+                            if p_scope == "shared" and c_ref is not None:
+                                auth_val = c_ref.parameter_values.get(str(p_k))
+                                if auth_val is not None and abs(f_val - float(auth_val)) > 1e-12:
+                                    raise ValueError(
+                                        f"Shared parameter {b_cid}.{p_k} cannot be overridden per-node on {nd_target.node_id!r}"
+                                    )
                             if (
                                 p_scope == "domain"
                                 and str(b_cid) in domain_bindings
@@ -1977,6 +2044,14 @@ class GlobalTheoryState:
                                     f"Conflicting domain-scoped parameter binding for {b_cid}.{p_k} on {nd_target.node_id!r}"
                                 )
                             if p_scope == "instance":
+                                if (
+                                    str(b_cid) in instance_bindings
+                                    and str(p_k) in instance_bindings[str(b_cid)]
+                                    and abs(instance_bindings[str(b_cid)][str(p_k)] - f_val) > 1e-12
+                                ):
+                                    raise ValueError(
+                                        f"Conflicting instance parameter binding for {b_cid}.{p_k} on {nd_target.node_id!r}"
+                                    )
                                 instance_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
                             tgt_map[str(p_k)] = f_val
 
@@ -2229,21 +2304,29 @@ class GlobalTheoryState:
                 if stored.epistemic_status != "active":
                     self.wormholes[wid] = replace(wh, epistemic_status="revoked", version=wh.version + 1)
                 elif stored.version != wh.target_node_version and wh.epistemic_status == "validated":
-                    if stored.metadata.get("bound_wormhole_id") == wid:
-                        self.wormholes[wid] = replace(wh, target_node_version=stored.version)
-                    else:
-                        stale_pres = {
+                    has_receipt_contract = bool(
+                        wh.verification_receipt_ids
+                        or "guarantees_valid" in wh.preservation_contract
+                        or wh.preservation_contract.get("requires_verification_receipt", False)
+                        or "certification_mode" in wh.preservation_contract
+                        or stored.metadata.get("bound_wormhole_id") != wid
+                    )
+                    stale_pres = (
+                        {
                             **deepcopy(wh.preservation_contract),
                             "guarantees_valid": False,
                             "requires_verification_receipt": True,
                         }
-                        self.wormholes[wid] = replace(
-                            wh,
-                            epistemic_status="stale_requires_reverify",
-                            preservation_contract=stale_pres,
-                            verification_receipt_ids=[],
-                            version=wh.version + 1,
-                        )
+                        if has_receipt_contract
+                        else deepcopy(wh.preservation_contract)
+                    )
+                    self.wormholes[wid] = replace(
+                        wh,
+                        epistemic_status="stale_requires_reverify",
+                        preservation_contract=stale_pres,
+                        verification_receipt_ids=[],
+                        version=wh.version + 1,
+                    )
         self._cascade_wormhole_dependencies()
         if sync_forest:
             self._sync_node_to_forest(stored)
@@ -3208,8 +3291,8 @@ class GlobalTheoryState:
                 else:
                     n_bits += sum(_expression_description_bits(term) for term in nd.basis_terms)
                     n_bits += sum(1.0 + _numeric_description_bits(float(w)) for w in nd.weights)
-            node_charged_params: set[tuple[str, str]] = set()
-            for bind_key in ("domain_param_bindings", "instance_param_bindings", "concept_param_bindings"):
+            node_charged_params: dict[tuple[str, str], float] = {}
+            for bind_key in ("concept_param_bindings", "instance_param_bindings", "domain_param_bindings"):
                 c_param_binds = nd.metadata.get(bind_key)
                 if not isinstance(c_param_binds, dict):
                     continue
@@ -3221,8 +3304,7 @@ class GlobalTheoryState:
                         if not (isinstance(p_val, (int, float)) and not isinstance(p_val, bool) and math.isfinite(float(p_val))):
                             continue
                         pk_pair = (str(cid_b), str(p_k))
-                        if pk_pair in node_charged_params:
-                            continue
+                        f_pval = float(p_val)
                         p_scope = (
                             "domain"
                             if bind_key == "domain_param_bindings"
@@ -3232,15 +3314,22 @@ class GlobalTheoryState:
                                 else (c_def.parameter_scopes.get(str(p_k), "instance") if c_def is not None else "instance")
                             )
                         )
+                        if pk_pair in node_charged_params:
+                            if p_scope == "domain":
+                                dom_key = (nd.domain, str(cid_b), str(p_k))
+                                if dom_key not in charged_domain_params and abs(f_pval - node_charged_params[pk_pair]) > 1e-12:
+                                    charged_domain_params.add(dom_key)
+                                    n_bits += 1.0 + _numeric_description_bits(f_pval)
+                            continue
                         if p_scope == "domain":
                             dom_key = (nd.domain, str(cid_b), str(p_k))
-                            node_charged_params.add(pk_pair)
+                            node_charged_params[pk_pair] = f_pval
                             if dom_key in charged_domain_params:
                                 continue
                             charged_domain_params.add(dom_key)
                         else:
-                            node_charged_params.add(pk_pair)
-                        n_bits += 1.0 + _numeric_description_bits(float(p_val))
+                            node_charged_params[pk_pair] = f_pval
+                        n_bits += 1.0 + _numeric_description_bits(f_pval)
             total += n_bits
         return float(total)
 
@@ -3458,6 +3547,10 @@ class GlobalTheoryState:
             ]
         if node.metadata.get("concept_param_bindings"):
             extra_wh["concept_param_bindings"] = node.metadata["concept_param_bindings"]
+        if node.metadata.get("domain_param_bindings"):
+            extra_wh["domain_param_bindings"] = node.metadata["domain_param_bindings"]
+        if node.metadata.get("instance_param_bindings"):
+            extra_wh["instance_param_bindings"] = node.metadata["instance_param_bindings"]
         return canonical_json_hash(
             {
                 "domain": node.domain,
@@ -4246,11 +4339,17 @@ class GlobalTheoryState:
 
         for obs in combined_obs:
             was_present = obs.evidence_id in self.obligations
+            prev_obl = self.obligations.get(obs.evidence_id)
+            was_unchanged_present = bool(
+                prev_obl is not None
+                and prev_obl.observation_digest == obs.observation_digest()
+                and prev_obl.bound_guard_digest == self.domain_guard_digest(obs.domain)
+            )
             self.append_obligation(obs)
-            if not was_present or obs.evidence_id not in appended_ids:
+            if not was_present and obs.evidence_id not in appended_ids:
                 appended_ids.append(obs.evidence_id)
-            obl = self.explain_obligation(obs, update_ledger=True)
-            if not obl.is_currently_validated:
+            obl = self.obligations[obs.evidence_id] if was_unchanged_present else self.explain_obligation(obs, update_ledger=True)
+            if not was_unchanged_present and not obl.is_currently_validated:
                 contradicted_domains.add(obs.domain)
                 for nid in obl.explanation_path:
                     contradicted_nodes.add(nid)
@@ -4309,25 +4408,55 @@ class GlobalTheoryState:
 
         eff_cost_records: list[dict[str, Any]] = list(cost_records or ())
         if isinstance(actual_delta, dict) and actual_delta.get("cost_summary"):
-            eff_cost_records.append(deepcopy(actual_delta["cost_summary"]))
+            delta_cost = deepcopy(actual_delta["cost_summary"])
+            if isinstance(delta_cost, dict) and actual_delta.get("delta_id") and "delta_id" not in delta_cost:
+                delta_cost["delta_id"] = str(actual_delta["delta_id"])
+            eff_cost_records.append(delta_cost)
+
+        def _unwrap_receipt_details(ev: dict[str, Any]) -> Any:
+            raw_d = ev.get("details", {})
+            if isinstance(raw_d, dict) and set(raw_d.keys()) == {"details"}:
+                return raw_d["details"]
+            return raw_d
+
+        seen_failed_digests = {
+            canonical_json_hash(_unwrap_receipt_details(ev), length=64)
+            for ev in self.verification_receipts.events
+            if ev.get("kind") == "retained_failed_promotion"
+        }
+        seen_cost_digests = {
+            canonical_json_hash(_unwrap_receipt_details(ev), length=64)
+            for ev in self.verification_receipts.events
+            if ev.get("kind") == "retained_cost_record"
+        }
+        recorded_failed_n = 0
+        recorded_cost_n = 0
 
         for f_rec in failed_receipts or ():
             payload = deepcopy(f_rec) if isinstance(f_rec, dict) else {"record": str(f_rec)}
-            self.verification_receipts.record("retained_failed_promotion", details=payload)
+            f_dig = canonical_json_hash(payload, length=64)
+            if f_dig not in seen_failed_digests:
+                self.verification_receipts.record("retained_failed_promotion", details=payload)
+                seen_failed_digests.add(f_dig)
+                recorded_failed_n += 1
 
         for c_rec in eff_cost_records:
             payload = deepcopy(c_rec) if isinstance(c_rec, dict) else {"record": str(c_rec)}
-            self.verification_receipts.record("retained_cost_record", details=payload)
+            c_dig = canonical_json_hash(payload, length=64)
+            if c_dig not in seen_cost_digests:
+                self.verification_receipts.record("retained_cost_record", details=payload)
+                seen_cost_digests.add(c_dig)
+                recorded_cost_n += 1
 
-        if appended_ids or failed_receipts or eff_cost_records or merged_aq_updates:
+        if appended_ids or recorded_failed_n > 0 or recorded_cost_n > 0:
             self.revision_history.append(
                 {
                     "action": "RetainWithNewEvidence",
                     "appended_evidence_ids": appended_ids,
                     "active_query_keys_retained": sorted(merged_aq_updates.keys()),
                     "contradicted_domains": sorted(contradicted_domains),
-                    "failed_receipt_count": len(failed_receipts or ()),
-                    "cost_record_count": len(eff_cost_records),
+                    "failed_receipt_count": recorded_failed_n,
+                    "cost_record_count": recorded_cost_n,
                 }
             )
         return self
@@ -4943,6 +5072,8 @@ class GlobalTheoryState:
         for cid, c_obj in state.all_concept_contracts().items():
             state._concept_version_history[f"{cid}@v{c_obj.version}"] = c_obj.to_dict()
         for k_arch, v_arch in state.archived_concept_snapshots.items():
+            if isinstance(v_arch, dict):
+                ConceptContract.from_dict(v_arch)
             state._concept_version_history.setdefault(str(k_arch), deepcopy(v_arch))
         for evidence_id, saved in obligations.items():
             if "execution_status" not in saved and saved.get("epistemic_status") in {"explained", "reinterpreted"}:
@@ -5040,16 +5171,42 @@ class GlobalTheoryState:
             return val
 
         pol_dig: str | None = None
+        pol_live_state: Any = None
         if policy is not None:
-            if hasattr(policy, "policy_digest") and callable(policy.policy_digest):
+            if hasattr(policy, "compute_weights_sha256") and callable(policy.compute_weights_sha256):
+                pol_dig = str(policy.compute_weights_sha256())
+            elif hasattr(policy, "policy_digest") and callable(policy.policy_digest):
                 pol_dig = str(policy.policy_digest())
-            elif hasattr(policy, "to_dict") and callable(policy.to_dict):
-                pol_dig = canonical_json_hash(_sanitize_for_hash(policy.to_dict()), length=64)
+            if hasattr(policy, "to_dict") and callable(policy.to_dict):
+                raw_pol = policy.to_dict()
+                if isinstance(raw_pol, dict):
+                    pol_live_state = _sanitize_for_hash(
+                        {
+                            k: v
+                            for k, v in raw_pol.items()
+                            if k not in {"weights_sha256", "canonical_weights_sha256"}
+                        }
+                    )
+                else:
+                    pol_live_state = _sanitize_for_hash(raw_pol)
+                if pol_dig is None:
+                    pol_dig = canonical_json_hash(pol_live_state, length=64)
+            elif isinstance(policy, dict):
+                pol_live_state = _sanitize_for_hash(
+                    {
+                        k: v
+                        for k, v in policy.items()
+                        if k not in {"weights_sha256", "canonical_weights_sha256"}
+                    }
+                )
+                if pol_dig is None:
+                    pol_dig = canonical_json_hash(pol_live_state, length=64)
         payload = {
             "schema_version": "u3_full_checkpoint_digest_v1",
             "theory_full_state": _sanitize_for_hash(self.to_dict()),
             "concept_version_history": _sanitize_for_hash(self._concept_version_history),
             "policy_digest": pol_dig,
+            "policy_live_state": pol_live_state,
         }
         return canonical_json_hash(payload, length=64)
 
@@ -5102,20 +5259,33 @@ def collect_public_evidence_delta(
         k: max(0, int(after_counts.get(k, 0)) - int(before_counts.get(k, 0)))
         for k in sorted(set(before_counts.keys()) | set(after_counts.keys()))
     }
+    cost_summary = {
+        "delta_evidence_ids": list(new_eids),
+        "receipt_delta_counts": delta_counts,
+        "active_query_attempts_delta": max(
+            0, after_theory.active_query_attempts_used() - before_theory.active_query_attempts_used()
+        ),
+        "active_query_rows_delta": max(
+            0, after_theory.active_query_rows_used() - before_theory.active_query_rows_used()
+        ),
+    }
+    delta_id = canonical_json_hash(
+        {
+            "before_receipt_count": int(ev_before_n),
+            "after_receipt_count": int(len(ev_after)),
+            "new_evidence_ids": list(new_eids),
+            "new_active_query_keys": sorted(new_aq_ledger.keys()),
+            "cost_summary": cost_summary,
+        },
+        length=64,
+    )
     return {
+        "delta_id": delta_id,
         "new_observations": new_obs,
         "new_evidence_ids": new_eids,
         "new_active_query_ledger": new_aq_ledger,
         "new_verification_events_count": len(new_events),
-        "cost_summary": {
-            "receipt_delta_counts": delta_counts,
-            "active_query_attempts_delta": max(
-                0, after_theory.active_query_attempts_used() - before_theory.active_query_attempts_used()
-            ),
-            "active_query_rows_delta": max(
-                0, after_theory.active_query_rows_used() - before_theory.active_query_rows_used()
-            ),
-        },
+        "cost_summary": cost_summary,
     }
 
 

@@ -96,6 +96,7 @@ from hegel_machine.cognition.m11_live_llm_bridge import (  # noqa: E402
     _matches_output_schema,
     _normalize_raw_patch_dict,
     build_patch_output_json_schema,
+    normalize_raw_patch_portfolio,
 )
 from hegel_machine.cognition.m11_os_isolation import BwrapCodexIsolationWrapper  # noqa: E402
 from hegel_machine.cognition.m11_theory_state import GlobalTheoryState  # noqa: E402
@@ -1443,23 +1444,19 @@ def _u2_cost_ledger(receipts: Any) -> dict[str, Any]:
     base = cost_policy.aggregate_call_usages(
         (
             {
-                "call_uuid": r["call_uuid"],
-                "prompt_tokens": r["prompt_tokens"],
-                "cached_tokens": r["cached_tokens"],
-                "completion_tokens": r["completion_tokens"],
-                "wall_ms": r["wall_ms"],
+                "call_uuid": r.get("call_uuid", ""),
+                "prompt_tokens": r.get("prompt_tokens", 0),
+                "cached_tokens": r.get("cached_tokens", 0),
+                "completion_tokens": r.get("completion_tokens", 0),
+                "wall_ms": r.get("wall_ms", 0.0),
                 "usage_unknown_attempt_count": r.get("usage_unknown_attempt_count", 0),
+                "usage_known": bool(r.get("usage_known", True)),
             }
             for r in rows
         ),
         deduplicate_uuid=True,
     )
-    tenths = sum(
-        10 * (int(r["prompt_tokens"]) - int(r["cached_tokens"]))
-        + int(r["cached_tokens"])
-        + 40 * int(r["completion_tokens"])
-        for r in rows
-    )
+    tenths = int(base["scope1_v2_known_tenths"])
     return {
         **base,
         "scope1_v2_known_tenths": tenths,
@@ -1666,9 +1663,18 @@ def make_u2_public_only_mock_response_fn(allow_concept_invention: bool) -> Any:
 class U2EpisodeJournal:
     """Durable per-episode call & raw-event journal preserving Call-UUID & Scope-1 v2 conservation."""
 
-    def __init__(self, out_dir: Path, key: str) -> None:
+    def __init__(
+        self,
+        out_dir: Path,
+        key: str,
+        *,
+        max_patches: int = U2_MAX_PATCHES,
+        generation_context: bool = False,
+    ) -> None:
         self.calls = out_dir / "checkpoints" / key
         self.raw = out_dir / "raw_events" / key
+        self.max_patches = int(max_patches)
+        self.generation_context = bool(generation_context)
         self.calls.mkdir(parents=True, exist_ok=True)
         self.raw.mkdir(parents=True, exist_ok=True)
 
@@ -1739,8 +1745,11 @@ class U2EpisodeJournal:
         status = "interrupted"
         proposed_patches: list[dict[str, Any]] = []
         raw_patches: list[Any] = []
+        rejected_count = 0
         rationale = ""
-        if raw and raw["usage_known"] and not (
+        if raw is not None and not raw.get("usage_known"):
+            status = "unknown_usage"
+        elif raw and raw["usage_known"] and not (
             raw["transport_error"] or raw["timed_out"] or raw["returncode"] or raw["response_read_error"]
         ):
             if intent["mode"] == "mock":
@@ -1751,21 +1760,27 @@ class U2EpisodeJournal:
                     resp = json.loads(raw["response"])
                 except ValueError:
                     resp = None
+                schema_kwargs: dict[str, Any] = {"allow_concept_invention": allow_concept_invention}
+                if self.generation_context:
+                    schema_kwargs["generation_context"] = True
                 schema = build_patch_output_json_schema(
                     allowed_operations,
-                    allow_concept_invention=allow_concept_invention,
+                    **schema_kwargs,
                 )
                 if _matches_output_schema(resp, schema):
                     raw_patches, rationale = resp["patches"], resp["scientific_rationale"]
                     status = "ok"
-            for patch in raw_patches[:U2_MAX_PATCHES]:
-                try:
-                    proposed_patches.append(
-                        asdict(_normalize_raw_patch_dict(patch, intent["base_theory_sha256"], intent["domain"]))
-                    )
-                except (KeyError, TypeError, ValueError):
-                    continue
-        attempts[-1]["status"] = status
+            if status == "ok":
+                valid_patches, rejections = normalize_raw_patch_portfolio(
+                    list(raw_patches),
+                    max_patches=self.max_patches,
+                    base_theory_sha256=str(intent["base_theory_sha256"]),
+                    default_domain=str(intent["domain"]),
+                )
+                proposed_patches = [asdict(p) for p in valid_patches]
+                rejected_count = len(rejections)
+        if attempts:
+            attempts[-1]["status"] = status
         call_uuid = next((a["call_uuid"] for a in attempts if "call_uuid" in a), intent["intent_uuid"])
         for a in attempts:
             a.setdefault("call_uuid", call_uuid)
@@ -1789,13 +1804,15 @@ class U2EpisodeJournal:
             proposed_patches=tuple(proposed_patches),
             raw_patches_returned=len(raw_patches),
             valid_patches_parsed=len(proposed_patches),
-            rejected_patches_count=min(len(raw_patches), U2_MAX_PATCHES) - len(proposed_patches),
+            rejected_patches_count=rejected_count,
             scientific_rationale=rationale,
             request_sha256=next((a["request_sha256"] for a in reversed(attempts) if "request_sha256" in a), ""),
             bwrap_kernel_isolated=any(a["bwrap_kernel_isolated"] for a in attempts),
             error_message="" if status == "ok" else "Recovered interrupted U2 bridge call",
         )
         return rec.to_dict()
+
+    _recover_in_flight_call = _recover_call
 
 
 class U2JournaledProposer(IsolatedGPTTheoryProposer):

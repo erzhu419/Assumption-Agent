@@ -621,6 +621,119 @@ def _validate_concept_body_ast(
     return called_concepts
 
 
+def _concept_body_has_free_multiplicative_scale_ast(
+    body_ir: str,
+    *,
+    in_roles: tuple[str, ...],
+    p_names: tuple[str, ...],
+    p_vals: dict[str, float],
+    p_constraints: dict[str, tuple[float | None, float | None]],
+    declared_dep_concepts: set[str],
+) -> bool:
+    """Verify via safe AST probing that `body_ir` has a genuine free multiplicative output scale parameter (`P1-02`)."""
+    if not p_names:
+        return False
+    try:
+        tree = ast.parse(body_ir.strip(), mode="eval")
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+
+    probe_pts = np.asarray([0.37, 1.13, 2.41], dtype=float)
+    base_env: dict[str, Any] = {
+        in_r: probe_pts + 0.19 * float(idx)
+        for idx, in_r in enumerate(in_roles)
+    }
+
+    def _eval_node(node: ast.AST, env: dict[str, Any]) -> np.ndarray | float:
+        if isinstance(node, ast.Expression):
+            return _eval_node(node.body, env)
+        if isinstance(node, ast.Constant):
+            return float(node.value)
+        if isinstance(node, ast.Name):
+            return env[node.id]
+        if isinstance(node, ast.UnaryOp):
+            operand = _eval_node(node.operand, env)
+            return +operand if isinstance(node.op, ast.UAdd) else -operand
+        if isinstance(node, ast.BinOp):
+            left = _eval_node(node.left, env)
+            right = _eval_node(node.right, env)
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, ast.Div):
+                eps = 1e-12
+                r_arr = np.asarray(right, dtype=float)
+                safe_den = np.where(np.abs(r_arr) < eps, np.where(r_arr < 0.0, -eps, eps), r_arr)
+                return left / safe_den
+            if isinstance(node.op, ast.Pow):
+                with np.errstate(all="ignore"):
+                    return np.power(left, right)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            fn = node.func.id
+            args = [_eval_node(a, env) for a in node.args]
+            if fn == "abs":
+                return np.abs(args[0])
+            if fn == "sqrt":
+                return np.sqrt(np.maximum(args[0], 0.0))
+            if fn == "log1p":
+                return np.log1p(np.maximum(args[0], -1.0 + 1e-12))
+            if fn == "exp":
+                return np.exp(np.clip(args[0], -60.0, 60.0))
+            if fn == "tanh":
+                return np.tanh(args[0])
+            if fn == "sin":
+                return np.sin(args[0])
+            if fn == "cos":
+                return np.cos(args[0])
+            if fn == "maximum":
+                return np.maximum(args[0], args[1])
+            if fn == "minimum":
+                return np.minimum(args[0], args[1])
+            if fn in declared_dep_concepts:
+                acc: np.ndarray | float = 0.61
+                for j_idx, arg_v in enumerate(args):
+                    acc = acc + (float(j_idx) + 1.17) * np.tanh(0.43 * np.asarray(arg_v, dtype=float) + 0.29)
+                return acc
+        raise ValueError(f"Unsupported AST construct in scale probe for {body_ir!r}")
+
+    mid_params: dict[str, float] = {}
+    bounds_num: dict[str, tuple[float, float]] = {}
+    for pn in p_names:
+        lo_raw, hi_raw = p_constraints.get(pn, (None, None))
+        lo_p = -100.0 if lo_raw is None else float(lo_raw)
+        hi_p = 100.0 if hi_raw is None else float(hi_raw)
+        bounds_num[pn] = (lo_p, hi_p)
+        seed = float(p_vals[pn]) if pn in p_vals and abs(float(p_vals[pn])) >= 1e-4 else 0.5 * (lo_p + hi_p)
+        if abs(seed) < 1e-4:
+            seed = min(hi_p, max(lo_p, 0.73))
+        mid_params[pn] = seed
+
+    for pn in p_names:
+        lo_p, hi_p = bounds_num[pn]
+        if hi_p <= lo_p + 1e-9:
+            continue
+        try:
+            with np.errstate(all="ignore"):
+                y0 = np.asarray(np.broadcast_to(_eval_node(tree, {**base_env, **mid_params, pn: 0.0}), probe_pts.shape), dtype=float)
+                y1 = np.asarray(np.broadcast_to(_eval_node(tree, {**base_env, **mid_params, pn: 1.0}), probe_pts.shape), dtype=float)
+                y2 = np.asarray(np.broadcast_to(_eval_node(tree, {**base_env, **mid_params, pn: 2.0}), probe_pts.shape), dtype=float)
+        except (ArithmeticError, KeyError, TypeError, ValueError):
+            continue
+        scale_y1 = float(np.max(np.abs(y1))) if np.all(np.isfinite(y1)) else 0.0
+        if (
+            np.all(np.isfinite(y0))
+            and np.all(np.isfinite(y2))
+            and scale_y1 > 1e-6
+            and float(np.max(np.abs(y0))) <= 1e-9 * max(1.0, scale_y1)
+            and float(np.max(np.abs(y2 - 2.0 * y1))) <= 1e-7 * max(1.0, scale_y1)
+        ):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class ConceptContract:
     """First-class falsifiable, versioned concept contract in `ConceptView(H_t)` (`U2.0`)."""
@@ -764,6 +877,18 @@ class ConceptContract:
                     if not _is_finite_number(gv) or abs(float(gv)) < 1e-12:
                         raise ValueError(f"Invalid reference_gauge.{g_key}={gv!r} on {cid!r}")
                     norm_gauge[g_key] = float(gv)
+            if not _concept_body_has_free_multiplicative_scale_ast(
+                self.body_ir.strip(),
+                in_roles=in_roles,
+                p_names=p_names,
+                p_vals=p_vals,
+                p_constraints=p_constraints,
+                declared_dep_concepts=set(dep_versions.keys()),
+            ):
+                raise ValueError(
+                    f"ConceptContract {cid!r} declares non-empty reference_gauge on body_ir {self.body_ir!r} "
+                    "without a free multiplicative scale parameter"
+                )
 
         if isinstance(self.introduced_generation, bool) or not isinstance(self.introduced_generation, int) or self.introduced_generation < 0:
             raise ValueError(f"ConceptContract introduced_generation must be int >= 0, got {self.introduced_generation!r}")
@@ -1029,7 +1154,8 @@ class TheoryPatch:
         if self.concept_spec is not None:
             if not isinstance(self.concept_spec, dict):
                 raise ValueError("TheoryPatch concept_spec must be a dict or None")
-            norm_concept_spec = ConceptContract.from_dict(self.concept_spec).to_dict()
+            # External `TheoryPatch` cannot author `reference_gauge`; strip untrusted gauge before contract parse (`P1-02`).
+            norm_concept_spec = ConceptContract.from_dict({**self.concept_spec, "reference_gauge": {}}).to_dict()
         elif self.operation == "InventOperator":
             raise ValueError("InventOperator TheoryPatch requires a non-empty concept_spec")
 
@@ -1231,7 +1357,7 @@ class TheoryNode:
             if isinstance(sh_y, (int, float)) and abs(float(sh_y)) > 1e-9:
                 bits += _numeric_description_bits(float(sh_y))
         seen_param_keys: set[tuple[str, str]] = set()
-        for b_key in ("domain_param_bindings", "instance_param_bindings", "concept_param_bindings"):
+        for b_key in ("concept_param_bindings", "instance_param_bindings", "domain_param_bindings"):
             c_bindings = self.metadata.get(b_key)
             if isinstance(c_bindings, dict):
                 for cid_k, cid_map in c_bindings.items():
