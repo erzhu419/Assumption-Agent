@@ -2497,6 +2497,43 @@ class PolicyGuidedRevisionEngine:
         self._pending_step_decisions.append(rec)
         self._pending_step_decision = self._pending_step_decisions[0]
 
+    @property
+    def u3_subfamilies_active(self) -> bool:
+        return bool(self.learned_policy is not None and self.learned_policy.u3_coevolution_enabled)
+
+    def select_post_disagreement_action(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult,
+        *,
+        normalized_disagreement: float,
+        remaining_queries: int,
+        candidate_evals: int,
+    ) -> dict[str, Any]:
+        pending = self._pending_step_decision
+        assert pending is not None and pending["evidence_id"] == obs.evidence_id
+        remaining_evals = max(0, self.max_candidate_evals_per_step - candidate_evals)
+        unsearched = pending.get("unsearched_structural_families", ())
+        # Satisfied/noise-only shortcuts finish their eligible structural work during collection.
+        eligible = set(pending["eligible_actions"]).difference(EXPLORE_STRUCTURE_FAMILIES)
+        eligible.update(unsearched)
+        if "Unify" in pending["eligible_actions"] and theory.active_concept_index():
+            eligible.add("Unify")  # Already accepted concepts remain a verification/reuse option.
+        eligible.add("AcquireObservation")
+        return self.select_next_epistemic_action(
+            theory, obs, diagnosis, blanket,
+            eligible_families=eligible,
+            remaining_budgets={
+                **pending["budget_before"],
+                "remaining_active_queries": remaining_queries,
+                "remaining_candidate_evals": remaining_evals,
+                "remaining_structural_proposals": min(remaining_evals, len(unsearched)),
+            },
+            estimated_normalized_disagreement=normalized_disagreement,
+        )
+
     def export_replay_config(
         self,
         *,
@@ -2858,9 +2895,7 @@ class PolicyGuidedRevisionEngine:
             t_f0 = time.process_time()
             eligible_fams = eligible_revision_families(self.engine, theory, obs, diagnosis, initial_rmse)
             eligible_set = set(eligible_fams)
-            u3_subfamilies_active = bool(
-                self.learned_policy is not None and self.learned_policy.u3_coevolution_enabled
-            )
+            u3_subfamilies_active = self.u3_subfamilies_active
             if u3_subfamilies_active and getattr(self.engine, "concept_evolution_enabled", False):
                 if "InventOperator" in self.engine.allowed_actions or "Generalize" in eligible_set:
                     eligible_set.add("InventOperator")
@@ -2893,6 +2928,13 @@ class PolicyGuidedRevisionEngine:
                 if has_oracle_now
                 else 0
             )
+            unsearched_structural = eligible_set.intersection(EXPLORE_STRUCTURE_FAMILIES)
+            search_budgets = {
+                "remaining_active_queries": rem_q_now,
+                "remaining_structural_proposals": min(len(unsearched_structural), self.max_candidate_evals_per_step),
+                "remaining_candidate_evals": self.max_candidate_evals_per_step,
+                "guided_family_budget": self.guided_family_budget,
+            }
 
             proposals.extend(self.engine._propose_reuse_or_nochange(theory, obs, diagnosis, initial_rmse))
             if not self.selective_stop_loss and "Collapse" in eligible_set:
@@ -2917,11 +2959,7 @@ class PolicyGuidedRevisionEngine:
                         ),
                         "eligible_actions": sorted(eligible_set | {"Reuse"}),
                         "selected_meta_action": "VerifyOrReuse",
-                        "budget_before": {
-                            "remaining_active_queries": rem_q_now,
-                            "remaining_candidate_evals": self.max_candidate_evals_per_step,
-                            "guided_family_budget": self.guided_family_budget,
-                        },
+                        "budget_before": search_budgets,
                     })
                 if self.selective_stop_loss and "Collapse" in eligible_set:
                     proposals.extend(self.engine._propose_collapse(theory, obs, initial_rmse))
@@ -2968,11 +3006,7 @@ class PolicyGuidedRevisionEngine:
                         ),
                         "eligible_actions": sorted(eligible_set | {"NoChange"}),
                         "selected_meta_action": "VerifyOrReuse",
-                        "budget_before": {
-                            "remaining_active_queries": rem_q_now,
-                            "remaining_candidate_evals": self.max_candidate_evals_per_step,
-                            "guided_family_budget": self.guided_family_budget,
-                        },
+                        "budget_before": search_budgets,
                     })
                 self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
                 return proposals
@@ -2997,12 +3031,7 @@ class PolicyGuidedRevisionEngine:
                     diagnosis,
                     pre_blanket,
                     eligible_families=eligible_set,
-                    remaining_budgets={
-                        "remaining_active_queries": rem_q_now,
-                        "remaining_structural_proposals": 1,
-                        "remaining_candidate_evals": self.max_candidate_evals_per_step,
-                        "guided_family_budget": self.guided_family_budget,
-                    },
+                    remaining_budgets=search_budgets,
                 )
                 selected_meta_action = str(meta_dec["selected_meta_action"])
                 online_u3_features = list(meta_dec["executed_feature_vector"])
@@ -3049,6 +3078,7 @@ class PolicyGuidedRevisionEngine:
                     hard_eval_cap_hit = True
                     break
 
+                unsearched_structural.discard(fam)
                 t_gen0 = time.process_time()
                 fam_props = generate_proposals_for_family(
                     self.engine,
@@ -3259,6 +3289,8 @@ class PolicyGuidedRevisionEngine:
             else:
                 proposals.extend(ext_raw)
 
+            if emit_u3_decision:
+                self._pending_step_decisions[-1]["unsearched_structural_families"] = sorted(unsearched_structural)
             unvisited_struct = (
                 sorted(({"Generalize", "Unify"} & eligible_set) - set(visited_families))
                 if (u24_guard_active and hard_eval_cap_hit)

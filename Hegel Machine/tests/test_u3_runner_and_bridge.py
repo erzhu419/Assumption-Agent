@@ -542,13 +542,14 @@ def test_u322c_live_429_resilience_timeout_stagger_and_account_striping(
     proposer = u3.U3JournaledProposer(ctx, "timeout_probe")
     assert proposer.timeout_seconds == protocol["timeout_seconds"] == u3.U3_TIMEOUT_SECONDS == 1200.0
     assert "timeout_seconds" in u3.SCIENTIFIC_MANIFEST_KEYS
-    operational = dict(workers=3, worker_stagger_sec=0.25, codex_accounts=["acct_c"])
+    operational = dict(workers=3, worker_stagger_sec=0.25, codex_accounts=["acct_c"], max_workers_per_account=3)
     assert set(operational).isdisjoint(u3.SCIENTIFIC_MANIFEST_KEYS)
     digest = u3._manifest_scientific_digest(protocol)
     assert u3._manifest_scientific_digest({**protocol, **operational}) == digest
     assert u3._manifest_scientific_digest({**protocol, "timeout_seconds": 600.0}) != digest
     events.clear()
-    u3.main([*cli, "--resume", "--workers", "3", "--worker-stagger-sec", "0.25", "--codex-accounts", "acct_c"])
+    u3.main([*cli, "--resume", "--workers", "3", "--worker-stagger-sec", "0.25", "--codex-accounts", "acct_c",
+             "--max-workers-per-account", "3"])
     assert events == ["acct_c", 0.25, "acct_c", 0.25, "acct_c", "acct_c"]
     for invalid in ("", ",acct_a", "acct_a,  ,acct_b", "acct_b,"):
         with pytest.raises(ValueError):
@@ -594,32 +595,102 @@ def test_u322c_live_429_resilience_timeout_stagger_and_account_striping(
         assert key not in os.environ
 
 
+@pytest.mark.parametrize("diagnostic", [False, True], ids=["main", "diagnostic"])
+def test_account_cap_assigns_skewed_jobs_to_free_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, diagnostic: bool,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Event, Lock
+
+    cli = ["--mode", "live_32cli"]
+    assert u3.parse_args(cli).max_workers_per_account == 0
+    assert u3.parse_args([*cli, "--codex-accounts", "slow,fast"]).max_workers_per_account == 8
+    assert u3.parse_args([*cli, "--codex-accounts", "single", "--max-workers-per-account", "0"]).max_workers_per_account == 0
+    with pytest.raises(ValueError, match="positive with multiple accounts"):
+        u3.parse_args([*cli, "--codex-accounts", "slow,fast", "--max-workers-per-account", "0"])
+    with pytest.raises(ValueError, match="--max-workers-per-account"):
+        u3.parse_args([*cli, "--max-workers-per-account", "-1"])
+
+    active = {"slow": 0, "fast": 0}
+    peak = active.copy()
+    lock, first_wave, last_job = Lock(), Barrier(4), Event()
+    count = 10
+
+    def run(job: tuple) -> dict[str, Any]:
+        idx, account = job[1], job[-1]
+        with lock:
+            active[account] += 1
+            peak[account] = max(peak[account], active[account])
+        try:
+            if idx < 4:
+                first_wave.wait(timeout=10)
+            if idx == count - 1:
+                last_job.set()
+            if account == "slow":
+                assert last_job.wait(timeout=10)
+            return {"index": idx, "account": account}
+        finally:
+            with lock:
+                active[account] -= 1
+
+    def executor(max_workers: int, **kwargs: Any) -> ThreadPoolExecutor:
+        return ThreadPoolExecutor(max_workers=max_workers)
+
+    monkeypatch.setattr(u3, "_CLI_POOL_EXECUTOR", executor)
+    protocol = {"transport_mode": "live"}
+    if diagnostic:
+        monkeypatch.setattr(u3, "_cli_diagnostic_job", run)
+        jobs = [("confirmation", i, protocol, str(tmp_path), 1) for i in range(count)]
+        pool = u3._run_u3_diagnostics_pool
+    else:
+        monkeypatch.setattr(u3, "_cli_job", run)
+        jobs = [("confirmation", i, u3.U3_ARMS[0], protocol, str(tmp_path), 1) for i in range(count)]
+        pool = u3._run_u3_dynamic_cli_pool
+    rows = pool(jobs, workers=6, codex_accounts=("slow", "fast", "slow"), max_workers_per_account=2,
+                worker_stagger_sec=0)
+    assert peak == {"slow": 2, "fast": 2}
+    assert [row["index"] for row in rows] == list(range(count))
+    assert [row["account"] for row in rows] == ["slow", "fast", "slow", "fast", *(["fast"] * (count - 4))]
+
+
 def test_u321c_p1_03_source_code_digest_covers_u2_cost_policy_and_os_isolation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """R9-P1-05 extends the U3.2.1c resume check to every scientific dependency."""
     source = tmp_path / "source"
+    cognition = (_REPO_ROOT / "src/hegel_machine/cognition").rglob("*.py")
+    expected = {p.relative_to(_REPO_ROOT).as_posix() for p in cognition}
+    expected.update({
+        "scripts/run_u1_unified_kernel_validation.py",
+        "scripts/run_u2_wormhole_concept_validation.py",
+        "scripts/run_u2_4_retrospective_dialectics.py",
+        "scripts/run_u3_recursive_coevolution.py",
+    })
+    assert expected <= set(u3.CORE_SOURCE_FILES)
     for rel in u3.CORE_SOURCE_FILES:
+        assert (_REPO_ROOT / rel).is_file()
         dest = source / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(_REPO_ROOT / rel, dest)
+        dest.write_text("# baseline\n", encoding="utf-8")
     monkeypatch.setattr(u3, "_REPO_ROOT", source)
     out = tmp_path / "run"
     options = dict(suite="zero_token", transport="mock", model="test", reasoning_effort="high", workers=8)
-    protocol = u3.build_protocol_manifest(u3.build_suite("zero_token", 1, generations=1), **options)
+    specs = u3.build_suite("zero_token", 1, generations=1)
+    monkeypatch.setattr(u3, "build_suite", lambda *args, **kwargs: specs)
+    protocol = u3.build_protocol_manifest(specs, **options)
     u3.write_json_checkpoint(out / "checkpoints" / "protocol.json", protocol)
-    for rel in (
-        "scripts/run_u2_wormhole_concept_validation.py",
-        "src/hegel_machine/cognition/cost_policy.py",
-        "src/hegel_machine/cognition/m11_os_isolation.py",
-    ):
+    evidence = source / "docs/evidence/new_result.json"
+    evidence.parent.mkdir(parents=True)
+    evidence.write_text("{}\n", encoding="utf-8")
+    assert u3.source_code_digest() == protocol["source_code_digest"]
+    for rel in u3.CORE_SOURCE_FILES:
         path = source / rel
         original = path.read_bytes()
         path.write_bytes(original + b"\n# source drift\n")
-        assert u3.source_code_digest() != protocol["source_code_digest"]
         with pytest.raises(u3.U3ProtocolError, match="mismatch.*source_code_digest"):
             u3.run_cli_suite(out_dir=out, n_lineages=1, generations=1, resume=True, **options)
         path.write_bytes(original)
-        assert u3.source_code_digest() == protocol["source_code_digest"]
+    assert u3.source_code_digest() == protocol["source_code_digest"]
 
 
 def test_u321c_p1_11_sealed_ancestor_dir_child_output_rejected(tmp_path: Path) -> None:
@@ -655,7 +726,37 @@ def test_factorial_inference_estimand() -> None:
     assert fi["primary_inference_valid"] is True and fi["missing_lineages"] == []
     assert fi["primary_interaction"]["per_lineage"] == [0.3, 0.2]
     assert fi["primary_interaction"]["mean"] == pytest.approx(0.25)
+    primary = fi["primary_interaction"]
+    assert primary["primary_decision_outcome"] == "positive_interaction"
+    assert primary["mcid_005_supported"] is True
+    assert primary["secondary_sensitivity_tests"] == ["exact_sign_test", "exact_wilcoxon_signed_rank"]
+    assert "paired_bootstrap_95pct_ci" in u3._primary_decision_markdown(primary)
     assert fi["secondary"]["11_minus_00"]["per_lineage"] == [0.8, 0.4]
+    assert "primary_decision_rule" not in fi["secondary"]["11_minus_00"]
+
+
+def test_r9_p1_04_exact_signed_rank_and_formal_ci_decision() -> None:
+    rank = u3.exact_wilcoxon_signed_rank([*range(1, 25), *range(-25, -49, -1)])
+    assert (rank["method"], rank["n_nonzero"]) == ("exact_dp", 48)
+    assert rank["p_value"] == pytest.approx(0.00264003, abs=1e-8)
+    assert rank["p_value_two_sided"] == 0.00264003
+    assert u3.exact_wilcoxon_signed_rank([0, 1, -1, 2])["p_value"] == 0.75
+    assert u3.exact_wilcoxon_signed_rank([0])["p_value"] == 1.0
+    tied = u3.exact_wilcoxon_signed_rank([1] * 64)
+    assert tied["method"] == "exact_dp" and tied["p_value"] == 2 / (1 << 64)
+    assert u3.exact_wilcoxon_signed_rank([1] * 65)["method"] == "normal_erfc_approx"
+
+    for deltas, outcome, mcid in (
+        ([0.05], "positive_interaction", True),
+        ([0.0499999], "positive_interaction", False),
+        ([-0.0000001], "negative_interaction", False),
+        ([-1, 1], "inconclusive_direction", False),
+        ([0], "inconclusive_direction", False),
+    ):
+        paired = u3._paired(deltas)
+        assert paired["primary_decision_rule"] == "paired_bootstrap_95pct_ci"
+        assert paired["primary_decision_outcome"] == outcome
+        assert paired["mcid_005_supported"] is mcid
 
 
 def test_p1_09_explicit_lineage_indices_and_incomplete_block_never_silently_dropped() -> None:
@@ -691,6 +792,8 @@ def test_p1_09_explicit_lineage_indices_and_incomplete_block_never_silently_drop
         assert fi["n_expected_lineages"] == 6 and fi["n_complete_lineages"] == 5
         assert fi["primary_interaction"]["mean"] is None
         assert fi["primary_interaction"]["status"] == "invalid_incomplete_blocks"
+        assert fi["primary_interaction"]["primary_decision_outcome"] is None
+        assert "primary_decision_outcome" not in fi["complete_case_diagnostic_only"]["primary_interaction"]
         assert fi["complete_case_diagnostic_only"]["primary_interaction"]["mean"] == pytest.approx(0.077589, abs=1e-6)
 
 
@@ -756,6 +859,61 @@ def test_p1_03_explore_manifest_binding_and_restorable_checkpoint_swap_rejection
 # ============================================================================
 # 3. Track-A-dependent Runner Contracts (`P0-01`, `P0-03`, `P1-05..08`)
 # ============================================================================
+
+
+@_needs_track_a
+def test_r9_p1_01_calibration_instantiates_only_accepted_concepts(monkeypatch: pytest.MonkeyPatch) -> None:
+    x = np.linspace(0.4, 6.0, 12)
+    obs = WorldObservation(
+        evidence_id="new-target", domain="target", feature_names=("x",), x_rows=tuple((float(v),) for v in x),
+        y_values=tuple(2.5 * x / (1.0 + 0.4 * x)), step_index=0, tolerance=0.03,
+    )
+    task = u3.PanelTask("transfer", "reuse", obs.domain, (obs,), ())
+    policy = u3.TrackA.initial_policy()
+    frozen = u3.TrackA.new_state("control", 0)
+    evolved = frozen.clone(purpose="isolated_branch")
+    evolved.register_concept_node(ConceptContract(
+        concept_id="accepted", version=2, input_roles=("__a0",), output_role="y",
+        body_ir="__a0 / (1.0 + p0 * __a0)", parameter_names=("p0",), parameter_values={"p0": 0.4},
+        parameter_constraints={"p0": (0.01, 1.0)}, epistemic_status="active", scope_tier="global",
+        source_evidence_ids=("source-observation",),
+    ))
+
+    engine_cls = u3.DialecticalRevisionEngine
+    for evolution in (False, True):
+        default = engine_cls(concept_evolution_enabled=evolution)
+        explicit = engine_cls(concept_evolution_enabled=evolution, concept_instantiation_enabled=evolution)
+        split = engine_cls(concept_evolution_enabled=evolution, concept_instantiation_enabled=not evolution)
+        assert default.export_replay_config() == explicit.export_replay_config()
+        assert split.export_replay_config()["concept_instantiation_enabled"] is not evolution
+        wrapped = PolicyGuidedRevisionEngine(split, mode="learned", learned_policy=policy).export_replay_config()
+        assert wrapped["config_supported_for_exact_replay"]
+        assert wrapped["extra_config"]["concept_instantiation_enabled"] is not evolution
+
+    def forbid_invention(*args, **kwargs):
+        pytest.fail("Concept invention or relifting entered during calibration")
+
+    monkeypatch.setattr(engine_cls, "_propose_concept_lift", forbid_invention)
+    monkeypatch.setattr(engine_cls, "_propose_retrospective_relifting", forbid_invention)
+    real_step = PolicyGuidedRevisionEngine.hegel_step
+
+    def check_clone(wrapper, theory, observation):
+        assert wrapper.engine.concept_instantiation_enabled and not wrapper.engine.concept_evolution_enabled
+        assert wrapper.engine.external_proposer is None and "InventOperator" not in wrapper.engine.allowed_actions
+        assert wrapper.engine.resolved_concept_proposal_mode == "open_dialectical"
+        before = {cid: c.to_dict() for cid, c in theory.all_concept_contracts().items()}
+        report = real_step(wrapper, theory, observation)
+        assert {cid: c.to_dict() for cid, c in theory.all_concept_contracts().items()} == before
+        assert bool(theory.wormholes) == bool(before)
+        return report
+
+    monkeypatch.setattr(PolicyGuidedRevisionEngine, "hegel_step", check_clone)
+    for parent in (frozen, evolved):
+        before = parent.full_checkpoint_digest(policy)
+        result = u3.decision_calibration_utility(parent, policy, [task], calibration_oracle=None, strict_engine_errors=True)
+        assert result["status"] == "ok" and parent.full_checkpoint_digest(policy) == before
+        if parent is evolved:
+            assert result["chosen_actions"] == ["Unify"]
 
 
 @_needs_track_a
@@ -840,6 +998,14 @@ def test_arm_write_permission_isolation_and_p0_01_non_rollback_evidence(monkeypa
     assert all(u3.TrackA.policy_digest(pi) == pi0 for _, pi in (*s00["states"], *s10["states"]))
     assert all(not g["H"]["promoted"] for g in (*s00["gates"], *s01["gates"]))
     assert all(not g["pi"]["promoted"] for g in (*s00["gates"], *s10["gates"]))
+    for generation in s01["gates"]:
+        gate = generation["pi"]
+        for side in ("candidate", "incumbent"):
+            costs = list(gate[f"per_task_{side}"]["costs"].values())
+            assert gate[f"queries_attempted_{side}"] == sum(t["query_attempts"] for t in costs)
+            assert gate[f"queries_failed_{side}"] == gate[f"queries_attempted_{side}"] - gate[f"queries_{side}"]
+            assert gate[f"query_rows_requested_{side}"] == sum(t["query_rows_requested"] for t in costs)
+            assert gate[f"cost_{side}"] == sum(t["explain"] + t["candidate_eval"] + t["query_rows_requested"] for t in costs)
 
     # `P0-01` rejected-`H` active-query retention (`u3dev_02/11` `obs_07` counterexample):
     # Inject an active-query observation + ledger entry during explore and force `H` promotion to reject.
@@ -1592,7 +1758,11 @@ def test_u321b_p0_05_execution_error_never_masked_or_promoted_or_inferred(monkey
                 "verification_cost": 2,
                 "candidate_eval_cost": 2,
                 "queries_issued": 0,
+                "queries_attempted": 0,
+                "queries_failed": 0,
+                "query_rows_requested": 0,
                 "decision_cost": 4 if not is_inc else 20,
+                "per_task_decisions": {},
                 "selected_meta_actions": [],
                 "chosen_actions": [],
                 "scientific_abstention_count": 0,

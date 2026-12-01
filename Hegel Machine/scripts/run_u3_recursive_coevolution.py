@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import argparse
 import ast
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
@@ -156,16 +156,10 @@ SEALED_EVIDENCE_EXACT_DIRS: tuple[str, ...] = (
     "u3_2_1_zero_token_closure_and_sensitivity_20261201",
 )
 CORE_SOURCE_FILES: tuple[str, ...] = (
-    "src/hegel_machine/cognition/m11_contracts.py",
-    "src/hegel_machine/cognition/m11_theory_state.py",
-    "src/hegel_machine/cognition/m11_revision_blanket.py",
-    "src/hegel_machine/cognition/m11_dialectical_engine.py",
-    "src/hegel_machine/cognition/m12_replay_kernel.py",
-    "src/hegel_machine/cognition/m12_revision_policy.py",
-    "src/hegel_machine/cognition/m11_live_llm_bridge.py",
-    "src/hegel_machine/cognition/m11_os_isolation.py",
-    "src/hegel_machine/cognition/cost_policy.py",
+    *(p.relative_to(_REPO_ROOT).as_posix() for p in sorted((_REPO_ROOT / "src/hegel_machine/cognition").rglob("*.py"))),
+    "scripts/run_u1_unified_kernel_validation.py",
     "scripts/run_u2_wormhole_concept_validation.py",
+    "scripts/run_u2_4_retrospective_dialectics.py",
     "scripts/run_u3_recursive_coevolution.py",
 )
 
@@ -214,6 +208,7 @@ class TrackA:
     REQUIRED_POLICY_FUNCS: tuple[str, ...] = ("update_policy_from_generation_trajectories",)
     REQUIRED_ENGINE_KWARGS: tuple[str, ...] = (
         *r24.U24_TRACK_A_ENGINE_KWARGS,
+        "concept_instantiation_enabled",
         "max_active_queries_per_step",
         "max_active_queries_per_generation",
         "max_active_queries_per_lineage",
@@ -1031,6 +1026,7 @@ def make_engine(
     active_query_ledger_baseline_ids: tuple[str, ...] | frozenset[str] = (),
     active_query_points_per_call: int | None = None,
     concept_evolution_enabled: bool = True,
+    concept_instantiation_enabled: bool | None = None,
     budget_vector: dict[str, Any] | None = None,
 ) -> PolicyGuidedRevisionEngine:
     bv = resolve_budget_vector(budget_vector)
@@ -1051,6 +1047,7 @@ def make_engine(
         concept_proposal_mode=concept_proposal_mode,
         public_noise_scale_ratio=r24.U24_PUBLIC_NOISE_SCALE_RATIO,
         concept_evolution_enabled=bool(concept_evolution_enabled),
+        concept_instantiation_enabled=concept_instantiation_enabled,
         concept_refutation_cascade_enabled=True,
         retrospective_relifting_enabled=bool(concept_evolution_enabled),
     )
@@ -1258,9 +1255,9 @@ def decision_calibration_utility(
 ) -> dict[str, Any]:
     """Evaluate `pi` on disjoint `promotion_pi` tasks WITH active-query oracle + bounded structural search (`P1-05`, `P0-05`).
 
-    Deliberately disables external paid LLM proposals (`external_proposer=None`, `concept_evolution_enabled=False`) so
-    policy calibration is strictly 0-token and measures active-query + bounded-search + verification allocation trade-offs
-    on write-isolated clones (`purpose="isolated_evaluation"` + `clone_policy`), asserting `full_checkpoint_digest` invariance.
+    Both policies can instantiate accepted concepts during bounded search. Calibration disables concept evolution
+    and external proposals and charges every reserved oracle row, including failed requests. Each task runs on an
+    isolated clone, with the parent theory and policy checked by `full_checkpoint_digest`.
     """
     bv = resolve_budget_vector(budget_vector)
     q_per_task = int(bv.get("promotion_pi_max_active_queries", 1))
@@ -1269,6 +1266,7 @@ def decision_calibration_utility(
 
     losses: list[float] = []
     task_costs: dict[str, dict[str, int]] = {}
+    task_decisions: dict[str, list[dict[str, Any]]] = {}
     per_task: dict[str, float] = {}
     task_classifications: dict[str, str] = {}
     selected_meta_actions: list[str] = []
@@ -1276,7 +1274,6 @@ def decision_calibration_utility(
     calibration_errors: list[dict[str, Any]] = []
     explain_cost = 0
     cand_eval_cost = 0
-    queries_issued = 0
     scientific_abstention_count = 0
     engine_error_count = 0
 
@@ -1287,12 +1284,14 @@ def decision_calibration_utility(
             before_exp = _receipt_count(th, "explain_obligation")
             before_cand = _receipt_count(th, "candidate_eval")
             prior_query_ids = set(th.active_query_ledger)
+            task_decisions[t.task_id] = []
             eng = make_engine(
                 pol,
                 oracle=calibration_oracle,
                 external_proposer=None,
                 concept_proposal_mode="open_dialectical",
                 concept_evolution_enabled=False,
+                concept_instantiation_enabled=True,
                 active_query_ledger_baseline_ids=frozenset(th.active_query_ledger),
                 max_active_queries=q_per_task,
                 max_active_queries_per_step=min(1, q_per_task),
@@ -1306,10 +1305,14 @@ def decision_calibration_utility(
                 try:
                     rep = eng.hegel_step(th, o)
                     chosen_actions.append(str(rep.chosen_action))
-                    q_step = int(getattr(rep, "active_queries_issued", 0) or 0)
-                    queries_issued += q_step
                     dts = getattr(rep, "decision_transitions", None) or ()
-                    selected_meta_actions.extend(str(dt.get("selected_meta_action", "")) for dt in dts if isinstance(dt, dict))
+                    for dt in dts:
+                        if isinstance(dt, dict):
+                            selected_meta_actions.append(str(dt.get("selected_meta_action", "")))
+                            task_decisions[t.task_id].append({key: dt.get(key) for key in (
+                                "decision_id", "decision_phase", "presearch_intent", "post_disagreement_meta_action",
+                                "normalized_pre_disagreement", "query_authorized", "query_attempted", "query_rejection_reason",
+                            )})
                 except (AssertionError, U3ProtocolError, KeyboardInterrupt, SystemExit):
                     raise
                 except Exception as exc:  # noqa: BLE001
@@ -1368,7 +1371,10 @@ def decision_calibration_utility(
             )
 
     y = 1.0 - (float(np.mean(losses)) / 10.0 if losses else 1.0)
-    decision_cost = int(explain_cost + cand_eval_cost + pts_per_q * queries_issued)
+    queries_attempted = sum(tc["query_attempts"] for tc in task_costs.values())
+    queries_succeeded = sum(tc["query_successes"] for tc in task_costs.values())
+    query_rows_requested = sum(tc["query_rows_requested"] for tc in task_costs.values())
+    decision_cost = int(explain_cost + cand_eval_cost + query_rows_requested)
     return {
         "status": "engine_contract_error" if engine_error_count > 0 else "ok",
         "calibration_scope": "zero_token_active_query_bounded_search_and_verification_only",
@@ -1378,9 +1384,13 @@ def decision_calibration_utility(
         "task_classifications": task_classifications,
         "verification_cost": int(explain_cost),
         "candidate_eval_cost": int(cand_eval_cost),
-        "queries_issued": int(queries_issued),
+        "queries_attempted": queries_attempted,
+        "queries_issued": queries_succeeded,
+        "queries_failed": queries_attempted - queries_succeeded,
+        "query_rows_requested": query_rows_requested,
         "decision_cost": decision_cost,
         "per_task_costs": task_costs,
+        "per_task_decisions": task_decisions,
         "selected_meta_actions": selected_meta_actions,
         "chosen_actions": chosen_actions,
         "scientific_abstention_count": int(scientific_abstention_count),
@@ -1472,7 +1482,9 @@ def _step_record(
         }
     )
     acquired_eids = [str(x) for x in (dt0.get("acquired_evidence_ids") or ())]
-    query_selected = dt0.get("policy_selected_meta_action", dt0.get("selected_meta_action")) == "AcquireObservation"
+    query_selected = dt0.get(
+        "post_disagreement_meta_action", dt0.get("policy_selected_meta_action", dt0.get("selected_meta_action"))
+    ) == "AcquireObservation"
     queries_used = int(getattr(rep, "queries_used", 0) or 0)
     queries_attempted = int((dt0.get("actual_action_cost") or {}).get(
         "active_query_attempts", max(queries_used, len(query_attempts))
@@ -2021,6 +2033,12 @@ def run_arm_stream(spec: LineageSpec, arm: str, ctx: StreamContext | None = None
                 "verification_cost_incumbent": p_i["verification_cost"],
                 "queries_candidate": p_c["queries_issued"],
                 "queries_incumbent": p_i["queries_issued"],
+                "queries_attempted_candidate": p_c["queries_attempted"],
+                "queries_attempted_incumbent": p_i["queries_attempted"],
+                "queries_failed_candidate": p_c["queries_failed"],
+                "queries_failed_incumbent": p_i["queries_failed"],
+                "query_rows_requested_candidate": p_c["query_rows_requested"],
+                "query_rows_requested_incumbent": p_i["query_rows_requested"],
                 "promotion_reason": (
                     "utility_gain" if promote_pi and p_c["utility"] - p_i["utility"] > PROMOTION_DELTA
                     else "equivalent_utility_lower_cost" if promote_pi else "rejected"
@@ -2028,10 +2046,12 @@ def run_arm_stream(spec: LineageSpec, arm: str, ctx: StreamContext | None = None
                 "per_task_candidate": {
                     "loss": p_c["per_task_loss"], "classification": p_c["task_classifications"],
                     "costs": p_c.get("per_task_costs", {}),
+                    "decisions": p_c["per_task_decisions"],
                 },
                 "per_task_incumbent": {
                     "loss": p_i["per_task_loss"], "classification": p_i["task_classifications"],
                     "costs": p_i.get("per_task_costs", {}),
+                    "decisions": p_i["per_task_decisions"],
                 },
                 "candidate_digest": TrackA.policy_digest(pi_cand)[:16],
                 "candidate_engine_errors": p_c["engine_error_count"],
@@ -2915,17 +2935,36 @@ def _run_matched_interventions_on_stream(
 # ============================================================================
 
 
-def _paired(deltas: list[float]) -> dict[str, Any]:
-    return {
+def _paired(deltas: list[float], *, primary_interaction: bool = True) -> dict[str, Any]:
+    bootstrap = paired_bootstrap_ci(deltas, full_precision_ci=primary_interaction) if deltas else None
+    result = {
         "n_lineages": len(deltas),
         "mean": round(float(np.mean(deltas)), 6) if deltas else None,
-        "bootstrap": paired_bootstrap_ci(deltas) if deltas else None,
+        "bootstrap": bootstrap,
         "sign_test": exact_sign_test_two_sided(deltas) if deltas else None,
         "wilcoxon": exact_wilcoxon_signed_rank(deltas) if deltas else None,
     }
+    if primary_interaction:
+        outcome = None
+        if bootstrap is not None:
+            if bootstrap["ci95_low"] > 0:
+                outcome = "positive_interaction"
+            elif bootstrap["ci95_high"] < 0:
+                outcome = "negative_interaction"
+            else:
+                outcome = "inconclusive_direction"
+        result.update(
+            primary_decision_rule="paired_bootstrap_95pct_ci",
+            primary_decision_outcome=outcome,
+            mcid_005_supported=bootstrap is not None and bootstrap["ci95_low"] >= 0.05,
+            secondary_sensitivity_tests=["exact_sign_test", "exact_wilcoxon_signed_rank"],
+        )
+    return result
 
 
-def _compute_complete_block_contrasts(y: dict[str, dict[str, float]], lids: list[str]) -> dict[str, Any]:
+def _compute_complete_block_contrasts(
+    y: dict[str, dict[str, float]], lids: list[str], *, formal_primary: bool = True,
+) -> dict[str, Any]:
     def col(a: str) -> list[float]:
         return [float(y[lid][a]) for lid in lids]
 
@@ -2943,9 +2982,11 @@ def _compute_complete_block_contrasts(y: dict[str, dict[str, float]], lids: list
         "primary_interaction": {
             "estimand": "mean_l (Y11 - Y10 - Y01 + Y00) at S_G",
             "per_lineage": [round(v, 6) for v in inter],
-            **_paired(inter),
+            **_paired(inter, primary_interaction=formal_primary),
         },
-        "secondary": {k: {"per_lineage": [round(v, 6) for v in d], **_paired(d)} for k, d in sec.items()},
+        "secondary": {
+            k: {"per_lineage": [round(v, 6) for v in d], **_paired(d, primary_interaction=False)} for k, d in sec.items()
+        },
     }
 
 
@@ -3034,7 +3075,7 @@ def factorial_inference(
         }
 
     # Incomplete or terminal-error blocks present: refuse to emit a filtered complete-case mean as primary inference!
-    diag_complete = _compute_complete_block_contrasts(y, complete_lineages) if complete_lineages else None
+    diag_complete = _compute_complete_block_contrasts(y, complete_lineages, formal_primary=False) if complete_lineages else None
     low_inter: list[float] = []
     high_inter: list[float] = []
     for lid in expected:
@@ -3069,12 +3110,9 @@ def factorial_inference(
             "primary_inference_valid": False,
             "n_expected_lineages": len(expected),
             "n_complete_lineages": len(complete_lineages),
+            **_paired([]),
             "n_lineages": len(expected),
             "per_lineage": None,
-            "mean": None,
-            "bootstrap": None,
-            "sign_test": None,
-            "wilcoxon": None,
             "worst_case_missing_bounds": {
                 "mean_lower_bound": round(float(np.mean(low_inter)), 6) if low_inter else None,
                 "mean_upper_bound": round(float(np.mean(high_inter)), 6) if high_inter else None,
@@ -3103,8 +3141,8 @@ def balanced_arm_schedule(lineage_ids: list[str], arms: tuple[str, ...] = U3_ARM
 def source_code_digest() -> str:
     h = hashlib.sha256()
     for rel in CORE_SOURCE_FILES:
-        h.update(rel.encode())
-        h.update((_REPO_ROOT / rel).read_bytes())
+        h.update(rel.encode("utf-8") + b"\0")
+        h.update(hashlib.sha256((_REPO_ROOT / rel).read_bytes()).digest())
     return h.hexdigest()
 
 
@@ -3393,6 +3431,28 @@ def _zero_token_dispatch(job: tuple[Any, ...]) -> dict[str, Any]:
     raise ValueError(kind)
 
 
+def _primary_decision_markdown(interaction: dict[str, Any]) -> str:
+    sign = interaction["sign_test"] or {}
+    rank = interaction["wilcoxon"] or {}
+    if "primary_decision_rule" not in interaction:
+        return (
+            f"- The archived summary reports two-sided sign p `{sign.get('p_value_two_sided')}` "
+            f"and Wilcoxon p `{rank.get('p_value_two_sided')}`."
+        )
+    sensitivity = ", ".join(f"`{name}`" for name in interaction["secondary_sensitivity_tests"])
+    if interaction["primary_decision_outcome"] is None:
+        return (
+            f"- Incomplete data preclude a primary decision under `{interaction['primary_decision_rule']}` "
+            f"and assessment of the 0.05 MCID.\n- Planned secondary sensitivity tests are {sensitivity}."
+        )
+    return (
+        f"- Primary decision rule `{interaction['primary_decision_rule']}` gives "
+        f"`{interaction['primary_decision_outcome']}` (MCID 0.05 supported = `{interaction['mcid_005_supported']}`).\n"
+        f"- Secondary sensitivity tests {sensitivity} give two-sided p-values "
+        f"`{sign.get('p_value_two_sided')}` and `{rank.get('p_value')}` (Wilcoxon method `{rank.get('method')}`)."
+    )
+
+
 def render_zero_token_markdown(summary: dict[str, Any]) -> str:
     fi = summary["factorial"]
     pi_ = fi["primary_interaction"]
@@ -3415,8 +3475,9 @@ def render_zero_token_markdown(summary: dict[str, Any]) -> str:
     lines += [
         "",
         f"## Primary estimand: interaction `I = Y11 - Y10 - Y01 + Y00` = **`{pi_['mean']}`** "
-        f"(95% CI `[{bs.get('ci95_low')}, {bs.get('ci95_high')}]`, sign p `{(pi_['sign_test'] or {}).get('p_value_two_sided')}`, "
-        f"Wilcoxon p `{(pi_['wilcoxon'] or {}).get('p_value_two_sided')}`, N = `{pi_['n_lineages']}`)",
+        f"(95% CI `[{bs.get('ci95_low')}, {bs.get('ci95_high')}]`, N = `{pi_['n_lineages']}`)",
+        "",
+        _primary_decision_markdown(pi_),
         "",
         "## Secondary contrasts",
         "",
@@ -4043,36 +4104,62 @@ def _worker_stagger_seconds(seconds: float | None, *, live: bool) -> float:
     return max(0.0, seconds)
 
 
+def _account_worker_limit(limit: int | None, accounts: tuple[str, ...] | None) -> int:
+    if limit is None:
+        return 8 if accounts else 0
+    if limit < 0:
+        raise ValueError("--max-workers-per-account must be non-negative")
+    if limit == 0 and len(set(accounts or ())) > 1:
+        raise ValueError("--max-workers-per-account must be positive with multiple accounts")
+    return limit
+
+
 def _run_u3_cli_jobs(
     jobs: list[_StreamJob] | list[_DiagnosticJob],
     run_job: Callable[..., dict[str, Any]],
     workers: int,
     worker_stagger_sec: float | None,
     codex_accounts: list[str] | tuple[str, ...] | None,
+    max_workers_per_account: int | None = None,
 ) -> list[dict[str, Any]]:
     accounts = _parse_codex_accounts(codex_accounts)
+    account_limit = _account_worker_limit(max_workers_per_account, accounts)
     if not jobs:
         return []
+    active_counts = dict.fromkeys(accounts or (None,), 0)
     pool_size = max(1, min(int(workers), len(jobs)))
-
-    def scheduled_jobs() -> Iterator[tuple]:
-        for submit_pos, job in enumerate(jobs):
-            # Both job formats end in (protocol, output directory, generations).
-            stagger = _worker_stagger_seconds(worker_stagger_sec, live=job[-3]["transport_mode"] == "live")
-            if 0 < submit_pos < pool_size and stagger > 0:
-                time.sleep(stagger)
-            yield (*job, accounts[submit_pos % len(accounts)]) if accounts else job
-
+    if account_limit:
+        pool_size = min(pool_size, account_limit * len(active_counts))
     if pool_size == 1:
-        return [run_job(job) for job in scheduled_jobs()]
+        return [run_job((*job, accounts[pos % len(accounts)]) if accounts else job) for pos, job in enumerate(jobs)]
     shutdown_prediction_workers()
     results: list[dict[str, Any] | None] = [None] * len(jobs)
     with _CLI_POOL_EXECUTOR(
         max_workers=pool_size, mp_context=get_context("fork"), initializer=r24._u24_init_io_worker,
     ) as ex:
-        fut_map = {ex.submit(run_job, job): pos for pos, job in enumerate(scheduled_jobs())}
-        for fut in as_completed(fut_map):
-            results[fut_map[fut]] = fut.result()
+        pending = {}
+        next_pos = 0
+        while next_pos < len(jobs) or pending:
+            while next_pos < len(jobs) and len(pending) < pool_size:
+                job = jobs[next_pos]
+                if 0 < next_pos < pool_size:
+                    stagger = _worker_stagger_seconds(worker_stagger_sec, live=job[-3]["transport_mode"] == "live")
+                    if stagger > 0:
+                        time.sleep(stagger)
+                # The bounded pool guarantees the least busy account has a free slot.
+                # Reinsertion rotates ties, including when jobs complete simultaneously.
+                account = min(active_counts, key=active_counts.__getitem__)
+                active_counts[account] = active_counts.pop(account) + 1
+                future = ex.submit(run_job, (*job, account) if account is not None else job)
+                pending[future] = (next_pos, account)
+                next_pos += 1
+            finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in finished:
+                pos, account = pending.pop(future)
+                try:
+                    results[pos] = future.result()
+                finally:
+                    active_counts[account] -= 1
     return [r for r in results if r is not None]
 
 
@@ -4081,6 +4168,7 @@ def _run_u3_dynamic_cli_pool(
     workers: int,
     worker_stagger_sec: float | None = None,
     codex_accounts: list[str] | tuple[str, ...] | None = None,
+    max_workers_per_account: int | None = None,
 ) -> list[dict[str, Any]]:
     """Run up to `workers` (32) true concurrent CLI streams with dynamic work-stealing (NO 16-core cap)."""
     results: list[dict[str, Any] | None] = [None] * len(jobs)
@@ -4099,7 +4187,9 @@ def _run_u3_dynamic_cli_pool(
         pending_indices.append(pos)
         pending_jobs.append(job)
 
-    pending_results = _run_u3_cli_jobs(pending_jobs, _cli_job, workers, worker_stagger_sec, codex_accounts)
+    pending_results = _run_u3_cli_jobs(
+        pending_jobs, _cli_job, workers, worker_stagger_sec, codex_accounts, max_workers_per_account,
+    )
     for pos, row in zip(pending_indices, pending_results):
         results[pos] = row
 
@@ -4111,8 +4201,11 @@ def _run_u3_diagnostics_pool(
     workers: int,
     worker_stagger_sec: float | None = None,
     codex_accounts: list[str] | tuple[str, ...] | None = None,
+    max_workers_per_account: int | None = None,
 ) -> list[dict[str, Any]]:
-    return _run_u3_cli_jobs(diag_jobs, _cli_diagnostic_job, workers, worker_stagger_sec, codex_accounts)
+    return _run_u3_cli_jobs(
+        diag_jobs, _cli_diagnostic_job, workers, worker_stagger_sec, codex_accounts, max_workers_per_account,
+    )
 
 
 def render_cli_markdown(summary: dict[str, Any]) -> str:
@@ -4145,6 +4238,8 @@ def render_cli_markdown(summary: dict[str, Any]) -> str:
         f"## Primary Interaction `I = Y11 - Y10 - Y01 + Y00` = **`{pi_['mean']}`** "
         f"(status = `{pi_.get('status')}`, 95% CI `[{bs.get('ci95_low')}, {bs.get('ci95_high')}]`, N = `{pi_['n_lineages']}`, missing = `{fi['missing_lineages']}`)",
         "",
+        _primary_decision_markdown(pi_),
+        "",
     ]
     if summary.get("diagnostics") is not None:
         dc = summary["diagnostics_cost"]["total"]
@@ -4174,9 +4269,11 @@ def run_cli_suite(
     budget_vector: dict[str, Any] | None = None,
     worker_stagger_sec: float | None = None,
     codex_accounts: list[str] | tuple[str, ...] | None = None,
+    max_workers_per_account: int | None = None,
 ) -> dict[str, Any]:
     TrackA.require()
     accounts = _parse_codex_accounts(codex_accounts)
+    account_limit = _account_worker_limit(max_workers_per_account, accounts)
     stagger = _worker_stagger_seconds(worker_stagger_sec, live=transport == "live")
     out_dir = Path(out_dir).resolve()
     read_only = _cli_resume_is_read_only(out_dir, resume)
@@ -4209,7 +4306,10 @@ def run_cli_suite(
     all_suite_specs = build_suite(suite, generations=generations)
     idx = {s.lineage_id: i for i, s in enumerate(all_suite_specs)}
     jobs = [(suite, idx[lid], arm, protocol, str(out_dir), generations) for lid, arm in balanced_arm_schedule(expected_lids)]
-    rows = _run_u3_dynamic_cli_pool(jobs, max(1, int(workers)), worker_stagger_sec=stagger, codex_accounts=accounts)
+    rows = _run_u3_dynamic_cli_pool(
+        jobs, max(1, int(workers)), worker_stagger_sec=stagger, codex_accounts=accounts,
+        max_workers_per_account=account_limit,
+    )
 
     bv = resolve_budget_vector(protocol)
     max_patches_cfg = int(bv["max_patches"])
@@ -4257,6 +4357,7 @@ def run_cli_suite(
         diag_jobs = [(suite, idx[s.lineage_id], protocol, str(out_dir), generations) for s in subset_specs]
         diag_rows = _run_u3_diagnostics_pool(
             diag_jobs, max(1, int(workers)), worker_stagger_sec=stagger, codex_accounts=accounts,
+            max_workers_per_account=account_limit,
         )
         diagnostics_summary = {r["lineage_id"]: r for r in diag_rows}
         for s in subset_specs:
@@ -4715,7 +4816,9 @@ def render_u32_sensitivity_markdown(sens: dict[str, Any]) -> str:
         f"- **Generated (UTC)**: `{sens['generated_at_utc']}`; **Paid LLM calls**: `0`",
         f"- **Source Pilot Bundle (Read-Only)**: `{sens['sealed_pilot_dir']}` (`{sens['sealed_manifest_files_verified']}` files verified BEFORE and AFTER)",
         f"- **Sealed Primary Interaction**: `{sf['primary_interaction']['mean']}` (95% CI `[{(sf['primary_interaction']['bootstrap'] or {}).get('ci95_low')}, {(sf['primary_interaction']['bootstrap'] or {}).get('ci95_high')}]`)",
+        _primary_decision_markdown(sf["primary_interaction"]),
         f"- **Post-Fix Symmetric 4-Arm Holdout Re-Scoring Interaction**: **`{pf['primary_interaction']['mean']}`** (95% CI `[{(pf['primary_interaction']['bootstrap'] or {}).get('ci95_low')}, {(pf['primary_interaction']['bootstrap'] or {}).get('ci95_high')}]`)",
+        _primary_decision_markdown(pf["primary_interaction"]),
         "",
         "## Lineage-by-Lineage Sealed vs Post-Fix Symmetric Holdout `Y` (`S_4`)",
         "",
@@ -4861,7 +4964,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--generations", type=int, default=None)
     ap.add_argument("--workers", type=int, default=32)
     ap.add_argument("--worker-stagger-sec", type=float, help="Seconds between initial live worker launches (default: 1.5).")
-    ap.add_argument("--codex-accounts", help="Comma-separated Codex router account aliases, assigned in submission order.")
+    ap.add_argument("--codex-accounts", help="Comma-separated Codex router aliases sharing the pending jobs.")
+    ap.add_argument("--max-workers-per-account", type=int,
+                    help="Concurrent workers per account (default 8 with aliases; 0 is uncapped for one/default account).")
     ap.add_argument("--output-dir", type=Path, default=None)
     ap.add_argument("--sealed-pilot-dir", type=Path, default=SEALED_U3_2_PILOT_DIR)
     ap.add_argument("--skip-zero-token-in-sensitivity", action="store_true")
@@ -4873,6 +4978,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args = ap.parse_args(argv)
     args.worker_stagger_sec = _worker_stagger_seconds(args.worker_stagger_sec, live=args.mode == "live_32cli")
     args.codex_accounts = _parse_codex_accounts(args.codex_accounts)
+    args.max_workers_per_account = _account_worker_limit(args.max_workers_per_account, args.codex_accounts)
     return args
 
 
@@ -4949,6 +5055,7 @@ def main(argv: list[str] | None = None) -> None:
             workers=max(1, args.workers),
             worker_stagger_sec=args.worker_stagger_sec,
             codex_accounts=args.codex_accounts,
+            max_workers_per_account=args.max_workers_per_account,
             model=args.model,
             reasoning_effort=args.reasoning_effort,
             resume=bool(args.resume),

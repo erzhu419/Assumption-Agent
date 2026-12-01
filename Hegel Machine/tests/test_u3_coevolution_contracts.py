@@ -2421,6 +2421,35 @@ def u322_query_case(monkeypatch: pytest.MonkeyPatch):
     return u3, spec, eager, selective
 
 
+def test_r9_p1_03_failed_calibration_query_breaks_cost_tie(u322_query_case) -> None:
+    u3, spec, eager, selective = u322_query_case
+    theory = u3.TrackA.new_state(spec.lineage_id, 1)
+    requested = []
+
+    def short_oracle(domain, features, rows, is_interventional, intervened_var):
+        requested.append(len(rows))
+        return []
+
+    attempted, abstained = [
+        u3.decision_calibration_utility(
+            theory, policy, spec.promotion_pi[1], calibration_oracle=short_oracle, strict_engine_errors=True,
+        )
+        for policy in (eager, selective)
+    ]
+    assert requested == [3]
+    assert attempted["utility"] == abstained["utility"]
+    for result in (attempted, abstained):
+        decisions = [d for task in result["per_task_decisions"].values() for d in task]
+        assert sum(d["query_attempted"] for d in decisions) == result["queries_attempted"]
+        for d in decisions:
+            if d["query_attempted"]:
+                assert d["query_authorized"] and d["post_disagreement_meta_action"] == "AcquireObservation"
+    assert [attempted[k] for k in ("queries_attempted", "queries_issued", "queries_failed", "query_rows_requested")] == [1, 0, 1, 3]
+    assert [abstained[k] for k in ("queries_attempted", "queries_issued", "queries_failed", "query_rows_requested")] == [0, 0, 0, 0]
+    assert attempted["verification_cost"] + attempted["candidate_eval_cost"] == abstained["decision_cost"] == 25
+    assert attempted["decision_cost"] == 28
+
+
 def test_u322_p1_15_promotion_pi_isolated_from_prior_failed_explore_query_and_uses_remaining_budget(
     u322_query_case, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2487,6 +2516,71 @@ def test_u322_p1_15_promotion_pi_isolated_from_prior_failed_explore_query_and_us
     engine._propose_local_refit(theory, obs, [])
     engine._propose_local_expressions(theory, obs, diagnosis)
     assert budget_checks == [(obs.evidence_id, 1), (obs.evidence_id, 1)]
+
+
+def test_u33_post_disagreement_policy_authorizes_oracle_before_reservation(u322_query_case, monkeypatch):
+    u3, spec, eager, selective = u322_query_case
+    obs = spec.explore[0][0]
+    measurements = []
+    candidates = []
+    for policy, final_choice, exhaust, reason in (
+        (eager, "AcquireObservation", False, None),
+        (eager, "VerifyOrReuse", False, "policy_declined_post_disagreement"),
+        (eager, "ExploreStructure", False, "policy_declined_post_disagreement"),
+        (selective, "AcquireObservation", False, "below_learned_threshold"),
+        (eager, "AcquireObservation", True, "budget_exhausted"),
+    ):
+        theory = u3.TrackA.new_state(spec.lineage_id, 0)
+        oracle_calls = []
+
+        def oracle(*args):
+            oracle_calls.append(args)
+            assert len(theory.active_query_ledger) == 1
+            assert next(iter(theory.active_query_ledger.values()))["status"] == "reserved"
+            return spec.oracle(*args)
+
+        wrapper = u3.make_engine(
+            policy, oracle=oracle, external_proposer=None,
+            concept_proposal_mode="deterministic_grammar", max_active_queries=1,
+        )
+        select = wrapper.select_next_epistemic_action
+        decisions = []
+
+        def choose(*args, **kwargs):
+            decision = select(*args, **kwargs)
+            measured = kwargs.get("estimated_normalized_disagreement")
+            decisions.append((measured, dict(kwargs["remaining_budgets"])))
+            return {**decision, "selected_meta_action": "VerifyOrReuse" if measured is None else final_choice}
+
+        monkeypatch.setattr(wrapper, "select_next_epistemic_action", choose)
+        compare = wrapper.engine._maybe_disambiguate_tied_candidates
+
+        def compare_fixed(state, observation, passing, **kwargs):
+            candidates.append([wrapper.engine._proposal_structure(p) for p in passing])
+            if exhaust:
+                # Exhaust the allowance after identical candidate searches, before final authorization.
+                wrapper.engine.max_active_queries = 0
+            return compare(state, observation, passing, **kwargs)
+
+        monkeypatch.setattr(wrapper.engine, "_maybe_disambiguate_tied_candidates", compare_fixed)
+        report = wrapper.hegel_step(theory, obs)
+        pre = report.decision_transitions[0]
+        [(real_disagreement, final_budget)] = [d for d in decisions if d[0] is not None]
+        measurements.append(real_disagreement)
+        assert real_disagreement > 0
+        assert pre["normalized_pre_disagreement"] == pytest.approx(real_disagreement, abs=1e-6)
+        assert pre["presearch_intent"] == pre["policy_selected_meta_action"] == "VerifyOrReuse"
+        assert pre["post_disagreement_meta_action"] == final_choice
+        assert pre["query_authorized"] is pre["query_attempted"] is (reason is None)
+        assert pre["query_rejection_reason"] == reason
+        assert len(oracle_calls) == len(theory.active_query_ledger) == int(reason is None)
+        assert report.active_queries_issued == int(reason is None)
+        assert decisions[0][1]["remaining_structural_proposals"] > 1
+        assert final_budget["remaining_candidate_evals"] < decisions[0][1]["remaining_candidate_evals"]
+        assert final_budget["remaining_structural_proposals"] <= final_budget["remaining_candidate_evals"]
+        assert final_budget["remaining_active_queries"] == int(not exhaust)
+    assert all(group == candidates[0] for group in candidates)
+    assert len(set(measurements)) == 1
 
 
 def test_u322_p1_16_pre_and_post_query_decisions_preserved_and_do_pi_counts_query_divergence(u322_query_case) -> None:

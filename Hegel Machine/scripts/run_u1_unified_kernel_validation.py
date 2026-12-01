@@ -176,36 +176,43 @@ def _average_ranks(abs_vals: np.ndarray, tol: float = 1e-12) -> np.ndarray:
 def exact_wilcoxon_signed_rank(deltas: list[float], eps: float = 1e-12) -> dict[str, Any]:
     nz = np.asarray([float(d) for d in deltas if abs(d) > eps], dtype=float)
     m = len(nz)
-    if m == 0:
-        return {"n_nonzero": 0, "w_plus": 0.0, "w_minus": 0.0, "p_value_two_sided": 1.0}
     ranks = _average_ranks(np.abs(nz))
     w_plus = float(np.sum(ranks[nz > 0.0]))
     w_minus = float(np.sum(ranks[nz < 0.0]))
-    mean_w = 0.5 * float(np.sum(ranks))
-    twice_ranks = np.rint(2.0 * ranks).astype(int)
-    if np.allclose(2.0 * ranks, twice_ranks, atol=1e-9) and m <= 40:
-        max_sum = int(np.sum(twice_ranks))
-        dp = np.zeros(max_sum + 1, dtype=np.float64)
-        dp[0] = 1.0
-        for tr in twice_ranks:
-            dp[tr:] += dp[:-tr]
-        possible_w = np.arange(max_sum + 1, dtype=np.float64) / 2.0
-        obs_dev = abs(w_plus - mean_w)
-        tail_mass = float(np.sum(dp[np.abs(possible_w - mean_w) >= (obs_dev - 1e-12)]))
-        p_val = tail_mass / float(1 << m)
+    if m <= 64:
+        method = "exact_dp"
+        # Doubled average ranks are integers even for ties. Count sign assignments
+        # with Python integers, including the one empty assignment for m = 0.
+        twice_ranks = [int(2 * rank) for rank in ranks]
+        total = sum(twice_ranks)
+        counts = [1] + [0] * total
+        assigned = 0
+        for rank in twice_ranks:
+            for score in range(assigned, -1, -1):
+                counts[score + rank] += counts[score]
+            assigned += rank
+        distance = abs(2 * int(2 * w_plus) - total)
+        tail_count = sum(count for score, count in enumerate(counts) if abs(2 * score - total) >= distance)
+        p_val = tail_count / (1 << m)
     else:
+        method = "normal_erfc_approx"
+        mean_w = 0.5 * float(np.sum(ranks))
         var_w = float(np.sum(ranks**2)) / 4.0
         z = (abs(w_plus - mean_w) - 0.5) / max(math.sqrt(var_w), 1e-12)
-        p_val = float(math.erfc(z / math.sqrt(2.0)))
+        p_val = min(1.0, math.erfc(z / math.sqrt(2.0)))
     return {
+        "method": method,
         "n_nonzero": m,
         "w_plus": round(w_plus, 6),
         "w_minus": round(w_minus, 6),
-        "p_value_two_sided": round(min(1.0, max(0.0, p_val)), 8),
+        "p_value": p_val,
+        "p_value_two_sided": round(p_val, 8),
     }
 
 
-def paired_bootstrap_ci(deltas: list[float], seed: int = 202701, n_boot: int = 10000) -> dict[str, float]:
+def paired_bootstrap_ci(
+    deltas: list[float], seed: int = 202701, n_boot: int = 10000, *, full_precision_ci: bool = False
+) -> dict[str, float]:
     arr = np.asarray(deltas, dtype=float)
     if arr.size == 0:
         return {
@@ -225,8 +232,8 @@ def paired_bootstrap_ci(deltas: list[float], seed: int = 202701, n_boot: int = 1
         "mean_delta": round(float(np.mean(arr)), 6),
         "median_delta": round(float(np.median(arr)), 6),
         "std_delta": round(float(np.std(arr, ddof=1)) if arr.size > 1 else 0.0, 6),
-        "ci95_low": round(float(lo2), 6),
-        "ci95_high": round(float(hi97), 6),
+        "ci95_low": float(lo2) if full_precision_ci else round(float(lo2), 6),
+        "ci95_high": float(hi97) if full_precision_ci else round(float(hi97), 6),
         "ci95_one_sided_low": round(float(lo5), 6),
         "ci95_one_sided_high": round(float(hi95), 6),
     }

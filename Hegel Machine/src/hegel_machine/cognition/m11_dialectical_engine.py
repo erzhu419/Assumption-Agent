@@ -1210,6 +1210,7 @@ class DialecticalRevisionEngine:
         max_active_queries_per_generation: int | None = None,
         max_active_queries_per_lineage: int | None = None,
         active_query_ledger_baseline_ids: tuple[str, ...] | frozenset[str] = (),
+        concept_instantiation_enabled: bool | None = None,
     ) -> None:
         if arm not in M11_ABLATION_ARMS:
             raise ValueError(f"Unknown M11 ablation arm {arm!r}; expected one of {M11_ABLATION_ARMS}")
@@ -1236,6 +1237,8 @@ class DialecticalRevisionEngine:
             raise ValueError("disagreement_tol_multiplier must be finite and > 0")
         if not isinstance(concept_evolution_enabled, bool):
             raise ValueError("concept_evolution_enabled must be a bool")
+        if concept_instantiation_enabled is not None and not isinstance(concept_instantiation_enabled, bool):
+            raise ValueError("concept_instantiation_enabled must be None or a bool")
         if not isinstance(concept_refutation_cascade_enabled, bool):
             raise ValueError("concept_refutation_cascade_enabled must be a bool")
         if not isinstance(concept_proposal_mode, str) or concept_proposal_mode not in CONCEPT_PROPOSAL_MODES:
@@ -1274,6 +1277,11 @@ class DialecticalRevisionEngine:
         self.max_active_queries = int(max_active_queries)
         if active_query_ledger_baseline_ids:
             self.replay_extra_config = {"active_query_ledger_baseline_ids": sorted(set(active_query_ledger_baseline_ids))}
+        if concept_instantiation_enabled is not None and concept_instantiation_enabled != concept_evolution_enabled:
+            self.replay_extra_config = {
+                **getattr(self, "replay_extra_config", {}),
+                "concept_instantiation_enabled": concept_instantiation_enabled,
+            }
         self.max_active_queries_per_step: int | None = (
             None if max_active_queries_per_step is None else int(max_active_queries_per_step)
         )
@@ -1298,6 +1306,14 @@ class DialecticalRevisionEngine:
         self.active_query_rows_used = 0
         self.engine_step_counter = 0
         self._active_query_rng = np.random.default_rng(self.active_query_random_seed)
+
+    @property
+    def concept_instantiation_enabled(self) -> bool:
+        """Inherit the legacy switch unless replay explicitly separates reuse from invention."""
+        extra = getattr(self, "replay_extra_config", None)
+        if isinstance(extra, dict):
+            return extra.get("concept_instantiation_enabled", self.concept_evolution_enabled)
+        return self.concept_evolution_enabled
 
     @property
     def active_query_ledger_baseline_ids(self) -> frozenset[str]:
@@ -1471,6 +1487,8 @@ class DialecticalRevisionEngine:
             "unsupported_config_reason": ";".join(reasons),
         }
         resolved_cpm = self.resolved_concept_proposal_mode
+        if self.concept_instantiation_enabled != self.concept_evolution_enabled:
+            out_cfg["concept_instantiation_enabled"] = self.concept_instantiation_enabled
         if (
             resolved_cpm != "deterministic_grammar"
             or self.retrospective_relifting_enabled
@@ -3453,10 +3471,10 @@ class DialecticalRevisionEngine:
                     )
                 )
 
-        if self.concept_evolution_enabled and not symbolic_only:
+        if self.concept_instantiation_enabled and not symbolic_only:
             proposals.extend(self._propose_concept_instantiate(theory, obs, initial_rmse, source_node_ids=source_node_ids))
-            if not source_node_ids:
-                proposals.extend(self._propose_concept_lift(theory, obs, initial_rmse, from_unify=True))
+        if self.concept_evolution_enabled and not symbolic_only and not source_node_ids:
+            proposals.extend(self._propose_concept_lift(theory, obs, initial_rmse, from_unify=True))
 
         shared_domains = {"*", "global"}
         transfer_layers = {"abstract_principle", "mid_mechanism"}
@@ -4753,7 +4771,7 @@ class DialecticalRevisionEngine:
             elif len(bound_domains) >= 2 and next_c_status == "semantically_verified":
                 next_c_status = "transfer_validated"
             c_live = c_obj
-            if next_c_status != c_obj.epistemic_status:
+            if self.concept_evolution_enabled and next_c_status != c_obj.epistemic_status:
                 c_live = replace(c_obj, epistemic_status=next_c_status)
                 cand_th.register_concept_node(c_live, node_id=c_nid)
 
@@ -6678,6 +6696,8 @@ class DialecticalRevisionEngine:
                 + (1 if abs(ty_f) > 1e-9 else 0)
             )
         elif patch.wormhole_specs:
+            if not self.concept_instantiation_enabled:
+                return []
             wh_s0 = patch.wormhole_specs[0]
             src_nid_s = str(wh_s0.get("source_node_id", ""))
             if src_nid_s not in theory.nodes or theory.nodes[src_nid_s].layer_role != "concept":
@@ -7488,7 +7508,7 @@ class DialecticalRevisionEngine:
         self, theory: GlobalTheoryState, obs: WorldObservation, diagnosis: ConflictDiagnosis,
         blanket: RevisionBlanketResult, initial_rmse: float,
     ) -> list[CandidateProposal]:
-        if self.external_proposer is None:
+        if self.external_proposer is None or (self.concept_instantiation_enabled and not self.concept_evolution_enabled):
             return []
         public_state = theory.clone()
         public_state.verification_receipts = type(theory.verification_receipts)()
@@ -8176,7 +8196,10 @@ class DialecticalRevisionEngine:
         obs: WorldObservation,
         valid_proposals: list[CandidateProposal],
         *,
-        opportunity: dict[str, bool | float] | None = None,
+        diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult,
+        candidate_evals: int,
+        opportunity: dict[str, Any],
     ) -> tuple[WorldObservation, ExplanationObligation, float, np.ndarray, CandidateProposal, CandidateProposal] | None:
         """Query maximal disagreement (or matched-random control) with pre-call ledger reservation (`G3` / `P0-03` / `P2-02`)."""
         if (
@@ -8223,11 +8246,18 @@ class DialecticalRevisionEngine:
         scale_s_o = max(float(obs.tolerance), 1e-6)
         norm_dis = float(max_dis) / scale_s_o
         rem_q = self.remaining_active_query_budget(theory, obs)
-        if opportunity is not None:
-            opportunity["discriminating_query_available"] = bool(rem_q > 0 and max_dis > 0)
+        opportunity["discriminating_query_available"] = bool(rem_q > 0 and max_dis > 0)
         m12_wrapper = getattr(self, "_m12_policy_wrapper_ref", None)
+        if getattr(m12_wrapper, "u3_subfamilies_active", False):
+            opportunity["pre_disagreement"] = float(max_dis)
+            final_decision = m12_wrapper.select_post_disagreement_action(
+                theory, obs, diagnosis, blanket,
+                normalized_disagreement=norm_dis, remaining_queries=rem_q, candidate_evals=candidate_evals,
+            )
+            opportunity["post_disagreement_meta_action"] = final_decision["selected_meta_action"]
+            opportunity["post_disagreement_budgets"] = deepcopy(final_decision["remaining_budgets"])
         if m12_wrapper is not None and hasattr(m12_wrapper, "should_trigger_active_query"):
-            if not m12_wrapper.should_trigger_active_query(
+            threshold_passed = m12_wrapper.should_trigger_active_query(
                 {
                     "theory": theory,
                     "obs": obs,
@@ -8243,10 +8273,19 @@ class DialecticalRevisionEngine:
                 pre_disagreement=float(max_dis),
                 remaining_budget=rem_q,
                 default_threshold=float(thresh_mult * obs.tolerance),
-            ):
-                return None
-        elif max_dis < thresh_mult * obs.tolerance:
+            )
+        else:
+            threshold_passed = max_dis >= thresh_mult * obs.tolerance
+        if rem_q <= 0 and m12_wrapper is not None:
+            opportunity["query_rejection_reason"] = "budget_exhausted"
             return None
+        if not threshold_passed:
+            opportunity["query_rejection_reason"] = "below_learned_threshold"
+            return None
+        if opportunity.get("post_disagreement_meta_action", "AcquireObservation") != "AcquireObservation":
+            opportunity["query_rejection_reason"] = "policy_declined_post_disagreement"
+            return None
+        opportunity.update(query_authorized=True, query_rejection_reason=None)
 
         # Enforce `active_query_points_per_call` across BOTH `predictive_underdetermination` AND `score_tie` (`P2-02`)!
         k_pts = max(1, min(int(self.active_query_points_per_call), len(usable)))
@@ -8326,11 +8365,11 @@ class DialecticalRevisionEngine:
 
         # Check authoritative remaining budget BEFORE invoking oracle (`G3` / `P0-03` / `P1-08`)!
         if self.remaining_active_query_budget(theory, obs) <= 0:
+            opportunity.update(query_authorized=False, query_rejection_reason="budget_exhausted")
             return None
 
         # Reserve attempt & requested rows BEFORE calling `active_query_oracle`!
-        if opportunity is not None:
-            opportunity["pre_disagreement"] = float(max_dis)
+        opportunity.update(query_attempted=True, pre_disagreement=float(max_dis))
         attempt_seq = len(theory.active_query_ledger) + 1
         ledger_key = req_id if req_id not in theory.active_query_ledger else f"{req_id}:retry_{attempt_seq}"
         theory.active_query_ledger[ledger_key] = {
@@ -9668,7 +9707,7 @@ class DialecticalRevisionEngine:
         obs: WorldObservation,
         post_intake_sha: str,
         post_query_pre_state_sha: str,
-        query_opportunity: dict[str, bool | float],
+        query_opportunity: dict[str, Any],
         post_query_receipt_idx: int,
         pre_query_candidate_ids: list[str],
         pre_query_elapsed_ms: float,
@@ -9761,6 +9800,11 @@ class DialecticalRevisionEngine:
             transitions.append({
                 "decision_id": f"dec:{obs.evidence_id}:{int(obs.step_index)}" + (":post_query" if post_query else ""),
                 "decision_phase": phase,
+                "presearch_intent": policy_selected,
+                "query_authorized": False,
+                "query_attempted": False,
+                "query_rejection_reason": None,
+                "post_disagreement_meta_action": None,
                 **(query_opportunity if not post_query else {}),
                 "step_index": int(obs.step_index),
                 "evidence_id": str(obs.evidence_id),
@@ -9846,10 +9890,17 @@ class DialecticalRevisionEngine:
         pre_disagreement_val = 0.0
         post_disagreement_val = 0.0
         probe_pool_used: np.ndarray | None = None
-        query_opportunity: dict[str, bool | float] = {"discriminating_query_available": False}
+        query_opportunity: dict[str, Any] = {
+            "discriminating_query_available": False,
+            "query_rejection_reason": "budget_exhausted" if pre_query_remaining_budget <= 0 else "no_query_opportunity",
+        }
         if query_obs is None:
             pre_aq_ledger_len = len(theory.active_query_ledger)
-            query_bundle = self._maybe_disambiguate_tied_candidates(theory, obs, valid, opportunity=query_opportunity)
+            query_bundle = self._maybe_disambiguate_tied_candidates(
+                theory, obs, valid, diagnosis=diagnosis, blanket=pre_blanket,
+                candidate_evals=len(evaluated), opportunity=query_opportunity,
+            )
+            pre_disagreement_val = float(query_opportunity.pop("pre_disagreement", 0.0))
             if query_bundle is not None:
                 query_obs, _, pre_disagreement_val, probe_pool_used, q_c1, q_c2 = query_bundle
                 pre_query_tie = (q_c1, q_c2)
@@ -9857,7 +9908,6 @@ class DialecticalRevisionEngine:
                 active_queries_issued = 1
             active_query_attempts = max(active_queries_issued, len(theory.active_query_ledger) - pre_aq_ledger_len)
             if active_query_attempts:
-                pre_disagreement_val = float(query_opportunity.pop("pre_disagreement", pre_disagreement_val))
                 post_query_pre_state_sha = theory.theory_sha256()
                 post_query_receipt_idx = len(theory.verification_receipts.events)
                 pre_query_candidate_ids = [str(p.primary_node_id) for p in evaluated]
