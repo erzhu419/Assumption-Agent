@@ -2518,6 +2518,7 @@ def test_u322_p1_16_pre_and_post_query_decisions_preserved_and_do_pi_counts_quer
     assert pre["acquired_evidence_ids"] == [f"{obs.evidence_id}_active_query"]
     assert post["acquired_evidence_ids"] == []
     assert [p["actual_action_cost"]["active_queries_issued"] for p in (pre, post)] == [1, 0]
+    assert [p["actual_action_cost"]["active_query_attempts"] for p in (pre, post)] == [1, 0]
     assert post["selected_meta_action"] == post["policy_selected_meta_action"]
     assert post["selected_action"] == queried["effective_operation"]
     assert post["selected_action"] in U3_COEVOLUTION_OPERATOR_FAMILIES
@@ -2535,6 +2536,65 @@ def test_u322_p1_16_pre_and_post_query_decisions_preserved_and_do_pi_counts_quer
     assert swap["status"] == "completed"
     assert swap["matched_state_policy_divergences"] == swap["matched_decision_opportunities"] == 1
     assert swap["post_divergence_branch_steps"] == 0
+
+
+@pytest.mark.parametrize("failure", ["exception", "length_mismatch", "nonfinite"])
+def test_u322b_p1_16_failed_query_attempt_trains_policy_and_counts_matched_divergence(
+    u322_query_case, failure: str,
+) -> None:
+    u3, spec, eager, selective = u322_query_case
+    obs = spec.explore[0][0]
+    assert obs.evidence_id == "u3z_02_obs_00"
+
+    def failing_oracle(domain, features, rows, is_interventional, intervened_var):
+        if failure == "exception":
+            raise RuntimeError("oracle unavailable")
+        return [] if failure == "length_mismatch" else [float("nan")] * len(rows)
+
+    single_step = replace(spec, oracle=failing_oracle, explore=[[obs], *spec.explore[1:]])
+    initial = u3.TrackA.new_state(spec.lineage_id, 0)
+    attempted = initial.clone(purpose="isolated_branch")
+    abstained = initial.clone(purpose="isolated_branch")
+    ctx = u3.StreamContext()
+    (queried,), _ = u3.run_generation_explore(attempted, eager, single_step, 0, ctx, "11")
+    (control,), _ = u3.run_generation_explore(abstained, selective, single_step, 0, ctx, "11")
+
+    (attempt,) = attempted.active_query_ledger.values()
+    assert attempt["status"] == f"failed_{failure}"
+    assert not abstained.active_query_ledger
+    (receipt,) = [e for e in attempted.verification_receipts.events if e["kind"] == "active_query_failed"]
+    assert receipt["details"]["request_id"] == attempt["request_id"]
+    assert (queried["queries_attempted"], control["queries_attempted"]) == (1, 0)
+    assert queried["queries_used"] == control["queries_used"] == 0
+    assert queried["acquired_evidence_ids"] == control["acquired_evidence_ids"] == []
+
+    pre, post = queried["decision_transitions"]
+    (control_pre,) = control["decision_transitions"]
+    assert [p["decision_phase"] for p in (pre, post)] == ["pre_query", "post_query"]
+    assert pre["selected_action"] == pre["selected_meta_action"] == "AcquireObservation"
+    assert pre["outcome_status"] == "query_failed"
+    for field in ("executed_feature_vector", "budget_before", "pre_state_digest"):
+        assert pre[field] == control_pre[field]
+    assert pre["budget_before"]["remaining_active_queries"] == 1
+    assert post["budget_before"]["remaining_active_queries"] == 0
+    assert post["selected_action"] == control_pre["selected_action"] == "LocalRefit"
+    assert pre["acquired_evidence_ids"] == post["acquired_evidence_ids"] == []
+    assert [p["actual_action_cost"]["active_query_attempts"] for p in (pre, post)] == [1, 0]
+    assert [p["actual_action_cost"]["active_queries_issued"] for p in (pre, post)] == [0, 0]
+
+    # The trainer fits query selection through its disagreement threshold.
+    learned = update_policy_from_generation_trajectories(eager, [[queried]])
+    helpful = {**queried, "decision_transitions": [{**pre, "query_helpful": True}, post]}
+    learned_helpful = update_policy_from_generation_trajectories(eager, [[helpful]])
+    assert learned.query_trigger_threshold > learned_helpful.query_trigger_threshold > eager.query_trigger_threshold
+
+    swap = u3.matched_policy_swap_diagnostic(single_step, initial, eager, selective, generation_index=0, ctx=ctx)
+    assert swap["status"] == "completed"
+    assert (swap["queries_attempted_evolved"], swap["queries_attempted_baseline"]) == (1, 0)
+    assert swap["queries_evolved"] == swap["queries_baseline"] == 0
+    assert swap["matched_decision_opportunities"] == swap["matched_state_policy_divergences"] == 1
+    assert swap["post_divergence_branch_steps"] == 0
+    assert swap["classification"] != "no_change"
 
 
 # ============================================================================

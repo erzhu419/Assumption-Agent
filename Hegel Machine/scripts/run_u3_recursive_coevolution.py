@@ -1473,6 +1473,10 @@ def _step_record(
     )
     acquired_eids = [str(x) for x in (dt0.get("acquired_evidence_ids") or ())]
     query_selected = dt0.get("policy_selected_meta_action", dt0.get("selected_meta_action")) == "AcquireObservation"
+    queries_used = int(getattr(rep, "queries_used", 0) or 0)
+    queries_attempted = int((dt0.get("actual_action_cost") or {}).get(
+        "active_query_attempts", max(queries_used, len(query_attempts))
+    ))
     succeeded = sum(q["status"] == "succeeded" for q in query_attempts)
     winner_changed = bool(getattr(rep, "winner_changed", False))
     discriminative = winner_changed or bool(getattr(rep, "incumbent_confirmed_alternative_refuted", False))
@@ -1494,7 +1498,8 @@ def _step_record(
         "effective_operation": getattr(rep, "effective_operation", None) or rep.chosen_action,
         "candidate_scores": {k: round(float(v), 6) for k, v in dict(rep.candidate_scores).items()},
         "active_queries_issued": int(getattr(rep, "active_queries_issued", 0) or 0),
-        "queries_used": int(getattr(rep, "queries_used", 0) or 0),
+        "queries_used": queries_used,
+        "queries_attempted": queries_attempted,
         "acquired_evidence_ids": acquired_eids,
         "acquired_evidence_digests": {
             eid: th.obligations[eid].observation_digest for eid in acquired_eids if eid in th.obligations
@@ -2681,6 +2686,8 @@ def matched_policy_swap_diagnostic(
     meta_base = [first_policy_choice(r) for r in rec_base]
     q_evo = sum(int(r.get("queries_used", 0)) for r in rec_evo)
     q_base = sum(int(r.get("queries_used", 0)) for r in rec_base)
+    attempts_evo = [int(r["queries_attempted"]) for r in rec_evo]
+    attempts_base = [int(r["queries_attempted"]) for r in rec_base]
     acq_evo = [eid for r in rec_evo for eid in (r.get("acquired_evidence_ids") or ())]
     acq_base = [eid for r in rec_base for eid in (r.get("acquired_evidence_ids") or ())]
     matched_decision_opportunities = 0
@@ -2690,7 +2697,7 @@ def matched_policy_swap_diagnostic(
     pre_action_fields = (
         "pre_state_digest", "evidence_id", "step_index", "executed_feature_vector", "eligible_actions", "budget_before",
     )
-    for evolved, baseline in zip(rec_evo, rec_base):
+    for evolved, baseline, tried_evo, tried_base in zip(rec_evo, rec_base, attempts_evo, attempts_base):
         evo_input = (evolved.get("decision_transitions") or (evolved,))[0]
         base_input = (baseline.get("decision_transitions") or (baseline,))[0]
         if (
@@ -2706,6 +2713,7 @@ def matched_policy_swap_diagnostic(
             evolved["chosen_action"] != baseline["chosen_action"]
             or evo_input.get("selected_meta_action") != base_input.get("selected_meta_action")
             or int(evolved.get("queries_used", 0)) != int(baseline.get("queries_used", 0))
+            or tried_evo != tried_base
             or evo_input.get("policy_selected_meta_action") != base_input.get("policy_selected_meta_action")
         ):
             matched_step_divs += 1
@@ -2716,7 +2724,7 @@ def matched_policy_swap_diagnostic(
     cost_delta = int(cost_evo["verification_cost"]) - int(cost_base["verification_cost"]) + int(cost_evo["candidate_eval_cost"]) - int(cost_base["candidate_eval_cost"])
 
     struct_or_ev_diff = (th_evo.theory_sha256() != th_base.theory_sha256()) or (acq_evo != acq_base)
-    action_diff = (actions_evo != actions_base) or (meta_evo != meta_base) or (q_evo != q_base)
+    action_diff = actions_evo != actions_base or meta_evo != meta_base or q_evo != q_base or attempts_evo != attempts_base
     if struct_or_ev_diff and abs(y_evo - y_base) > 1e-9:
         classification = "structure_or_evidence_and_utility_changed"
     elif struct_or_ev_diff:
@@ -2750,6 +2758,8 @@ def matched_policy_swap_diagnostic(
         "chosen_actions_baseline": actions_base,
         "queries_evolved": q_evo,
         "queries_baseline": q_base,
+        "queries_attempted_evolved": sum(attempts_evo),
+        "queries_attempted_baseline": sum(attempts_base),
         "acquired_evidence_evolved": acq_evo,
         "acquired_evidence_baseline": acq_base,
         "verification_cost_evolved": int(cost_evo["verification_cost"]),
