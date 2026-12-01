@@ -465,15 +465,15 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
         obs(5, f3, "second_mul", e5, make_x(3, 1, np.array([0.10, 0.35, 0.62, 0.88, 1.05, 1.18]), 2, np.array([0.3, 1.8, 0.6, 2.0, 1.1, 1.4])), 0.095),
         obs(0, f[0], "first", e0, make_x(2, 0, u2r._jitter_grid(rng, 2.50, 6.00, 16)), 0.060),
     ]
-    trap_obs = [
-        obs(7, f[7], "trap", e7, make_x(2, 0, u2r._jitter_grid(rng, 0.02, 0.09, 5)), 0.060),
-        obs(7, f[7], "trap", e7, make_x(2, 0, u2r._jitter_grid(rng, 0.65, 4.60, 24)), 0.065),
-    ]
     if G >= 4:
         gen_obs.append(gen2)
-        # Gen 3: novel variant composition (sparse) + false-commonality trap domain.
-        gen_obs.append([obs(6, f[6], "second_div", e6, make_x(2, 0, np.array([0.15, 0.45, 0.80, 1.10, 1.60, 2.40]), 1,
-                                                                   np.array([1.6, 0.3, 2.0, 0.7, 1.2, 0.5])), 0.085), *trap_obs])
+        # Gen 3: novel variant composition (sparse) + false-commonality trap domain (strictly monotonic step_index).
+        gen_obs.append([
+            obs(6, f[6], "second_div", e6, make_x(2, 0, np.array([0.15, 0.45, 0.80, 1.10, 1.60, 2.40]), 1,
+                                                   np.array([1.6, 0.3, 2.0, 0.7, 1.2, 0.5])), 0.085),
+            obs(7, f[7], "trap", e7, make_x(2, 0, u2r._jitter_grid(rng, 0.02, 0.09, 5)), 0.060),
+            obs(7, f[7], "trap", e7, make_x(2, 0, u2r._jitter_grid(rng, 0.65, 4.60, 24)), 0.065),
+        ])
         for extra_g in range(4, G):
             extra_dom = 8 + (extra_g - 4)
             f_ext = tuple(pools[extra_dom % len(pools)][:2])
@@ -483,7 +483,11 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
                     make_x(2, e_ext["drv"], u2r._jitter_grid(rng, 0.10, 3.80, 12), e_ext["mod"], rng.uniform(0.2, 1.8, 12)), 0.085)
             ])
     else:
-        gen_obs.append([*gen2, *trap_obs])
+        gen_obs.append([
+            *gen2,
+            obs(7, f[7], "trap", e7, make_x(2, 0, u2r._jitter_grid(rng, 0.02, 0.09, 5)), 0.060),
+            obs(7, f[7], "trap", e7, make_x(2, 0, u2r._jitter_grid(rng, 0.65, 4.60, 24)), 0.065),
+        ])
     gen_obs = gen_obs[:G]
     explore_domains = {o.domain for gen in gen_obs for o in gen}
     oracle = LineageOracle(lid, seed, bank, {d: v for d, v in oracle_domains.items() if d in explore_domains})
@@ -566,8 +570,11 @@ def panel_protocol_digest(specs: list[LineageSpec]) -> str:
 
 
 def assert_lineage_neutral_and_split(spec: LineageSpec) -> None:
-    """Neutral public IDs + strict 3-way split disjointness (domains, evidence IDs, observation digests)."""
+    """Neutral public IDs + strict monotonic step_index + strict 3-way split disjointness."""
     explore = [o for gen in spec.explore for o in gen]
+    steps = [int(o.step_index) for o in explore]
+    if steps != list(range(len(steps))):
+        raise U3ProtocolError(f"non-monotonic explore step_index in {spec.lineage_id}: {steps}")
     promo = [o for tr in spec.promotion for t in tr for o in t.calibration]
     hold = [o for t in spec.holdout for o in t.calibration]
     for o in (*explore, *promo, *hold):

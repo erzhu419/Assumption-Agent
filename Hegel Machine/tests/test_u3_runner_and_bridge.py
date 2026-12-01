@@ -325,3 +325,27 @@ def test_mock_32cli_conservation_and_fail_closed_resume(tmp_path: Path) -> None:
     proto.write_text(json.dumps(data))
     with pytest.raises(u3.U3ProtocolError, match="mismatch"):
         u3.run_cli_suite(**kw, resume=True)
+
+
+def test_g4_dev_pilot_monotonic_steps_and_mock_cli_completion(tmp_path: Path) -> None:
+    """Regression: G=4 suites must assign strictly monotonic explore step_index (no step 9 > 7 future-leakage abort)."""
+    for suite in ("zero_token", "dev_pilot", "confirmation"):
+        spec = u3.build_lineage(suite, 0)
+        steps = [int(o.step_index) for gen in spec.explore for o in gen]
+        assert steps == list(range(len(steps)))
+    out = tmp_path / "mock_dev_pilot_g4"
+    s = u3.run_cli_suite(
+        out_dir=out,
+        transport="mock",
+        suite="dev_pilot",
+        n_lineages=1,
+        generations=4,
+        workers=4,
+        model="gpt-6.2-sol",
+        reasoning_effort="high",
+        resume=False,
+    )
+    assert s["status"] == "completed"
+    assert all(st["status"] == "completed" for st in s["streams"])
+    assert s["cost"]["conservation"]["conserved"] is True
+
