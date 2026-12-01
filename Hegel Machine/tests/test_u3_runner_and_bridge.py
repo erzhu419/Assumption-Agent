@@ -23,6 +23,7 @@ from copy import deepcopy
 from dataclasses import asdict, fields, replace
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -317,12 +318,13 @@ def test_bridge_u3_mock_sandbox_isolation() -> None:
     prop = bridge.IsolatedGPTTheoryProposer(
         arm="FullHegel", allow_concept_invention=True, mode="mock", mock_response_fn=_mock,
         canary_forbidden_strings=u3.U3_CANARY_FORBIDDEN_STRINGS, generation_context=True,
+        timeout_seconds=u3.U3_TIMEOUT_SECONDS,
     )
     diag = ConflictDiagnosis(conflict_kind="missing_domain_theory", residual_rmse=1.0, tolerance=0.05, explanation_path=[])
     assert prop(th, obs, diag, None) == [] and prop.call_receipts[-1].status == "ok"
     assert seen == [{"schema": "u3_public_context_v5", "cg": True}]
     assert prop.dialectical_context and prop.replay_callback_id.endswith(":u3_generation_context=1")
-    assert prop.timeout_seconds == 600.0
+    assert prop.timeout_seconds == 1200.0
 
 
 # ============================================================================
@@ -391,7 +393,7 @@ def test_balanced_schedule_manifest_and_guards(tmp_path: Path) -> None:
     assert man["prompt_schema_digest"] == bridge.compute_prompt_schema_digest(
         allow_concept_invention=True, dialectical_context=True, generation_context=True
     )
-    assert man["parameter_gauge_version"] == "u3_ref_gauge_v1" and man["timeout_seconds"] == 600.0
+    assert man["parameter_gauge_version"] == "u3_ref_gauge_v1" and man["timeout_seconds"] == 1200.0
     assert man["panel_protocol_digest"] == u3.panel_protocol_digest(u3.build_suite("zero_token", 2))
     for sealed_sub in (
         "u2_4_zero_token_and_forensic_20261130",
@@ -501,6 +503,95 @@ def test_dynamic_32cli_pool_no_16_core_cap_and_upfront_skip(tmp_path: Path, monk
     assert len(executed_keys) == 32
     assert all(not k.startswith("u3conf_00__") for k in executed_keys)
     assert [r for r in rows if not r.get("from_pool")] == expected_cached_rows
+
+
+def test_u322c_live_429_resilience_timeout_stagger_and_account_striping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from concurrent.futures import Future
+    from unittest.mock import MagicMock
+
+    key = "CODEX_ROUTER_ACCOUNT"
+    monkeypatch.setenv(key, "inherited")
+    events: list[str | float | None] = []
+    monkeypatch.setattr(u3.time, "sleep", events.append)
+
+    def submit(fn: Any, job: tuple) -> Future:
+        future = Future()
+        future.set_result(fn(job))
+        assert os.environ[key] == "inherited"
+        return future
+
+    executor = MagicMock()
+    executor.return_value.__enter__.return_value.submit.side_effect = submit
+    monkeypatch.setattr(u3, "_CLI_POOL_EXECUTOR", executor)
+
+    def paused_stream(*args: Any) -> dict[str, Any]:
+        events.append(os.environ.get(key))
+        return {"status": "paused_cli_failure", "costs": []}
+
+    monkeypatch.setattr(u3, "run_arm_stream", paused_stream)
+    cli = ["--mode", "live_32cli", "--allow-paid-live", "--suite", "zero_token", "--output-dir", str(tmp_path),
+           "--lineages", "1", "--generations", "1"]
+    a, b = "acct_a", "acct_b"
+    u3.main([*cli, "--workers", "2", "--codex-accounts", " acct_a , acct_b "])
+    assert events == [a, 1.5, b, a, b]
+
+    protocol = u3.read_json_checkpoint(tmp_path / "checkpoints" / "protocol.json")
+    ctx = u3.StreamContext(transport="live", protocol=protocol, out_dir=tmp_path)
+    proposer = u3.U3JournaledProposer(ctx, "timeout_probe")
+    assert proposer.timeout_seconds == protocol["timeout_seconds"] == u3.U3_TIMEOUT_SECONDS == 1200.0
+    assert "timeout_seconds" in u3.SCIENTIFIC_MANIFEST_KEYS
+    operational = dict(workers=3, worker_stagger_sec=0.25, codex_accounts=["acct_c"])
+    assert set(operational).isdisjoint(u3.SCIENTIFIC_MANIFEST_KEYS)
+    digest = u3._manifest_scientific_digest(protocol)
+    assert u3._manifest_scientific_digest({**protocol, **operational}) == digest
+    assert u3._manifest_scientific_digest({**protocol, "timeout_seconds": 600.0}) != digest
+    events.clear()
+    u3.main([*cli, "--resume", "--workers", "3", "--worker-stagger-sec", "0.25", "--codex-accounts", "acct_c"])
+    assert events == ["acct_c", 0.25, "acct_c", 0.25, "acct_c", "acct_c"]
+    for invalid in ("", ",acct_a", "acct_a,  ,acct_b", "acct_b,"):
+        with pytest.raises(ValueError):
+            u3.main([*cli, "--codex-accounts", invalid])
+
+    def missing_stream(out_dir: Path, spec: Any, arm: str, ctx: Any) -> None:
+        if arm == "11_UnifiedCoEvolution":
+            events.append(os.environ.get(key))
+
+    monkeypatch.setattr(u3, "load_persisted_stream", missing_stream)
+    arm = u3.U3_ARMS[0]
+    stream_job = ("zero_token", 0, arm, protocol, str(tmp_path), 1)
+    diag_job = ("zero_token", 0, protocol, str(tmp_path), 1)
+    events.clear()
+    assert u3._cli_job(stream_job)["status"] == "paused_cli_failure"
+    assert u3._cli_diagnostic_job(diag_job)["status"] == "incomplete_diagnostics"
+    assert events == ["inherited", "inherited"]
+
+    for transport, workers, stagger, expected in (
+        ("live", 2, None, [a, 1.5, b, a]), ("live", 1, 2.0, [a, b, a]),
+        ("live", 2, 0.0, [a, b, a]), ("mock", 2, 2.0, [a, b, a]), ("zero_token", 2, 2.0, [a, b, a]),
+    ):
+        proto = {**protocol, "transport_mode": transport}
+        for pool, jobs in (
+            (u3._run_u3_dynamic_cli_pool, [("zero_token", i, arm, proto, str(tmp_path), 1) for i in range(3)]),
+            (u3._run_u3_diagnostics_pool, [("zero_token", i, proto, str(tmp_path), 1) for i in range(3)]),
+        ):
+            events.clear()
+            assert len(pool(jobs, workers=workers, worker_stagger_sec=stagger, codex_accounts=(a, b))) == 3
+            assert events == expected
+            assert os.environ[key] == "inherited"
+
+    def fail(*args: Any) -> None:
+        assert os.environ[key] == b
+        raise RuntimeError("injected job failure")
+
+    monkeypatch.setattr(u3, "run_arm_stream", fail)
+    monkeypatch.setattr(u3, "load_persisted_stream", fail)
+    monkeypatch.delenv(key)
+    for worker, job in ((u3._cli_job, stream_job), (u3._cli_diagnostic_job, diag_job)):
+        with pytest.raises(RuntimeError, match="injected job failure"):
+            worker((*job, b))
+        assert key not in os.environ
 
 
 def test_u321c_p1_03_source_code_digest_covers_u2_cost_policy_and_os_isolation(
@@ -1382,7 +1473,7 @@ def test_u321c_p0_07_known_usage_cli_failure_at_budget_cap_stays_paused_on_resum
     cap = u3.resolve_budget_vector(budget)["max_logical_calls_per_generation_stream"]
     kw = dict(
         out_dir=tmp_path, transport="live", suite="zero_token", n_lineages=1, generations=1,
-        workers=8, model="gpt-6.2-sol", reasoning_effort="high", budget_vector=budget,
+        workers=8, worker_stagger_sec=0.0, model="gpt-6.2-sol", reasoning_effort="high", budget_vector=budget,
     )
 
     def assert_paused(summary: dict[str, Any]) -> None:
@@ -1710,7 +1801,7 @@ def test_u321b_p1_07_and_p1_05_diagnostics_budget_withdrawal_interventions_and_s
         mp.setattr(
             u3,
             "_run_u3_diagnostics_pool",
-            lambda jobs, workers: [{"lineage_id": "u3z_00", "status": "paused", "one_shot": {"status": "paused:net"}}],
+            lambda jobs, workers, **kwargs: [{"lineage_id": "u3z_00", "status": "paused", "one_shot": {"status": "paused:net"}}],
         )
         s_paused = u3.run_cli_suite(**kw, resume=False, run_diagnostics_subset=True)
         assert s_paused["diagnostics_status"] == "paused"

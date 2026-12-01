@@ -125,7 +125,7 @@ SEALED_U3_2_PILOT_DIR: Path = (
 ).resolve()
 DEFAULT_U3_MOCK_DIR: Path = Path("/tmp/u3_mock_32cli").resolve()
 PARAMETER_GAUGE_VERSION: str = "u3_ref_gauge_v1"
-U3_TIMEOUT_SECONDS: float = 600.0
+U3_TIMEOUT_SECONDS: float = 1200.0
 U3_BUDGET_VECTOR: dict[str, Any] = {
     "max_active_queries_per_step": 1,
     "max_active_queries_per_generation": 2,
@@ -3853,9 +3853,29 @@ def _load_verified_completed_stream_cache(
     return _summarize_stream(spec, stream, evaluation)
 
 
-def _cli_job(job: tuple[str, int, str, dict[str, Any], str, int | None]) -> dict[str, Any]:
+_StreamJob = tuple[str, int, str, dict[str, Any], str, int | None]
+_DiagnosticJob = tuple[str, int, dict[str, Any], str, int | None]
+
+
+@contextmanager
+def _cli_worker_context(assigned_account: str | None) -> Iterator[None]:
+    previous = os.environ.get("CODEX_ROUTER_ACCOUNT")
     try:
-        suite, idx, arm, protocol, out_dir_str, generations = job
+        if assigned_account is not None:
+            os.environ["CODEX_ROUTER_ACCOUNT"] = assigned_account
+        yield
+    finally:
+        if assigned_account is not None:
+            if previous is None:
+                os.environ.pop("CODEX_ROUTER_ACCOUNT", None)
+            else:
+                os.environ["CODEX_ROUTER_ACCOUNT"] = previous
+        shutdown_prediction_workers()
+
+
+def _cli_job(job: _StreamJob | tuple[str, int, str, dict[str, Any], str, int | None, str]) -> dict[str, Any]:
+    suite, idx, arm, protocol, out_dir_str, generations, *account = job
+    with _cli_worker_context(account[0] if account else None):
         out_dir = Path(out_dir_str)
         sums_path = out_dir / "SHA256SUMS.txt"
         if sums_path.is_symlink() or sums_path.is_file():
@@ -3896,14 +3916,12 @@ def _cli_job(job: tuple[str, int, str, dict[str, Any], str, int | None]) -> dict
             allow_nan=False,
         )
         return row
-    finally:
-        shutdown_prediction_workers()
 
 
-def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -> dict[str, Any]:
+def _cli_diagnostic_job(job: _DiagnosticJob | tuple[str, int, dict[str, Any], str, int | None, str]) -> dict[str, Any]:
     """Run live/mock `one_shot_batch` + `concept_withdrawal` + zero-paid-call matched interventions (`P1-05`, `P1-07`)."""
-    try:
-        suite, idx, protocol, out_dir_str, generations = job
+    suite, idx, protocol, out_dir_str, generations, *account = job
+    with _cli_worker_context(account[0] if account else None):
         out_dir = Path(out_dir_str)
         sums_path = out_dir / "SHA256SUMS.txt"
         sealed_sums: dict[str, str] | None = None
@@ -4004,18 +4022,70 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
             allow_nan=False,
         )
         return res
-    finally:
-        shutdown_prediction_workers()
+
+
+def _parse_codex_accounts(accounts: str | list[str] | tuple[str, ...] | None) -> tuple[str, ...] | None:
+    if accounts is None:
+        return None
+    aliases = tuple(alias.strip() for alias in (accounts.split(",") if isinstance(accounts, str) else accounts))
+    if not aliases or not all(aliases):
+        raise ValueError("--codex-accounts requires non-empty account aliases")
+    return aliases
+
+
+def _worker_stagger_seconds(seconds: float | None, *, live: bool) -> float:
+    if not live:
+        return 0.0
+    if seconds is None:
+        return 1.5
+    if not math.isfinite(seconds):
+        raise ValueError("--worker-stagger-sec requires a finite delay")
+    return max(0.0, seconds)
+
+
+def _run_u3_cli_jobs(
+    jobs: list[_StreamJob] | list[_DiagnosticJob],
+    run_job: Callable[..., dict[str, Any]],
+    workers: int,
+    worker_stagger_sec: float | None,
+    codex_accounts: list[str] | tuple[str, ...] | None,
+) -> list[dict[str, Any]]:
+    accounts = _parse_codex_accounts(codex_accounts)
+    if not jobs:
+        return []
+    pool_size = max(1, min(int(workers), len(jobs)))
+
+    def scheduled_jobs() -> Iterator[tuple]:
+        for submit_pos, job in enumerate(jobs):
+            # Both job formats end in (protocol, output directory, generations).
+            stagger = _worker_stagger_seconds(worker_stagger_sec, live=job[-3]["transport_mode"] == "live")
+            if 0 < submit_pos < pool_size and stagger > 0:
+                time.sleep(stagger)
+            yield (*job, accounts[submit_pos % len(accounts)]) if accounts else job
+
+    if pool_size == 1:
+        return [run_job(job) for job in scheduled_jobs()]
+    shutdown_prediction_workers()
+    results: list[dict[str, Any] | None] = [None] * len(jobs)
+    with _CLI_POOL_EXECUTOR(
+        max_workers=pool_size, mp_context=get_context("fork"), initializer=r24._u24_init_io_worker,
+    ) as ex:
+        fut_map = {ex.submit(run_job, job): pos for pos, job in enumerate(scheduled_jobs())}
+        for fut in as_completed(fut_map):
+            results[fut_map[fut]] = fut.result()
+    return [r for r in results if r is not None]
 
 
 def _run_u3_dynamic_cli_pool(
-    jobs: list[tuple[str, int, str, dict[str, Any], str, int | None]],
+    jobs: list[_StreamJob],
     workers: int,
+    worker_stagger_sec: float | None = None,
+    codex_accounts: list[str] | tuple[str, ...] | None = None,
 ) -> list[dict[str, Any]]:
     """Run up to `workers` (32) true concurrent CLI streams with dynamic work-stealing (NO 16-core cap)."""
     results: list[dict[str, Any] | None] = [None] * len(jobs)
     pending_indices: list[int] = []
-    pending_jobs: list[tuple[str, int, str, dict[str, Any], str, int | None]] = []
+    pending_jobs: list[_StreamJob] = []
     for pos, job in enumerate(jobs):
         suite, idx, arm, protocol, out_dir, gens = job
         spec = build_lineage(suite, idx, generations=gens)
@@ -4029,43 +4099,20 @@ def _run_u3_dynamic_cli_pool(
         pending_indices.append(pos)
         pending_jobs.append(job)
 
-    if pending_jobs:
-        pool_size = max(1, min(int(workers), len(pending_jobs)))
-        if pool_size == 1:
-            for pos, job in zip(pending_indices, pending_jobs):
-                results[pos] = _cli_job(job)
-        else:
-            shutdown_prediction_workers()
-            mp_ctx = get_context("fork")
-            with _CLI_POOL_EXECUTOR(
-                max_workers=pool_size,
-                mp_context=mp_ctx,
-                initializer=r24._u24_init_io_worker,
-            ) as ex:
-                fut_map = {ex.submit(_cli_job, job): pos for pos, job in zip(pending_indices, pending_jobs)}
-                for fut in as_completed(fut_map):
-                    results[fut_map[fut]] = fut.result()
+    pending_results = _run_u3_cli_jobs(pending_jobs, _cli_job, workers, worker_stagger_sec, codex_accounts)
+    for pos, row in zip(pending_indices, pending_results):
+        results[pos] = row
 
     return [r for r in results if r is not None]
 
 
 def _run_u3_diagnostics_pool(
-    diag_jobs: list[tuple[str, int, dict[str, Any], str, int | None]],
+    diag_jobs: list[_DiagnosticJob],
     workers: int,
+    worker_stagger_sec: float | None = None,
+    codex_accounts: list[str] | tuple[str, ...] | None = None,
 ) -> list[dict[str, Any]]:
-    if not diag_jobs:
-        return []
-    pool_size = max(1, min(int(workers), len(diag_jobs)))
-    if pool_size == 1:
-        return [_cli_diagnostic_job(j) for j in diag_jobs]
-    shutdown_prediction_workers()
-    mp_ctx = get_context("fork")
-    results: list[dict[str, Any] | None] = [None] * len(diag_jobs)
-    with _CLI_POOL_EXECUTOR(max_workers=pool_size, mp_context=mp_ctx, initializer=r24._u24_init_io_worker) as ex:
-        fut_map = {ex.submit(_cli_diagnostic_job, job): pos for pos, job in enumerate(diag_jobs)}
-        for fut in as_completed(fut_map):
-            results[fut_map[fut]] = fut.result()
-    return [r for r in results if r is not None]
+    return _run_u3_cli_jobs(diag_jobs, _cli_diagnostic_job, workers, worker_stagger_sec, codex_accounts)
 
 
 def render_cli_markdown(summary: dict[str, Any]) -> str:
@@ -4125,8 +4172,12 @@ def run_cli_suite(
     resume: bool,
     run_diagnostics_subset: bool = False,
     budget_vector: dict[str, Any] | None = None,
+    worker_stagger_sec: float | None = None,
+    codex_accounts: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     TrackA.require()
+    accounts = _parse_codex_accounts(codex_accounts)
+    stagger = _worker_stagger_seconds(worker_stagger_sec, live=transport == "live")
     out_dir = Path(out_dir).resolve()
     read_only = _cli_resume_is_read_only(out_dir, resume)
     if not read_only:
@@ -4158,7 +4209,7 @@ def run_cli_suite(
     all_suite_specs = build_suite(suite, generations=generations)
     idx = {s.lineage_id: i for i, s in enumerate(all_suite_specs)}
     jobs = [(suite, idx[lid], arm, protocol, str(out_dir), generations) for lid, arm in balanced_arm_schedule(expected_lids)]
-    rows = _run_u3_dynamic_cli_pool(jobs, max(1, int(workers)))
+    rows = _run_u3_dynamic_cli_pool(jobs, max(1, int(workers)), worker_stagger_sec=stagger, codex_accounts=accounts)
 
     bv = resolve_budget_vector(protocol)
     max_patches_cfg = int(bv["max_patches"])
@@ -4204,7 +4255,9 @@ def run_cli_suite(
     if run_diagnostics_subset:
         subset_specs = specs[:8]
         diag_jobs = [(suite, idx[s.lineage_id], protocol, str(out_dir), generations) for s in subset_specs]
-        diag_rows = _run_u3_diagnostics_pool(diag_jobs, max(1, int(workers)))
+        diag_rows = _run_u3_diagnostics_pool(
+            diag_jobs, max(1, int(workers)), worker_stagger_sec=stagger, codex_accounts=accounts,
+        )
         diagnostics_summary = {r["lineage_id"]: r for r in diag_rows}
         for s in subset_specs:
             for d_tag, d_gen in (("one_shot_batch", 0), ("withdrawal_redisc", s.generations - 1)):
@@ -4807,6 +4860,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--lineage-indices", type=str, default=None, help="Explicit comma-separated lineage indices (e.g. 6,7,8,9,10,11).")
     ap.add_argument("--generations", type=int, default=None)
     ap.add_argument("--workers", type=int, default=32)
+    ap.add_argument("--worker-stagger-sec", type=float, help="Seconds between initial live worker launches (default: 1.5).")
+    ap.add_argument("--codex-accounts", help="Comma-separated Codex router account aliases, assigned in submission order.")
     ap.add_argument("--output-dir", type=Path, default=None)
     ap.add_argument("--sealed-pilot-dir", type=Path, default=SEALED_U3_2_PILOT_DIR)
     ap.add_argument("--skip-zero-token-in-sensitivity", action="store_true")
@@ -4815,7 +4870,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--reasoning-effort", default="high")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--allow-paid-live", action="store_true")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    args.worker_stagger_sec = _worker_stagger_seconds(args.worker_stagger_sec, live=args.mode == "live_32cli")
+    args.codex_accounts = _parse_codex_accounts(args.codex_accounts)
+    return args
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -4889,6 +4947,8 @@ def main(argv: list[str] | None = None) -> None:
             lineage_indices=explicit_indices,
             generations=args.generations,
             workers=max(1, args.workers),
+            worker_stagger_sec=args.worker_stagger_sec,
+            codex_accounts=args.codex_accounts,
             model=args.model,
             reasoning_effort=args.reasoning_effort,
             resume=bool(args.resume),
