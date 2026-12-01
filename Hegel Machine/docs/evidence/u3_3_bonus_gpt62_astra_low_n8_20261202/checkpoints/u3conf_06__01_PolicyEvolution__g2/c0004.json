@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "c238976c46714ed49744ce1370b6e58a",
+  "run_id": "17b1e79fac3becae",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "73f5113c54e4f48317c2aee534258551067b091d870e23277216a02a6fbe0a3b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_17b1e79fac3becae_c0004_nb_hymvd",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c238976c46714ed49744ce1370b6e58a",
+      "attempt_uuid": "9ea33c8a1c614dfdb17ac04454c332eb",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "73f5113c54e4f48317c2aee534258551067b091d870e23277216a02a6fbe0a3b",
+      "request_sha256": "6ccb4f93b2e0116b9361df337194849dcfee0898ca3dad767baa92e47f4bf660",
+      "known_usage": {
+        "input_tokens": 17845,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1055,
+        "scope1_v2_cost_units": 14461.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14461.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9c5ebec8edc3600d413d569739f19ae43e60f77ec1062daa049f24576ac5b0e3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 17845,
+  "uncached_prompt_tokens": 9397,
+  "cached_tokens": 8448,
+  "completion_tokens": 1055,
+  "total_tokens": 18900,
+  "proxy_v1_u_025c_1o": 12564,
+  "proxy_v2_u_010c_4o": 14461,
+  "scope1_v2_cost_units": 14461.8,
+  "wall_ms": 27786.49,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match merits testing, but its reported RMSE does not establish transfer across the full history. In dom_0 the response rises from about 0.09 at q_m = 0.02 to 2.82 near 2.62, then falls to 2.57 near 5.86 despite fluctuations in q_n. The two interventions on q_n at q_m = 0.02 differ in response by less than 0.002. The alternatives therefore retain the validated saturation factor, omit a free offset, and test three smooth explanations of the decline without revising either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "73f5113c54e4f48317c2aee534258551067b091d870e23277216a02a6fbe0a3b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's affine mapping explains dom_0 without changing the donor law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same mapping must reproduce both the near-zero response and the later decline within each batch's tolerance.",
+          "regime": "Full dom_0 history"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "73f5113c54e4f48317c2aee534258551067b091d870e23277216a02a6fbe0a3b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(0,s*q_m)+B*q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear decline accounts for the turnover without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches a constant negative value as the rise saturates.",
+          "regime": "Large q_m"
+        },
+        {
+          "expected_behavior": "Changing q_n alone leaves the response unchanged.",
+          "regime": "Fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "73f5113c54e4f48317c2aee534258551067b091d870e23277216a02a6fbe0a3b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "(A+B*q_m)*c_01(0,s*q_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The effective amplitude of the saturating response decreases linearly with q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero; the amplitude decline first affects the quadratic term rather than the initial slope.",
+          "regime": "Near q_m = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "73f5113c54e4f48317c2aee534258551067b091d870e23277216a02a6fbe0a3b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(0,s*q_m)*exp(-d*q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "d": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Slow exponential attenuation multiplies a faster saturating rise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the rise saturates, equal increments of q_m give equal fractional losses rather than equal absolute losses.",
+          "regime": "Beyond the observed maximum of q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6ccb4f93b2e0116b9361df337194849dcfee0898ca3dad767baa92e47f4bf660",
+  "started_at_utc": "2026-12-01T21:18:04.132882+00:00",
+  "ended_at_utc": "2026-12-01T21:18:30.594560+00:00"
+}

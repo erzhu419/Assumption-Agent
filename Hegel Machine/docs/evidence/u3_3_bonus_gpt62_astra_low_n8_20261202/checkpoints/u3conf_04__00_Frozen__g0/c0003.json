@@ -1,0 +1,135 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "09cad6ce25374220ad3103d2081a4123",
+  "run_id": "c4beefdbdfec19b4",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "3e05af727ba848c9ca9fa66ae41d025ebf16b6fa6b767b5731750d5bb02c514a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c4beefdbdfec19b4_c0003_8uij0rth",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "09cad6ce25374220ad3103d2081a4123",
+      "attempt_uuid": "5fea637515ca42a5a8fde81a422b6922",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_01",
+      "base_theory_sha256": "3e05af727ba848c9ca9fa66ae41d025ebf16b6fa6b767b5731750d5bb02c514a",
+      "request_sha256": "ead7a66207d56c48595115f64d576036fc73974448d75d7258e3fe74ac1360ae",
+      "known_usage": {
+        "input_tokens": 12202,
+        "cached_input_tokens": 8448,
+        "output_tokens": 553,
+        "scope1_v2_cost_units": 6810.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6810.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9467caac51ff6bd0095bd4e2953c7f6b16df73760478c7de6f75e53b3b4d3601",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b1707758522bcf525dd2fb5cf0f7af236a776fd8cc8f00b760b0859c71f8ff",
+  "mode": "live",
+  "prompt_tokens": 12202,
+  "uncached_prompt_tokens": 3754,
+  "cached_tokens": 8448,
+  "completion_tokens": 553,
+  "total_tokens": 12755,
+  "proxy_v1_u_025c_1o": 6419,
+  "proxy_v2_u_010c_4o": 6810,
+  "scope1_v2_cost_units": 6810.8,
+  "wall_ms": 17323.65,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As u_y rises from 0.054 to 1.080, the response falls from \u22120.287 to \u22122.889 with a diminishing slope despite fluctuations in u_x. This resembles the dom_0 curve with its sign reversed, not with identical coefficients. Test transfer first; the independent fit preserves the historical node if transfer cannot accommodate the different scales.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3e05af727ba848c9ca9fa66ae41d025ebf16b6fa6b767b5731750d5bb02c514a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturation law in dom_0 transfers to dom_1 with u_y in the role of v_a, a negative output scale, and a domain-specific rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response drops shrink by a constant factor for equal positive increments of u_y.",
+          "regime": "Increasing u_y at fixed u_x in dom_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3e05af727ba848c9ca9fa66ae41d025ebf16b6fa6b767b5731750d5bb02c514a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*u_y))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A separately calibrated exponential in u_y explains dom_1 without a baseline offset or a contribution from u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for any fixed u_x.",
+          "regime": "u_y approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite negative plateau from above.",
+          "regime": "u_y increasing beyond its observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead7a66207d56c48595115f64d576036fc73974448d75d7258e3fe74ac1360ae",
+  "started_at_utc": "2026-12-01T21:09:42.424086+00:00",
+  "ended_at_utc": "2026-12-01T21:09:58.363824+00:00"
+}

@@ -1,0 +1,135 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "2849e31726de4d49b9dc9fcd0f7a1a28",
+  "run_id": "137f66a7d97d6615",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "abea9c9b73394e12b682d6573042e872f5f3e2dd5f48372a1660a6a912f17a45",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_137f66a7d97d6615_c0003_s1g9sbgt",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2849e31726de4d49b9dc9fcd0f7a1a28",
+      "attempt_uuid": "a5ca38a539f94fa49b68c08cd9b52a4a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "abea9c9b73394e12b682d6573042e872f5f3e2dd5f48372a1660a6a912f17a45",
+      "request_sha256": "25adc6f7bf4b1ba227e3896f1bd8b7408e56dcb78c03481e0cda82a625e8cae4",
+      "known_usage": {
+        "input_tokens": 12298,
+        "cached_input_tokens": 8448,
+        "output_tokens": 565,
+        "scope1_v2_cost_units": 6954.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6954.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "13d1e58714e659fa7e33cf8acc97d25260d74890b4c9e5d0b3a15b882a18a31b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12298,
+  "uncached_prompt_tokens": 3850,
+  "cached_tokens": 8448,
+  "completion_tokens": 565,
+  "total_tokens": 12863,
+  "proxy_v1_u_025c_1o": 6527,
+  "proxy_v2_u_010c_4o": 6954,
+  "scope1_v2_cost_units": 6954.8,
+  "wall_ms": 17281.73,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The magnitude of the dom_1 response rises smoothly with s_1 and flattens as s_1 increases, even as s_0 changes sign. This resembles the dom_0 curve after reversing the output sign. Transfer is worth testing first, but the shorter dom_1 range does not establish that it needs the donor's high-driver correction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "abea9c9b73394e12b682d6573042e872f5f3e2dd5f48372a1660a6a912f17a45",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response shape may transfer to dom_1 with s_1 as the driver and the output sign reversed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative, but the drop per unit increase in s_1 shrinks.",
+          "regime": "Increasing s_1 across its observed range at fixed s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "abea9c9b73394e12b682d6573042e872f5f3e2dd5f48372a1660a6a912f17a45",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*s_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating exponential in s_1 may suffice without the donor's linear correction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero independently of s_0.",
+          "regime": "s_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a negative plateau rather than retaining a nonzero limiting slope.",
+          "regime": "Large positive s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "25adc6f7bf4b1ba227e3896f1bd8b7408e56dcb78c03481e0cda82a625e8cae4",
+  "started_at_utc": "2026-12-01T21:14:53.660296+00:00",
+  "ended_at_utc": "2026-12-01T21:15:09.629709+00:00"
+}

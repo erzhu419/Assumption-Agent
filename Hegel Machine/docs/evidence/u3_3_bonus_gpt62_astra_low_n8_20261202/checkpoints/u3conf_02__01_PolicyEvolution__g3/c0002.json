@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0fe37a2640444e748efb8a68f0c6cf9e",
+  "run_id": "e09fdc428362c630",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e09fdc428362c630_c0002_prwlawb8",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0fe37a2640444e748efb8a68f0c6cf9e",
+      "attempt_uuid": "6f3c665ce04648bbadbab5a0e9e17ef2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "cae3ec88ac5cd766e795f137cc5dbcbf682552042b659192c8d234e7cacfd934",
+      "known_usage": {
+        "input_tokens": 18319,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1309,
+        "scope1_v2_cost_units": 15951.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15951.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "06d05ec6be1564552de422fc347ce2def8e720f843ab4c45d5ba96a8b93c66d6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 18319,
+  "uncached_prompt_tokens": 9871,
+  "cached_tokens": 8448,
+  "completion_tokens": 1309,
+  "total_tokens": 19628,
+  "proxy_v1_u_025c_1o": 13292,
+  "proxy_v2_u_010c_4o": 15951,
+  "scope1_v2_cost_units": 15951.8,
+  "wall_ms": 53273.2,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 query at m_0 = 0.02 gives a response of 0.335, motivating a fitted baseline. The response at m_0 = 4.61 is lower than at 2.4, but m_1 also increases, so those points alone do not establish a turnover. The first two candidates distinguish amplitude suppression from a turnover by predicting different behavior at fixed m_1. In dom_0 the turnover is visible across many rows, warranting a separate test without assuming that f_1 plays the role of m_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*(1-exp(-k1*m_0))/(1+k2*m_1)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, m_0 drives a saturating response above a common baseline, and m_1 reduces the response amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different m_1 approach the same baseline as m_0 approaches zero, but reach different plateaus at large m_0.",
+          "regime": "Fixed m_1, varying m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+(A*(1-exp(-k1*m_0))+B*m_0)/(1+k2*m_1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating component in dom_6 may weaken at large m_0, as the extended dom_0 observations suggest.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If B fits negative, the response peaks and then declines; changing m_1 rescales the decline without shifting the peak.",
+          "regime": "Sweep m_0 beyond the original six rows at fixed m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*f_0))+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise plus a weak negative linear trend explains both the near-origin slope and the observed turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response passes through zero at the origin, has a single maximum for positive f_0 if A*k1 > -B > 0, and approaches slope B at large f_0.",
+          "regime": "Scan f_0 across both historical batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cae3ec88ac5cd766e795f137cc5dbcbf682552042b659192c8d234e7cacfd934",
+  "started_at_utc": "2026-12-01T21:14:30.638461+00:00",
+  "ended_at_utc": "2026-12-01T21:15:21.272679+00:00"
+}

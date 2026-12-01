@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1b2472aca56c4e58b9dc2aa82ea852c3",
+  "run_id": "f010d03bf89d2314",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f010d03bf89d2314_c0002_nzwu6xkb",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1b2472aca56c4e58b9dc2aa82ea852c3",
+      "attempt_uuid": "3f2c52b3a2c445c6890082e4528d502d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "59e049a4f75df6ee5dbf89ab1c5f011a8deb4fda632ceb17336bbb817aeba233",
+      "known_usage": {
+        "input_tokens": 11206,
+        "cached_input_tokens": 8448,
+        "output_tokens": 883,
+        "scope1_v2_cost_units": 7134.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7134.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d9e8ac0bad508b7f01b9cb7b7962edabfe9219d326baec2184c8512680b279e0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 11206,
+  "uncached_prompt_tokens": 2758,
+  "cached_tokens": 8448,
+  "completion_tokens": 883,
+  "total_tokens": 12089,
+  "proxy_v1_u_025c_1o": 5753,
+  "proxy_v2_u_010c_4o": 7134,
+  "scope1_v2_cost_units": 7134.8,
+  "wall_ms": 28732.17,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises to 1.729 at r_u = 1.187 but falls from 1.599 to 1.574 as r_u increases from 2.203 to 2.278 in the historical query. A monotone plateau misses that reversal. The three candidates share a smooth turnover and a zero baseline consistent with the low-input trend, but make distinct tail predictions. None requires a dependence on r_w or a boundary between batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*r_u))-B*r_u",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain opposed by a linear loss can explain both the initial rise and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope crosses zero once, from positive to negative, independently of r_w.",
+          "regime": "Between r_u = 1.19 and 2.20"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*r_u))*exp(-h*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "h": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the saturating gain may be attenuated multiplicatively rather than reduced by a linear loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains positive after its peak and ultimately decays toward zero.",
+          "regime": "Large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*r_u/(1+k*r_u+h*r_u**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          5.0
+        ],
+        "h": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic inhibition in a rational response offers a slower-decaying alternative.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal response is affine in r_u and its reciprocal taken together; the far tail decreases inversely with r_u.",
+          "regime": "Positive r_u across and beyond the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "59e049a4f75df6ee5dbf89ab1c5f011a8deb4fda632ceb17336bbb817aeba233",
+  "started_at_utc": "2026-12-01T21:21:49.881636+00:00",
+  "ended_at_utc": "2026-12-01T21:22:17.255330+00:00"
+}

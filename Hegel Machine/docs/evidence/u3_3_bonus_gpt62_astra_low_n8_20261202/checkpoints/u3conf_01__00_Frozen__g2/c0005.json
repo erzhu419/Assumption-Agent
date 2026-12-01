@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "c644207fe94f415eb584ce52eb51fcc8",
+  "run_id": "d01b44a811cf25d5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "3ca3d3bb8f2ec2d76305118763360a8d18c9bf7691c0d02db1f4f3daf8c7339a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d01b44a811cf25d5_c0005_hqk4gt1s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c644207fe94f415eb584ce52eb51fcc8",
+      "attempt_uuid": "3148a844c2eb4c1c8c0a4384de9955e1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_06",
+      "base_theory_sha256": "3ca3d3bb8f2ec2d76305118763360a8d18c9bf7691c0d02db1f4f3daf8c7339a",
+      "request_sha256": "e28bb7452bba0eb87880fd186a739710b918af9507ed40f4cc336a0c04a70ee8",
+      "known_usage": {
+        "input_tokens": 18172,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1175,
+        "scope1_v2_cost_units": 15268.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15268.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "89598d4de82aac1aa199e279a4ee5458cb65de9495436e3d4bc1e41ef5eea003",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c400a9f67a645da4804c2fdc1aa0084d89ec354c287741b964e3a130536e276d",
+  "mode": "live",
+  "prompt_tokens": 18172,
+  "uncached_prompt_tokens": 9724,
+  "cached_tokens": 8448,
+  "completion_tokens": 1175,
+  "total_tokens": 19347,
+  "proxy_v1_u_025c_1o": 13011,
+  "proxy_v2_u_010c_4o": 15268,
+  "scope1_v2_cost_units": 15268.8,
+  "wall_ms": 31228.53,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 queries give nearly the same low response at n_p = 0.02 and 11.65, but the early batch rises to about 1.95 between them. The new batch therefore samples a descending branch, not a separate linear regime. A saturating rise multiplied by exponential decay explains both branches and distinguishes two transfer hypotheses: the pulse shape may be shared even if the donor's rate ratio and amplitude modulation are not.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3ca3d3bb8f2ec2d76305118763360a8d18c9bf7691c0d02db1f4f3daf8c7339a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_8"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 pulse transfers to dom_0. The rise and fall are compatible, but transfer requires reversing the output sign and suppressing modulation by the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred response has a positive interior maximum, with little variation at fixed n_p as n_q changes.",
+          "regime": "Across the observed n_p and n_q ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3ca3d3bb8f2ec2d76305118763360a8d18c9bf7691c0d02db1f4f3daf8c7339a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single positive pulse with independent rise and decay rates explains dom_0 without an offset or an n_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite positive slope, independently of n_q.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "After one maximum, the response decays toward zero. The late query at n_p near 11.65 should lie near 0.10 on the same curve.",
+          "regime": "Beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3ca3d3bb8f2ec2d76305118763360a8d18c9bf7691c0d02db1f4f3daf8c7339a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(0, s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Holding the amplitude input of c_01 fixed may suffice if the two rates remain in the donor ratio after rescaling n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the tail fixes the input scale, the relative rise rate is fixed; a systematic early residual rejects transfer of the rate ratio.",
+          "regime": "Early rise compared with the late tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3ca3d3bb8f2ec2d76305118763360a8d18c9bf7691c0d02db1f4f3daf8c7339a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a common baseline if both ends of the dom_0 pulse depart systematically from the zero-baseline prediction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The starting value and the long-run asymptote are the same fitted c0, even though the initial slope is positive and the late slope is negative.",
+          "regime": "Near zero and far beyond the maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e28bb7452bba0eb87880fd186a739710b918af9507ed40f4cc336a0c04a70ee8",
+  "started_at_utc": "2026-12-01T21:36:42.937096+00:00",
+  "ended_at_utc": "2026-12-01T21:37:12.788195+00:00"
+}

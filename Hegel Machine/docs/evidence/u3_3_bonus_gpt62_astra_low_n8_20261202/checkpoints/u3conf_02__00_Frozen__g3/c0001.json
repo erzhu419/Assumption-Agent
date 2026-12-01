@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7edb6fe8c2c141089518e359ed140925",
+  "run_id": "74d9d0fab4670eb1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_74d9d0fab4670eb1_c0001_kcuh6h61",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7edb6fe8c2c141089518e359ed140925",
+      "attempt_uuid": "f1a78b421b59460cbb8351da00c2a539",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7632c698ea611aa20056e8ef985ca3d0c8344bceb4536174c8cbe119e11fa880",
+      "known_usage": {
+        "input_tokens": 17989,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1273,
+        "scope1_v2_cost_units": 15477.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15477.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3420728bec2838375f65ef6c5c07ad6c322d65986768e78535295402fbf78fe0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 17989,
+  "uncached_prompt_tokens": 9541,
+  "cached_tokens": 8448,
+  "completion_tokens": 1273,
+  "total_tokens": 19262,
+  "proxy_v1_u_025c_1o": 12926,
+  "proxy_v2_u_010c_4o": 15477,
+  "scope1_v2_cost_units": 15477.8,
+  "wall_ms": 32085.47,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The increase in m_0 from 0.45 to 0.8 coincides with a decrease in response as m_1 rises from 0.3 to 2.0. This argues against a monotone law in m_0 alone. Historical domains motivate testing a saturating rise, but there is no validated donor. A matched m_1 sweep near zero and at large m_0 would distinguish baseline shifts from gain changes without relying on the six unpaired observations alone.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k*m_0))/(1+s*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "s": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises toward a plateau with m_0, and m_1 attenuates its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed m_1.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The response plateaus at a lower value for larger m_1.",
+          "regime": "large m_0 and nonnegative m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*(1-exp(-k*m_0))/(1+s*m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "s": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Attenuation acts on the rise above a common baseline rather than on the full response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Sweeps at different m_1 converge to the same baseline c0.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "Doubling 1+s*m_1 halves the response above baseline.",
+          "regime": "fixed positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+(A+B*m_1)*(1-exp(-k*m_0))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative is that m_1 changes the gain of the saturating response linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in m_1 give equal response decrements.",
+          "regime": "fixed positive m_0 within the observed m_1 range"
+        },
+        {
+          "expected_behavior": "Sensitivity to m_1 vanishes.",
+          "regime": "m_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*(1-exp(-k*m_0))+B*m_1",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, m_1 shifts the baseline without changing the amplitude of the rise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing m_1 produces the same vertical shift at both m_0 settings.",
+          "regime": "matched m_1 sweeps at small and large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7632c698ea611aa20056e8ef985ca3d0c8344bceb4536174c8cbe119e11fa880",
+  "started_at_utc": "2026-12-01T21:28:08.084847+00:00",
+  "ended_at_utc": "2026-12-01T21:28:38.791892+00:00"
+}

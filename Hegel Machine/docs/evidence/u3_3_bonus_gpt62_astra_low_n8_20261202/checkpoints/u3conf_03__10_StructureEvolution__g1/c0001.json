@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "885759a7cc4c4751ba0d2613e85148b4",
+  "run_id": "d2a710d3d20157d3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d2a710d3d20157d3_c0001_nmpvm898",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "885759a7cc4c4751ba0d2613e85148b4",
+      "attempt_uuid": "b2f0268444864c6297a03bdee4aefc4c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+      "request_sha256": "87908fd92caafbc7ecd598e0afbbf72cd40fac71d4a572f7b61ef5b284eccc3c",
+      "known_usage": {
+        "input_tokens": 13865,
+        "cached_input_tokens": 8448,
+        "output_tokens": 964,
+        "scope1_v2_cost_units": 10117.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10117.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "71a54a3e57bdd1a490f893a887120bc31169e89a9450c02b88e8aa9e240f96a6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 13865,
+  "uncached_prompt_tokens": 5417,
+  "cached_tokens": 8448,
+  "completion_tokens": 964,
+  "total_tokens": 14829,
+  "proxy_v1_u_025c_1o": 8493,
+  "proxy_v2_u_010c_4o": 10117,
+  "scope1_v2_cost_units": 10117.8,
+  "wall_ms": 25702.8,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises with d_m, peaks near 1.05, then declines slightly, consistent with c_01. The donor match merits testing, but its reported RMSE of 0.0775 exceeds the 0.07 tolerance. The alternatives retain c_01 and vary only the dom_2 calibration. Measurements near zero and well past the peak can distinguish a rescaled pulse from one with a shifted input origin or output baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 donor can explain dom_2 with d_m as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred response remains unchanged as d_n varies.",
+          "regime": "Fixed d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Input and output rescaling suffice to place the observed peak without a baseline shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "d_m approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows the shared pulse above a domain-specific output baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response returns toward the same baseline c0 that it takes at d_m = 0.",
+          "regime": "Far beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * d_m + h)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "h": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted input origin rather than an output baseline accounts for the elevated response at low d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decays toward zero even if its value at d_m = 0 is positive.",
+          "regime": "Far beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87908fd92caafbc7ecd598e0afbbf72cd40fac71d4a572f7b61ef5b284eccc3c",
+  "started_at_utc": "2026-12-01T21:27:26.418925+00:00",
+  "ended_at_utc": "2026-12-01T21:27:52.121744+00:00"
+}

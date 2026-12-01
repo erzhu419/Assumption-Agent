@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "65be74dfd52d43f2afd96de7e3b0e913",
+  "run_id": "ddd2caf47b5a857e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ddd2caf47b5a857e_c0003_nt5bg89c",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "65be74dfd52d43f2afd96de7e3b0e913",
+      "attempt_uuid": "e8290d53b13e46e49af013dd2c5e462c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+      "request_sha256": "d9d79ee6284ffbb2b8f7006fb37f5ffc31180c67b9340224eda49bd44404b272",
+      "known_usage": {
+        "input_tokens": 17042,
+        "cached_input_tokens": 0,
+        "output_tokens": 1185,
+        "scope1_v2_cost_units": 21782.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21782.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f18781cf5effadcad570d36808ec585a0899a381933118fcdbd699e8448feb18",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 17042,
+  "uncached_prompt_tokens": 17042,
+  "cached_tokens": 0,
+  "completion_tokens": 1185,
+  "total_tokens": 18227,
+  "proxy_v1_u_025c_1o": 18227,
+  "proxy_v2_u_010c_4o": 21782,
+  "scope1_v2_cost_units": 21782.0,
+  "wall_ms": 30526.58,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor's reported RMSE of 0.059049 narrowly meets the current tolerance but does not establish transfer over the full history. In dom_0, the response rises from 0.208 at v_a near 0.061 to about 2.48 in the active query, peaks near 2.8, then falls to 2.29. Changes in v_b at nearly fixed v_a have little apparent effect. The independent alternatives therefore test smooth, origin-anchored turnover laws distinguished by their high-driver tails, without changing the validated dom_4 and dom_5 concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 donor transfers across all three dom_0 batches, not just the high-driver batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same transferred mapping fits the low-driver rise and the active-query responses within their respective tolerances.",
+          "regime": "Historical dom_0 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*v_a))+B*v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear decline produces the broad maximum without a regime switch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at low driver and its slope approaches a negative constant at high driver, independently of v_b.",
+          "regime": "Positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*v_a))*exp(-s*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "s": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with slow exponential attenuation can turn downward while remaining positive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the maximum, the response decays toward zero rather than crossing it.",
+          "regime": "Large v_a at fixed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*v_a/(1+k*v_a+s*v_a**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          8.0
+        ],
+        "s": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic inhibition in the denominator can explain both the near-linear onset and the high-driver decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The maximum occurs at v_a = 1/sqrt(s); far beyond it, v_a times the response approaches a nonzero constant.",
+          "regime": "Positive v_a spanning and exceeding the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d9d79ee6284ffbb2b8f7006fb37f5ffc31180c67b9340224eda49bd44404b272",
+  "started_at_utc": "2026-12-01T21:11:49.078803+00:00",
+  "ended_at_utc": "2026-12-01T21:12:18.323967+00:00"
+}

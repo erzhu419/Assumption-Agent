@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "c5a0905f3018493fb176ac38f77abc2d",
+  "run_id": "d0d753f8dcb2af7d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d0d753f8dcb2af7d_c0005_5xazkhbm",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c5a0905f3018493fb176ac38f77abc2d",
+      "attempt_uuid": "4e67fbdbddf44f0ab25ea9ec8365e59f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "request_sha256": "f5be5ea2f78a893bc1cf5b889b82c9905185050673c7a951bc05cdccd337aaa3",
+      "known_usage": {
+        "input_tokens": 17939,
+        "cached_input_tokens": 8448,
+        "output_tokens": 865,
+        "scope1_v2_cost_units": 13795.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13795.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bb2c4590fbc81fe00c7c10273898418c5b93d04e59cd1e660cb5f3377a9df261",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 17939,
+  "uncached_prompt_tokens": 9491,
+  "cached_tokens": 8448,
+  "completion_tokens": 865,
+  "total_tokens": 18804,
+  "proxy_v1_u_025c_1o": 12468,
+  "proxy_v2_u_010c_4o": 13795,
+  "scope1_v2_cost_units": 13795.8,
+  "wall_ms": 24097.18,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y rises to 2.799 at m_0 = 2.267, reaches 2.805 at 2.684, then declines to 2.554 at 5.966 despite fluctuations in m_1. The nearly constant late slope favors additive drift; slow multiplicative decay is a distinguishable alternative. Both retain the validated rising response as a component without changing its use in dom_1. No sharp regime boundary is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * m_0) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative linear drift in m_0 becomes visible as the saturating response flattens.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a smooth maximum and then approaches a constant negative slope.",
+          "regime": "Increasing m_0 through and beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * m_0) * exp(-k * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating response is attenuated by a slow exponential decay rather than an additive drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After saturation, equal increments of m_0 produce nearly equal fractional losses rather than equal absolute losses.",
+          "regime": "Beyond the observed upper range of m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * m_0) + B * m_0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise plus linear drift may require a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A * c_01(0) + c0 independently of m_1.",
+          "regime": "m_0 close to zero"
+        },
+        {
+          "expected_behavior": "The slope approaches B as the saturating contribution levels off.",
+          "regime": "Large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f5be5ea2f78a893bc1cf5b889b82c9905185050673c7a951bc05cdccd337aaa3",
+  "started_at_utc": "2026-12-01T21:33:09.328275+00:00",
+  "ended_at_utc": "2026-12-01T21:33:33.425477+00:00"
+}

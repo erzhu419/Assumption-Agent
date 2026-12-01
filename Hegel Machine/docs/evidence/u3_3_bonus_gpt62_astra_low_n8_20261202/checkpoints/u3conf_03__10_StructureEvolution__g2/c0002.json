@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "01ae79cb66164f749850b53b9ef225fb",
+  "run_id": "93c536a2ed466f8b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_93c536a2ed466f8b_c0002_hvu74x_k",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "01ae79cb66164f749850b53b9ef225fb",
+      "attempt_uuid": "877d0ad7e8d64a03a0901eaa1ca7b5f9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+      "request_sha256": "0d4951640de281b315b4b414320c2bf54a04e5ad5948044a29e825fa3eea106d",
+      "known_usage": {
+        "input_tokens": 16694,
+        "cached_input_tokens": 8448,
+        "output_tokens": 923,
+        "scope1_v2_cost_units": 12782.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12782.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9ca1ca124f6503f8370152e2b5a921673aeae66abc67b91e2f7b225e8436acf7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16694,
+  "uncached_prompt_tokens": 8246,
+  "cached_tokens": 8448,
+  "completion_tokens": 923,
+  "total_tokens": 17617,
+  "proxy_v1_u_025c_1o": 11281,
+  "proxy_v2_u_010c_4o": 12782,
+  "scope1_v2_cost_units": 12782.8,
+  "wall_ms": 24509.5,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.92, the response rises from 3.50 to 4.82 as r_w rises from 0.15 to 0.71. The extended query near r_u = 2.2 shows a comparable r_w slope. A one-driver donor misses that contrast. An affine amplitude multiplying c_01 tests whether r_w sensitivity follows the established rise and decline; the offset and input-scale alternatives test the baseline and peak location without revising earlier domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(r_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w changes the amplitude of the established r_u response without shifting its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed r_w.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "Equal increments of r_w produce equal response increments, proportional to c_01(r_u).",
+          "regime": "r_w sweep at fixed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The r_w-dependent amplitude acts on the established response above a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different r_w converge to c0.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "After subtracting c0, response curves at different fixed r_w are proportional on both sides of the c_01 peak.",
+          "regime": "r_u sweep through the extended query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(s * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude modulation and baseline apply, but dom_4 may have a different r_u scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Every positive-amplitude curve peaks at the c_01 peak location divided by s, independently of r_w.",
+          "regime": "r_u sweeps at several fixed r_w values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0d4951640de281b315b4b414320c2bf54a04e5ad5948044a29e825fa3eea106d",
+  "started_at_utc": "2026-12-01T21:28:44.250255+00:00",
+  "ended_at_utc": "2026-12-01T21:29:07.313710+00:00"
+}

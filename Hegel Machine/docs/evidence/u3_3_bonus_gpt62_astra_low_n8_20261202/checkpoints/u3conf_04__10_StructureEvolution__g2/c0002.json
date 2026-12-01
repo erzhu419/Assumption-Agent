@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "137833cd5c944812a415eb109df494eb",
+  "run_id": "5f2094a8b7c528e4",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "67747bb148e428ec760c323939aab7545d0637c5c47a30c8f798fa6176c28547",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5f2094a8b7c528e4_c0002_5mpvt8p4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "137833cd5c944812a415eb109df494eb",
+      "attempt_uuid": "9ada8ef123ef4a68b82bdbc26d2c7d9f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "67747bb148e428ec760c323939aab7545d0637c5c47a30c8f798fa6176c28547",
+      "request_sha256": "1a096f6cfc047bf48ec6137c138bd28e6f1be294cb3d67fd9debf5ed858b75d8",
+      "known_usage": {
+        "input_tokens": 17457,
+        "cached_input_tokens": 8448,
+        "output_tokens": 800,
+        "scope1_v2_cost_units": 13053.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13053.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ae6a24a3a0cb22d4d034736437e69aa23558453ecf8321635c7ae9c892dc0c1a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 17457,
+  "uncached_prompt_tokens": 9009,
+  "cached_tokens": 8448,
+  "completion_tokens": 800,
+  "total_tokens": 18257,
+  "proxy_v1_u_025c_1o": 11921,
+  "proxy_v2_u_010c_4o": 13053,
+  "scope1_v2_cost_units": 13053.8,
+  "wall_ms": 22876.46,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 transfer is the simplest candidate, but its diagnostic RMSE of 0.095273 narrowly exceeds the 0.095 tolerance. The next candidate retains the driver and gain roles while fitting their scales in dom_5 alone. No observation was taken at w_q = 0, so the final candidate tests a baseline rather than assuming one is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "67747bb148e428ec760c323939aab7545d0637c5c47a30c8f798fa6176c28547",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_29"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_4 transfers to dom_5 with w_q as the saturation driver and w_r as the gain modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in w_r, with a steeper slope at higher w_q.",
+          "regime": "Sweep w_r at two fixed positive values of w_q, holding w_p constant."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "67747bb148e428ec760c323939aab7545d0637c5c47a30c8f798fa6176c28547",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*w_r)*c_01(s*w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 uses the same saturation kernel with its own input scale and affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both responses approach zero, and their difference vanishes.",
+          "regime": "Decrease w_q toward zero at two fixed values of w_r."
+        },
+        {
+          "expected_behavior": "The response approaches a plateau whose height is affine in w_r.",
+          "regime": "Increase w_q beyond the observed range at fixed w_r."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "67747bb148e428ec760c323939aab7545d0637c5c47a30c8f798fa6176c28547",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*w_r)*c_01(s*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a common dom_5 baseline without changing the dependence of gain on w_r.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All measurements approach the same fitted baseline c0, independently of w_r and w_p.",
+          "regime": "Measure near w_q = 0 while varying w_r and w_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1a096f6cfc047bf48ec6137c138bd28e6f1be294cb3d67fd9debf5ed858b75d8",
+  "started_at_utc": "2026-12-01T21:20:52.744624+00:00",
+  "ended_at_utc": "2026-12-01T21:21:14.301111+00:00"
+}

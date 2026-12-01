@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e5ac8cfba7894186bb6fd767884d87b6",
+  "run_id": "f75723356936c81e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "182010b01e0c32c5bb374a4a3ed71952775f4073bac290a36d3083e5d7cd0295",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f75723356936c81e_c0001_cxrvj1q0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e5ac8cfba7894186bb6fd767884d87b6",
+      "attempt_uuid": "810197922e4c44f9b959eae6d85ba4a5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_02",
+      "base_theory_sha256": "182010b01e0c32c5bb374a4a3ed71952775f4073bac290a36d3083e5d7cd0295",
+      "request_sha256": "3830309c625ad87228f61c83ff76d9dee126deb50014a53500dd88ed43a669ba",
+      "known_usage": {
+        "input_tokens": 14168,
+        "cached_input_tokens": 8448,
+        "output_tokens": 750,
+        "scope1_v2_cost_units": 9564.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9564.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1090b6b047b36d44d790f18443774f8ac54b2e680661346b571e0f0587e720b1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7179c22a63b712c90e65b250406fa43d6ad97afe23abd3e64cce91888b3ab905",
+  "mode": "live",
+  "prompt_tokens": 14168,
+  "uncached_prompt_tokens": 5720,
+  "cached_tokens": 8448,
+  "completion_tokens": 750,
+  "total_tokens": 14918,
+  "proxy_v1_u_025c_1o": 8582,
+  "proxy_v2_u_010c_4o": 9564,
+  "scope1_v2_cost_units": 9564.8,
+  "wall_ms": 20972.91,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As w_p increases, the response decreases smoothly even when w_q reverses direction. The slope becomes less negative, as in dom_1. Extrapolating the first two measurements to zero suggests a positive baseline, so the explicit concept calls retain an offset. Testing unit input scale before fitting k1 distinguishes a baseline and amplitude difference from a change in saturation rate without revising either historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "182010b01e0c32c5bb374a4a3ed71952775f4073bac290a36d3083e5d7cd0295",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decreasing, flattening response to w_p follows the same response form as the dom_1 donor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to decrease toward a finite plateau; increasing w_q at fixed w_p does not change the predicted response.",
+          "regime": "w_p above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "182010b01e0c32c5bb374a4a3ed71952775f4073bac290a36d3083e5d7cd0295",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established concept applies to w_p with a domain-specific output scale and baseline but no input rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at c0 and traverses the same fraction of its total excursion as c_01 at each equal driver value.",
+          "regime": "Nonnegative w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "182010b01e0c32c5bb374a4a3ed71952775f4073bac290a36d3083e5d7cd0295",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same concept applies after allowing a domain-specific input scale as well as an output scale and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline and amplitude normalization, the curve matches the concept at k1 times the observed driver, including its approach to saturation.",
+          "regime": "Held-out nonnegative w_p values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3830309c625ad87228f61c83ff76d9dee126deb50014a53500dd88ed43a669ba",
+  "started_at_utc": "2026-12-01T21:33:45.058557+00:00",
+  "ended_at_utc": "2026-12-01T21:34:06.031482+00:00"
+}

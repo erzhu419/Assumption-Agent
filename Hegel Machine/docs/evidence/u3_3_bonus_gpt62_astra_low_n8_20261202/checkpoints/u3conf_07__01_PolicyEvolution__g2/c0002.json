@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3b14175347ec4d8f829bca17c222670d",
+  "run_id": "e0a9c01aa75e47a8",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e0a9c01aa75e47a8_c0002_rd0qlug7",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3b14175347ec4d8f829bca17c222670d",
+      "attempt_uuid": "ca415afd27e64fc892f035b1dfdb20ae",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ef85553a3295e86876c298c0e3dd458129b7c984adf1302ba293b30f3f62751b",
+      "known_usage": {
+        "input_tokens": 15533,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1228,
+        "scope1_v2_cost_units": 12841.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12841.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "12cb7d5f493fb1fde54f4f80936d9ebadc3d97c756b56bf9558dcbea06caac7c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15533,
+  "uncached_prompt_tokens": 7085,
+  "cached_tokens": 8448,
+  "completion_tokens": 1228,
+  "total_tokens": 16761,
+  "proxy_v1_u_025c_1o": 10425,
+  "proxy_v2_u_010c_4o": 12841,
+  "scope1_v2_cost_units": 12841.8,
+  "wall_ms": 40218.3,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near s_0=0.20, the contrast between the low- and high-s_1 rows implies a slope of roughly 0.6 in s_1; near s_0=0.95 the corresponding slope is roughly 1.5. The extended query rows remain consistent with a substantial positive slope. This favors a smooth interaction over an additive constant slope or a regime split. The alternatives test whether the baseline shares the interaction's saturation scale and whether its apparent flattening precedes a decline, as seen in the earlier dom_0 driver sweep. No shared node is established.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*s_1)*(1-exp(-k*s_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to s_0 saturates, with a plateau that depends linearly on s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to s_1 rises toward a constant as s_0 increases.",
+          "regime": "Vary s_1 at several fixed positive s_0 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*(1-exp(-k*s_0))+B*s_1*(1-exp(-h*s_0))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ],
+        "h": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The zero-s_1 baseline and the sensitivity to s_1 approach their plateaus at different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The intercept and slope of y versus s_1 each approach a finite limit, but their ratio can change with s_0.",
+          "regime": "Sweep s_1 at fixed s_0 from near zero through the extended range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*(1-exp(-k*s_0))+C*s_0+B*s_1*(1-exp(-h*s_0))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ],
+        "h": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline can turn downward at large s_0 even while sensitivity to s_1 continues to saturate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The baseline bends below its intermediate-range plateau while the slope versus s_1 remains positive.",
+          "regime": "Extend s_0 at low s_1 and compare with matched high-s_1 rows."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ef85553a3295e86876c298c0e3dd458129b7c984adf1302ba293b30f3f62751b",
+  "started_at_utc": "2026-12-01T21:41:21.627119+00:00",
+  "ended_at_utc": "2026-12-01T21:42:00.492294+00:00"
+}

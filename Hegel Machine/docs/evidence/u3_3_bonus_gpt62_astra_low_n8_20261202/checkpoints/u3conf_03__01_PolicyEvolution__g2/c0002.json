@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "cd133e44e58247398e3c97d3035c4959",
+  "run_id": "3ffc2eba6f68b3a5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3ffc2eba6f68b3a5_c0002_d99urdg_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cd133e44e58247398e3c97d3035c4959",
+      "attempt_uuid": "4a0679845c8443edbb0737eeee37566c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "74e93739322b3f2ea77cfe01846f111fa247ad627c2d0a34d0f958d38a4b7cb5",
+      "known_usage": {
+        "input_tokens": 15084,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1464,
+        "scope1_v2_cost_units": 13336.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13336.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "366a5e48f9ccd518cd01611e861dd2eae572eac736e853cd92672704c2dade09",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 15084,
+  "uncached_prompt_tokens": 6636,
+  "cached_tokens": 8448,
+  "completion_tokens": 1464,
+  "total_tokens": 16548,
+  "proxy_v1_u_025c_1o": 10212,
+  "proxy_v2_u_010c_4o": 13336,
+  "scope1_v2_cost_units": 13336.8,
+  "wall_ms": 38152.92,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u=0.054, changing r_w by about one unit changes the output by about 0.29; near r_u=0.92 the corresponding slope is about 2.4. This favors a driver-dependent gain over an additive r_w effect. The small-driver query also motivates a baseline. The two dom_4 candidates differ in their tail predictions, while dom_0 offers an independent test of the exponential form because its extended query directly samples the declining branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A+B*r_w)*(1-exp(-k*r_u))*exp(-h*r_u)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          8.0
+        ],
+        "h": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response above baseline is affine in r_w, with a gain that rises and then falls as r_u increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to r_w tends to zero, and all responses approach c0.",
+          "regime": "r_u approaching zero"
+        },
+        {
+          "expected_behavior": "At fixed r_w the response peaks before declining toward baseline.",
+          "regime": "large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A+B*r_w)*r_u/(1+k*r_u+h*r_u**2)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          5.0
+        ],
+        "h": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational gain can instead account for the turnover, with an inverse-driver tail rather than exponential decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling r_u approximately halves the response above c0 in the far tail.",
+          "regime": "fixed r_w and asymptotically large r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable rise-and-decay curve can describe a single-driver response or the gain of a second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve has a single interior maximum.",
+          "regime": "both inputs proportional to the same positive driver with positive scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_transient_gain(k*b_u,h*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          8.0
+        ],
+        "h": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, b_u alone drives the transient, including the decline seen in the extended query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output decreases with b_u independently of b_v.",
+          "regime": "b_u near 2.3"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "74e93739322b3f2ea77cfe01846f111fa247ad627c2d0a34d0f958d38a4b7cb5",
+  "started_at_utc": "2026-12-01T21:35:48.859561+00:00",
+  "ended_at_utc": "2026-12-01T21:36:25.656704+00:00"
+}

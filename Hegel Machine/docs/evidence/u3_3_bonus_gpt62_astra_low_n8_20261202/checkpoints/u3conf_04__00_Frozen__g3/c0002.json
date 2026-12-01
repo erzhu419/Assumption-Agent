@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "72a340643dad46259902cf440e103bb4",
+  "run_id": "4a5ebb3b173e2eae",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a5ebb3b173e2eae_c0002_4y1xmzlo",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "72a340643dad46259902cf440e103bb4",
+      "attempt_uuid": "bf843d99a7454c13a7a56e8a4049d8b6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "16241156b1cc8be51ce8a8624e3d36bd86dfd25a0d019ff04a160eca67fe79c9",
+      "known_usage": {
+        "input_tokens": 17430,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1353,
+        "scope1_v2_cost_units": 15238.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15238.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2ef3736b221073dc6b77d73f1d860c4f523159aeead045eea73451243e7d821b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 17430,
+  "uncached_prompt_tokens": 8982,
+  "cached_tokens": 8448,
+  "completion_tokens": 1353,
+  "total_tokens": 18783,
+  "proxy_v1_u_025c_1o": 12447,
+  "proxy_v2_u_010c_4o": 15238,
+  "scope1_v2_cost_units": 15238.8,
+  "wall_ms": 34937.45,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At similar f_1 (1.6\u20132.0), increasing f_0 from 0.15 to 0.8 to 4.61 gives progressively smaller changes in response per unit f_0. Yet the response at f_0=2.4 and f_1=0.5 is more negative than at f_0=4.61 and f_1=1.80. This motivates saturation in the first feature and attenuation by the second. The near-zero query still gives a substantial negative response; varying f_1 near zero driver would distinguish the proposed baseline laws.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A*(1-exp(-k1*f_0))/(1+k2*f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates in f_0, with f_1 attenuating its amplitude relative to a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different f_1 converge to the same baseline.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The plateau lies closer to baseline at larger f_1.",
+          "regime": "large f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(B+A*(1-exp(-k1*f_0)))/(1+k2*f_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, f_1 attenuates the baseline and the saturating response by the same factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at two fixed f_1 levels is independent of f_0, including near zero.",
+          "regime": "paired f_0 sweeps"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+(B+A*(1-exp(-k1*f_0)))/(1+k2*f_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A more general attenuation law leaves a residual baseline even when f_1 is large.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All f_0 levels approach c0, but at finite f_1 the zero-driver response is c0+B/(1+k2*f_1).",
+          "regime": "increasing f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "16241156b1cc8be51ce8a8624e3d36bd86dfd25a0d019ff04a160eca67fe79c9",
+  "started_at_utc": "2026-12-01T21:13:16.454953+00:00",
+  "ended_at_utc": "2026-12-01T21:13:50.034499+00:00"
+}

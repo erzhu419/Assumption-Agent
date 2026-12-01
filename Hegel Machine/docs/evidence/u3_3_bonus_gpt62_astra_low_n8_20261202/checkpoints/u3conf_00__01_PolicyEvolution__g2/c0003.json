@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c2f64f836d834d3f90ba63bf2ee25caa",
+  "run_id": "d592928b3a92531e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "2ff11a5cfb34e5bf785097c7b6bf3dae563cd2bb9b52b573d6578d1e87cbdb0a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d592928b3a92531e_c0003_gaerlpxr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c2f64f836d834d3f90ba63bf2ee25caa",
+      "attempt_uuid": "a82319467dcf4c4c9ee5711e30112eae",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "2ff11a5cfb34e5bf785097c7b6bf3dae563cd2bb9b52b573d6578d1e87cbdb0a",
+      "request_sha256": "2b8c4c6644bafb58f6118b13329ace87ea5b89348125e7cd67e1eded39fb8a7d",
+      "known_usage": {
+        "input_tokens": 15958,
+        "cached_input_tokens": 8448,
+        "output_tokens": 725,
+        "scope1_v2_cost_units": 11254.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11254.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f4b43d3776ad3666d634916ef6f25a552f1f66e0b578d222968d9a5984445393",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 15958,
+  "uncached_prompt_tokens": 7510,
+  "cached_tokens": 8448,
+  "completion_tokens": 725,
+  "total_tokens": 16683,
+  "proxy_v1_u_025c_1o": 10347,
+  "proxy_v2_u_010c_4o": 11254,
+  "scope1_v2_cost_units": 11254.8,
+  "wall_ms": 20865.84,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The mapped dom_4 law gives a reported RMSE of 0.0523 on the current batch, below the 0.095 tolerance. The three query rows extend both c_1 and c_2, so they test whether the inferred saturation rate and amplitude extrapolate together. Unification is the first choice; a domain-specific baseline is a fallback because neither batch measures the response at c_1 = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2ff11a5cfb34e5bf785097c7b6bf3dae563cd2bb9b52b573d6578d1e87cbdb0a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 shares the dom_4 saturation law: c_1 plays the role of v_a and c_2 plays the role of v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in c_2, with a steeper slope at larger c_1; changing c_0 alone has no effect.",
+          "regime": "Vary c_2 at two fixed positive values of c_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2ff11a5cfb34e5bf785097c7b6bf3dae563cd2bb9b52b573d6578d1e87cbdb0a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*c_2)*(1-exp(-k1*c_1))+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 has an affine amplitude and a single exponential saturation rate, but may have a nonzero baseline independent of c_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves converge to the same baseline c0, which need not be zero.",
+          "regime": "Approach c_1 = 0 at several fixed values of c_2."
+        },
+        {
+          "expected_behavior": "At fixed c_2, the gap to the plateau shrinks by the same factor for each equal increment of c_1, independent of c_2.",
+          "regime": "Extend c_1 beyond the original six rows."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2b8c4c6644bafb58f6118b13329ace87ea5b89348125e7cd67e1eded39fb8a7d",
+  "started_at_utc": "2026-12-01T21:24:20.452416+00:00",
+  "ended_at_utc": "2026-12-01T21:24:41.318269+00:00"
+}

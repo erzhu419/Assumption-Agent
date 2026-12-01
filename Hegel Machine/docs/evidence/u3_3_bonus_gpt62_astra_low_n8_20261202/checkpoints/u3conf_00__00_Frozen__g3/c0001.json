@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2e0114e04a9544b9b3a6e3a4f7fa5e2f",
+  "run_id": "492e1956a8a89b4d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_492e1956a8a89b4d_c0001_6rtehw8r",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2e0114e04a9544b9b3a6e3a4f7fa5e2f",
+      "attempt_uuid": "68ad5aadfa4548649ec04681bee1cbc3",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "56944d740f6cf65683c376f3912fe7636dd2bbf514a85cba57678b2e306e6d24",
+      "known_usage": {
+        "input_tokens": 17605,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1094,
+        "scope1_v2_cost_units": 14377.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14377.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4636933a9d1f0361bbf7f82f537e1089c5aeec401d8406e1a5c1923eba3dbd2f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 17605,
+  "uncached_prompt_tokens": 9157,
+  "cached_tokens": 8448,
+  "completion_tokens": 1094,
+  "total_tokens": 18699,
+  "proxy_v1_u_025c_1o": 12363,
+  "proxy_v2_u_010c_4o": 14377,
+  "scope1_v2_cost_units": 14377.8,
+  "wall_ms": 28584.98,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At h_0 = 0.8 the response is lower than at 0.45 despite the larger driver value; h_1 rises from 0.3 to 2.0 between those rows. This motivates testing inhibition by h_1 rather than splitting the h_0 range. Saturation is plausible from the historical driver sweeps, but no donor is validated. Repeating an h_0 sweep at fixed h_1 levels would distinguish an additive shift from attenuation of the response amplitude.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*h_0))+B*h_1+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with h_0, while h_1 shifts the response additively.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference in response between the two h_1 levels stays constant as h_0 increases.",
+          "regime": "Sweep h_0 at two fixed h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*h_0))/(1+k2*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "h_1 attenuates a saturating response by a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at both h_1 levels, but the initial slope is smaller at higher h_1.",
+          "regime": "Decrease h_0 toward zero at two positive h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*h_0))*exp(-k2*h_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "h_1 exponentially attenuates the h_0 response above a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of h_1 reduce the response above baseline by the same fraction.",
+          "regime": "Vary h_1 at fixed positive h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "56944d740f6cf65683c376f3912fe7636dd2bbf514a85cba57678b2e306e6d24",
+  "started_at_utc": "2026-12-01T21:12:42.294159+00:00",
+  "ended_at_utc": "2026-12-01T21:13:09.515791+00:00"
+}

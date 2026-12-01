@@ -1,0 +1,186 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "5561d1f6b4154ca4a283021bdbb8ec13",
+  "run_id": "7c3db937624ed99d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ad5906ceaec7174d5bddd5a56f27cc027d9aa8376a9532f0a1290af6653a6171",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7c3db937624ed99d_c0004_f_q_e717",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5561d1f6b4154ca4a283021bdbb8ec13",
+      "attempt_uuid": "bd0cc56a445a43ef9ad9658e8aae6b23",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "ad5906ceaec7174d5bddd5a56f27cc027d9aa8376a9532f0a1290af6653a6171",
+      "request_sha256": "0321e93b163936ef9d6e93261fa9e2903d237185e459a512b7c5f3d3234d09c9",
+      "known_usage": {
+        "input_tokens": 12583,
+        "cached_input_tokens": 8448,
+        "output_tokens": 869,
+        "scope1_v2_cost_units": 8455.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8455.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3f015ec57a8c091bb7a219bcb9e90bc807d4524f069fdd64a3f2926385e6f6a4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12583,
+  "uncached_prompt_tokens": 4135,
+  "cached_tokens": 8448,
+  "completion_tokens": 869,
+  "total_tokens": 13452,
+  "proxy_v1_u_025c_1o": 7116,
+  "proxy_v2_u_010c_4o": 8455,
+  "scope1_v2_cost_units": 8455.8,
+  "wall_ms": 25115.15,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise followed by a decline, making direct transfer worth testing. The key distinction is near zero: dom_1 has negative responses at q_n = 0.0200 and 0.0305 but a positive response at 0.0515. An unshifted donor curve cannot change sign at positive input. Unequal exponential amplitudes and an additive baseline each permit that crossing, but predict different large-input limits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ad5906ceaec7174d5bddd5a56f27cc027d9aa8376a9532f0a1290af6653a6171",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decay law transfers to dom_1 with q_n as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce the negative response, not just the peak near q_n = 1.",
+          "regime": "Active query at q_n = 0.02"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ad5906ceaec7174d5bddd5a56f27cc027d9aa8376a9532f0a1290af6653a6171",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "(A-B*exp(-k1*q_n))*exp(-k2*q_n)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two exponential components with different decay rates and amplitudes allow the response to start negative, cross zero, and then peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero between q_n = 0.0305 and 0.0515 regardless of q_m.",
+          "regime": "Low q_n"
+        },
+        {
+          "expected_behavior": "After the peak the response decreases toward zero.",
+          "regime": "Increasing q_n beyond 1.08"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ad5906ceaec7174d5bddd5a56f27cc027d9aa8376a9532f0a1290af6653a6171",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*q_n))*exp(-k2*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a rise-and-decay curve measured relative to a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same negative baseline in both limits.",
+          "regime": "q_n approaching zero or becoming large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0321e93b163936ef9d6e93261fa9e2903d237185e459a512b7c5f3d3234d09c9",
+  "started_at_utc": "2026-12-01T21:22:55.715926+00:00",
+  "ended_at_utc": "2026-12-01T21:23:19.454215+00:00"
+}

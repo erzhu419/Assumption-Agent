@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c16024b12c3f4164a7cfeae1573b81d3",
+  "run_id": "0b3d63fef6351922",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "e7ca688f24a3cc2d5d126a934db30b8281a704eef3647fcb39bc59c2e16c25ec",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0b3d63fef6351922_c0002_f8gh2d27",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c16024b12c3f4164a7cfeae1573b81d3",
+      "attempt_uuid": "cd1d7ddc1db04b2e976d493a9e2adb4f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "e7ca688f24a3cc2d5d126a934db30b8281a704eef3647fcb39bc59c2e16c25ec",
+      "request_sha256": "a85f27e2af418eceb5c67b44ef7c6b3fc844a5ae80c526267bd62c5bfc973257",
+      "known_usage": {
+        "input_tokens": 15566,
+        "cached_input_tokens": 8448,
+        "output_tokens": 782,
+        "scope1_v2_cost_units": 11090.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11090.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "057a33284d3abfd672329e4730dec87e8f75376afa4fcec5e232d7a6a74b601c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 15566,
+  "uncached_prompt_tokens": 7118,
+  "cached_tokens": 8448,
+  "completion_tokens": 782,
+  "total_tokens": 16348,
+  "proxy_v1_u_025c_1o": 10012,
+  "proxy_v2_u_010c_4o": 11090,
+  "scope1_v2_cost_units": 11090.8,
+  "wall_ms": 21925.02,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 donor gives a close but unvalidated match: its mapped RMSE of 0.095273 is just above the dom_5 tolerance of 0.095. Test transfer first, then allow independent calibration without changing dom_4. The smallest observed w_q is 0.1, so the six rows do not directly establish a zero baseline; the offset is a separate, testable alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e7ca688f24a3cc2d5d126a934db30b8281a704eef3647fcb39bc59c2e16c25ec",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_5 shares the dom_4 law, with w_q as the saturation driver and w_r as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_r, the response approaches zero as w_q approaches zero; changing w_p alone has no effect.",
+          "regime": "Small nonnegative w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e7ca688f24a3cc2d5d126a934db30b8281a704eef3647fcb39bc59c2e16c25ec",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*w_r)*(1-exp(-k1*w_q))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains share the exponential form, but dom_5 may require its own saturation rate and amplitude coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing w_r by one unit changes the response by B*(1-exp(-k1*w_q)), independent of the starting w_r.",
+          "regime": "Fixed positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e7ca688f24a3cc2d5d126a934db30b8281a704eef3647fcb39bc59c2e16c25ec",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*w_r)*(1-exp(-k1*w_q))+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant dom_5 baseline may remain after accounting for the modulated saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0 for every w_r, so a zero-driver measurement directly tests the need for the offset.",
+          "regime": "w_q equal to zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a85f27e2af418eceb5c67b44ef7c6b3fc844a5ae80c526267bd62c5bfc973257",
+  "started_at_utc": "2026-12-01T21:28:43.297420+00:00",
+  "ended_at_utc": "2026-12-01T21:29:03.776397+00:00"
+}

@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c6c4e6d25f974759acb458b3fa57e434",
+  "run_id": "93ed163d183e4369",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_93ed163d183e4369_c0001_e5fisjdx",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c6c4e6d25f974759acb458b3fa57e434",
+      "attempt_uuid": "018cc0b3a5f64b26b77423fd199a37e7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+      "known_usage": {
+        "input_tokens": 10857,
+        "cached_input_tokens": 8448,
+        "output_tokens": 916,
+        "scope1_v2_cost_units": 6917.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6917.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9057b16fbd137b0ddef0474a62732f19fc49d5b190c9080334181c5d9ea819dc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 10857,
+  "uncached_prompt_tokens": 2409,
+  "cached_tokens": 8448,
+  "completion_tokens": 916,
+  "total_tokens": 11773,
+  "proxy_v1_u_025c_1o": 5437,
+  "proxy_v2_u_010c_4o": 6917,
+  "scope1_v2_cost_units": 6917.8,
+  "wall_ms": 25953.87,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response increases by about 0.26 between n_p = 0.056 and 0.119, but by only 0.012 between 1.048 and 1.152. It follows this smooth trend despite changes of sign in n_q. An exponential approach to a plateau is the simplest candidate; measurements closer to zero would test the baseline, while measurements beyond the observed range would distinguish a plateau from a turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a finite plateau as n_p increases, without a detectable dependence on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in n_p yield successively smaller positive increments in the response, even when n_q is held fixed.",
+          "regime": "Increasing nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline may accompany the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero, while its slope continues to decay exponentially with n_p.",
+          "regime": "Near-zero n_p and throughout the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) + B * n_p",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A residual linear trend may account for the pronounced flattening at the upper end without shifting the response at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B rather than necessarily vanishing; a negative B predicts a turnover beyond the rising regime.",
+          "regime": "n_p beyond the observed upper endpoint"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+  "started_at_utc": "2026-12-01T21:31:23.955150+00:00",
+  "ended_at_utc": "2026-12-01T21:31:48.546892+00:00"
+}

@@ -1,0 +1,188 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "ecf02253486149428da1ef7e592f7bef",
+  "run_id": "ddd2caf47b5a857e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ddd2caf47b5a857e_c0004_qsnw7zqh",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ecf02253486149428da1ef7e592f7bef",
+      "attempt_uuid": "00d71024db3348068c34ad26df2a051e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+      "request_sha256": "21aae18917bef76d5fec09416957102122f7e0084e8814911d193d8d3a408310",
+      "known_usage": {
+        "input_tokens": 17378,
+        "cached_input_tokens": 8448,
+        "output_tokens": 989,
+        "scope1_v2_cost_units": 13730.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13730.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "65d9520640d5c2629f2cea56057b47fb3fd454043451528eb44adb13b5f71b2a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 17378,
+  "uncached_prompt_tokens": 8930,
+  "cached_tokens": 8448,
+  "completion_tokens": 989,
+  "total_tokens": 18367,
+  "proxy_v1_u_025c_1o": 12031,
+  "proxy_v2_u_010c_4o": 13730,
+  "scope1_v2_cost_units": 13730.8,
+  "wall_ms": 29038.27,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor barely meets tolerance on the current batch alone. The stronger test is the turnover across batches: y rises from about 0.069 at v_a = 0.02 to 2.51 near 2.8, then falls to 2.29 near 5.87. At v_a = 0.02, changing v_b from 1.24 to 1.87 changes y by less than 0.001. This favors testing smooth, zero-intercept laws driven by v_a before attributing the decline to v_b.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the dom_4 donor with v_a as the saturating input and v_b as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted mapping must reproduce the low-input rise and the high-input decline within each batch's tolerance.",
+          "regime": "Full dom_0 history"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*v_a/(1+k1*v_a+k2*v_a**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic saturation denominator gives the response a single maximum without requiring v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at v_a = 1/sqrt(k2), independently of v_b.",
+          "regime": "Positive v_a spanning the turnover"
+        },
+        {
+          "expected_behavior": "v_a/y is quadratic in v_a.",
+          "regime": "Across low- and high-input batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "83963a056ca5d1fc186dbbc4a89098f24342ea596768af06bf4fde36ed62aadf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*v_a))/(1+k2*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation followed by gradual attenuation can produce the observed broad peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A*k1 and does not change when v_b is varied.",
+          "regime": "Near zero v_a"
+        },
+        {
+          "expected_behavior": "Once the exponential term is negligible, reciprocal response becomes approximately linear in v_a.",
+          "regime": "Beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "21aae18917bef76d5fec09416957102122f7e0084e8814911d193d8d3a408310",
+  "started_at_utc": "2026-12-01T21:12:19.204320+00:00",
+  "ended_at_utc": "2026-12-01T21:12:46.903389+00:00"
+}

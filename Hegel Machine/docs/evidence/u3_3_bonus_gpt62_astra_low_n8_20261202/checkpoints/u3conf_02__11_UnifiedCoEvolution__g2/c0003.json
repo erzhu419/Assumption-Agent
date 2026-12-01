@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f4a34a5514f047c8a5381a3630f6ebe2",
+  "run_id": "7e7c9b362871da56",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "ebf8618243bc92cf49933187da6ce55be25339da529660009e74b775b9b875ab",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7e7c9b362871da56_c0003_5fu1r7gz",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f4a34a5514f047c8a5381a3630f6ebe2",
+      "attempt_uuid": "122f88e6e25a40c1be081395ad00f398",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "ebf8618243bc92cf49933187da6ce55be25339da529660009e74b775b9b875ab",
+      "request_sha256": "c1fc6513d4e81e15dae76ea7562f71f7ca738fcad93061fab992fcc7398f5a2c",
+      "known_usage": {
+        "input_tokens": 18505,
+        "cached_input_tokens": 8448,
+        "output_tokens": 810,
+        "scope1_v2_cost_units": 14141.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14141.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "752509c32a9923e8515ba5ba15d1fdecd89ef5efa2a0ba79185174d62c9b8a4c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 18505,
+  "uncached_prompt_tokens": 10057,
+  "cached_tokens": 8448,
+  "completion_tokens": 810,
+  "total_tokens": 19315,
+  "proxy_v1_u_025c_1o": 12979,
+  "proxy_v2_u_010c_4o": 14141,
+  "scope1_v2_cost_units": 14141.8,
+  "wall_ms": 22647.09,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As k_b rises from 0.35 to 0.62, k_c falls from 1.8 to 0.6 and the response drops from 6.38 to 5.32. A second drop accompanies a fall in k_c from 2.0 to 1.1 despite another increase in k_b. This favors testing the dom_4 amplitude interaction over a rising curve in k_b alone. No row has k_b=0, so the baseline remains a testable distinction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ebf8618243bc92cf49933187da6ce55be25339da529660009e74b775b9b875ab",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_46"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers to dom_5 with k_b in the role of q_m and k_c in the role of q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in k_c, with a steeper slope at the larger k_b in the observed range.",
+          "regime": "Sweep k_c at two fixed positive values of k_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ebf8618243bc92cf49933187da6ce55be25339da529660009e74b775b9b875ab",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*k_c)*c_01(s*k_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows c_01 in k_b with an amplitude affine in k_c and a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses approach zero regardless of k_c.",
+          "regime": "Decrease k_b toward zero at fixed k_c."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ebf8618243bc92cf49933187da6ce55be25339da529660009e74b775b9b875ab",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*k_c)*c_01(s*k_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 interaction has a dom_5 calibration with a fitted baseline independent of k_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At k_b=0 the responses coincide at c0; at positive k_b their difference equals B times the k_c difference times c_01(s*k_b).",
+          "regime": "Compare two k_c levels at zero and positive k_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c1fc6513d4e81e15dae76ea7562f71f7ca738fcad93061fab992fcc7398f5a2c",
+  "started_at_utc": "2026-12-01T21:18:54.869489+00:00",
+  "ended_at_utc": "2026-12-01T21:19:16.088472+00:00"
+}

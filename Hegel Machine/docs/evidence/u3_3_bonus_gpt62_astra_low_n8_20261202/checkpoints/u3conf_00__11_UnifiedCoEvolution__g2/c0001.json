@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b42ebb9fc9dc4fa98a59426277321753",
+  "run_id": "d0d753f8dcb2af7d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d0d753f8dcb2af7d_c0001_21ei3ou_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b42ebb9fc9dc4fa98a59426277321753",
+      "attempt_uuid": "a04cab41efd14cfe866bc8143afc2103",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "request_sha256": "f340a6aca8f0ad91ec5ecad95a41456e58048980d87b02194df0c5ad8ad18702",
+      "known_usage": {
+        "input_tokens": 15935,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1119,
+        "scope1_v2_cost_units": 12807.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12807.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5e0256c38e2482fe500aa42a21d9930d807533caa3fb02f9cd94afc70e28ef44",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 15935,
+  "uncached_prompt_tokens": 7487,
+  "cached_tokens": 8448,
+  "completion_tokens": 1119,
+  "total_tokens": 17054,
+  "proxy_v1_u_025c_1o": 10718,
+  "proxy_v2_u_010c_4o": 12807,
+  "scope1_v2_cost_units": 12807.8,
+  "wall_ms": 28965.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, increasing v_a from 0.986 to 1.013 while v_b drops from 1.856 to 0.701 lowers y from 6.35 to 4.26. A one-driver donor misses this contrast. The first candidate tests amplitude modulation alone; the atomic alternative allows a v_b-dependent baseline and tests the same saturation concept against both historical debts. It leaves the validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * v_b) * c_01(s * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates in v_a, with v_b changing the amplitude rather than the saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of v_b produce equal response increments at fixed v_a, with larger increments at higher v_a.",
+          "regime": "Compare v_b sweeps at low and high v_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * v_b) * c_01(s * v_a) + c0 + D * v_b",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both the baseline and the amplitude of the saturating response can vary affinely with v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b the response approaches a plateau; both the plateau and the near-zero baseline are affine in v_b.",
+          "regime": "Sweep v_a at several fixed values of v_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output gain and a baseline shift adapt the established saturation curve to k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls toward a finite negative plateau, with no conditional dependence on k_b.",
+          "regime": "Extend k_a beyond the original observational range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five observations are consistent with a reflected saturation curve driven by g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing g_b lowers the response by progressively smaller amounts; changing g_a alone has no effect.",
+          "regime": "Independently vary g_a and g_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f340a6aca8f0ad91ec5ecad95a41456e58048980d87b02194df0c5ad8ad18702",
+  "started_at_utc": "2026-12-01T21:31:08.925648+00:00",
+  "ended_at_utc": "2026-12-01T21:31:36.528816+00:00"
+}

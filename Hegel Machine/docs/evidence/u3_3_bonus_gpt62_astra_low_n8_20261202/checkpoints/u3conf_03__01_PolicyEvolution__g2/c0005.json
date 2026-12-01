@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "91331b7fdba94dec84837db6c4d01219",
+  "run_id": "3ffc2eba6f68b3a5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "e7d1ac3d7b7e4415df015c539e834c3c4849571f24ff1dce8bfdfa950bd9695c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3ffc2eba6f68b3a5_c0005_0ced8hnf",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "91331b7fdba94dec84837db6c4d01219",
+      "attempt_uuid": "1808ab9dd66045fb8c02ebd0ab61f401",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "e7d1ac3d7b7e4415df015c539e834c3c4849571f24ff1dce8bfdfa950bd9695c",
+      "request_sha256": "a7e88af277815c4f867fadbd15e88f4838b6b22308aa7c62e0047c9c3aaf9ef2",
+      "known_usage": {
+        "input_tokens": 17649,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1106,
+        "scope1_v2_cost_units": 14469.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14469.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4f8eba7674a5c92ba8084ad93693f695893a9a3d286e3f8a898fbab1a8264105",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 17649,
+  "uncached_prompt_tokens": 9201,
+  "cached_tokens": 8448,
+  "completion_tokens": 1106,
+  "total_tokens": 18755,
+  "proxy_v1_u_025c_1o": 12419,
+  "proxy_v2_u_010c_4o": 14469,
+  "scope1_v2_cost_units": 14469.8,
+  "wall_ms": 28992.33,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At b_u = 0.02, changing b_v from 1.21 to 1.82 changes the response by only 0.004. This argues against transferring the donor's variable amplitude input. Holding that input constant preserves its rise-and-decay law, which can explain both the early rise and the later decline without a regime boundary. The atomic candidate tests the same pulse shape in all four unresolved domains, allowing their driver scales, amplitudes, and baselines to differ while leaving the validated domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e7d1ac3d7b7e4415df015c539e834c3c4849571f24ff1dce8bfdfa950bd9695c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(0,k1*b_u)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_0 follows the pulse in c_01 with a constant amplitude input and a domain-specific driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_u, changing b_v does not change the predicted response. The response rises to one peak and then declines toward its zero-driver baseline.",
+          "regime": "b_u >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_pulse"
+    },
+    {
+      "base_theory_sha256": "e7d1ac3d7b7e4415df015c539e834c3c4849571f24ff1dce8bfdfa950bd9695c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_01(0,k1*c_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise in dom_1 is the early part of the same pulse, driven by c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A longer sweep of c_1 reveals a maximum followed by decay rather than a permanent plateau.",
+          "regime": "c_1 beyond the historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_pulse"
+    },
+    {
+      "base_theory_sha256": "e7d1ac3d7b7e4415df015c539e834c3c4849571f24ff1dce8bfdfa950bd9695c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*c_01(0,k1*d_m)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 approaches the peak of the shared pulse as d_m increases, with its own baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines after its maximum, with no systematic shift when only d_n changes.",
+          "regime": "extended d_m sweep with d_n varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_pulse"
+    },
+    {
+      "base_theory_sha256": "e7d1ac3d7b7e4415df015c539e834c3c4849571f24ff1dce8bfdfa950bd9695c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A*c_01(0,k1*f_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The nearly equal final responses in dom_3 occur near the maximum of a pulse driven by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_0, increasing f_1 sufficiently beyond 1.15 lowers the response.",
+          "regime": "upper-range extension"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a7e88af277815c4f867fadbd15e88f4838b6b22308aa7c62e0047c9c3aaf9ef2",
+  "started_at_utc": "2026-12-01T21:37:12.202263+00:00",
+  "ended_at_utc": "2026-12-01T21:37:39.827612+00:00"
+}

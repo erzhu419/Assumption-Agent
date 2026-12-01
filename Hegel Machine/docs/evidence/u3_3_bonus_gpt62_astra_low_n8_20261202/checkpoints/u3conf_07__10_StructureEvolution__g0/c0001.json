@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9bc848a1dcb74f279c086d25046122ca",
+  "run_id": "4c8bf91511c536ac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4c8bf91511c536ac_c0001_yl1l88o3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9bc848a1dcb74f279c086d25046122ca",
+      "attempt_uuid": "8dcce78213294abcac5b87c72e2e7f23",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+      "known_usage": {
+        "input_tokens": 10862,
+        "cached_input_tokens": 8448,
+        "output_tokens": 832,
+        "scope1_v2_cost_units": 6586.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6586.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25fb4eaafb00e7db8ef3236c5f3cd6f89c9fac5cc2dac0ba0226bfe54df85c7a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 10862,
+  "uncached_prompt_tokens": 2414,
+  "cached_tokens": 8448,
+  "completion_tokens": 832,
+  "total_tokens": 11694,
+  "proxy_v1_u_025c_1o": 5358,
+  "proxy_v2_u_010c_4o": 6586,
+  "scope1_v2_cost_units": 6586.8,
+  "wall_ms": 22521.19,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises by about 0.15 between r_u = 0.078 and 0.125, but only 0.017 between 1.127 and 1.187. This declining slope motivates testing saturation. Near r_u = 0.67, a change of 0.22 in r_w accompanies only a 0.005 change in response, so none of the candidates requires r_w. The lowest-r_u rows are consistent with a near-zero intercept, but no row measures it directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and approaches a plateau exponentially with r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of r_u reduce the remaining gap to the plateau by a constant fraction.",
+          "regime": "Positive r_u at fixed r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u / (k1 + r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational saturation law gives a competing explanation with a slower approach to the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The gap to the plateau decays in inverse proportion to r_u.",
+          "regime": "Large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation may begin at a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted c0 regardless of r_w.",
+          "regime": "r_u approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+  "started_at_utc": "2026-12-01T21:27:47.378626+00:00",
+  "ended_at_utc": "2026-12-01T21:28:08.547590+00:00"
+}

@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b1ea8aaaceb94a7095edc11638857286",
+  "run_id": "80448819c54022aa",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "3b183121255165c5c013eb0e0afddb23621c3443c8e82e1f0aebe91fb00abb68",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_80448819c54022aa_c0003_aaps9qsb",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b1ea8aaaceb94a7095edc11638857286",
+      "attempt_uuid": "08efab86ea154215adbe7ca89f223565",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "3b183121255165c5c013eb0e0afddb23621c3443c8e82e1f0aebe91fb00abb68",
+      "request_sha256": "eca23f24ef0785406e4e6b049d0eb7aec0a62e114ac367cbfeff63ea31283144",
+      "known_usage": {
+        "input_tokens": 12237,
+        "cached_input_tokens": 8448,
+        "output_tokens": 661,
+        "scope1_v2_cost_units": 7277.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7277.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d34051ad42ec4f3547dbfdd373d806baf44968760a70a88982c9af55348dc721",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12237,
+  "uncached_prompt_tokens": 3789,
+  "cached_tokens": 8448,
+  "completion_tokens": 661,
+  "total_tokens": 12898,
+  "proxy_v1_u_025c_1o": 6562,
+  "proxy_v2_u_010c_4o": 7277,
+  "scope1_v2_cost_units": 7277.8,
+  "wall_ms": 21883.1,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises by about 0.12 over a p_1 increment of 0.019 near the low end, but by only 0.05 over an increment of 0.043 near the high end. This supports testing the donor\u2019s diminishing-slope law. The last dom_1 response already exceeds the fitted dom_0 plateau, so the fallback retains the exponential form without requiring the two domains to share a plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3b183121255165c5c013eb0e0afddb23621c3443c8e82e1f0aebe91fb00abb68",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to dom_1 with p_1 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in p_1 produce progressively smaller response increments, with no systematic dependence on p_0 at fixed p_1.",
+          "regime": "Increasing p_1 across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3b183121255165c5c013eb0e0afddb23621c3443c8e82e1f0aebe91fb00abb68",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer fails, dom_1 may follow an exponential saturation curve with its own rate, amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, predicted to be negative from the lowest observed points.",
+          "regime": "p_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A + c0 shrinks by the same fraction for each equal increment of p_1.",
+          "regime": "p_1 above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "eca23f24ef0785406e4e6b049d0eb7aec0a62e114ac367cbfeff63ea31283144",
+  "started_at_utc": "2026-12-01T21:30:24.054648+00:00",
+  "ended_at_utc": "2026-12-01T21:30:44.574742+00:00"
+}

@@ -1,0 +1,195 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "fee19ac1ca7247a88f54113797b23bfa",
+  "run_id": "f62a7784c45e9dde",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f62a7784c45e9dde_c0004_67zklvab",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fee19ac1ca7247a88f54113797b23bfa",
+      "attempt_uuid": "aa450c563edb4cc0b0a910409125db13",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+      "request_sha256": "9b14fe2c58b2d33dd77b9e261378dcddad99bd7482a8ff3bfd86cfb4842e4ab5",
+      "known_usage": {
+        "input_tokens": 17472,
+        "cached_input_tokens": 0,
+        "output_tokens": 938,
+        "scope1_v2_cost_units": 21224.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21224.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7ad7bc2034c566149dd2d3b2022f4f05901f69731edba89822aa976394fa789d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 17472,
+  "uncached_prompt_tokens": 17472,
+  "cached_tokens": 0,
+  "completion_tokens": 938,
+  "total_tokens": 18410,
+  "proxy_v1_u_025c_1o": 18410,
+  "proxy_v2_u_010c_4o": 21224,
+  "scope1_v2_cost_units": 21224.0,
+  "wall_ms": 24829.73,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the response rises from 0.398 at m_0=0.093 to about 2.80 near m_0=2.3\u20132.7, then falls to 2.55 by m_0=5.97. The decline tracks m_0 despite alternating signs of m_1. The donors' current-batch matches therefore do not justify importing their multiplicative second-feature effect. The proposed laws test a single smooth turnover across all three dom_0 batches; their main distinguishing predictions concern the intercept and the far tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))+B*m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear loss gives dom_0 a smooth maximum without requiring an effect of m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero independently of m_1.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decline with a slope approaching B.",
+          "regime": "m_0 above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))*exp(-k2*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, a slower exponential attenuation multiplies the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The positive response decays toward zero rather than crossing it.",
+          "regime": "large positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*m_0))+B*m_0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and linear loss may sit on a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The intercept is c0 for every m_1; the initial slope is A*k1+B.",
+          "regime": "near m_0=0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9b14fe2c58b2d33dd77b9e261378dcddad99bd7482a8ff3bfd86cfb4842e4ab5",
+  "started_at_utc": "2026-12-01T21:11:52.240389+00:00",
+  "ended_at_utc": "2026-12-01T21:12:15.788697+00:00"
+}

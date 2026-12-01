@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1e88fc5352da40bfa811913945f52e0e",
+  "run_id": "9c83d08fe05f33fd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9c83d08fe05f33fd_c0002_l2er_j15",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1e88fc5352da40bfa811913945f52e0e",
+      "attempt_uuid": "b7124781a0284f63b3f67adc5be202e2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_03",
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "request_sha256": "6badabc0d199319be7b85f4ad317480929bbf2e6e0d89d6dd899bbd5b36335da",
+      "known_usage": {
+        "input_tokens": 14211,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1341,
+        "scope1_v2_cost_units": 11971.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11971.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "00a7a10180807e1d1b27a3b84dab675a2e56fe48b974c0777a72a98576f2c587",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f594c3018fd2ba189f041fbefd390697496333b4d07832e104797602ca62db5c",
+  "mode": "live",
+  "prompt_tokens": 14211,
+  "uncached_prompt_tokens": 5763,
+  "cached_tokens": 8448,
+  "completion_tokens": 1341,
+  "total_tokens": 15552,
+  "proxy_v1_u_025c_1o": 9216,
+  "proxy_v2_u_010c_4o": 11971,
+  "scope1_v2_cost_units": 11971.8,
+  "wall_ms": 35321.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "For dom_3, the donor quadratic mapped to m_1 has a reported RMSE of 0.06724, below 0.075; five rows support testing reuse but not extrapolating the quadratic. The separate historical candidate is motivated by dom_0: n_p/y increases approximately quadratically with n_p, including at the high-driver query points. Inverting that relation gives a response that starts at zero, peaks, and declines. dom_1 tests the same shape with an offset because its lowest-driver query response is already negative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the dom_2 quadratic form on m_1 in dom_3, without assuming the two domains have the same response sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mapped quadratic fits the five responses within the 0.075 RMSE tolerance without using m_0.",
+          "regime": "Observed dom_3 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear numerator and positive quadratic denominator can describe both the initial rise and the later decline with a single smooth peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks when __a1*__a0**2 equals one, then decreases without a second turning point.",
+          "regime": "Positive scaled driver and positive curvature input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1+__a0+__a1*__a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "historical_peak"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_peak(k1*n_p,k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 active-query responses lie on the descending side of the n_p response curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response decreases with n_p despite the nonmonotone changes in n_q.",
+          "regime": "n_p from 2.15 to 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "historical_peak"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_peak(k1*q_n,k2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_1 follows the same peak form in q_n but requires a baseline below zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises through zero as q_n increases, with no shift attributable to q_m at fixed q_n.",
+          "regime": "Low q_n including the active-query batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "historical_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6badabc0d199319be7b85f4ad317480929bbf2e6e0d89d6dd899bbd5b36335da",
+  "started_at_utc": "2026-12-01T21:33:32.481289+00:00",
+  "ended_at_utc": "2026-12-01T21:34:06.441910+00:00"
+}

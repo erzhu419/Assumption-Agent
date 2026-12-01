@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "71a228453034498a93bfe6abddd6121b",
+  "run_id": "2803e5a0b81365b0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2803e5a0b81365b0_c0003_kauese0g",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "71a228453034498a93bfe6abddd6121b",
+      "attempt_uuid": "533c855696e841bf9939b5de617c679b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+      "request_sha256": "f59681acb2c6091d2830ed52afadb76ccba88b77de1bca26c6d68b778a8ffa30",
+      "known_usage": {
+        "input_tokens": 18457,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1003,
+        "scope1_v2_cost_units": 14865.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14865.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b3c94f88ca2153dde83f01a96cdb33a483c75f02acca709d740e2aa29a615c5c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 18457,
+  "uncached_prompt_tokens": 10009,
+  "cached_tokens": 8448,
+  "completion_tokens": 1003,
+  "total_tokens": 19460,
+  "proxy_v1_u_025c_1o": 13124,
+  "proxy_v2_u_010c_4o": 14865,
+  "scope1_v2_cost_units": 14865.8,
+  "wall_ms": 26210.31,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As g_b increases from 0.35 to 0.62 and from 0.88 to 1.05, the response falls both times as g_c falls. This suggests testing the amplitude interaction already observed in dom_4 rather than introducing another response shape. The six rows do not independently establish the baseline or peak location: measurements near g_b = 0 test the offset, while a sweep past the peak at fixed g_c tests the input scale. None of these candidates requires changing c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_47"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct transfer of the dom_4 law with g_b as driver and g_c as amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing g_c changes the height of the response but not the g_b value at its peak.",
+          "regime": "Sweep g_b at two fixed positive values of g_c."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*g_c)*c_01(g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific amplitude is sufficient if the input scale of c_01 transfers unchanged and the baseline is zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed g_c.",
+          "regime": "g_b approaches zero from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*g_c)*c_01(g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The peak position transfers unchanged, but dom_5 has its own baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves converge to c0 at zero and peak at the same driver value as c_01.",
+          "regime": "Sweep g_b from zero through the peak at fixed g_c with positive gain."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*g_c)*c_01(k1*g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 interaction structure transfers with a dom_5 input scale, gain and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between the two g_c levels peaks at the c_01 peak location divided by k1, then decays toward zero.",
+          "regime": "Extend g_b beyond its observed range at two fixed g_c levels and subtract the lower-g_c curve from the higher."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f59681acb2c6091d2830ed52afadb76ccba88b77de1bca26c6d68b778a8ffa30",
+  "started_at_utc": "2026-12-01T21:18:36.388366+00:00",
+  "ended_at_utc": "2026-12-01T21:19:01.279859+00:00"
+}

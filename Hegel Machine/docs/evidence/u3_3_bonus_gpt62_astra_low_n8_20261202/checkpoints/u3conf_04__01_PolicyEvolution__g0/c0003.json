@@ -1,0 +1,139 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ce3f719bcf2a4705a6ddfbd0cb3f8ace",
+  "run_id": "a6804a62ba4feb60",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "f06a3a12848151b14be95ffa7b46af1cc5503c4e56afc24aeacba2c5ce68970c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a6804a62ba4feb60_c0003_0bwe2xmq",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ce3f719bcf2a4705a6ddfbd0cb3f8ace",
+      "attempt_uuid": "7c1fe9ce42834213b8cc010dd5703a7f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_01",
+      "base_theory_sha256": "f06a3a12848151b14be95ffa7b46af1cc5503c4e56afc24aeacba2c5ce68970c",
+      "request_sha256": "83958a4d97a650d3918a4d19390b17223b85e565e882474a842b02c4b6d821e1",
+      "known_usage": {
+        "input_tokens": 12208,
+        "cached_input_tokens": 8448,
+        "output_tokens": 575,
+        "scope1_v2_cost_units": 6904.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6904.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b87b4bfdd35a20918341b1b8f44f4b26401fc6bb509d19c00360940ce6e1c535",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b1707758522bcf525dd2fb5cf0f7af236a776fd8cc8f00b760b0859c71f8ff",
+  "mode": "live",
+  "prompt_tokens": 12208,
+  "uncached_prompt_tokens": 3760,
+  "cached_tokens": 8448,
+  "completion_tokens": 575,
+  "total_tokens": 12783,
+  "proxy_v1_u_025c_1o": 6447,
+  "proxy_v2_u_010c_4o": 6904,
+  "scope1_v2_cost_units": 6904.8,
+  "wall_ms": 18277.8,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response decreases smoothly with u_y even as u_x fluctuates. Its slope is steepest near zero and flattens toward the largest observed u_y, consistent with the donor curve after reversing the output sign. Test reuse first; the independent fit preserves dom_0 if the two domains require different calibrations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f06a3a12848151b14be95ffa7b46af1cc5503c4e56afc24aeacba2c5ce68970c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's exponential saturation law also describes dom_1, with u_y as the driver and a negative response amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below.",
+          "regime": "u_y approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in u_y produce successively smaller decreases in response, regardless of u_x.",
+          "regime": "Increasing positive u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f06a3a12848151b14be95ffa7b46af1cc5503c4e56afc24aeacba2c5ce68970c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * u_y))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the donor calibration does not transfer, dom_1 follows exponential saturation with its own amplitude and rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is zero for every u_x.",
+          "regime": "u_y = 0"
+        },
+        {
+          "expected_behavior": "Each equal increment in u_y multiplies the remaining distance to the negative plateau by the same factor.",
+          "regime": "Positive u_y, including beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "83958a4d97a650d3918a4d19390b17223b85e565e882474a842b02c4b6d821e1",
+  "started_at_utc": "2026-12-01T21:26:55.831209+00:00",
+  "ended_at_utc": "2026-12-01T21:27:14.109024+00:00"
+}

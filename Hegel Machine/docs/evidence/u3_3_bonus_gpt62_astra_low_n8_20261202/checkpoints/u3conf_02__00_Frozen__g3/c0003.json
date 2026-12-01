@@ -1,0 +1,132 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "42985559bcb74c5abcf563c3b4956659",
+  "run_id": "74d9d0fab4670eb1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "2b8918c3a5e824b7995ddb7b7aef8c3e7eef107084715fb38d70a44560ed55fe",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_74d9d0fab4670eb1_c0003_ibsb63_l",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "42985559bcb74c5abcf563c3b4956659",
+      "attempt_uuid": "e598ff5177a04fd9b588d99010190d41",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_08",
+      "base_theory_sha256": "2b8918c3a5e824b7995ddb7b7aef8c3e7eef107084715fb38d70a44560ed55fe",
+      "request_sha256": "a96745a44f0f8d4025d283cbe0cd66b27403606cced9941a9b04e47b8a9baef9",
+      "known_usage": {
+        "input_tokens": 19267,
+        "cached_input_tokens": 8448,
+        "output_tokens": 583,
+        "scope1_v2_cost_units": 13995.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13995.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c8686b47401d51f304da9c36a26aad562d55389c5595c2c5da9abd5afa16f2d1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__00_Frozen__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48442d626f3ad7f37c159210434b5d145be7aee87cdf8f0738994c2930133c41",
+  "mode": "live",
+  "prompt_tokens": 19267,
+  "uncached_prompt_tokens": 10819,
+  "cached_tokens": 8448,
+  "completion_tokens": 583,
+  "total_tokens": 19850,
+  "proxy_v1_u_025c_1o": 13514,
+  "proxy_v2_u_010c_4o": 13995,
+  "scope1_v2_cost_units": 13995.8,
+  "wall_ms": 17816.84,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_7 rows, y/p_0 stays between 5.35 and 5.43 despite p_1 changing sign. A single slope therefore explains the current batch without an offset. The narrow p_0 range does not establish whether that slope persists. Testing the dom_6 donor offers a distinct prediction: at larger p_0 the response should flatten, and its plateau should depend on p_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b8918c3a5e824b7995ddb7b7aef8c3e7eef107084715fb38d70a44560ed55fe",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_7 response is proportional to p_0, with no detectable contribution from p_1 over the sampled range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response approaches zero.",
+          "regime": "p_0 approaches zero at fixed p_1"
+        },
+        {
+          "expected_behavior": "Doubling p_0 doubles the mean response.",
+          "regime": "p_0 exceeds the sampled range at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2b8918c3a5e824b7995ddb7b7aef8c3e7eef107084715fb38d70a44560ed55fe",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_8"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The nearly constant slope in dom_7 could be the small-input limit of the saturating response in dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal increments in p_0 yield progressively smaller increases in response.",
+          "regime": "p_0 is increased well beyond the sampled range at fixed p_1"
+        },
+        {
+          "expected_behavior": "Increasing p_1 attenuates the response above baseline.",
+          "regime": "p_1 is varied at a fixed positive p_0 large enough to resolve attenuation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a96745a44f0f8d4025d283cbe0cd66b27403606cced9941a9b04e47b8a9baef9",
+  "started_at_utc": "2026-12-01T21:29:13.918271+00:00",
+  "ended_at_utc": "2026-12-01T21:29:30.380079+00:00"
+}

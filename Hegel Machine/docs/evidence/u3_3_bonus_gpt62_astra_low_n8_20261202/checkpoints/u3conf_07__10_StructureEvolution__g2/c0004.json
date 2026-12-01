@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "7ec53a309d2b451bb329ebf51340d165",
+  "run_id": "32b8486ff2644364",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "cf1d9c15f6bfc2ea4d7ae0f2d958c86c03b933be938593b31f9816aa8ae0f13d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_32b8486ff2644364_c0004_7es4rlih",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7ec53a309d2b451bb329ebf51340d165",
+      "attempt_uuid": "dcf99bd8bac742909e132b42c96074cf",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "cf1d9c15f6bfc2ea4d7ae0f2d958c86c03b933be938593b31f9816aa8ae0f13d",
+      "request_sha256": "e2d8428c7ccfb0013472207dc64b2b3943cdc5caad69e4d2f16eb7cd29474161",
+      "known_usage": {
+        "input_tokens": 18854,
+        "cached_input_tokens": 8448,
+        "output_tokens": 841,
+        "scope1_v2_cost_units": 14614.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14614.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "baa25126ee2e7e49db06b9bd68f3a0d5f70f245142fc477922184f650adbfde1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 18854,
+  "uncached_prompt_tokens": 10406,
+  "cached_tokens": 8448,
+  "completion_tokens": 841,
+  "total_tokens": 19695,
+  "proxy_v1_u_025c_1o": 13359,
+  "proxy_v2_u_010c_4o": 14614,
+  "scope1_v2_cost_units": 14614.8,
+  "wall_ms": 23208.75,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_5, raising g_b from 0.88 to 1.05 coincides with a drop in g_c from 2.0 to 1.1 and a drop in response from 6.51 to 5.11. The query at g_b near 0.02 gives only 0.54 despite g_c above 1.6. Together these contrasts favor testing g_c as a pulse-gain modifier rather than as an additive driver. The dom_4 node already has this structure. The alternatives test whether dom_5 needs its own calibration without changing the validated pulse concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cf1d9c15f6bfc2ea4d7ae0f2d958c86c03b933be938593b31f9816aa8ae0f13d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_48"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the dom_4 law to dom_5, with g_b as the pulse input and g_c as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between two fixed g_c levels shrinks to zero.",
+          "regime": "g_b approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cf1d9c15f6bfc2ea4d7ae0f2d958c86c03b933be938593b31f9816aa8ae0f13d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*g_c)*c_01(g_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A pulse with its established input scale, a dom_5 baseline, and gain affine in g_c may suffice.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_c, the response peaks at the same input as the reference pulse, regardless of g_a.",
+          "regime": "Sweep g_b through the reference pulse maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cf1d9c15f6bfc2ea4d7ae0f2d958c86c03b933be938593b31f9816aa8ae0f13d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*g_c)*c_01(k1*g_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The pulse shape transfers with a dom_5 input scale; g_c changes the height but not the location of its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves at different g_c levels share a peak location and return toward a common baseline at large g_b.",
+          "regime": "Sweep g_b at several fixed g_c levels in the observed range"
+        },
+        {
+          "expected_behavior": "Equal increments of g_c produce equal response increments at fixed g_b.",
+          "regime": "Vary g_c with g_a and positive g_b held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e2d8428c7ccfb0013472207dc64b2b3943cdc5caad69e4d2f16eb7cd29474161",
+  "started_at_utc": "2026-12-01T21:31:36.340415+00:00",
+  "ended_at_utc": "2026-12-01T21:31:59.549188+00:00"
+}

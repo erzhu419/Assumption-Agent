@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "957ad5d3654042d7821f0fbfcd645cbe",
+  "run_id": "8a33e7161f55ed07",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8a33e7161f55ed07_c0002_h6risknk",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "957ad5d3654042d7821f0fbfcd645cbe",
+      "attempt_uuid": "415afadbbcaa4040a6de9497e8e4c526",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4da39f1ada57a59f8c7ebbd9256853ad3f3dba7eacd9c89dba1f664d2c16ecb7",
+      "known_usage": {
+        "input_tokens": 15526,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1367,
+        "scope1_v2_cost_units": 13390.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13390.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7a43bd04bda725a50f75b03bf1c0b6e97a535f4f90d53806f92296791e15310f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15526,
+  "uncached_prompt_tokens": 7078,
+  "cached_tokens": 8448,
+  "completion_tokens": 1367,
+  "total_tokens": 16893,
+  "proxy_v1_u_025c_1o": 10557,
+  "proxy_v2_u_010c_4o": 13390,
+  "scope1_v2_cost_units": 13390.8,
+  "wall_ms": 38437.33,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near s_0=0.20, increasing s_1 by 1.93 accompanies an output increase of 1.11; near s_0=2.25, an increase of 1.23 accompanies an increase of 2.04. This favors a driver-dependent gain over a constant additive effect. The extended batch tests whether the gain simply saturates or turns over. The nearly matched driver values are not exact controls, so the proposed slopes should be tested at fixed s_0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+C*s_1+(A+B*s_1)*(1-exp(-k1*s_0))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to s_1 is affine, with a gain that rises toward a plateau as s_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of s_1 give equal output increments at fixed s_0.",
+          "regime": "s_0 near 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+C*s_1+(A+B*s_1)*(1-exp(-k1*s_0))*exp(-k2*s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rise followed by gradual attenuation governs both the baseline and the gain on s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_1 the response rises to a maximum at the same s_0 for different positive amplitudes, then declines.",
+          "regime": "Sweep s_0 at several fixed s_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+C*s_1+(A+B*s_1)*(1-exp(-k1*s_0))+(D+E*s_1)*s_0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and the gain can turn over at different driver levels, each through a saturating rise plus a linear trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At large s_0, the slope with respect to s_0 approaches D+E*s_1.",
+          "regime": "Extend s_0 at fixed s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4da39f1ada57a59f8c7ebbd9256853ad3f3dba7eacd9c89dba1f664d2c16ecb7",
+  "started_at_utc": "2026-12-01T21:24:46.839101+00:00",
+  "ended_at_utc": "2026-12-01T21:25:22.573312+00:00"
+}

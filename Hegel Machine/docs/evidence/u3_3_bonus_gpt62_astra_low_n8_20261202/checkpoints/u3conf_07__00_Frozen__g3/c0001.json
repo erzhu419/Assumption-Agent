@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5c02d0fcc18d48adb72d2a61feac1e3b",
+  "run_id": "ec3a09a03f9eb02b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ec3a09a03f9eb02b_c0001_ejvwg24_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5c02d0fcc18d48adb72d2a61feac1e3b",
+      "attempt_uuid": "2f64dda758244823a50f842964f28722",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f6be987ca26598f9938d4b66c449ec4d92ff7538a6ff6568abe56d9e2d3a79cb",
+      "known_usage": {
+        "input_tokens": 17978,
+        "cached_input_tokens": 8448,
+        "output_tokens": 889,
+        "scope1_v2_cost_units": 13930.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13930.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "075eb03bd5fc0d5184d99e9a015d10fb2c62267d3d3e315dc84d5bb97b239640",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 17978,
+  "uncached_prompt_tokens": 9530,
+  "cached_tokens": 8448,
+  "completion_tokens": 889,
+  "total_tokens": 18867,
+  "proxy_v1_u_025c_1o": 12531,
+  "proxy_v2_u_010c_4o": 13930,
+  "scope1_v2_cost_units": 13930.8,
+  "wall_ms": 24342.27,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises from \u22121.22 to \u22120.89 as both inputs increase between the second and third rows, then falls to \u22121.49 as p_0 increases and p_1 drops. This motivates testing a positive p_1 contribution alongside a decreasing p_0 response. The six rows do not establish a plateau or a zero baseline. A sweep beyond p_0 = 2.4 with p_1 held fixed would distinguish continued logarithmic decline from the two plateau models. No validated donor supports imposing a historical domain's law on dom_6.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A*log1p(p_0) + B*p_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decrease with p_0 slows logarithmically, while p_1 shifts the response by an additive amount.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive doublings of large p_0 produce approximately equal decreases in y.",
+          "regime": "Increasing p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A*exp(-k1*p_0) + B*p_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The p_0 response instead approaches a p_1-dependent plateau exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in p_0 multiply the remaining distance to the plateau by a constant factor.",
+          "regime": "Sweep p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A/(1+k1*p_0) + B*p_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The p_0 response approaches its plateau with a reciprocal rather than exponential tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling p_0 approximately halves the distance to the plateau once k1*p_0 is much greater than one.",
+          "regime": "Large p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f6be987ca26598f9938d4b66c449ec4d92ff7538a6ff6568abe56d9e2d3a79cb",
+  "started_at_utc": "2026-12-01T21:26:36.603313+00:00",
+  "ended_at_utc": "2026-12-01T21:26:59.600234+00:00"
+}

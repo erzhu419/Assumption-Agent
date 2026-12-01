@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7e5fa7c2c4214eca8114eaa62945fce9",
+  "run_id": "d9064784130fdafd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "b147492b8f5bc92893daae6b10551c58fc2e4873afcd4421714e04d461fc8baf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d9064784130fdafd_c0003_4q2wsml4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7e5fa7c2c4214eca8114eaa62945fce9",
+      "attempt_uuid": "d491aff97fc449afb3a66f0d067c9d97",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_05",
+      "base_theory_sha256": "b147492b8f5bc92893daae6b10551c58fc2e4873afcd4421714e04d461fc8baf",
+      "request_sha256": "4ca3c02f7919eae026ed665fa5a11ee8b1a4c0c124becf29d898a82c48080b8e",
+      "known_usage": {
+        "input_tokens": 17683,
+        "cached_input_tokens": 0,
+        "output_tokens": 1167,
+        "scope1_v2_cost_units": 22351.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22351.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4dab5b247b2aca66b799daf8f282b38e8f9c63f0e2ab372c2d55b9cf021ca94b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54493fdfa73f58afc243d873ac39a4773115dddf1175231cb413611aa606f689",
+  "mode": "live",
+  "prompt_tokens": 17683,
+  "uncached_prompt_tokens": 17683,
+  "cached_tokens": 0,
+  "completion_tokens": 1167,
+  "total_tokens": 18850,
+  "proxy_v1_u_025c_1o": 18850,
+  "proxy_v2_u_010c_4o": 22351,
+  "scope1_v2_cost_units": 22351.0,
+  "wall_ms": 29969.19,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4 the large-u_x query rows span nearly four response units as u_y changes, despite little change in u_x. In dom_5 the response becomes less negative from d_n=0.35 to 0.62 as d_l falls, then more negative as d_l rises again. These contrasts motivate testing a second input as a gain on c_01 rather than transferring a one-input donor unchanged. The paired candidates test both unresolved domains together, first with the established input scale and then with a fitted scale per domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b147492b8f5bc92893daae6b10551c58fc2e4873afcd4421714e04d461fc8baf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*u_y)*c_01(u_x)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input modulates the amplitude of the established response curve in dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in u_y, with a slope proportional to c_01(u_x).",
+          "regime": "Vary u_y at fixed u_x."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "fixed_shape"
+    },
+    {
+      "base_theory_sha256": "b147492b8f5bc92893daae6b10551c58fc2e4873afcd4421714e04d461fc8baf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*d_l)*c_01(d_n)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, d_n sets the response shape and d_l modulates its amplitude; d_m is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of changing d_l tends to zero as d_n tends to zero.",
+          "regime": "Compare two fixed d_l levels at small d_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "fixed_shape"
+    },
+    {
+      "base_theory_sha256": "b147492b8f5bc92893daae6b10551c58fc2e4873afcd4421714e04d461fc8baf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*u_y)*c_01(s*u_x)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The modulated response in dom_4 may require a domain-specific input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At different u_y levels with nonzero amplitude, the turning point occurs at the same u_x.",
+          "regime": "Sweep u_x at fixed u_y levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_shape"
+    },
+    {
+      "base_theory_sha256": "b147492b8f5bc92893daae6b10551c58fc2e4873afcd4421714e04d461fc8baf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*d_l)*c_01(s*d_n)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude modulation applies in dom_5 after calibrating the scale of d_n independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of d_l give equal response increments, independent of d_m.",
+          "regime": "Hold d_n fixed and vary d_l and d_m independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_shape"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4ca3c02f7919eae026ed665fa5a11ee8b1a4c0c124becf29d898a82c48080b8e",
+  "started_at_utc": "2026-12-01T21:12:31.162840+00:00",
+  "ended_at_utc": "2026-12-01T21:12:59.768678+00:00"
+}

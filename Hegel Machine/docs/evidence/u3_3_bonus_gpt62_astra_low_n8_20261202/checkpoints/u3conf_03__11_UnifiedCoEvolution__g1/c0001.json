@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6a6ccb8cb82440aaac16d55f47132828",
+  "run_id": "b8b65ba829f6f931",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "01fdfb6dbdfb1858f3b76967290d7efc777055d020c805077d9321a4834ab293",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b8b65ba829f6f931_c0001_rtizvdd4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6a6ccb8cb82440aaac16d55f47132828",
+      "attempt_uuid": "5e702588b3fc46d99f91a1cd383b6971",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "01fdfb6dbdfb1858f3b76967290d7efc777055d020c805077d9321a4834ab293",
+      "request_sha256": "8028ec1537cbdddce683534990e3214c93596b3183d1195c93f3e333c4d8e754",
+      "known_usage": {
+        "input_tokens": 13848,
+        "cached_input_tokens": 0,
+        "output_tokens": 991,
+        "scope1_v2_cost_units": 17812.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17812.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ddb8934321ed82b5b2e3278e5098b4cd34900323917004658eaa5390dbb67afb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 13848,
+  "uncached_prompt_tokens": 13848,
+  "cached_tokens": 0,
+  "completion_tokens": 991,
+  "total_tokens": 14839,
+  "proxy_v1_u_025c_1o": 14839,
+  "proxy_v2_u_010c_4o": 17812,
+  "scope1_v2_cost_units": 17812.0,
+  "wall_ms": 26427.61,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises with d_m, peaks near 1.05, then declines slightly, consistent with the established pulse shape. Direct donor transfer is worth testing but its diagnostic RMSE of 0.0764 exceeds the 0.07 tolerance. Input scaling can move the peak; the two offset alternatives address the positive intercept suggested by the lowest-driver rows. Far-tail measurements would distinguish an output baseline from a shifted driver origin without revising either historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "01fdfb6dbdfb1858f3b76967290d7efc777055d020c805077d9321a4834ab293",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_19"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 pulse transfers directly to dom_2 with d_m as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response does not vary systematically with d_n.",
+          "regime": "Fixed d_m, varying d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "01fdfb6dbdfb1858f3b76967290d7efc777055d020c805077d9321a4834ab293",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A change in driver scale and pulse amplitude suffices without a baseline shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "d_m approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "01fdfb6dbdfb1858f3b76967290d7efc777055d020c805077d9321a4834ab293",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The pulse is superimposed on a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response returns toward the same baseline c0 that it has at zero driver.",
+          "regime": "d_m far beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "01fdfb6dbdfb1858f3b76967290d7efc777055d020c805077d9321a4834ab293",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m + h)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ],
+        "h": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shift in the driver origin, rather than an additive output baseline, accounts for the elevated low-driver response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero even if its value at d_m = 0 is positive.",
+          "regime": "d_m far beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8028ec1537cbdddce683534990e3214c93596b3183d1195c93f3e333c4d8e754",
+  "started_at_utc": "2026-12-01T21:10:13.712763+00:00",
+  "ended_at_utc": "2026-12-01T21:10:38.776581+00:00"
+}

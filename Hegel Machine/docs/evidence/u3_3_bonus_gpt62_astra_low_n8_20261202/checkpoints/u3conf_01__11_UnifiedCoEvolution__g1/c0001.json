@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "91067d5a13c04fbf86f582834bdc1a89",
+  "run_id": "45b9360422faec6b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "b54859109542ef19e0ed0f10fb9335555f338b583eb41d172f7a29e1e73c09a8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_45b9360422faec6b_c0001_w1u__eq8",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "91067d5a13c04fbf86f582834bdc1a89",
+      "attempt_uuid": "a37dce35a26349c297dd1fb81fddf81f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_02",
+      "base_theory_sha256": "b54859109542ef19e0ed0f10fb9335555f338b583eb41d172f7a29e1e73c09a8",
+      "request_sha256": "4d8519fdb52912f0c96e6327baa4ec720a09bac0b6ced8f1f7738d3e462cf946",
+      "known_usage": {
+        "input_tokens": 14117,
+        "cached_input_tokens": 8448,
+        "output_tokens": 748,
+        "scope1_v2_cost_units": 9505.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9505.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c269e836e5f7752567c3721b1d7cd5e829114192d5cb53b37204766249973e57",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "277ecdf1a2b1a19d120cd4fc323fdf303d7c25711dc6a945577a4839159f1777",
+  "mode": "live",
+  "prompt_tokens": 14117,
+  "uncached_prompt_tokens": 5669,
+  "cached_tokens": 8448,
+  "completion_tokens": 748,
+  "total_tokens": 14865,
+  "proxy_v1_u_025c_1o": 8529,
+  "proxy_v2_u_010c_4o": 9505,
+  "scope1_v2_cost_units": 9505.8,
+  "wall_ms": 21609.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises steeply with s_0 and nearly levels off by 1.17 despite fluctuations in s_1. This is compatible with the rising limb of c_01, though dom_2 has not yet shown a decline. The first two rows extrapolate to a negative intercept, motivating a fitted baseline if direct transfer fails. Extending s_0 past the predicted peak would distinguish transfer of the rise-and-decay law from monotone saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b54859109542ef19e0ed0f10fb9335555f338b583eb41d172f7a29e1e73c09a8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_30"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct transfer from dom_1, with s_0 in the role of q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The predicted response is unchanged.",
+          "regime": "Vary s_1 at fixed s_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b54859109542ef19e0ed0f10fb9335555f338b583eb41d172f7a29e1e73c09a8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The concept's input scale transfers unchanged; only the response amplitude and baseline differ.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at the same numerical driver value as in dom_0, then declines.",
+          "regime": "Sweep s_0 through and beyond the dom_0 peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b54859109542ef19e0ed0f10fb9335555f338b583eb41d172f7a29e1e73c09a8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decline follow c_01 after rescaling s_0 as well as calibrating the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at the dom_0 peak location divided by k1; far beyond it the response approaches c0.",
+          "regime": "Extend s_0 beyond the observed flattening."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4d8519fdb52912f0c96e6327baa4ec720a09bac0b6ced8f1f7738d3e462cf946",
+  "started_at_utc": "2026-12-01T21:23:22.197003+00:00",
+  "ended_at_utc": "2026-12-01T21:23:43.806683+00:00"
+}

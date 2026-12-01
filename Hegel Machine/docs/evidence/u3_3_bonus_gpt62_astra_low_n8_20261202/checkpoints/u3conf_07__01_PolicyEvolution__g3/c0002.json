@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1f533fe7d9f44cdeb8fe8de05cad2785",
+  "run_id": "97d2df962e6c6906",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_97d2df962e6c6906_c0002_487cuwjg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1f533fe7d9f44cdeb8fe8de05cad2785",
+      "attempt_uuid": "0f5e70f8f99d40ed92abfa9903a2992b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5aa2f12668238cda149f2ece773c48df079c87885a953836dc3163c50227385f",
+      "known_usage": {
+        "input_tokens": 18368,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1072,
+        "scope1_v2_cost_units": 15052.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15052.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1b6278a3ea5f7bb0a649c5b0c29a0ee62a680116b0c530fda6f51a5eb0acebab",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18368,
+  "uncached_prompt_tokens": 9920,
+  "cached_tokens": 8448,
+  "completion_tokens": 1072,
+  "total_tokens": 19440,
+  "proxy_v1_u_025c_1o": 13104,
+  "proxy_v2_u_010c_4o": 15052,
+  "scope1_v2_cost_units": 15052.8,
+  "wall_ms": 32419.88,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The two query rows near p_0 = 4.6 differ by 0.14 in response despite nearly equal p_0; the row with larger p_1 is less negative. A p_0-only law would miss this contrast. The current rows suggest an initially falling response to p_0, but none holds p_1 fixed across the full p_0 range. The candidates therefore distinguish a plateau from recovery, and a baseline shift from amplitude attenuation, without asserting a shared law with another domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k1 * p_0) + B / (1 + p_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Increasing p_0 deepens the response toward a plateau, while increasing p_1 raises it with diminishing returns.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of p_1 produce progressively smaller increases in y.",
+          "regime": "Fixed p_0, increasing p_1"
+        },
+        {
+          "expected_behavior": "The effect of p_0 approaches zero in slope without reversing sign.",
+          "regime": "Fixed p_1, large p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * p_0 * exp(-k1 * p_0) + B / (1 + k2 * p_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The p_0 contribution has a trough rather than a plateau, with a separate saturating contribution from p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum at p_0 = 1/k1 and then recovers toward its baseline.",
+          "regime": "Sweep p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0) / (1 + k3 * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ],
+        "k3": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative is that p_1 attenuates the amplitude of a transient p_0 response rather than shifting its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different p_1 converge to the same baseline.",
+          "regime": "p_0 approaching zero or becoming very large"
+        },
+        {
+          "expected_behavior": "The trough location is independent of p_1, but its depth decreases as p_1 increases.",
+          "regime": "Repeated p_0 sweeps at different p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5aa2f12668238cda149f2ece773c48df079c87885a953836dc3163c50227385f",
+  "started_at_utc": "2026-12-01T21:43:43.635375+00:00",
+  "ended_at_utc": "2026-12-01T21:44:14.639245+00:00"
+}

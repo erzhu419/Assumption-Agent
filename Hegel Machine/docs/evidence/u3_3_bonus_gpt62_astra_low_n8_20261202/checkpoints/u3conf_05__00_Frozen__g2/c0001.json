@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a8fbe0bc74f04423b9f1dcfbc4659425",
+  "run_id": "b9b705a11d72fd18",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9b705a11d72fd18_c0001_j5v81nyz",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a8fbe0bc74f04423b9f1dcfbc4659425",
+      "attempt_uuid": "673a8a01dc9a4a2fa1c971eac679c22c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+      "known_usage": {
+        "input_tokens": 14743,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1146,
+        "scope1_v2_cost_units": 11723.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11723.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "91d8b31573f691890560542499e53ddeddaf29fd3d0d321890a4524a30e709bc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 14743,
+  "uncached_prompt_tokens": 6295,
+  "cached_tokens": 8448,
+  "completion_tokens": 1146,
+  "total_tokens": 15889,
+  "proxy_v1_u_025c_1o": 9553,
+  "proxy_v2_u_010c_4o": 11723,
+  "scope1_v2_cost_units": 11723.8,
+  "wall_ms": 32907.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near u_x = 0.9, changes in u_y are associated with much larger response differences than near u_x = 0.2. This favors testing a driver-dependent slope rather than a constant additive correction. The earlier domains suggest a flattening driver response, but do not establish the same interaction or distinguish a plateau from a shallow maximum.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*u_y)*(1-exp(-k1*u_x))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to u_y grows in proportion to the same saturating function of u_x that sets the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All u_y levels approach a common intercept, and the slope with respect to u_y vanishes.",
+          "regime": "u_x approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A+B*u_y)*tanh(k1*u_x)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A hyperbolic tangent sets the common gain of the baseline and the u_y effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_y the departure from the intercept is linear to second order in u_x, with no quadratic term.",
+          "regime": "Small positive u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A*(1-exp(-k1*u_x)) + B*u_y*(1-exp(-k2*u_x))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and the sensitivity to u_y saturate at different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fixed-u_y responses approach plateaus whose heights are affine in u_y.",
+          "regime": "Large positive u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A+B*u_y)*u_x*exp(-k1*u_x)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A declining gain can attenuate both the driver response and its interaction with u_y after an initial rise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_y the departure from the intercept peaks in magnitude at u_x = 1/k1 and then shrinks.",
+          "regime": "Extension beyond the observed u_x range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+  "started_at_utc": "2026-12-01T21:36:22.131236+00:00",
+  "ended_at_utc": "2026-12-01T21:36:53.661532+00:00"
+}

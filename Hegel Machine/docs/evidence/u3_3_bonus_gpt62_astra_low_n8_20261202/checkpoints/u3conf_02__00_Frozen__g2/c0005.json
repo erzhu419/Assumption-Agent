@@ -1,0 +1,180 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "07df10ca5cbb4d9db3e45171ffd84b3d",
+  "run_id": "e06490175dbcf72d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "d3141a068d43cf0a06470855e30015a3e3d7a123ef1aa0e72ae3a8fc596c2e31",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e06490175dbcf72d_c0005_6wxbzhhe",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "07df10ca5cbb4d9db3e45171ffd84b3d",
+      "attempt_uuid": "db0bb4c05f014d369498d191fc7e33b8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_06",
+      "base_theory_sha256": "d3141a068d43cf0a06470855e30015a3e3d7a123ef1aa0e72ae3a8fc596c2e31",
+      "request_sha256": "adb80a3baf948bcf9f40c6e6a55adcaf64bb38d20ef2fd56ba1149280e8f230a",
+      "known_usage": {
+        "input_tokens": 17565,
+        "cached_input_tokens": 8448,
+        "output_tokens": 934,
+        "scope1_v2_cost_units": 13697.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13697.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "30efa3c42d26cd1d2d57e1f3ef96f18d67169bf895a224957645637acd96f7ab",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa34dae7a380e7f380abc834a3564ac07ef50cef60ead209433d12d0c25ccd1c",
+  "mode": "live",
+  "prompt_tokens": 17565,
+  "uncached_prompt_tokens": 9117,
+  "cached_tokens": 8448,
+  "completion_tokens": 934,
+  "total_tokens": 18499,
+  "proxy_v1_u_025c_1o": 12163,
+  "proxy_v2_u_010c_4o": 13697,
+  "scope1_v2_cost_units": 13697.8,
+  "wall_ms": 25440.23,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match is within tolerance on the current batch, but that batch covers only the top and declining side of the curve. In dom_0, y rises from about 0.078 at f_0 = 0.02 to 2.98 near 3.06, then falls to 2.80 near 5.95. Changing f_1 from 1.42 to 2.14 at the same low f_0 changes y by only 0.0012. These observations favor testing smooth, single-driver alternatives to the donor's amplitude modulation. The low-driver values are consistent with a zero intercept; the two alternatives differ chiefly in their predicted tails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d3141a068d43cf0a06470855e30015a3e3d7a123ef1aa0e72ae3a8fc596c2e31",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_5_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_5 law transfers to dom_0 under the proposed affine mapping.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same mapping must recover the near-zero response at f_0 = 0.02 for both tested f_1 values, as well as the high-driver batch.",
+          "regime": "Historical dom_0 queries versus current observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d3141a068d43cf0a06470855e30015a3e3d7a123ef1aa0e72ae3a8fc596c2e31",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-s*f_0))+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise plus a negative linear trend in f_0 accounts for the peak without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero independently of f_1.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "After the peak near f_0 = 3, the slope approaches a constant negative value.",
+          "regime": "Increasing f_0 beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d3141a068d43cf0a06470855e30015a3e3d7a123ef1aa0e72ae3a8fc596c2e31",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-s*f_0))*exp(-k*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ],
+        "k": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A slowly decaying amplitude multiplies the saturating rise in f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the peak the response stays positive and eventually declines at an approximately constant fractional rate rather than a constant absolute rate.",
+          "regime": "Large positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "adb80a3baf948bcf9f40c6e6a55adcaf64bb38d20ef2fd56ba1149280e8f230a",
+  "started_at_utc": "2026-12-01T21:27:43.765249+00:00",
+  "ended_at_utc": "2026-12-01T21:28:07.853249+00:00"
+}

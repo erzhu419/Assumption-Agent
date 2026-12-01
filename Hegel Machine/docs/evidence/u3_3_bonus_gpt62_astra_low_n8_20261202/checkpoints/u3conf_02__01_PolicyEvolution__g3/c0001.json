@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a76fda7cd74f4b6b8984cbadf9189ea4",
+  "run_id": "e09fdc428362c630",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e09fdc428362c630_c0001_75462bbg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a76fda7cd74f4b6b8984cbadf9189ea4",
+      "attempt_uuid": "8961cc1fadd74747906ca3b41c29934b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d32eae272ae138427fa555ba738cd7d5bdb18b009762dac658de58996edaddc6",
+      "known_usage": {
+        "input_tokens": 17978,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1055,
+        "scope1_v2_cost_units": 14594.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14594.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8ef5b3dc22de31c64a807b5abf21176b45f4b0049c7d80029e0b68bcfa483be7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 17978,
+  "uncached_prompt_tokens": 9530,
+  "cached_tokens": 8448,
+  "completion_tokens": 1055,
+  "total_tokens": 19033,
+  "proxy_v1_u_025c_1o": 12697,
+  "proxy_v2_u_010c_4o": 14594,
+  "scope1_v2_cost_units": 14594.8,
+  "wall_ms": 28485.1,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, y falls from 1.89 to 1.47 as m_0 rises from 0.45 to 0.8 and m_1 rises from 0.3 to 2.0. A second reversal occurs from m_0=1.1 to 1.6, again as m_1 increases. This motivates testing attenuation rather than a threshold in m_0. No two rows hold either feature fixed, so the six observations do not independently identify the attenuation law or the zero-driver baseline. Historical domains motivate testing saturation, but there is no validated donor to unify with dom_6.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*m_0))+B*m_1+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rise in m_0 and an additive decrease with m_1 can explain the reversals in the observed sequence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The change in y for a fixed increment in m_1 is independent of m_0.",
+          "regime": "Vary m_1 at two fixed m_0 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*m_0))/(1+k2*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, m_1 attenuates a saturating response rather than subtracting a fixed amount from it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing m_1 between the same two levels multiplies y by the same factor at both m_0 settings.",
+          "regime": "Cross low and high m_0 with two nonnegative m_1 levels."
+        },
+        {
+          "expected_behavior": "The response approaches zero for any fixed nonnegative m_1.",
+          "regime": "m_0 approaches zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(c0+A*(1-exp(-k1*m_0)))/(1+k2*m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation may act on a nonzero baseline as well as on the rise driven by m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The limiting response is c0/(1+k2*m_1); any nonzero baseline decreases in magnitude as m_1 increases.",
+          "regime": "Measure near m_0=0 across several m_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d32eae272ae138427fa555ba738cd7d5bdb18b009762dac658de58996edaddc6",
+  "started_at_utc": "2026-12-01T21:14:01.959037+00:00",
+  "ended_at_utc": "2026-12-01T21:14:30.444153+00:00"
+}

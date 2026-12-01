@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "4120535aadea4cea96710aba3fe26b79",
+  "run_id": "47a4c9e989e28229",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "cca8e8c7ee6058a344b3896cb3a873848d6f6239ff91411724f0c19491314267",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_47a4c9e989e28229_c0004_0e59qt6s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4120535aadea4cea96710aba3fe26b79",
+      "attempt_uuid": "921e59c3fd214d549a35cb83fa865f58",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_01",
+      "base_theory_sha256": "cca8e8c7ee6058a344b3896cb3a873848d6f6239ff91411724f0c19491314267",
+      "request_sha256": "071febdcefcd84ca1e03d4b280690ca9b194fc457a271583f4ef8a88d399c9da",
+      "known_usage": {
+        "input_tokens": 12584,
+        "cached_input_tokens": 0,
+        "output_tokens": 578,
+        "scope1_v2_cost_units": 14896.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14896.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f13b4e410942aadfe9f59e4be5b1dc199526d86e3e664832758ca8470d745749",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7298d65afcaf7532c3f5364b7b48f4ea6edc8017b04652de033ec7c75f30fc1e",
+  "mode": "live",
+  "prompt_tokens": 12584,
+  "uncached_prompt_tokens": 12584,
+  "cached_tokens": 0,
+  "completion_tokens": 578,
+  "total_tokens": 13162,
+  "proxy_v1_u_025c_1o": 13162,
+  "proxy_v2_u_010c_4o": 14896,
+  "scope1_v2_cost_units": 14896.0,
+  "wall_ms": 17920.2,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a diminishing slope followed by a decline, so donor reuse is the simplest test. The main difference is near the origin: in dom_1 the response is nearly zero at k_b = 0.054 but reaches 0.254 by k_b = 0.103. That steep initial rise suggests a negative intercept, motivating the offset candidate if direct transfer fails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cca8e8c7ee6058a344b3896cb3a873848d6f6239ff91411724f0c19491314267",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_9"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response shape may transfer to dom_1, with k_b playing the role of p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases as k_b increases, despite the rise at smaller k_b.",
+          "regime": "k_b near 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cca8e8c7ee6058a344b3896cb3a873848d6f6239ff91411724f0c19491314267",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*k_b))+B*k_b+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential with a negative linear contribution and a domain-specific baseline explains both the initial rise and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Extrapolation to zero gives a negative baseline rather than zero.",
+          "regime": "k_b below the first observed value"
+        },
+        {
+          "expected_behavior": "The response has a single smooth maximum between the rising batch and the declining query points; its location does not depend on k_a.",
+          "regime": "k_b between 1.08 and 1.94"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "071febdcefcd84ca1e03d4b280690ca9b194fc457a271583f4ef8a88d399c9da",
+  "started_at_utc": "2026-12-01T21:10:13.879052+00:00",
+  "ended_at_utc": "2026-12-01T21:10:30.435468+00:00"
+}

@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "199b0f39ffac43eea26bdf694779ad49",
+  "run_id": "678b09c2119a7590",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "3a5adbea3ee0d31450ad9347657ef47033a642e8300b9273a2b1993f4120553a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_678b09c2119a7590_c0004_pzi7egcr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "199b0f39ffac43eea26bdf694779ad49",
+      "attempt_uuid": "6207421e10834595a9f3d00dea651c9f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "3a5adbea3ee0d31450ad9347657ef47033a642e8300b9273a2b1993f4120553a",
+      "request_sha256": "18711904d73ae8a9f486a207c981de150f306f4f34817492c18b8fe64c3c99bc",
+      "known_usage": {
+        "input_tokens": 17686,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1116,
+        "scope1_v2_cost_units": 14546.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14546.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "504bc8151aa0423d185687d8c6513482321f9c80c8eb6d16b262f3e614289101",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 17686,
+  "uncached_prompt_tokens": 9238,
+  "cached_tokens": 8448,
+  "completion_tokens": 1116,
+  "total_tokens": 18802,
+  "proxy_v1_u_025c_1o": 12466,
+  "proxy_v2_u_010c_4o": 14546,
+  "scope1_v2_cost_units": 14546.8,
+  "wall_ms": 28930.39,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 query gives a useful contrast: the response is only \u22120.84 near zero u_y despite appreciable u_z, but reaches \u221213.60 when both are large. This favors testing the dom_4 amplitude-modulated pulse before adding a separate u_z baseline effect. If direct transfer is too restrictive, the joint candidate fits domain-specific scales without revising c_01. The same pulse can then account for the high-s_0 decline in dom_2 and, with reversed sign, the slight recovery at the largest m_1 in dom_3.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3a5adbea3ee0d31450ad9347657ef47033a642e8300b9273a2b1993f4120553a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_45"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers to dom_5 with u_y as the pulse driver and u_z as the amplitude modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between responses at two fixed u_z levels tends to zero.",
+          "regime": "u_y approaching zero"
+        },
+        {
+          "expected_behavior": "The response becomes more negative as u_z increases, with a constant slope at that u_y.",
+          "regime": "Fixed positive u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3a5adbea3ee0d31450ad9347657ef47033a642e8300b9273a2b1993f4120553a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * c_01(k1 * u_y) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_z changes the amplitude of the c_01 pulse but not its peak location or baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each fixed u_z, the response reaches its minimum at the same u_y and then returns toward c0.",
+          "regime": "Sweep of positive u_y at different observed u_z levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_debts"
+    },
+    {
+      "base_theory_sha256": "3a5adbea3ee0d31450ad9347657ef47033a642e8300b9273a2b1993f4120553a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 rise and subsequent decline follow a rescaled c_01 pulse driven by s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines with increasing s_0 regardless of s_1.",
+          "regime": "s_0 between 2.1 and 2.25"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_debts"
+    },
+    {
+      "base_theory_sha256": "3a5adbea3ee0d31450ad9347657ef47033a642e8300b9273a2b1993f4120553a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shallow minimum in dom_3 is the trough of a sign-reversed c_01 pulse driven by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes less negative as m_1 increases, independently of m_0.",
+          "regime": "m_1 beyond 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_debts"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "18711904d73ae8a9f486a207c981de150f306f4f34817492c18b8fe64c3c99bc",
+  "started_at_utc": "2026-12-01T21:12:53.060525+00:00",
+  "ended_at_utc": "2026-12-01T21:13:20.627563+00:00"
+}

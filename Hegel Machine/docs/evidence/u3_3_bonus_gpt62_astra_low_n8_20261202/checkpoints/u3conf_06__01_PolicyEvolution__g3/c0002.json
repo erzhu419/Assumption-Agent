@@ -1,0 +1,128 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "db60b2145c894bb69c1bf397a3368798",
+  "run_id": "4996fe9386bf93c9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "055051e324d691ee947b9f659be69b71dee7508dd0bdb43d036fb3b1c73ecdf8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4996fe9386bf93c9_c0002_lksty6es",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "db60b2145c894bb69c1bf397a3368798",
+      "attempt_uuid": "cc29fad847f7496a97c96b91b1eb52aa",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_08",
+      "base_theory_sha256": "055051e324d691ee947b9f659be69b71dee7508dd0bdb43d036fb3b1c73ecdf8",
+      "request_sha256": "f1ba5ab9deef56c84ee2495c371285a7f17934f6a3622249dd83b965f8c36a7c",
+      "known_usage": {
+        "input_tokens": 18519,
+        "cached_input_tokens": 8448,
+        "output_tokens": 525,
+        "scope1_v2_cost_units": 13015.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13015.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "87f6b4f0687064bb4c594d3b5f43cca02dff0df2decdb98e3ce5ce5e59dab671",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "729714c5d297a90af28921ce820b23f22aa100c3978c20560f49c826d36402f4",
+  "mode": "live",
+  "prompt_tokens": 18519,
+  "uncached_prompt_tokens": 10071,
+  "cached_tokens": 8448,
+  "completion_tokens": 525,
+  "total_tokens": 19044,
+  "proxy_v1_u_025c_1o": 12708,
+  "proxy_v2_u_010c_4o": 13015,
+  "scope1_v2_cost_units": 13015.8,
+  "wall_ms": 16569.32,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all five dom_7 rows, y/u_x stays between 4.29 and 4.36 despite variation in u_y. This supports proportionality but does not distinguish it from the initial portion of a saturating curve. Reusing the donor is worth testing, not assuming: its reported transfer RMSE of 0.063659 exceeds the 0.06 tolerance. Measurements at larger u_x with u_y held fixed would distinguish the candidates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "055051e324d691ee947b9f659be69b71dee7508dd0bdb43d036fb3b1c73ecdf8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_4"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_7 samples the near-linear part of the dom_6 response after affine adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_y, the slope should decrease in magnitude as the response approaches a plateau.",
+          "regime": "u_x extended above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "055051e324d691ee947b9f659be69b71dee7508dd0bdb43d036fb3b1c73ecdf8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_7 response is proportional to u_x, with no detectable dependence on u_y in the sampled range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling u_x doubles the response rather than reducing the incremental slope.",
+          "regime": "Positive u_x at fixed u_y"
+        },
+        {
+          "expected_behavior": "The response approaches zero independently of u_y.",
+          "regime": "u_x approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f1ba5ab9deef56c84ee2495c371285a7f17934f6a3622249dd83b965f8c36a7c",
+  "started_at_utc": "2026-12-01T21:19:01.165543+00:00",
+  "ended_at_utc": "2026-12-01T21:19:16.306747+00:00"
+}

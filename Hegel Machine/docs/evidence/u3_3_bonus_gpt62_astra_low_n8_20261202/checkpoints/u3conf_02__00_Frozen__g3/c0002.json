@@ -1,0 +1,257 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2db07196d98b4a40a192745ca349337d",
+  "run_id": "74d9d0fab4670eb1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_74d9d0fab4670eb1_c0002_xrw0gl46",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2db07196d98b4a40a192745ca349337d",
+      "attempt_uuid": "6eda39acd3e94fe385dbe2a74b8094fe",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f7e76690cceb4e8dbf58ee80b45bb69a113d0f27ba8b9a8e1bf3dd614d5560d3",
+      "known_usage": {
+        "input_tokens": 18333,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1310,
+        "scope1_v2_cost_units": 15969.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15969.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a74c8262a63f3aec63182f5164fa019ee631a7821e2906f7ccc90c9ca239f612",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 18333,
+  "uncached_prompt_tokens": 9885,
+  "cached_tokens": 8448,
+  "completion_tokens": 1310,
+  "total_tokens": 19643,
+  "proxy_v1_u_025c_1o": 13307,
+  "proxy_v2_u_010c_4o": 15969,
+  "scope1_v2_cost_units": 15969.8,
+  "wall_ms": 35970.49,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly identical m_0 (1.59 and 1.60), increasing m_1 from 1.20 to 3.65 lowers the response from 2.27 to 1.34. The three high-m_1 query responses remain between 1.33 and 1.46 despite a substantial driver sweep. These comparisons motivate attenuation of a saturating signal. No zero-driver measurement fixes the baseline. The turnover alternative tests whether dom_6 also exhibits the weak late decline visible in dom_0; the query rows alone cannot establish that decline because m_1 varies.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*m_0))/(1+k2*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "m_0 drives a saturating response whose amplitude decreases as m_1 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at every fixed m_1.",
+          "regime": "m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A/(1+k2*m_1).",
+          "regime": "large m_0 at fixed m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*(1-exp(-k1*m_0))/(1+k2*m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "m_1 attenuates the saturating signal but leaves a common baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of m_1.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The excess above c0 decreases inversely with 1+k2*m_1.",
+          "regime": "vary m_1 at fixed positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared driver response combines exponential saturation with a linear tail, allowing a gradual turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For negative b the slope changes sign once, then approaches b in normalized coordinates.",
+          "regime": "increasing positive normalized input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)+b*__a0",
+        "parameter_names": [
+          "b"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "b": [
+            -0.5,
+            0.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_test"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*c_turnover(k1*m_0)/(1+k2*m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_6 signal has a baseline and an attenuated driver response that can decline after its peak, as observed in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing m_1 rescales the height above baseline without moving the peak along m_0, if a finite peak is fitted.",
+          "regime": "sweep m_0 at two fixed m_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_test"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f7e76690cceb4e8dbf58ee80b45bb69a113d0f27ba8b9a8e1bf3dd614d5560d3",
+  "started_at_utc": "2026-12-01T21:28:39.056778+00:00",
+  "ended_at_utc": "2026-12-01T21:29:13.581217+00:00"
+}

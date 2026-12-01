@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "89d0312176634df79579c82d6f8651e9",
+  "run_id": "5f2094a8b7c528e4",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "cd4a014ac9149a9517fc244b2ec15a5406d411c7401e6c4861f5d54ee18c34b8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5f2094a8b7c528e4_c0003_44qx2f5_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "89d0312176634df79579c82d6f8651e9",
+      "attempt_uuid": "46c43f0dae56490b9f865db224fff812",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "cd4a014ac9149a9517fc244b2ec15a5406d411c7401e6c4861f5d54ee18c34b8",
+      "request_sha256": "87ff03bdaaec8f6009342c9d1a49cfa7f45baff0244873b7f0cce4e781b1e6a2",
+      "known_usage": {
+        "input_tokens": 18981,
+        "cached_input_tokens": 0,
+        "output_tokens": 1086,
+        "scope1_v2_cost_units": 23325.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23325.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3f06aa7471f630579b33e32c63157f9ebe9afc799261871729178b66eb5977ce",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 18981,
+  "uncached_prompt_tokens": 18981,
+  "cached_tokens": 0,
+  "completion_tokens": 1086,
+  "total_tokens": 20067,
+  "proxy_v1_u_025c_1o": 20067,
+  "proxy_v2_u_010c_4o": 23325,
+  "scope1_v2_cost_units": 23325.0,
+  "wall_ms": 29080.48,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 response rises from near zero to about 2.48 at v_a=2.22. It peaks near 2.51 at v_a=2.81 and falls smoothly to 2.29 at v_a=5.87. Rescaling a monotone saturation alone cannot produce this reversal. The candidates retain the validated kernel and test domain-specific losses with distinct tail predictions. No sharp boundary, baseline shift, or change to other callers is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cd4a014ac9149a9517fc244b2ec15a5406d411c7401e6c4861f5d54ee18c34b8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(s*v_a)+B*v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative linear contribution from v_a offsets the saturating response in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "The slope approaches a constant negative value as the saturation term flattens.",
+          "regime": "Beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cd4a014ac9149a9517fc244b2ec15a5406d411c7401e6c4861f5d54ee18c34b8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "(A+B*v_a)*c_01(s*v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturation response has a gain that decreases linearly with v_a rather than a separate additive loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Relative to A*c_01(s*v_a), the absolute loss grows quadratically from zero.",
+          "regime": "Small positive v_a"
+        },
+        {
+          "expected_behavior": "After saturation, increasing v_a produces nearly equal losses per unit increase.",
+          "regime": "Upper observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cd4a014ac9149a9517fc244b2ec15a5406d411c7401e6c4861f5d54ee18c34b8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(s*v_a)*exp(-k*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation of the saturation response yields a single positive peak and a declining positive tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the kernel saturates, equal increments of v_a produce approximately equal fractional losses, not equal absolute losses.",
+          "regime": "Large v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cd4a014ac9149a9517fc244b2ec15a5406d411c7401e6c4861f5d54ee18c34b8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(s*v_a)/(1+k*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reciprocal gain can also attenuate the saturation response while preserving its zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays positive and v_a times the response approaches a nonzero constant, unlike exponential attenuation.",
+          "regime": "Far beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87ff03bdaaec8f6009342c9d1a49cfa7f45baff0244873b7f0cce4e781b1e6a2",
+  "started_at_utc": "2026-12-01T21:21:15.130042+00:00",
+  "ended_at_utc": "2026-12-01T21:21:44.210538+00:00"
+}

@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4aec0c1d4d554bbf9a9dbcc791b2d93e",
+  "run_id": "0ce680bac8733ee3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0ce680bac8733ee3_c0001_kzgwj2xt",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4aec0c1d4d554bbf9a9dbcc791b2d93e",
+      "attempt_uuid": "fb1f4a2357d14ce696f691c05a51b960",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ff12970a09235b0ea8c494d78d2cc568f433be1268f3522ae25f1f1138cb459b",
+      "known_usage": {
+        "input_tokens": 15196,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1279,
+        "scope1_v2_cost_units": 12708.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12708.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6f4a9efdd8f3f3200ecb4732f6d633c56fa04e4b4f628103d987a0826dd040dc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 15196,
+  "uncached_prompt_tokens": 6748,
+  "cached_tokens": 8448,
+  "completion_tokens": 1279,
+  "total_tokens": 16475,
+  "proxy_v1_u_025c_1o": 10139,
+  "proxy_v2_u_010c_4o": 12708,
+  "scope1_v2_cost_units": 12708.8,
+  "wall_ms": 34390.77,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near p_0=0.2, increasing p_1 by about 0.8 lowers the response by about 1.1; near p_0=1.1 a comparable change has a substantially larger effect. This favors amplitude modulation over an additive p_1 correction alone. The downturn in dom_0 at its extended driver values and the shallow extremum in dom_3 motivate testing peaked responses against simple saturation, without assuming a validated cross-domain link.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*p_1)*(1-exp(-k1*p_0))+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input scales the amplitude of a saturating response to the first input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in p_1, with a slope whose magnitude increases toward a plateau as p_0 increases.",
+          "regime": "Sweep p_1 at several fixed positive p_0 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*p_1)*p_0/(1+k1*p_0+k2*p_0**2)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          15.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine amplitude multiplies a rational response that rises from zero and has one maximum in magnitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1 the deviation from c0 eventually decreases in magnitude, with its turning point independent of p_1.",
+          "regime": "Extend p_0 above its observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*p_1)*(1-exp(-k1*p_0))*exp(-k2*p_0)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fast onset followed by slower attenuation produces a broad extremum, while p_1 controls its depth.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The separation between curves at different p_1 values peaks and then decays exponentially.",
+          "regime": "Compare two fixed p_1 levels while increasing p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*p_1)*(1-exp(-k1*p_0))*exp(-k2*p_0)+C*p_1+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The amplitude modulation may include a p_1-dependent baseline independent of the peaked response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At p_0=0 the response is c0+C*p_1 rather than necessarily a common intercept.",
+          "regime": "Vary p_1 near zero driver p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff12970a09235b0ea8c494d78d2cc568f433be1268f3522ae25f1f1138cb459b",
+  "started_at_utc": "2026-12-01T21:17:58.064649+00:00",
+  "ended_at_utc": "2026-12-01T21:18:31.130600+00:00"
+}

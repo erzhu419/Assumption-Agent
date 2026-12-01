@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8b6bca71070341efb2908fc186a9585a",
+  "run_id": "b49f4f8f95a88260",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "05470b7566b842956b481c24da3439c8800da3578287feb0a711f0056cd5cdda",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b49f4f8f95a88260_c0003_h54gldl8",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8b6bca71070341efb2908fc186a9585a",
+      "attempt_uuid": "e05609c8984e4663b997ad4c54f98fad",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "05470b7566b842956b481c24da3439c8800da3578287feb0a711f0056cd5cdda",
+      "request_sha256": "42af4dab9b7de0e12a10adf506720d7ab71014aadff0acfb47e6a0cc29c65b5c",
+      "known_usage": {
+        "input_tokens": 12237,
+        "cached_input_tokens": 8448,
+        "output_tokens": 792,
+        "scope1_v2_cost_units": 7801.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7801.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2b8049aea05a8fe6f5ca76741b386efb7398a2d87b48e864c7430501af52e644",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12237,
+  "uncached_prompt_tokens": 3789,
+  "cached_tokens": 8448,
+  "completion_tokens": 792,
+  "total_tokens": 13029,
+  "proxy_v1_u_025c_1o": 6693,
+  "proxy_v2_u_010c_4o": 7801,
+  "scope1_v2_cost_units": 7801.8,
+  "wall_ms": 23174.43,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises smoothly with w_q despite fluctuations in w_p. Its slope falls from about 4.2 over the first interval to 0.46 over the last. This is consistent with the donor's rising limb, but the first interval extrapolates below zero at w_q=0, making the donor's zero intercept questionable. The alternatives allow that intercept to vary. Measurements beyond w_q=1.07 would distinguish a plateau from a turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "05470b7566b842956b481c24da3439c8800da3578287feb0a711f0056cd5cdda",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the rising response to w_q is the ascending portion of the dom_0 law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually reaches a maximum and declines.",
+          "regime": "w_q beyond the observed range, with w_p fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "05470b7566b842956b481c24da3439c8800da3578287feb0a711f0056cd5cdda",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*w_q))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau with a free baseline accounts for the diminishing slope without requiring a peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive increments shrink by a constant ratio but do not change sign.",
+          "regime": "Equal positive steps in w_q at fixed w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "05470b7566b842956b481c24da3439c8800da3578287feb0a711f0056cd5cdda",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "exp(-h*w_q)*(A-B*exp(-k*w_q))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "h",
+        "k"
+      ],
+      "parameter_constraints": {
+        "h": [
+          0.01,
+          2.0
+        ],
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain and attenuation terms may have different amplitudes in dom_1, allowing a displaced zero crossing while retaining the donor's two decay rates as a structural form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After peaking, the response decays toward zero rather than remaining at a positive plateau.",
+          "regime": "Large positive w_q at fixed w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "42af4dab9b7de0e12a10adf506720d7ab71014aadff0acfb47e6a0cc29c65b5c",
+  "started_at_utc": "2026-12-01T21:15:53.178647+00:00",
+  "ended_at_utc": "2026-12-01T21:16:15.007902+00:00"
+}

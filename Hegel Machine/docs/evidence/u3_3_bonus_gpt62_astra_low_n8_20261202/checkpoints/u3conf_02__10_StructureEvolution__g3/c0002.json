@@ -1,0 +1,237 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "580a57131f714883b91bd8c4996fe2cb",
+  "run_id": "a86dc6ef1b844110",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "3da4d5f8053b0cb9883ee1196dfd6780cdcc83c26979e7b1e9b4b7564ca7242b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a86dc6ef1b844110_c0002_60a3t_e_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "580a57131f714883b91bd8c4996fe2cb",
+      "attempt_uuid": "0385504211414888b5c9b31aaa322b4c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "3da4d5f8053b0cb9883ee1196dfd6780cdcc83c26979e7b1e9b4b7564ca7242b",
+      "request_sha256": "080fc128d6ce82178b96b9b53386f051ea7002ae050b2790caeede489710d6f6",
+      "known_usage": {
+        "input_tokens": 19523,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1059,
+        "scope1_v2_cost_units": 16155.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16155.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80ba627dbde5eea7c1eef649f6a3f55ea35f08e2447bfd82fbc6db1fe512d964",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 19523,
+  "uncached_prompt_tokens": 11075,
+  "cached_tokens": 8448,
+  "completion_tokens": 1059,
+  "total_tokens": 20582,
+  "proxy_v1_u_025c_1o": 14246,
+  "proxy_v2_u_010c_4o": 16155,
+  "scope1_v2_cost_units": 16155.8,
+  "wall_ms": 31541.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, two rows have m_0 near 1.6: raising m_1 from 1.2 to 3.65 coincides with a drop from 2.27 to 1.34. A donor law in m_0 alone misses that contrast. The first two candidates retain the established saturation shape while testing whether attenuation leaves a baseline. The third allows the late decline seen in dom_0; the independent historical revision tests that decline where it is directly observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3da4d5f8053b0cb9883ee1196dfd6780cdcc83c26979e7b1e9b4b7564ca7242b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*m_0)/(1+k*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Increasing m_1 attenuates the saturating response to m_0 by a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched m_1, the response approaches a plateau as m_0 increases; the plateau is lower at larger m_1.",
+          "regime": "Large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3da4d5f8053b0cb9883ee1196dfd6780cdcc83c26979e7b1e9b4b7564ca7242b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*c_01(s*m_0)/(1+k*m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Only the driver-induced component is attenuated; a common baseline remains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different m_1 converge to c0 as m_0 approaches zero.",
+          "regime": "Small m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3da4d5f8053b0cb9883ee1196dfd6780cdcc83c26979e7b1e9b4b7564ca7242b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+(A*(1-exp(-s*m_0))+B*m_0)/(1+k*m_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation and a baseline can coexist with a weak linear decline after saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the late slope tends to B/(1+k*m_1), rather than necessarily vanishing.",
+          "regime": "Beyond the initial rise"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3da4d5f8053b0cb9883ee1196dfd6780cdcc83c26979e7b1e9b4b7564ca7242b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-s*f_0))+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise plus a negative linear trend explains the broad maximum in dom_0 without a regime switch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope changes smoothly from positive to negative and approaches B.",
+          "regime": "Across and above the maximum near f_0=3"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "080fc128d6ce82178b96b9b53386f051ea7002ae050b2790caeede489710d6f6",
+  "started_at_utc": "2026-12-01T21:37:23.344641+00:00",
+  "ended_at_utc": "2026-12-01T21:37:53.503267+00:00"
+}

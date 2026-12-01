@@ -1,0 +1,146 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9d22f1769aaf4d88b9db3458fc074d07",
+  "run_id": "8a33e7161f55ed07",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "2313976215d6aecc23076691cdbb141dcd896421c52ae521d6b838f3e6683671",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8a33e7161f55ed07_c0003_y1r8snwd",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9d22f1769aaf4d88b9db3458fc074d07",
+      "attempt_uuid": "afef9a176ef34e85b59250bbbb6aeee7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "2313976215d6aecc23076691cdbb141dcd896421c52ae521d6b838f3e6683671",
+      "request_sha256": "fd3dd3caf40a11b1d983099bacaf433764fde3518e157be6e50b5bba4d188cf1",
+      "known_usage": {
+        "input_tokens": 16321,
+        "cached_input_tokens": 8448,
+        "output_tokens": 697,
+        "scope1_v2_cost_units": 11505.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11505.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "157d67d342071103a68189c1e039eb3e69459a2c59f518d3781e9caca6ba9793",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 16321,
+  "uncached_prompt_tokens": 7873,
+  "cached_tokens": 8448,
+  "completion_tokens": 697,
+  "total_tokens": 17018,
+  "proxy_v1_u_025c_1o": 10682,
+  "proxy_v2_u_010c_4o": 11505,
+  "scope1_v2_cost_units": 11505.8,
+  "wall_ms": 20219.75,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At g_b = 0.88 and g_c = 2, the response exceeds both responses at larger g_b but smaller g_c. This supports testing the dom_4 gain modifier before attributing the difference to a turnover or to g_a. Direct transfer is the simpler test. The local alternative drops the donor's nearly zero standalone modifier coefficient but retains the baseline. The six rows do not independently establish a peak.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2313976215d6aecc23076691cdbb141dcd896421c52ae521d6b838f3e6683671",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_7"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 response law transfers to dom_5 with g_b as the driver and g_c as the gain modifier; g_a is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, equal increments in g_c produce equal increments in the response, regardless of g_a.",
+          "regime": "Vary g_c and g_a independently at g_b = 0.88."
+        },
+        {
+          "expected_behavior": "The response reaches a maximum and then declines toward its baseline rather than increasing indefinitely.",
+          "regime": "Extend g_b beyond the observed range at fixed positive g_c."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2313976215d6aecc23076691cdbb141dcd896421c52ae521d6b838f3e6683671",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0+(A+B*g_c)*(1-exp(-k1*g_b))*exp(-k2*g_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer fails, dom_5 may retain the donor's response shape with locally fitted rates, gain and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different g_c converge to the same baseline, and their separation grows initially in proportion to g_b.",
+          "regime": "Take g_b toward zero at several fixed g_c values."
+        },
+        {
+          "expected_behavior": "The peak occurs at the same g_b for every g_c with positive pulse amplitude.",
+          "regime": "Sweep g_b through the peak at two fixed g_c values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fd3dd3caf40a11b1d983099bacaf433764fde3518e157be6e50b5bba4d188cf1",
+  "started_at_utc": "2026-12-01T21:25:24.157995+00:00",
+  "ended_at_utc": "2026-12-01T21:25:44.377766+00:00"
+}

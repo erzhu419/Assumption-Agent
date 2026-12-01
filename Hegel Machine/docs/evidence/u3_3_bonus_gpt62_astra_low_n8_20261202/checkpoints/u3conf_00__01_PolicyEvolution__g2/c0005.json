@@ -1,0 +1,154 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "fd8a6835ab394cba84c78b61bd49f1c3",
+  "run_id": "d592928b3a92531e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "2ff11a5cfb34e5bf785097c7b6bf3dae563cd2bb9b52b573d6578d1e87cbdb0a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d592928b3a92531e_c0005_9oxxqp5d",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fd8a6835ab394cba84c78b61bd49f1c3",
+      "attempt_uuid": "b31795b9634b4dc2af23afb3f4ce23da",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "2ff11a5cfb34e5bf785097c7b6bf3dae563cd2bb9b52b573d6578d1e87cbdb0a",
+      "request_sha256": "1d96a11cf8d08541296fab2065df7620a74a5f87f200aeb8e24eeb72a8936127",
+      "known_usage": {
+        "input_tokens": 17010,
+        "cached_input_tokens": 8448,
+        "output_tokens": 723,
+        "scope1_v2_cost_units": 12298.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12298.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4fcfd411fface30eb93294e0cf77b16539f2e1c0862922290b2f0d6d6fb86c80",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 17010,
+  "uncached_prompt_tokens": 8562,
+  "cached_tokens": 8448,
+  "completion_tokens": 723,
+  "total_tokens": 17733,
+  "proxy_v1_u_025c_1o": 11397,
+  "proxy_v2_u_010c_4o": 12298,
+  "scope1_v2_cost_units": 12298.8,
+  "wall_ms": 21025.78,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At fixed m_0 = 0.02, changing m_1 from 1.47 to 2.20 changes the response by less than 0.002. Across batches, the response rises from about 0.093 to 2.805 and then declines to 2.554 despite fluctuations in m_1. The dom_4 donor is monotone in its driver at fixed amplitude, so its current-batch match does not explain the turnover. Both candidates predict a smooth peak without a regime boundary; measurements farther along the declining branch distinguish their tail slopes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2ff11a5cfb34e5bf785097c7b6bf3dae563cd2bb9b52b573d6578d1e87cbdb0a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))+B*m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to m_0 plus a negative linear trend explains both the early rise and the late decline without an m_1 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive initial slope, independently of m_1.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The slope approaches a constant negative value as the exponential term saturates.",
+          "regime": "Above the observed maximum near m_0 = 2.7"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2ff11a5cfb34e5bf785097c7b6bf3dae563cd2bb9b52b573d6578d1e87cbdb0a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))*exp(-k2*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, slow multiplicative attenuation produces the turnover and preserves a positive response beyond the measured range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays positive and eventually declines at a nearly constant fractional rate rather than a constant absolute rate.",
+          "regime": "m_0 well beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1d96a11cf8d08541296fab2065df7620a74a5f87f200aeb8e24eeb72a8936127",
+  "started_at_utc": "2026-12-01T21:25:10.369602+00:00",
+  "ended_at_utc": "2026-12-01T21:25:30.039829+00:00"
+}

@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "0daf185a36824b9b9f8ca7c464883468",
+  "run_id": "f62a7784c45e9dde",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f62a7784c45e9dde_c0005__urmfuf8",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0daf185a36824b9b9f8ca7c464883468",
+      "attempt_uuid": "4eb163aebf24428ab9397561b5b7555f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+      "request_sha256": "3c1674e87263b4e9366463cc16e6643e5489804bdedcd5898a6edb88c15ca824",
+      "known_usage": {
+        "input_tokens": 17807,
+        "cached_input_tokens": 0,
+        "output_tokens": 1003,
+        "scope1_v2_cost_units": 21819.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21819.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e727f14397829063d2af2c3fcb2694fda78ac7ea20a37ac6fcd5ce29423d06b4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 17807,
+  "uncached_prompt_tokens": 17807,
+  "cached_tokens": 0,
+  "completion_tokens": 1003,
+  "total_tokens": 18810,
+  "proxy_v1_u_025c_1o": 18810,
+  "proxy_v2_u_010c_4o": 21819,
+  "scope1_v2_cost_units": 21819.0,
+  "wall_ms": 26571.97,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At m_0 = 0.02, changing m_1 from 1.47 to 2.20 changes y by only 0.0023. Across batches, y rises steeply from near zero, peaks near m_0 = 2.7, then falls to 2.55 by m_0 = 5.97. The donors' monotone driver response and multiplicative second-feature effect therefore lack support across the full history. The three one-driver laws differ in their predictions for the declining tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))+B*m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear loss produces the broad maximum in dom_0 without an m_1 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The slope approaches a constant negative value rather than zero.",
+          "regime": "Beyond the observed maximum at increasing m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))*exp(-k2*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the loss is fractional rather than additive, an exponentially attenuated saturating response explains the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The positive response declines toward zero with an asymptotically constant fractional loss per unit m_0.",
+          "regime": "Large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1232d04681cf39e657f385771c94d6becdabee671765603e4179ce79cb07ead9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))/(1+k2*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A denominator growing linearly with m_0 could instead attenuate the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The product of m_0 and the response approaches a nonzero constant.",
+          "regime": "Large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3c1674e87263b4e9366463cc16e6643e5489804bdedcd5898a6edb88c15ca824",
+  "started_at_utc": "2026-12-01T21:12:16.772346+00:00",
+  "ended_at_utc": "2026-12-01T21:12:42.005110+00:00"
+}

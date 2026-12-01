@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "29c24d6447974556b5ec5822fac77f68",
+  "run_id": "137f66a7d97d6615",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_137f66a7d97d6615_c0001_bc95ji2k",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "29c24d6447974556b5ec5822fac77f68",
+      "attempt_uuid": "3d11ee282c6a4ec4977577a415b0922d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5c9cc19b8445229a09dc33214cef737176a40cc5c06ca358b176b78da4c7ed41",
+      "known_usage": {
+        "input_tokens": 10860,
+        "cached_input_tokens": 8448,
+        "output_tokens": 657,
+        "scope1_v2_cost_units": 5884.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5884.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8bfda4cfbea1b553467b96476cc82d9c690a1fe2b468db15115a1a3c6f91a952",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "52736c91e3942e56427485928a5e33a34e517460bcb56f846d92bea71ab20397",
+  "mode": "live",
+  "prompt_tokens": 10860,
+  "uncached_prompt_tokens": 2412,
+  "cached_tokens": 8448,
+  "completion_tokens": 657,
+  "total_tokens": 11517,
+  "proxy_v1_u_025c_1o": 5181,
+  "proxy_v2_u_010c_4o": 5884,
+  "scope1_v2_cost_units": 5884.8,
+  "wall_ms": 19468.59,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "From q_m near 0.08 to 0.30, the average slope is about 3.5; from 0.46 to 0.68 it is about 1.9; from 0.92 to 1.13 it is about 0.9. This roughly multiplicative decline in slope motivates exponential saturation. The trend remains smooth despite reversals in q_n. The zero-baseline law is preferred, but no observation directly measures the intercept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * q_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and approaches a plateau exponentially with q_m, independently of q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k.",
+          "regime": "q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in q_m close a constant fraction of the remaining gap to A.",
+          "regime": "q_m increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * q_m)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential approach to a plateau may start from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0 regardless of q_n.",
+          "regime": "q_m equals zero"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0.",
+          "regime": "large positive q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5c9cc19b8445229a09dc33214cef737176a40cc5c06ca358b176b78da4c7ed41",
+  "started_at_utc": "2026-12-01T21:14:11.570727+00:00",
+  "ended_at_utc": "2026-12-01T21:14:31.039331+00:00"
+}

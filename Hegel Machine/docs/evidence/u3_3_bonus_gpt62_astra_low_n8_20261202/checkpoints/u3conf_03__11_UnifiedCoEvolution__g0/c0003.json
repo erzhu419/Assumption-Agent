@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "45c5caa554304e3e8e743a69dd950eea",
+  "run_id": "8f49088ec2eccb3a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4cbdf37388f9fe471bd5b821ea1fae9a62d79b2fa3467f52752a15ea32799531",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8f49088ec2eccb3a_c0003_yzsi9329",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "45c5caa554304e3e8e743a69dd950eea",
+      "attempt_uuid": "0e2b6b8d0c0a4ac1adef884a46d74b79",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_01",
+      "base_theory_sha256": "4cbdf37388f9fe471bd5b821ea1fae9a62d79b2fa3467f52752a15ea32799531",
+      "request_sha256": "78752936ea99783e97080a874320390f71d74ebddd533036e8046713c6ce13d0",
+      "known_usage": {
+        "input_tokens": 12252,
+        "cached_input_tokens": 0,
+        "output_tokens": 758,
+        "scope1_v2_cost_units": 15284.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15284.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "87bbdcc9eaebb4807cbb46a5dceda2656d6e75e9aa65cdc0e8be8e7c7da67f75",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "749b224b9d821611030919d88307ef8ce0b730565514a5fa31b28a79b951ff4e",
+  "mode": "live",
+  "prompt_tokens": 12252,
+  "uncached_prompt_tokens": 12252,
+  "cached_tokens": 0,
+  "completion_tokens": 758,
+  "total_tokens": 13010,
+  "proxy_v1_u_025c_1o": 13010,
+  "proxy_v2_u_010c_4o": 15284,
+  "scope1_v2_cost_units": 15284.0,
+  "wall_ms": 21960.06,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises smoothly with c_1 despite fluctuations in c_0. Its slope falls from about 5.8 between the first two rows to 0.36 between the last two. This is compatible with the donor's rising branch, but dom_1 has not yet shown the downturn observed in dom_0. Extending c_1 past the predicted peak distinguishes decay from saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4cbdf37388f9fe471bd5b821ea1fae9a62d79b2fa3467f52752a15ea32799531",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response may follow the rising side of the dom_0 rise-and-decay law, with c_1 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually reaches a maximum and then declines.",
+          "regime": "c_1 extended beyond the measured range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4cbdf37388f9fe471bd5b821ea1fae9a62d79b2fa3467f52752a15ea32799531",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*c_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturation rate may suffice for dom_1 without a decay term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues rising toward a positive plateau rather than turning downward.",
+          "regime": "Large positive c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4cbdf37388f9fe471bd5b821ea1fae9a62d79b2fa3467f52752a15ea32799531",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*c_1))*exp(-k2*c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's functional form may transfer even if dom_1 needs independent amplitude and rate parameters.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines toward zero independently of c_0.",
+          "regime": "c_1 beyond the fitted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "78752936ea99783e97080a874320390f71d74ebddd533036e8046713c6ce13d0",
+  "started_at_utc": "2026-12-01T21:09:51.096929+00:00",
+  "ended_at_utc": "2026-12-01T21:10:11.673081+00:00"
+}

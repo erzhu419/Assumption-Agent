@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "13c04ed94e5544158e02e4d8e12e10fb",
+  "run_id": "0ce680bac8733ee3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "fb826db4e0bd685beb3b91670e638f28efd4e4b0a6ed26321734ad4917db0d41",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0ce680bac8733ee3_c0005_0k9ypb9s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "13c04ed94e5544158e02e4d8e12e10fb",
+      "attempt_uuid": "c0feb6e4e3fa474c8eef0405c2c14ca4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_06",
+      "base_theory_sha256": "fb826db4e0bd685beb3b91670e638f28efd4e4b0a6ed26321734ad4917db0d41",
+      "request_sha256": "00d1507581b295ca83bef34543057ec59d99e853fda04686e15ad53881789205",
+      "known_usage": {
+        "input_tokens": 18106,
+        "cached_input_tokens": 0,
+        "output_tokens": 1155,
+        "scope1_v2_cost_units": 22726.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22726.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4ceab2f3705544c16e4f65230f021412e93cbbda0d4f0903aa25ef8ff48ef69e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c400a9f67a645da4804c2fdc1aa0084d89ec354c287741b964e3a130536e276d",
+  "mode": "live",
+  "prompt_tokens": 18106,
+  "uncached_prompt_tokens": 18106,
+  "cached_tokens": 0,
+  "completion_tokens": 1155,
+  "total_tokens": 19261,
+  "proxy_v1_u_025c_1o": 19261,
+  "proxy_v2_u_010c_4o": 22726,
+  "scope1_v2_cost_units": 22726.0,
+  "wall_ms": 30212.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At n_p = 0.02 the response is about 0.098; it rises above 1.8 by n_p = 0.79, falls to 1.45 at 2.71, and is back near 0.097 at 11.65. A single rise-and-decay pulse explains why a line can fit the current batch yet miss the earlier rise. The donor concept has this shape, but its amplitude depends on a second input; dom_0 shows no comparable dependence on n_q. Fixing the amplitude input tests transfer of the pulse shape alone. Independent rates then test whether the donor's rise-to-decay rate ratio is necessary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fb826db4e0bd685beb3b91670e638f28efd4e4b0a6ed26321734ad4917db0d41",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_8"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated donor pulse transfers to dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines rather than remaining at its earlier maximum.",
+          "regime": "n_p above 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fb826db4e0bd685beb3b91670e638f28efd4e4b0a6ed26321734ad4917db0d41",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(0,s*n_p)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_0 follows the constant-amplitude slice of c_01, with a domain-specific driver scale and output calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing n_q leaves the predicted response unchanged.",
+          "regime": "Fixed n_p"
+        },
+        {
+          "expected_behavior": "The response returns toward its zero-driver baseline.",
+          "regime": "Large positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fb826db4e0bd685beb3b91670e638f28efd4e4b0a6ed26321734ad4917db0d41",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decay rates may vary independently in dom_0, with zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum and then an exponential tail.",
+          "regime": "Positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fb826db4e0bd685beb3b91670e638f28efd4e4b0a6ed26321734ad4917db0d41",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the independently fitted pulse to have a nonzero baseline shared by both limits.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The limiting response equals the fitted intercept at n_p = 0.",
+          "regime": "n_p far beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "00d1507581b295ca83bef34543057ec59d99e853fda04686e15ad53881789205",
+  "started_at_utc": "2026-12-01T21:19:57.678416+00:00",
+  "ended_at_utc": "2026-12-01T21:20:26.543008+00:00"
+}

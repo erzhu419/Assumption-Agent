@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "081ab9ddbbd247ee9d7b9efe1a8054df",
+  "run_id": "855482d8be008bae",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "77bc84a6fc782ff21d1765029d621bef53c78a4e63a5dd2ea3a5def57c42e93a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_855482d8be008bae_c0005_bvo9wrxp",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "081ab9ddbbd247ee9d7b9efe1a8054df",
+      "attempt_uuid": "b0ccff9033714f12b424c3b3cd4b5c3c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_06",
+      "base_theory_sha256": "77bc84a6fc782ff21d1765029d621bef53c78a4e63a5dd2ea3a5def57c42e93a",
+      "request_sha256": "3b45a92c4cf65658a9be51c8c564a41bb2da1c08fe85be8cd7b281dfc6ce3e92",
+      "known_usage": {
+        "input_tokens": 18625,
+        "cached_input_tokens": 8448,
+        "output_tokens": 897,
+        "scope1_v2_cost_units": 14609.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14609.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "40cd1328ed28a4d793fa9d6e3668d14e1194e4ee3fb796e979723384f70d56e4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa34dae7a380e7f380abc834a3564ac07ef50cef60ead209433d12d0c25ccd1c",
+  "mode": "live",
+  "prompt_tokens": 18625,
+  "uncached_prompt_tokens": 10177,
+  "cached_tokens": 8448,
+  "completion_tokens": 897,
+  "total_tokens": 19522,
+  "proxy_v1_u_025c_1o": 13186,
+  "proxy_v2_u_010c_4o": 14609,
+  "scope1_v2_cost_units": 14609.8,
+  "wall_ms": 27318.33,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 response rises from 0.36 at f_0=0.095 to 2.98 near 3.06, then falls to 2.80 at 5.95. The nearly constant late slope favors a linear loss superimposed on saturation; the small-driver data are consistent with zero intercept. Slow attenuation is a competing explanation with a different tail prediction. Each candidate changes only dom_0, leaving the shared concept and its other callers intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "77bc84a6fc782ff21d1765029d621bef53c78a4e63a5dd2ea3a5def57c42e93a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*f_0))+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain opposed by a linear loss explains both the initial rise and the late decline in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with positive slope.",
+          "regime": "f_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The slope approaches a constant negative value rather than zero.",
+          "regime": "f_0 beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77bc84a6fc782ff21d1765029d621bef53c78a4e63a5dd2ea3a5def57c42e93a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(s*f_0)+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established response shape is retained with a dom_0-specific input scale and an additive loss proportional to the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the linear contribution, the response follows a scaled c_01 curve with no residual dependence on f_1.",
+          "regime": "Across the old and extended f_0 ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77bc84a6fc782ff21d1765029d621bef53c78a4e63a5dd2ea3a5def57c42e93a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*f_0))*exp(-h*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          5.0
+        ],
+        "h": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, slow multiplicative attenuation of a saturating response produces the turnover without a negative asymptote.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The tail stays positive and eventually flattens toward zero, unlike the additive linear-loss model.",
+          "regime": "Far beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3b45a92c4cf65658a9be51c8c564a41bb2da1c08fe85be8cd7b281dfc6ce3e92",
+  "started_at_utc": "2026-12-01T21:36:22.443046+00:00",
+  "ended_at_utc": "2026-12-01T21:36:48.383944+00:00"
+}

@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "10f6085ed7e743c18e248d817b6f8879",
+  "run_id": "6252b4b9f8969d2d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "724e02f9ce138a01a2852d06ac411990385f27ec134d7e5a5b05aa0c0ae1c4fc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6252b4b9f8969d2d_c0004_178hv7s7",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "10f6085ed7e743c18e248d817b6f8879",
+      "attempt_uuid": "5ac2078a286545a0b012efbb3047c2b5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "724e02f9ce138a01a2852d06ac411990385f27ec134d7e5a5b05aa0c0ae1c4fc",
+      "request_sha256": "1331c2153cbe53fbdb6457881fc14963860b31bf018be73be9b309284b451e0f",
+      "known_usage": {
+        "input_tokens": 12606,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1048,
+        "scope1_v2_cost_units": 9194.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9194.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5e5ced50dc0034d185e874f0217ab269773518b216f663cd30d03a3f891d7890",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_06__00_Frozen__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12606,
+  "uncached_prompt_tokens": 4158,
+  "cached_tokens": 8448,
+  "completion_tokens": 1048,
+  "total_tokens": 13654,
+  "proxy_v1_u_025c_1o": 7318,
+  "proxy_v2_u_010c_4o": 9194,
+  "scope1_v2_cost_units": 9194.8,
+  "wall_ms": 30058.19,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the response falls by about 2.36 between s_1 = 0.10 and 1.07, but by only another 0.40 by s_1 = 2.00. This flattening persists despite large changes in s_0. The dom_0 donor has the same qualitative shape with opposite sign, so transfer is worth testing before introducing a separate law. The query rows distinguish a constant fractional gap-closing rate from one that increases with the driver.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "724e02f9ce138a01a2852d06ac411990385f27ec134d7e5a5b05aa0c0ae1c4fc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers with s_1 as the driver and a reversed output sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative plateau as s_1 increases, regardless of s_0.",
+          "regime": "Beyond the main dom_1 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "724e02f9ce138a01a2852d06ac411990385f27ec134d7e5a5b05aa0c0ae1c4fc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*s_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation from zero may suffice for dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of s_1 remove equal fractions of the remaining plateau gap.",
+          "regime": "Positive s_1, including the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "724e02f9ce138a01a2852d06ac411990385f27ec134d7e5a5b05aa0c0ae1c4fc",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains may share a saturation curve after rescaling input and output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The negative log of the normalized plateau gap is at most quadratic in scaled input.",
+          "regime": "Nonnegative scaled input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gap",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0-h*__a0**2)",
+        "parameter_names": [
+          "h"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "h": [
+            0.0,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve"
+    },
+    {
+      "base_theory_sha256": "724e02f9ce138a01a2852d06ac411990385f27ec134d7e5a5b05aa0c0ae1c4fc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_gap(k*s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Apply the normalized saturation curve to s_1 with a domain-specific rate and amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Outputs remain near the fitted negative plateau even when s_0 varies across the query range.",
+          "regime": "s_1 near 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1331c2153cbe53fbdb6457881fc14963860b31bf018be73be9b309284b451e0f",
+  "started_at_utc": "2026-12-01T21:28:47.227263+00:00",
+  "ended_at_utc": "2026-12-01T21:29:15.839401+00:00"
+}

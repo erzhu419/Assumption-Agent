@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fe6c120c6d954364b9819d5ada3151ba",
+  "run_id": "c8119c9fd3c24ddb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "c9a1eb3062d61edaef972a823d7e766e3676473a95552adbf125be33b2f5e3af",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c8119c9fd3c24ddb_c0001_pmdtcpcx",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fe6c120c6d954364b9819d5ada3151ba",
+      "attempt_uuid": "35005fa663374a4ca262becba81710d8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "c9a1eb3062d61edaef972a823d7e766e3676473a95552adbf125be33b2f5e3af",
+      "request_sha256": "654bd1b3e5582e08d0e8abbbef7240b97869a74bdbb8dc2d82373cd312a82a99",
+      "known_usage": {
+        "input_tokens": 18909,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1017,
+        "scope1_v2_cost_units": 15373.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15373.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3380ed2b02663787ee8de9c98095086625bf40a41eb7d96dbaf75504e6dc795c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18909,
+  "uncached_prompt_tokens": 10461,
+  "cached_tokens": 8448,
+  "completion_tokens": 1017,
+  "total_tokens": 19926,
+  "proxy_v1_u_025c_1o": 13590,
+  "proxy_v2_u_010c_4o": 15373,
+  "scope1_v2_cost_units": 15373.8,
+  "wall_ms": 27778.2,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A one-driver donor does not account naturally for the reversals: y becomes less negative from p_0 = 0.45 to 0.8 and again from 1.1 to 1.6, each time as p_1 increases. The six rows do not establish whether p_1 shifts or attenuates the response, or whether the apparent plateau is part of a trough. Measurements crossing the same p_1 levels at several p_0 values would distinguish these laws without changing either validated caller of c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c9a1eb3062d61edaef972a823d7e766e3676473a95552adbf125be33b2f5e3af",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k * p_0) + B * p_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to p_0 approaches a plateau, and p_1 shifts its level.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference in y between two fixed p_1 levels is independent of p_0.",
+          "regime": "Crossed measurements of both inputs"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c9a1eb3062d61edaef972a823d7e766e3676473a95552adbf125be33b2f5e3af",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(c0 + A * exp(-k * p_0)) / (1 + s * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ],
+        "s": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Larger p_1 attenuates the magnitude of the entire saturating response rather than adding a fixed shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at two fixed p_1 levels remains constant as p_0 varies.",
+          "regime": "Crossed measurements with positive p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c9a1eb3062d61edaef972a823d7e766e3676473a95552adbf125be33b2f5e3af",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * p_0) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An inverted, input-scaled c_01 response plus a p_1 shift could resemble saturation over the sampled interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Beyond the response minimum, y turns upward toward the p_1-dependent baseline.",
+          "regime": "Increasing p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "654bd1b3e5582e08d0e8abbbef7240b97869a74bdbb8dc2d82373cd312a82a99",
+  "started_at_utc": "2026-12-01T21:32:02.175183+00:00",
+  "ended_at_utc": "2026-12-01T21:32:28.552502+00:00"
+}

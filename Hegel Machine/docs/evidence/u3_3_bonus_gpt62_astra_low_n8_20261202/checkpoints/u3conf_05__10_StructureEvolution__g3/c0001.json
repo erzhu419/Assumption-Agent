@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "72054679171c41489a2594a2a69aecf2",
+  "run_id": "9aa9ad928b559234",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "514e19c9c06e2b005336206fa6637ecd6ea5bfda67d7410ec359f060621df135",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9aa9ad928b559234_c0001_avea98_d",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "72054679171c41489a2594a2a69aecf2",
+      "attempt_uuid": "24bfbfaf82994e65ae670d822b80759c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "514e19c9c06e2b005336206fa6637ecd6ea5bfda67d7410ec359f060621df135",
+      "request_sha256": "996387365f941504a3de05c885b0589f7432a5ff9878449b2f5f147fdf43cc03",
+      "known_usage": {
+        "input_tokens": 19822,
+        "cached_input_tokens": 0,
+        "output_tokens": 1263,
+        "scope1_v2_cost_units": 24874.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24874.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8c14cd6927c72dcd9d8ef9bf2590f9e2f79fe6831c364b6b8d67e1dc1f4d0928",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 19822,
+  "uncached_prompt_tokens": 19822,
+  "cached_tokens": 0,
+  "completion_tokens": 1263,
+  "total_tokens": 21085,
+  "proxy_v1_u_025c_1o": 21085,
+  "proxy_v2_u_010c_4o": 24874,
+  "scope1_v2_cost_units": 24874.0,
+  "wall_ms": 35788.45,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended dom_0 tail loses a roughly constant fraction of its response per unit input, unlike the linear tail of c_01. The dom_4 and dom_5 query rows suggest that sensitivity to the second input depends on the first: even substantial d_l gives little response near zero d_n. The joint candidate tests a pulse with amplitude modulation in those domains without altering validated concept callers. In dom_6, the low responses at b_v=1.6 and 2.0 interrupt the trend in b_u, so a direct one-driver donor transfer is not well supported; the proposed local adaptation retains c_01 while testing both inputs.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "514e19c9c06e2b005336206fa6637ecd6ea5bfda67d7410ec359f060621df135",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_63"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*p_0))*exp(-h*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          6.0
+        ],
+        "h": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response is a saturating rise attenuated by exponential decay, rather than by a constant negative slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays positive and approaches zero with an approximately constant logarithmic slope.",
+          "regime": "Beyond the observed peak, at large p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_history"
+    },
+    {
+      "base_theory_sha256": "514e19c9c06e2b005336206fa6637ecd6ea5bfda67d7410ec359f060621df135",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*u_y)*(1-exp(-k*u_x))*exp(-h*u_x)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          8.0
+        ],
+        "h": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_y changes the amplitude of the pulse driven by u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to u_y vanishes, leaving a common baseline.",
+          "regime": "u_x approaching zero at fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_history"
+    },
+    {
+      "base_theory_sha256": "514e19c9c06e2b005336206fa6637ecd6ea5bfda67d7410ec359f060621df135",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*d_l)*(1-exp(-k*d_n))*exp(-h*d_n)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          8.0
+        ],
+        "h": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, d_n drives the pulse and d_l modulates its amplitude; d_m is unnecessary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in d_l produce equal changes in response independently of d_m.",
+          "regime": "Fixed positive d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_history"
+    },
+    {
+      "base_theory_sha256": "514e19c9c06e2b005336206fa6637ecd6ea5bfda67d7410ec359f060621df135",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A+B*b_v)*c_01(s*b_u)+C*b_v+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_6 alternating highs and lows reflect suppression by b_v superimposed on a smooth response to b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is affine in b_v; the magnitude of its slope can vary smoothly with b_u.",
+          "regime": "Sweep b_v at several fixed b_u values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "996387365f941504a3de05c885b0589f7432a5ff9878449b2f5f147fdf43cc03",
+  "started_at_utc": "2026-12-01T21:14:12.061917+00:00",
+  "ended_at_utc": "2026-12-01T21:14:46.523735+00:00"
+}

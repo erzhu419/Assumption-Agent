@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2bea0fb1959146a4bab576c03ab057fa",
+  "run_id": "53af46ca596db114",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_53af46ca596db114_c0002_6osr1rka",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2bea0fb1959146a4bab576c03ab057fa",
+      "attempt_uuid": "e26e4e05d44340daa862365421ddbaed",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_03",
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "request_sha256": "7d715af8cda54a275042362c0ada2169e213769677b54712e4b18ad1a2fa17c9",
+      "known_usage": {
+        "input_tokens": 14203,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1010,
+        "scope1_v2_cost_units": 10639.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10639.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ee84683e8002d2ea92bf5d60bfd6da520b365cfd0f7ccd9f156067fced0f5f2c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e9b2a189997503331b85f0421f849faaf51fb5ee8030154b7cfdaf4bda977eb0",
+  "mode": "live",
+  "prompt_tokens": 14203,
+  "uncached_prompt_tokens": 5755,
+  "cached_tokens": 8448,
+  "completion_tokens": 1010,
+  "total_tokens": 15213,
+  "proxy_v1_u_025c_1o": 8877,
+  "proxy_v2_u_010c_4o": 10639,
+  "scope1_v2_cost_units": 10639.8,
+  "wall_ms": 26626.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor quadratic matches dom_3 over its measured range (RMSE 0.0141 versus tolerance 0.075); this supports transfer there, not quadratic extrapolation. The longer sweeps in dom_0 and dom_1 instead show flattening with opposite response signs. A single saturation function with separate scales and baselines tests both historical explanations alongside the current transfer.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 quadratic form transfers to dom_3 with n_q in the driver role and domain-specific coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, varying n_p does not change the predicted response.",
+          "regime": "Within the observed n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "all_open_batches"
+    },
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common exponential approach to a plateau can explain the longer driver sweeps in dom_0 and dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio between zero and one within each domain.",
+          "regime": "Equal positive driver steps"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_plateau",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "all_open_batches"
+    },
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_plateau(k1*f_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises toward a plateau with f_0, independently of f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues increasing with diminishing increments rather than turning downward.",
+          "regime": "f_0 beyond the original sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "all_open_batches"
+    },
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_plateau(k1*r_w)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response follows the same saturation curve with negative amplitude and a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing r_w produces progressively smaller decreases, irrespective of r_u.",
+          "regime": "Positive r_w including the extended query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "all_open_batches"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7d715af8cda54a275042362c0ada2169e213769677b54712e4b18ad1a2fa17c9",
+  "started_at_utc": "2026-12-01T21:10:58.773216+00:00",
+  "ended_at_utc": "2026-12-01T21:11:25.399835+00:00"
+}

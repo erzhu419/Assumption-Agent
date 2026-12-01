@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "f14c3727000845a8b76821181c108ed2",
+  "run_id": "8f72d55ace32641a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "5815cb5e5b99b6378647d02d2bcff60ed22d697001ea79bb3b20c1aa24bc9243",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8f72d55ace32641a_c0004_x2n5wt9x",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f14c3727000845a8b76821181c108ed2",
+      "attempt_uuid": "f55b78c72bd647969d70e48bcaa6e72c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_01",
+      "base_theory_sha256": "5815cb5e5b99b6378647d02d2bcff60ed22d697001ea79bb3b20c1aa24bc9243",
+      "request_sha256": "1f5251cc18228261c3cfea34dad9e96e8cc7d26d71d9fa8cba4543491578e933",
+      "known_usage": {
+        "input_tokens": 12587,
+        "cached_input_tokens": 8448,
+        "output_tokens": 889,
+        "scope1_v2_cost_units": 8539.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8539.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "612c4499fb73a5be328d481393a4e184904333cc50f2e44ea874c93da10dbe9d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7298d65afcaf7532c3f5364b7b48f4ea6edc8017b04652de033ec7c75f30fc1e",
+  "mode": "live",
+  "prompt_tokens": 12587,
+  "uncached_prompt_tokens": 4139,
+  "cached_tokens": 8448,
+  "completion_tokens": 889,
+  "total_tokens": 13476,
+  "proxy_v1_u_025c_1o": 7140,
+  "proxy_v2_u_010c_4o": 8539,
+  "scope1_v2_cost_units": 8539.8,
+  "wall_ms": 24335.61,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The ordinary batch rises with decreasing slope in k_b, while the three query points decline as k_b increases. Both branches resemble the dom_0 law, motivating transfer before a separate fit. The strongest evidence for an offset is at the low end: y is nearly zero at k_b = 0.054, yet rises by 0.25 over the next 0.05. A concave rise through the origin cannot match both slopes exactly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5815cb5e5b99b6378647d02d2bcff60ed22d697001ea79bb3b20c1aa24bc9243",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_9"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decline law transfers to dom_1 with k_b as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must predict the observed decline from about 2.47 to 2.42 as k_b increases, despite variation in k_a.",
+          "regime": "dom_1 query, k_b from 1.94 to 2.08"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5815cb5e5b99b6378647d02d2bcff60ed22d697001ea79bb3b20c1aa24bc9243",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*k_b))+B*k_b",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise and a negative linear trend in k_b can produce the turnover with domain-specific coefficients and zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from above as k_b approaches zero.",
+          "regime": "k_b below the first observed value"
+        },
+        {
+          "expected_behavior": "The response reaches a smooth maximum between the rising batch and the declining query points.",
+          "regime": "k_b between 1.08 and 1.94"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5815cb5e5b99b6378647d02d2bcff60ed22d697001ea79bb3b20c1aa24bc9243",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*k_b))+B*k_b+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The turnover follows the donor's functional form, but dom_1 has a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Extrapolation to zero gives a negative response rather than zero: the curve crosses zero close to the first measured k_b.",
+          "regime": "k_b near zero"
+        },
+        {
+          "expected_behavior": "At fixed k_b the predicted response does not change with k_a, including on the descending branch.",
+          "regime": "k_b near 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1f5251cc18228261c3cfea34dad9e96e8cc7d26d71d9fa8cba4543491578e933",
+  "started_at_utc": "2026-12-01T21:20:40.759812+00:00",
+  "ended_at_utc": "2026-12-01T21:21:03.755182+00:00"
+}

@@ -1,0 +1,178 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "2ffa6bf66fd644e4886794453b455024",
+  "run_id": "f010d03bf89d2314",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "a67036bd44ae7f4c7f42f76e2ce1b9a9cac53e1c727ffae4826dc5f8c3489655",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f010d03bf89d2314_c0004_fjwfuept",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2ffa6bf66fd644e4886794453b455024",
+      "attempt_uuid": "16bd1d5b2b4947b39a875933c9572350",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "a67036bd44ae7f4c7f42f76e2ce1b9a9cac53e1c727ffae4826dc5f8c3489655",
+      "request_sha256": "3c72df6e76e6ad73831dff0b95afd08314393ae9d961b344cd2fe8060352bba5",
+      "known_usage": {
+        "input_tokens": 12584,
+        "cached_input_tokens": 0,
+        "output_tokens": 834,
+        "scope1_v2_cost_units": 15920.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15920.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "99732002728ba9d132e002490e27e21ae8d3fe5fdea167eb6bce0c3ad8852e27",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__00_Frozen__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12584,
+  "uncached_prompt_tokens": 12584,
+  "cached_tokens": 0,
+  "completion_tokens": 834,
+  "total_tokens": 13418,
+  "proxy_v1_u_025c_1o": 13418,
+  "proxy_v2_u_010c_4o": 15920,
+  "scope1_v2_cost_units": 15920.0,
+  "wall_ms": 22479.67,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains rise and then decline, making donor transfer worth testing. The main obstacle is the low end: dom_1 gives \u22120.200 at w_q = 0.02, whereas the donor law vanishes at zero. The two offset alternatives accommodate that endpoint but make different predictions beyond the peak: continued linear decline versus recovery toward baseline. Neither requires w_p or a regime split.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a67036bd44ae7f4c7f42f76e2ce1b9a9cac53e1c727ffae4826dc5f8c3489655",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decline law transfers to dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce the negative low-end response as well as the high-end decline.",
+          "regime": "dom_1 active-query endpoints"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a67036bd44ae7f4c7f42f76e2ce1b9a9cac53e1c727ffae4826dc5f8c3489655",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*w_q))+B*w_q+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain and a linear loss act on w_q above a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope becomes negative and approaches B rather than returning to zero.",
+          "regime": "Increasing w_q beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a67036bd44ae7f4c7f42f76e2ce1b9a9cac53e1c727ffae4826dc5f8c3489655",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*w_q))*exp(-h*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "h": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's attenuated gain may retain its shape with a domain-specific baseline and rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward its zero-driver baseline after passing through a maximum.",
+          "regime": "Large positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3c72df6e76e6ad73831dff0b95afd08314393ae9d961b344cd2fe8060352bba5",
+  "started_at_utc": "2026-12-01T21:22:46.361338+00:00",
+  "ended_at_utc": "2026-12-01T21:23:07.446671+00:00"
+}

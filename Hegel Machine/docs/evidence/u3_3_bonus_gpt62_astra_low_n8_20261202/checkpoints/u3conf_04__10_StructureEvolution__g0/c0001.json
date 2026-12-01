@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a4f3fcf099634b7faba832121f57c3f3",
+  "run_id": "7068304f68bf97e5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7068304f68bf97e5_c0001_wsf22gvn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a4f3fcf099634b7faba832121f57c3f3",
+      "attempt_uuid": "db11270ae79c43088a5ca1cbb611a18a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f3e73b19ef4edd62342003f8c6112099fa72af06a8bf044ab0b1a524b28b589c",
+      "known_usage": {
+        "input_tokens": 10857,
+        "cached_input_tokens": 8448,
+        "output_tokens": 664,
+        "scope1_v2_cost_units": 5909.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5909.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4cd614346a929a5b6358695f05b960c997b2f5c5d22cb2c2fd014afdde067b30",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d47d33d9d441d041694970414bf1d21f20f48e831c90c86a984ff6457fc0a02d",
+  "mode": "live",
+  "prompt_tokens": 10857,
+  "uncached_prompt_tokens": 2409,
+  "cached_tokens": 8448,
+  "completion_tokens": 664,
+  "total_tokens": 11521,
+  "proxy_v1_u_025c_1o": 5185,
+  "proxy_v2_u_010c_4o": 5909,
+  "scope1_v2_cost_units": 5909.8,
+  "wall_ms": 19270.63,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across roughly equal intervals of v_a, the slope falls from about 3.1 near the low end to 1.8 near the middle and 0.8 near the high end, consistent with exponential decay of the slope. The response remains smooth despite large swings in v_b. Extrapolation from the lowest rows suggests a baseline near zero, but no row measures it directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and approaches a finite plateau exponentially as v_a increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equal increments of v_a, successive response gains have a constant ratio below one.",
+          "regime": "Increasing v_a at fixed v_b"
+        },
+        {
+          "expected_behavior": "The response approaches zero regardless of v_b.",
+          "regime": "v_a approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows exponential saturation but may have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0 independently of v_b.",
+          "regime": "v_a equal to zero"
+        },
+        {
+          "expected_behavior": "The gap to A + c0 halves with each additional increment of log(2)/k1 in v_a.",
+          "regime": "Above the observed v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f3e73b19ef4edd62342003f8c6112099fa72af06a8bf044ab0b1a524b28b589c",
+  "started_at_utc": "2026-12-01T21:19:06.206188+00:00",
+  "ended_at_utc": "2026-12-01T21:19:24.048709+00:00"
+}

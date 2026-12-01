@@ -1,0 +1,146 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "885f2cbeceaa43f387e51f8508015686",
+  "run_id": "b9b705a11d72fd18",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "a821f9011d06661772550289fe38f1458ef0c7ff7886dde4968922ceec9192e5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9b705a11d72fd18_c0003_oy7nshw3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "885f2cbeceaa43f387e51f8508015686",
+      "attempt_uuid": "177499e887fd446d810ff7f50a6afe43",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_05",
+      "base_theory_sha256": "a821f9011d06661772550289fe38f1458ef0c7ff7886dde4968922ceec9192e5",
+      "request_sha256": "20a6088fd4fd5c6886fc60ff423dae9c7c37f5e12a12894d54224260382cdfaa",
+      "known_usage": {
+        "input_tokens": 15846,
+        "cached_input_tokens": 8448,
+        "output_tokens": 678,
+        "scope1_v2_cost_units": 10954.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10954.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d23addfbc4a41c453790225be52dc5610b26554e06a8dc8741177f9122753b06",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54493fdfa73f58afc243d873ac39a4773115dddf1175231cb413611aa606f689",
+  "mode": "live",
+  "prompt_tokens": 15846,
+  "uncached_prompt_tokens": 7398,
+  "cached_tokens": 8448,
+  "completion_tokens": 678,
+  "total_tokens": 16524,
+  "proxy_v1_u_025c_1o": 10188,
+  "proxy_v2_u_010c_4o": 10954,
+  "scope1_v2_cost_units": 10954.8,
+  "wall_ms": 21023.88,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_5 rows favor testing the existing pulse before fitting a new one. For example, the response becomes less negative from d_n = 0.35 to 0.62 as d_l drops from 1.8 to 0.6, consistent with d_l modulating the pulse depth. The rows do not establish a turnover at fixed d_l or identify both rates independently. A fixed-d_l sweep would test the turnover without confounding driver and amplitude.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a821f9011d06661772550289fe38f1458ef0c7ff7886dde4968922ceec9192e5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_8"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_5 shares the dom_4 pulse, with d_n as the driver and d_l as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response varies linearly with d_l and does not vary with d_m.",
+          "regime": "Fixed positive d_n; vary d_l and d_m independently."
+        },
+        {
+          "expected_behavior": "The response reaches a minimum and then returns toward its zero-driver baseline.",
+          "regime": "Hold d_l in its observed range and extend d_n beyond the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a821f9011d06661772550289fe38f1458ef0c7ff7886dde4968922ceec9192e5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*d_l)*(1-exp(-k1*d_n))*exp(-k2*d_n)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer fails, test the same pulse shape with dom_5-specific rates, baseline and amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different d_l converge to the same baseline as d_n approaches zero.",
+          "regime": "Small nonnegative d_n."
+        },
+        {
+          "expected_behavior": "Changing d_l changes the depth of the minimum but not its location in d_n.",
+          "regime": "Sweep d_n at two fixed observed values of d_l."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "20a6088fd4fd5c6886fc60ff423dae9c7c37f5e12a12894d54224260382cdfaa",
+  "started_at_utc": "2026-12-01T21:37:43.579664+00:00",
+  "ended_at_utc": "2026-12-01T21:38:03.220791+00:00"
+}

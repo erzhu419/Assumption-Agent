@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ecae086b8a434f56a74ba35b373df4dc",
+  "run_id": "d01b44a811cf25d5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d01b44a811cf25d5_c0002_i_z6x_dd",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ecae086b8a434f56a74ba35b373df4dc",
+      "attempt_uuid": "8a19bca6010b416aa25fc5d2be1b1b6b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d85660a9830a2ad5af76aa107c70623a3afef4b1f6ff7f24802f0fd36329eb64",
+      "known_usage": {
+        "input_tokens": 15542,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1577,
+        "scope1_v2_cost_units": 14246.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14246.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ccae2d12bc431e88c73b90f341fe6b275555917d6910950112434b62cdf94a6a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 15542,
+  "uncached_prompt_tokens": 7094,
+  "cached_tokens": 8448,
+  "completion_tokens": 1577,
+  "total_tokens": 17119,
+  "proxy_v1_u_025c_1o": 10783,
+  "proxy_v2_u_010c_4o": 14246,
+  "scope1_v2_cost_units": 14246.8,
+  "wall_ms": 78920.16,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near p_0 = 0.2, the observed contrast gives a p_1 slope of about \u22121.3; near p_0 = 1.1 it is about \u22122.8. The query pair near p_0 = 2.2 suggests a smaller magnitude again, about \u22122.3. These are approximate slopes because p_0 is not exactly matched. They motivate a smooth interaction rather than an additive p_1 correction alone or a regime split. The historical dom_0 turnover supports testing peaked shapes, but does not establish shared rates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*p_1)*p_0*exp(-k1*p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to p_1 is affine, with sensitivity proportional to a peaked function of p_0 that vanishes at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in p_1 give equal output changes.",
+          "regime": "Fixed p_0"
+        },
+        {
+          "expected_behavior": "The p_1 slope approaches zero and the output approaches c0.",
+          "regime": "p_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*p_1)*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Separate rates govern the onset and subsequent attenuation of p_1 sensitivity.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The magnitude of the p_1 slope rises to a single maximum and then decays exponentially.",
+          "regime": "Increasing positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*p_1)*p_0/(1+k1*p_0)**k2",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.03,
+          5.0
+        ],
+        "k2": [
+          1.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared peaked factor may instead decay algebraically after a linear onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling p_0 eventually scales the p_1 slope by a factor approaching 2**(1-k2).",
+          "regime": "Large positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + C*p_1 + (A+B*p_1)*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A residual direct p_1 effect may remain even when the peaked response is absent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 + C*p_1 rather than necessarily converging to a common baseline.",
+          "regime": "p_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d85660a9830a2ad5af76aa107c70623a3afef4b1f6ff7f24802f0fd36329eb64",
+  "started_at_utc": "2026-12-01T21:34:37.737735+00:00",
+  "ended_at_utc": "2026-12-01T21:35:52.470685+00:00"
+}

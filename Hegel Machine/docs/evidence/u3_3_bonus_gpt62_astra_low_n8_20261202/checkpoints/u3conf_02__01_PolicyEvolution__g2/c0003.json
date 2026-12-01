@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "79a32064d15840849dccc5fd1e78bae2",
+  "run_id": "297ca16adcfa869b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_297ca16adcfa869b_c0003_luxmknev",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "79a32064d15840849dccc5fd1e78bae2",
+      "attempt_uuid": "14994613885f4d9e94b4ab83c0b1a425",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "be1d4c2b86823bb3369a97b923589e355ecc96b72428f1eff649ca335207c2c2",
+      "known_usage": {
+        "input_tokens": 15927,
+        "cached_input_tokens": 0,
+        "output_tokens": 1155,
+        "scope1_v2_cost_units": 20547.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20547.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "00a01b2f3abde3beb5f2c614eea6fd4905a94f2343472fea29b7e74536ed1eaf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 15927,
+  "uncached_prompt_tokens": 15927,
+  "cached_tokens": 0,
+  "completion_tokens": 1155,
+  "total_tokens": 17082,
+  "proxy_v1_u_025c_1o": 17082,
+  "proxy_v2_u_010c_4o": 20547,
+  "scope1_v2_cost_units": 20547.0,
+  "wall_ms": 29370.86,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_5, dividing y by 1+k_c gives a sequence rising from about 0.96 to 4.38 with diminishing increments per unit k_b. This suggests amplitude modulation rather than a separate branch for the high-k_c rows. The dom_4 query provides a stronger test: even a large q_n produces little output when q_m is near zero. The proposed joint fit tests the same saturation shape in both domains and in the simpler dom_0 series, without requiring identical rates, intercepts, or amplitudes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single dimensionless response describes exponential approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal positive input increments remove the same fraction of the remaining gap to the plateau.",
+          "regime": "Increasing dimensionless input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*c_sat(s*f_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response saturates with f_0 independently of f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The increment in y becomes smaller for successive equal steps in f_0.",
+          "regime": "Beyond the initial f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*q_n)*c_sat(s*q_m)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_n modulates the amplitude of the saturating q_m response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to q_n is small near zero q_m and approaches a constant as q_m increases.",
+          "regime": "Vary q_n at fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0+(A+B*k_c)*c_sat(s*k_b)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, k_b drives saturation and k_c changes the response amplitude; k_a is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different k_c converge to the same intercept as k_b approaches zero, but approach different plateaus at large k_b.",
+          "regime": "Sweep k_b at fixed k_c"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "be1d4c2b86823bb3369a97b923589e355ecc96b72428f1eff649ca335207c2c2",
+  "started_at_utc": "2026-12-01T21:12:40.628410+00:00",
+  "ended_at_utc": "2026-12-01T21:13:08.635925+00:00"
+}

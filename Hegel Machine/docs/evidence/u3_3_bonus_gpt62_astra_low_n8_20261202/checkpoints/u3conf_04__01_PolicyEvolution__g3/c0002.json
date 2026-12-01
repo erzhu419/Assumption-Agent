@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "79c6e7795ed64162816773dad6c78935",
+  "run_id": "e106e186a345e5a0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e106e186a345e5a0_c0002_hk12jvv5",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "79c6e7795ed64162816773dad6c78935",
+      "attempt_uuid": "53507f4b73bc4acf9373864c6fff1d1a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "19f3d8dc343c93f97486cd0340517eadf9590c677c593a4b0b305b83cc986697",
+      "known_usage": {
+        "input_tokens": 17430,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1273,
+        "scope1_v2_cost_units": 14918.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14918.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3d8444622397584182a968de928b2e20b68656298561bd53809f40330a492cf9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 17430,
+  "uncached_prompt_tokens": 8982,
+  "cached_tokens": 8448,
+  "completion_tokens": 1273,
+  "total_tokens": 18703,
+  "proxy_v1_u_025c_1o": 12367,
+  "proxy_v2_u_010c_4o": 14918,
+  "scope1_v2_cost_units": 14918.8,
+  "wall_ms": 37021.71,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly equal f_0 (1.59 and 1.60), increasing f_1 from 1.20 to 3.65 reduces the response magnitude from 1.98 to 1.12. The pair near f_0=2.4\u20132.5 shows an even larger absolute reduction. This motivates testing attenuation of the driven amplitude. The extended dom_0 history suggests testing a slow turnover as an alternative to saturation, without assuming shared coefficients or a validated cross-domain link.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k*f_0))/(1+s*f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "s": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The first feature drives a saturating response whose amplitude is attenuated by the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing f_1 makes the response less negative, with diminishing increments.",
+          "regime": "Fixed positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*(1-exp(-k*f_0))/(1+s*f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "s": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Attenuation acts on the driven response but not on an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to the same baseline irrespective of f_1.",
+          "regime": "f_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*(1-exp(-k*f_0))*exp(-d*f_0)/(1+s*f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "s": [
+          0.01,
+          5.0
+        ],
+        "d": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A slower decay of the driven amplitude permits a broad maximum in response magnitude rather than a permanent plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1 the response eventually turns back toward its baseline.",
+          "regime": "Beyond the maximum driven magnitude"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "19f3d8dc343c93f97486cd0340517eadf9590c677c593a4b0b305b83cc986697",
+  "started_at_utc": "2026-12-01T21:30:35.910604+00:00",
+  "ended_at_utc": "2026-12-01T21:31:11.564579+00:00"
+}

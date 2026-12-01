@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b5c81f91509e49e19d6dbb05b13ccca8",
+  "run_id": "cf0542f98846ad07",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "e9ad0aa6ad2c3b5b07886b87f442e971709e3436fcdf761fb7e0ca9e87755e5b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cf0542f98846ad07_c0001_f815bpf4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b5c81f91509e49e19d6dbb05b13ccca8",
+      "attempt_uuid": "e1535a8d9cd84409b9d4fef378cb4e3a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "e9ad0aa6ad2c3b5b07886b87f442e971709e3436fcdf761fb7e0ca9e87755e5b",
+      "request_sha256": "b18493fa783d1b2aa5c9909c719ef90c99ab6130c7d2a8bb55d862df0a136538",
+      "known_usage": {
+        "input_tokens": 20394,
+        "cached_input_tokens": 8448,
+        "output_tokens": 974,
+        "scope1_v2_cost_units": 16686.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16686.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aad01a454ade797881a545aa80bb58795b4b6f6d5bada49fb4659aec64844a0f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 20394,
+  "uncached_prompt_tokens": 11946,
+  "cached_tokens": 8448,
+  "completion_tokens": 974,
+  "total_tokens": 21368,
+  "proxy_v1_u_025c_1o": 15032,
+  "proxy_v2_u_010c_4o": 16686,
+  "scope1_v2_cost_units": 16686.8,
+  "wall_ms": 26245.23,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The drops from b_u = 0.45 to 0.8 and from 1.1 to 1.6 coincide with increases in b_v, suggesting attenuation rather than multiple peaks in the driver response. A b_v sweep at fixed b_u would distinguish linear attenuation from reciprocal attenuation; observations near b_u = 0 would identify the baseline. None of these tests requires revising the historical pulse concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e9ad0aa6ad2c3b5b07886b87f442e971709e3436fcdf761fb7e0ca9e87755e5b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_107"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the two-input response from dom_4 transfers to dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, the response has one turning point as b_u increases.",
+          "regime": "Positive b_u sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e9ad0aa6ad2c3b5b07886b87f442e971709e3436fcdf761fb7e0ca9e87755e5b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_02(s*b_u,t*b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "t"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ],
+        "t": [
+          -1.0,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "b_v attenuates the amplitude of the shared pulse linearly over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of b_v give equal decrements in y.",
+          "regime": "Fixed positive b_u, observed b_v range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e9ad0aa6ad2c3b5b07886b87f442e971709e3436fcdf761fb7e0ca9e87755e5b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*b_u)/(1+k*b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "b_v divides the pulse amplitude rather than subtracting a fixed fraction per unit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays positive and decreases toward zero with progressively smaller decrements.",
+          "regime": "Increasing b_v at fixed positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e9ad0aa6ad2c3b5b07886b87f442e971709e3436fcdf761fb7e0ca9e87755e5b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*c_01(s*b_u)/(1+k*b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the pulse above a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All b_v levels converge to the same baseline c0.",
+          "regime": "b_u approaching zero or extending far beyond the pulse peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b18493fa783d1b2aa5c9909c719ef90c99ab6130c7d2a8bb55d862df0a136538",
+  "started_at_utc": "2026-12-01T21:32:23.046492+00:00",
+  "ended_at_utc": "2026-12-01T21:32:47.929770+00:00"
+}

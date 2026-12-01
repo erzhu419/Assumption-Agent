@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2b1d3f66faac4a9da1178397b9c71181",
+  "run_id": "34e8cf452516eafb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_34e8cf452516eafb_c0001_3enu8rff",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2b1d3f66faac4a9da1178397b9c71181",
+      "attempt_uuid": "b357234f589d44628fafe5d1ced4174e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "request_sha256": "c2c39a984f6721bd98ff4d473349cca52a966f9d589039cc6ac28943a8693ff5",
+      "known_usage": {
+        "input_tokens": 13818,
+        "cached_input_tokens": 8448,
+        "output_tokens": 557,
+        "scope1_v2_cost_units": 8442.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8442.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3ba27355cc1ddb62d4ce96b02939989c8bfd0cc93569774bbd0bc3ac3909670d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 13818,
+  "uncached_prompt_tokens": 5370,
+  "cached_tokens": 8448,
+  "completion_tokens": 557,
+  "total_tokens": 14375,
+  "proxy_v1_u_025c_1o": 8039,
+  "proxy_v2_u_010c_4o": 8442,
+  "scope1_v2_cost_units": 8442.8,
+  "wall_ms": 18309.29,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The slope with respect to k_a changes from about \u22124 near the first rows to about \u22121 near the last, while k_b fluctuates. This supports testing a reflected version of the established saturation curve. Extrapolating the first two rows to zero gives a negative intercept, motivating an output offset rather than a sign reversal alone.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 shares the donor's saturation law, with k_a as the driver and a reversed output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal positive increments in k_a produce successively smaller decreases in y.",
+          "regime": "Increasing k_a at fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "53c75732bacca8c28b6ef51a244fb67594917c31922e4bf59e7d1ee0bb3d6f56",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A dom_2-specific input scale, negative output gain, and offset adapt c_01 without changing either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline rather than zero.",
+          "regime": "k_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The gap to a finite lower plateau shrinks by the same factor for each equal increment in k_a, independently of k_b.",
+          "regime": "k_a above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c2c39a984f6721bd98ff4d473349cca52a966f9d589039cc6ac28943a8693ff5",
+  "started_at_utc": "2026-12-01T21:30:47.187257+00:00",
+  "ended_at_utc": "2026-12-01T21:31:04.128813+00:00"
+}

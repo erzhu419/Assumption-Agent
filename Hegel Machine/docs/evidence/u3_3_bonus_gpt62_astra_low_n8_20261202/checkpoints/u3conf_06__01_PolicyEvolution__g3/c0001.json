@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "916031c3dec7450baa9d2d9332c2a73b",
+  "run_id": "4996fe9386bf93c9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4996fe9386bf93c9_c0001_m5d3dv7p",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "916031c3dec7450baa9d2d9332c2a73b",
+      "attempt_uuid": "b92ecf2a26fb44d1bf990db2623f3def",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8b8bf9d1ccb1cb43fca48656116a3e2db1c97b951183e4647a454c743042026c",
+      "known_usage": {
+        "input_tokens": 17546,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1139,
+        "scope1_v2_cost_units": 14498.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14498.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1cc2080bcef2fd65080de1ca83179509e1bf90106be6e06a7b257b332be32d77",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 17546,
+  "uncached_prompt_tokens": 9098,
+  "cached_tokens": 8448,
+  "completion_tokens": 1139,
+  "total_tokens": 18685,
+  "proxy_v1_u_025c_1o": 12349,
+  "proxy_v2_u_010c_4o": 14498,
+  "scope1_v2_cost_units": 14498.8,
+  "wall_ms": 30165.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Earlier domains motivate testing saturation, but none supplies a validated donor. In dom_6 the response is less negative at (0.8, 2.0) than at (0.45, 0.3), contrary to a monotone decrease driven solely by v_a. The six rows do not vary v_b at fixed v_a, so an additive shift and a change in saturation amplitude are competing explanations, not established effects.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*v_a))+B*v_b",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response falls toward a plateau with v_a, while v_b shifts the response by a constant amount per unit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to v_b stays constant as v_a increases.",
+          "regime": "Matched v_b sweeps at low and high v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*v_a))+B*v_b+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive saturation law may require a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being constrained to zero.",
+          "regime": "Both inputs approach zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A+B*v_b)*(1-exp(-k1*v_a))+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input modulates the amplitude of the saturating response rather than shifting its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing v_b has little effect near zero v_a but separates the high-v_a plateaus.",
+          "regime": "Sweep v_b near zero v_a and again at large v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A+B*v_b)*(1-exp(-k1*v_a))+D*v_b+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain with respect to v_b can differ between the baseline and the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_a the response is affine in v_b; its slope approaches B+D exponentially with increasing v_a.",
+          "regime": "Repeated v_b sweeps across the v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8b8bf9d1ccb1cb43fca48656116a3e2db1c97b951183e4647a454c743042026c",
+  "started_at_utc": "2026-12-01T21:18:31.914642+00:00",
+  "ended_at_utc": "2026-12-01T21:19:00.761243+00:00"
+}

@@ -1,0 +1,163 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5f62831f1b9345bf84aba9494bb65a51",
+  "run_id": "390fb951ec305a98",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "2228f03984652702878442e6812095a75f6c8fbd55b1e46379b2b9a74acd6452",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_390fb951ec305a98_c0002_h57ivs2p",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5f62831f1b9345bf84aba9494bb65a51",
+      "attempt_uuid": "6b90a9970fa74ceba416aabd582a86ee",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "2228f03984652702878442e6812095a75f6c8fbd55b1e46379b2b9a74acd6452",
+      "request_sha256": "7890f8046cd84fff84ea9d76480f1eb3a274b6e85caa3e82c35f6431067018d0",
+      "known_usage": {
+        "input_tokens": 20686,
+        "cached_input_tokens": 8448,
+        "output_tokens": 823,
+        "scope1_v2_cost_units": 16374.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16374.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1288526f6b97977e313d455a9e89caf5b5631874ed6c52618da8aefff47bedb0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 20686,
+  "uncached_prompt_tokens": 12238,
+  "cached_tokens": 8448,
+  "completion_tokens": 823,
+  "total_tokens": 21509,
+  "proxy_v1_u_025c_1o": 15173,
+  "proxy_v2_u_010c_4o": 16374,
+  "scope1_v2_cost_units": 16374.8,
+  "wall_ms": 26021.86,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At f_0 near 1.6, raising f_1 from 1.2 to 3.65 reduces the response magnitude from 1.98 to 1.12. Near f_0 = 4, the magnitude falls from 3.44 to 1.22 as f_1 rises from 0.18 to 3.24. These comparisons favor attenuation rather than the amplification observed in dom_5. A reciprocal gain reuses the established saturation kernel without changing earlier domains. Allowing an unattenuated baseline tests whether one attenuation rate can explain both comparisons.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2228f03984652702878442e6812095a75f6c8fbd55b1e46379b2b9a74acd6452",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*f_0)/(1+k*f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ],
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, f_0 drives negative saturation and f_1 attenuates its magnitude through a reciprocal gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "f_0 approaches zero at fixed f_1"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in f_1.",
+          "regime": "Vary f_1 at fixed positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2228f03984652702878442e6812095a75f6c8fbd55b1e46379b2b9a74acd6452",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*c_01(s*f_0)/(1+k*f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ],
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the saturating component but leaves a domain-specific baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All f_1 settings give the same baseline c0.",
+          "regime": "f_0 = 0"
+        },
+        {
+          "expected_behavior": "The response approaches c0 from below, with the departure from baseline decreasing inversely with f_1.",
+          "regime": "Large positive f_1 at fixed positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7890f8046cd84fff84ea9d76480f1eb3a274b6e85caa3e82c35f6431067018d0",
+  "started_at_utc": "2026-12-01T21:22:31.941514+00:00",
+  "ended_at_utc": "2026-12-01T21:22:56.569046+00:00"
+}

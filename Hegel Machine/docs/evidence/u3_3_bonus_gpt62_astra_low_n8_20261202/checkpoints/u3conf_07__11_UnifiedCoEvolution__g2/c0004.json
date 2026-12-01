@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "961d6315aca343ca831773abbdd1f42a",
+  "run_id": "2803e5a0b81365b0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2803e5a0b81365b0_c0004_vln83u1a",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "961d6315aca343ca831773abbdd1f42a",
+      "attempt_uuid": "462749c74b8a4e62b173317d4937f6da",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+      "request_sha256": "a9a82bff3c166881c0aaa2f1f313d765a2fdf974546c4fd4775aadd76b6a87c4",
+      "known_usage": {
+        "input_tokens": 18842,
+        "cached_input_tokens": 8448,
+        "output_tokens": 844,
+        "scope1_v2_cost_units": 14614.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14614.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a08e6b8c00bafa4626d76c3ba9f1b8c48dc4da7531346de526658a6b8736542b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 18842,
+  "uncached_prompt_tokens": 10394,
+  "cached_tokens": 8448,
+  "completion_tokens": 844,
+  "total_tokens": 19686,
+  "proxy_v1_u_025c_1o": 13350,
+  "proxy_v2_u_010c_4o": 14614,
+  "scope1_v2_cost_units": 14614.8,
+  "wall_ms": 24819.0,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched g_b values of 2.14 and 2.17 in the intervention batch, increasing g_c from 2.03 to 3.52 accompanies a response increase from 7.22 to 10.30. The six current rows also show a larger response at g_b = 0.35 than at 0.62 when g_c falls from 1.8 to 0.6. This supports testing the dom_4 gain interaction rather than a function of g_b alone. All candidates retain c_01 unchanged; the local alternatives test whether dom_5 needs different calibration.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_47"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the dom_4 interaction, with g_b in the driver role and g_c in the gain role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in g_c, with a steeper slope near the g_b response peak than near g_b = 0.",
+          "regime": "Vary g_c at several fixed positive values of g_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*g_c)*c_01(k1*g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific input scale and affine gain suffice without a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed g_c.",
+          "regime": "g_b approaches zero from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7dabfc617188cbdb3fdb437d532d270b79e223821872cbdc51c5cf2faa4a2428",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*g_c)*c_01(k1*g_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain-modulated response in dom_5 has its own baseline as well as its own input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to the same fitted baseline c0, independently of g_a and g_c.",
+          "regime": "g_b approaches zero."
+        },
+        {
+          "expected_behavior": "Changing g_c changes peak height but not the g_b value at the peak.",
+          "regime": "Sweep g_b at fixed positive gain."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a9a82bff3c166881c0aaa2f1f313d765a2fdf974546c4fd4775aadd76b6a87c4",
+  "started_at_utc": "2026-12-01T21:19:02.485657+00:00",
+  "ended_at_utc": "2026-12-01T21:19:25.876551+00:00"
+}

@@ -1,0 +1,176 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "25b9ca4709914812b978a9b3787cea98",
+  "run_id": "d2a710d3d20157d3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d2a710d3d20157d3_c0002_1d6_i32r",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "25b9ca4709914812b978a9b3787cea98",
+      "attempt_uuid": "857cf5b056ed4eeaba303bb6db499a7e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+      "request_sha256": "b54b35131a006448b42b7413973f4ba3a33295bcd4870057bb47baaf47a5751d",
+      "known_usage": {
+        "input_tokens": 14208,
+        "cached_input_tokens": 8448,
+        "output_tokens": 810,
+        "scope1_v2_cost_units": 9844.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9844.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8bcda1a0bbbcfd30510f3e280d012b0e17b025bb11a86444de46175b7e39ce62",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 14208,
+  "uncached_prompt_tokens": 5760,
+  "cached_tokens": 8448,
+  "completion_tokens": 810,
+  "total_tokens": 15018,
+  "proxy_v1_u_025c_1o": 8682,
+  "proxy_v2_u_010c_4o": 9844,
+  "scope1_v2_cost_units": 9844.8,
+  "wall_ms": 26246.14,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The peak near d_m = 1.05 and the lower responses at 2.06 and 2.21 support reuse of c_01 without revising its validated callers. Direct donor matching is worth testing, but its reported RMSE of 0.0775 exceeds 0.07. The response of 0.444 at d_m = 0.02 motivates testing an output baseline against a shifted driver origin; farther-tail observations distinguish them.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor transfers directly with d_m as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve must reproduce both the low response at 0.02 and the decline beyond the peak within the query batch tolerance.",
+          "regime": "dom_2 active query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific driver scale and response baseline adapt the established rise-and-decay law to dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero, rises to a peak near d_m = 1.05, then falls toward the same baseline.",
+          "regime": "Nonnegative d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4d4511b563c7a82df18bf455869de6cb18c0711c1ae9025a2a150aa14542393e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m + h)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "h": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the positive near-zero response reflects a shifted driver origin rather than a persistent output baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the peak the response decays toward zero rather than toward a positive baseline.",
+          "regime": "Large d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b54b35131a006448b42b7413973f4ba3a33295bcd4870057bb47baaf47a5751d",
+  "started_at_utc": "2026-12-01T21:27:52.787178+00:00",
+  "ended_at_utc": "2026-12-01T21:28:17.681096+00:00"
+}

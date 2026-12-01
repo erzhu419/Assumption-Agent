@@ -1,0 +1,179 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9a10238e6276484fbf1a0d8cd8696492",
+  "run_id": "ee21995d317a7430",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "6efc11ae477a59e48df9e17664713f30273939b2f47ee276ba232ce6620cee67",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ee21995d317a7430_c0003_kj9ctyz2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9a10238e6276484fbf1a0d8cd8696492",
+      "attempt_uuid": "7c337d0e23d348a7a2c4b5b928cf82cc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "6efc11ae477a59e48df9e17664713f30273939b2f47ee276ba232ce6620cee67",
+      "request_sha256": "6e2e7e2da32bbdd56827530abdf61fb687b20372e78c7069a4e239c4d4088cac",
+      "known_usage": {
+        "input_tokens": 19761,
+        "cached_input_tokens": 0,
+        "output_tokens": 870,
+        "scope1_v2_cost_units": 23241.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23241.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "de1f13dcf351cfa49a6b2f1850ff5896cf21e233a0ac5127bed6964f66fe25dd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 19761,
+  "uncached_prompt_tokens": 19761,
+  "cached_tokens": 0,
+  "completion_tokens": 870,
+  "total_tokens": 20631,
+  "proxy_v1_u_025c_1o": 20631,
+  "proxy_v2_u_010c_4o": 23241,
+  "scope1_v2_cost_units": 23241.0,
+  "wall_ms": 26410.06,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical intervention places the response near 2.81 at q_m = 2.27. It reaches 2.82 at 2.62 and then falls to 2.57 at 5.86 despite fluctuations in q_n. This favors a smooth turnover over a sharp boundary. The nearly linear tail motivates an additive loss; a proportional loss offers a distinct prediction farther out. Revising dom_0 alone preserves the validated transfers of c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6efc11ae477a59e48df9e17664713f30273939b2f47ee276ba232ce6620cee67",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(q_m) + B * q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative linear contribution in q_m becomes visible once the saturating contribution flattens.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "q_m approaching zero"
+        },
+        {
+          "expected_behavior": "Equal increments in q_m produce approximately equal absolute decreases in response.",
+          "regime": "Beyond the observed peak, after saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6efc11ae477a59e48df9e17664713f30273939b2f47ee276ba232ce6620cee67",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * q_m) * exp(-k * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response follows a rescaled c_01 rise attenuated by exponential decay in the same driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero to a smooth maximum before declining, with no shift in the peak as q_n varies.",
+          "regime": "Across the historical and extended q_m range"
+        },
+        {
+          "expected_behavior": "Equal increments in q_m produce approximately equal fractional losses, and the response remains positive.",
+          "regime": "Large q_m after the rise has saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6efc11ae477a59e48df9e17664713f30273939b2f47ee276ba232ce6620cee67",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-r * q_m)) + B * q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "r"
+      ],
+      "parameter_constraints": {
+        "r": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An ordinary exponential rise with an independently fitted rate and a linear loss can explain the turnover without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches a constant negative value from above.",
+          "regime": "Increasing q_m past the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6e2e7e2da32bbdd56827530abdf61fb687b20372e78c7069a4e239c4d4088cac",
+  "started_at_utc": "2026-12-01T21:38:42.744385+00:00",
+  "ended_at_utc": "2026-12-01T21:39:07.788476+00:00"
+}

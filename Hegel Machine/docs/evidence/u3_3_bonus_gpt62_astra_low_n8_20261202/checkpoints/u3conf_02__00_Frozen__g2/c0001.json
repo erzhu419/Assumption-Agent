@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "978c3573a8a64f9b99c7d0c249eb2f18",
+  "run_id": "e06490175dbcf72d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e06490175dbcf72d_c0001_i9wklqe7",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "978c3573a8a64f9b99c7d0c249eb2f18",
+      "attempt_uuid": "eadb075826bd4c17ae616c017c401acc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9df28cf53619d14fb9259e28ca311c30c0828e3b112850527e1cf06fcebf92f5",
+      "known_usage": {
+        "input_tokens": 15191,
+        "cached_input_tokens": 8448,
+        "output_tokens": 934,
+        "scope1_v2_cost_units": 11323.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11323.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4b05b3cc02d206dec212645f81b67ada9d9227d25a7964475d0bc8f33f43b04a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06cde3e8e3050e961595289ab34b3d1dbfa78d4d2434f0b9d0068cdf6ab18254",
+  "mode": "live",
+  "prompt_tokens": 15191,
+  "uncached_prompt_tokens": 6743,
+  "cached_tokens": 8448,
+  "completion_tokens": 934,
+  "total_tokens": 16125,
+  "proxy_v1_u_025c_1o": 9789,
+  "proxy_v2_u_010c_4o": 11323,
+  "scope1_v2_cost_units": 11323.8,
+  "wall_ms": 30796.26,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At q_n near 0.18, the response rises from 1.77 to 3.82 to 4.42 as q_m increases from 0.21 to 0.72 to 1.03, suggesting diminishing gains. Near q_m=0.39, increasing q_n by 0.36 accompanies a response increase of 0.90; near q_m=0.96, increasing q_n by 1.72 accompanies an increase of 6.17. These contrasts suggest that q_n modulates the amplitude of a saturating response rather than simply adding a constant slope. Earlier domains also suggest saturation, but none supplies a validated donor or establishes the same second-feature effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*q_n)*(1-exp(-k*q_m))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both the response at q_n=0 and the sensitivity to q_n grow toward plateaus at the same rate as q_m increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed q_n.",
+          "regime": "q_m approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*q_n)*(1-exp(-k*q_m))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common baseline remains when the q_m-dependent response vanishes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves for different q_n converge to c0; their separation at positive q_m is proportional to the difference in q_n.",
+          "regime": "q_m near zero and increasing"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+D*q_n+(A+B*q_n)*(1-exp(-k*q_m))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline as well as the saturation amplitude may depend linearly on q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A sweep of q_n at q_m=0 has slope D; the same sweep at large q_m has limiting slope D+B.",
+          "regime": "matched q_n sweeps at low and high q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9df28cf53619d14fb9259e28ca311c30c0828e3b112850527e1cf06fcebf92f5",
+  "started_at_utc": "2026-12-01T21:25:50.550690+00:00",
+  "ended_at_utc": "2026-12-01T21:26:19.960007+00:00"
+}

@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "75182041fc294da48cb132872c278eae",
+  "run_id": "f4d8c6d68fac70fe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f4d8c6d68fac70fe_c0004__e0fpq34",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "75182041fc294da48cb132872c278eae",
+      "attempt_uuid": "2facb6f198c2485b8270e580027f8508",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9b1ab9ed8db3371aa01c8c62fac935e0d884f71c1bc3619b355e0aa7e6be9dc2",
+      "known_usage": {
+        "input_tokens": 16328,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1180,
+        "scope1_v2_cost_units": 13444.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13444.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f4c0a43778d8b1298d88092d63d02970a0de44449b3a0a9e9168ecbc1b7ebd00",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54493fdfa73f58afc243d873ac39a4773115dddf1175231cb413611aa606f689",
+  "mode": "live",
+  "prompt_tokens": 16328,
+  "uncached_prompt_tokens": 7880,
+  "cached_tokens": 8448,
+  "completion_tokens": 1180,
+  "total_tokens": 17508,
+  "proxy_v1_u_025c_1o": 11172,
+  "proxy_v2_u_010c_4o": 13444,
+  "scope1_v2_cost_units": 13444.8,
+  "wall_ms": 32102.02,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the response magnitude by 1+d_l gives about 0.43 at d_n=0.1, 3.02 at 1.18, and 2.76 at 2.17. This suggests testing a load-dependent amplitude with a smooth turnover rather than splitting the batches. The load coefficient is fitted, not fixed by that diagnostic. The turnover also resembles the historical single-driver responses, but no donor node has been validated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*d_l)*d_n*exp(-k1*d_n)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Load multiplies a response that rises and then decays with d_n; the baseline is independent of load.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive d_n, equal load increments produce equal output changes, regardless of d_m.",
+          "regime": "Vary d_l independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + C*d_l + (A + B*d_l)*d_n*exp(-k1*d_n)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Load also changes the baseline response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The load slope tends to C rather than necessarily vanishing.",
+          "regime": "Take d_n toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (1 + k2*d_l)*(A*(1-exp(-k1*d_n)) + B*d_n + C)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response opposed by a linear trend provides an alternative explanation for the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed load the response approaches a line rather than returning to baseline.",
+          "regime": "Extend d_n beyond the active query."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9b1ab9ed8db3371aa01c8c62fac935e0d884f71c1bc3619b355e0aa7e6be9dc2",
+  "started_at_utc": "2026-12-01T21:23:58.632454+00:00",
+  "ended_at_utc": "2026-12-01T21:24:29.393506+00:00"
+}

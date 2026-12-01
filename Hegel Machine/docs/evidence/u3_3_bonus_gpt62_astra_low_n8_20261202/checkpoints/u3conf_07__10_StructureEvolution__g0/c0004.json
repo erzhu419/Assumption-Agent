@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "7d856c092e464a0db1d670c6db5750aa",
+  "run_id": "4c8bf91511c536ac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "7df7c89fad2ff7d1ff01dc6daa952aa42d31df75d125527e8da99a94460a073b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4c8bf91511c536ac_c0004_l2n8w8wr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7d856c092e464a0db1d670c6db5750aa",
+      "attempt_uuid": "fd519091449144a6b4b6a0040dfb8131",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "7df7c89fad2ff7d1ff01dc6daa952aa42d31df75d125527e8da99a94460a073b",
+      "request_sha256": "49d09e013a75b62433595aa7479f1dd38bb07b928caaaf798d863b9e36c4c854",
+      "known_usage": {
+        "input_tokens": 12584,
+        "cached_input_tokens": 8448,
+        "output_tokens": 612,
+        "scope1_v2_cost_units": 7428.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7428.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "17bfc05949b615ac00bc8469a8f53688a44e41d4f60187cb0765546097166397",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12584,
+  "uncached_prompt_tokens": 4136,
+  "cached_tokens": 8448,
+  "completion_tokens": 612,
+  "total_tokens": 13196,
+  "proxy_v1_u_025c_1o": 6860,
+  "proxy_v2_u_010c_4o": 7428,
+  "scope1_v2_cost_units": 7428.8,
+  "wall_ms": 18657.81,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a steep initial rise followed by a decline at larger inputs, so donor transfer is worth testing first. The strongest evidence against unadjusted transfer is the dom_1 query at w_q = 0.02: its response is \u22120.200, whereas the donor law starts at zero and rises. A fitted baseline tests that discrepancy without introducing a separate low-input regime or changing the verified dom_0 fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7df7c89fad2ff7d1ff01dc6daa952aa42d31df75d125527e8da99a94460a073b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decline law transfers to dom_1 with w_q as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at w_q near 2.04 is lower than at 1.80 despite the initial rise.",
+          "regime": "Upper w_q query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7df7c89fad2ff7d1ff01dc6daa952aa42d31df75d125527e8da99a94460a073b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*w_q))*exp(-h*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "h": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise with exponential attenuation and a domain-specific baseline accounts for both the negative low-input response and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline rather than zero.",
+          "regime": "w_q approaching zero from above"
+        },
+        {
+          "expected_behavior": "At fixed w_p, the response peaks between w_q of 1.07 and 1.80 and falls by w_q of 2.04.",
+          "regime": "Extended w_q sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "49d09e013a75b62433595aa7479f1dd38bb07b928caaaf798d863b9e36c4c854",
+  "started_at_utc": "2026-12-01T21:29:07.663780+00:00",
+  "ended_at_utc": "2026-12-01T21:29:26.321607+00:00"
+}

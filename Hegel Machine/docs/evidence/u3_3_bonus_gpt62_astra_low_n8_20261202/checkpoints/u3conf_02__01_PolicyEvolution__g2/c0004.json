@@ -1,0 +1,195 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "1878f99e999a4bf5ab3e786d7f9b9551",
+  "run_id": "297ca16adcfa869b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_297ca16adcfa869b_c0004_df48vt2j",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1878f99e999a4bf5ab3e786d7f9b9551",
+      "attempt_uuid": "4a6b417785d14eb4bde78a5db1553b1a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_06",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "2b57c66db69fb2633a5ee024962a442f8f4f327b3e5c68a53a96fae79a75fabe",
+      "known_usage": {
+        "input_tokens": 16615,
+        "cached_input_tokens": 0,
+        "output_tokens": 958,
+        "scope1_v2_cost_units": 20447.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20447.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a7713c24b23b5f890fd147b8c653465f615ca180c16d8db37e413a0fa8b88e40",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa34dae7a380e7f380abc834a3564ac07ef50cef60ead209433d12d0c25ccd1c",
+  "mode": "live",
+  "prompt_tokens": 16615,
+  "uncached_prompt_tokens": 16615,
+  "cached_tokens": 0,
+  "completion_tokens": 958,
+  "total_tokens": 17573,
+  "proxy_v1_u_025c_1o": 17573,
+  "proxy_v2_u_010c_4o": 20447,
+  "scope1_v2_cost_units": 20447.0,
+  "wall_ms": 25603.76,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y rises from 0.36 at f_0\u22480.095 to 2.93 at 2.28, peaks near 3.1, then falls to 2.80 at 5.95. A line fits the late batch but misses the earlier rise. The nearly constant late slope favors an exponential rise with linear drift. Multiplicative decay is a competing explanation with a distinct long-range prediction. The near-origin observations support testing zero intercept first; the other domains have not established the same turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*f_0))+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise plus a negative linear trend accounts for the broad maximum in dom_0 without a regime change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with positive slope, independent of f_1.",
+          "regime": "f_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The slope becomes more negative but approaches a constant; the curve stays concave down.",
+          "regime": "f_0 beyond the observed maximum near 3.1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*f_0))*exp(-k2*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The early rise saturates while a slower multiplicative decay produces the late decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays positive and eventually curves upward toward zero, rather than continuing to fall linearly.",
+          "regime": "f_0 far beyond the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*f_0))+B*f_0+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating rise and linear decline may start from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements converge to the fitted intercept c0 regardless of f_1.",
+          "regime": "f_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2b57c66db69fb2633a5ee024962a442f8f4f327b3e5c68a53a96fae79a75fabe",
+  "started_at_utc": "2026-12-01T21:13:08.702635+00:00",
+  "ended_at_utc": "2026-12-01T21:13:32.948491+00:00"
+}

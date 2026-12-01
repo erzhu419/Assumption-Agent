@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a678bf1f92bf40c9856bbc97b144f801",
+  "run_id": "3c8d084466df393b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "3ed4caf4c86abee115c58129e20d67ba6b0f4a9d2ebda41b720a29f546a627a5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3c8d084466df393b_c0001_0dn2bgan",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a678bf1f92bf40c9856bbc97b144f801",
+      "attempt_uuid": "f36bb1cb5a1b418c81f1b0a2e55e2c6c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "3ed4caf4c86abee115c58129e20d67ba6b0f4a9d2ebda41b720a29f546a627a5",
+      "request_sha256": "69ce870ebb047956e613826d61f0341ccd344b8a092a67659c5ce5c7eddf91a2",
+      "known_usage": {
+        "input_tokens": 18837,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1073,
+        "scope1_v2_cost_units": 15525.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15525.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c8a157ad52b69bc2bf23a15430d0696379ec5482f87afce0c1f239fe3298e4bc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 18837,
+  "uncached_prompt_tokens": 10389,
+  "cached_tokens": 8448,
+  "completion_tokens": 1073,
+  "total_tokens": 19910,
+  "proxy_v1_u_025c_1o": 13574,
+  "proxy_v2_u_010c_4o": 15525,
+  "scope1_v2_cost_units": 15525.8,
+  "wall_ms": 29137.29,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Neither donor alone explains the reversals in dom_6: from h_0=0.45 to 0.8, h_1 rises and the response falls from 1.58 to 0.88. Multiplying the six responses by (1+h_1) gives approximately 0.87, 2.05, 2.65, 2.99, 3.14 and 3.21 in increasing h_0 order. This suggests testing divisive attenuation with a fitted strength while retaining c_01 for the saturating component. The six rows do not establish a baseline or uniquely identify how h_1 acts; crossed measurements would distinguish the candidates without changing historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3ed4caf4c86abee115c58129e20d67ba6b0f4a9d2ebda41b720a29f546a627a5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*h_0)/(1+k*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_0 drives a saturating response and h_1 divides its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases toward a plateau; the plateau is lower at larger h_1.",
+          "regime": "Increase h_0 at fixed nonnegative h_1."
+        },
+        {
+          "expected_behavior": "The ratio of responses at the two h_1 levels is independent of h_0.",
+          "regime": "Cross two positive h_0 levels with the same two h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3ed4caf4c86abee115c58129e20d67ba6b0f4a9d2ebda41b720a29f546a627a5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*h_0)/(1+k*h_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Divisive attenuation acts on the saturating component but leaves a domain-specific baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge toward the same baseline c0.",
+          "regime": "Increase h_1 at several fixed positive h_0 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3ed4caf4c86abee115c58129e20d67ba6b0f4a9d2ebda41b720a29f546a627a5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*h_0)+B*h_1+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ],
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, h_1 subtracts from the response rather than dividing it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The absolute difference in response is constant across h_0, rather than scaling with the saturating response.",
+          "regime": "Apply the same increment of h_1 at several h_0 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "69ce870ebb047956e613826d61f0341ccd344b8a092a67659c5ce5c7eddf91a2",
+  "started_at_utc": "2026-12-01T21:33:37.476105+00:00",
+  "ended_at_utc": "2026-12-01T21:34:05.252360+00:00"
+}

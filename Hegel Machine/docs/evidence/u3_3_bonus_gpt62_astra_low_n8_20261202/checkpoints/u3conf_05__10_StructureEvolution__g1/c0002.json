@@ -1,0 +1,163 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "66dfc5b366144e619f473fc407c25e72",
+  "run_id": "a892453fb86a0d12",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8ad2cd11b97f619f7ba1a56d754c2ad9d0451b107dd8cbf3c137201d442876a5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a892453fb86a0d12_c0002_jsor3kaz",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "66dfc5b366144e619f473fc407c25e72",
+      "attempt_uuid": "667818e03c664e599eaed09f69e0bdb1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "8ad2cd11b97f619f7ba1a56d754c2ad9d0451b107dd8cbf3c137201d442876a5",
+      "request_sha256": "d1b1c4791baf540f00970f240562bf4b84c8fbfb0b755008a61477f753677ce2",
+      "known_usage": {
+        "input_tokens": 14478,
+        "cached_input_tokens": 0,
+        "output_tokens": 824,
+        "scope1_v2_cost_units": 17774.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17774.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b22ae9896fa84ec2f3dafe88111f24d62bbb3f6457a40770c033e9f96264f02c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 14478,
+  "uncached_prompt_tokens": 14478,
+  "cached_tokens": 0,
+  "completion_tokens": 824,
+  "total_tokens": 15302,
+  "proxy_v1_u_025c_1o": 15302,
+  "proxy_v2_u_010c_4o": 17774,
+  "scope1_v2_cost_units": 17774.0,
+  "wall_ms": 23693.33,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The slope against g_a changes from negative in the initial batch to positive in the query. This supports testing a sign-reversed donor curve rather than a monotone saturation law. The reported dom_0 transfer RMSE of 0.079992 exceeds 0.07, so transfer is a hypothesis, not a verified match. The final candidate retains the donor's functional form but frees the baseline, curvature scale, and late slope without changing either historical node.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8ad2cd11b97f619f7ba1a56d754c2ad9d0451b107dd8cbf3c137201d442876a5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_9"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response may transfer to g_a with reversed output sign: its broad maximum would become a minimum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve turns upward and explains all three query responses within the batch tolerance.",
+          "regime": "g_a from 1.97 to 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8ad2cd11b97f619f7ba1a56d754c2ad9d0451b107dd8cbf3c137201d442876a5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_1_35"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The offset-bearing dom_1 law may explain dom_2 with g_a in the role of k_b and a reversed response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same transfer accounts for both the steep initial decrease and the positive slope in the query, without a g_b term.",
+          "regime": "Both dom_2 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8ad2cd11b97f619f7ba1a56d754c2ad9d0451b107dd8cbf3c137201d442876a5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*exp(-k*g_a)+B*g_a+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If donor transfer is too restrictive, an independently fitted decaying exponential plus a rising line can explain the dom_2 minimum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite baseline with a negative initial slope.",
+          "regime": "g_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "After the minimum the slope increases toward B, with diminishing positive curvature.",
+          "regime": "Above the dom_2 minimum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d1b1c4791baf540f00970f240562bf4b84c8fbfb0b755008a61477f753677ce2",
+  "started_at_utc": "2026-12-01T21:10:59.073896+00:00",
+  "ended_at_utc": "2026-12-01T21:11:22.767243+00:00"
+}

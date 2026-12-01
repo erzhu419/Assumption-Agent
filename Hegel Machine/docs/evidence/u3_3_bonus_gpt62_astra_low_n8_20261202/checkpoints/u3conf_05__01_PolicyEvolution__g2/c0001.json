@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "13825373aef84f71ba382bfa456cff0c",
+  "run_id": "f4d8c6d68fac70fe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f4d8c6d68fac70fe_c0001_9xq3b3k1",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "13825373aef84f71ba382bfa456cff0c",
+      "attempt_uuid": "c69ad6686fe44f15abf54aca280d0520",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "24a5f3a08849130d7400ec65aa6cfbb4ffecf3fb05aae9b61b4467016c7d9b14",
+      "known_usage": {
+        "input_tokens": 15202,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1304,
+        "scope1_v2_cost_units": 12814.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12814.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dfcb1935133123c60572b1352b21ec376ab0965b3d09792faee369bf939306f4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 15202,
+  "uncached_prompt_tokens": 6754,
+  "cached_tokens": 8448,
+  "completion_tokens": 1304,
+  "total_tokens": 16506,
+  "proxy_v1_u_025c_1o": 10170,
+  "proxy_v2_u_010c_4o": 12814,
+  "scope1_v2_cost_units": 12814.8,
+  "wall_ms": 36559.49,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, increasing u_y from 0.042 to 0.967 near u_x=0.4 accompanies a response change from -1.48 to -3.04 despite a small decrease in u_x. Near u_x=1.1 the contrast is larger. This motivates fitting an interaction rather than importing a one-input law unchanged. The slight downturn at extended driver values in dom_0 and dom_1 motivates testing exponential tapering first; dom_4 alone does not establish a turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*u_y)*u_x*exp(-k1*u_x)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input modulates the amplitude of a tapered response to the first.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in u_y, with slope proportional to u_x * exp(-k1 * u_x).",
+          "regime": "Fixed positive u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*u_y)*u_x*exp(-k1*u_x)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common nonzero baseline precedes the modulated response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses measured at different bounded u_y converge to c0.",
+          "regime": "u_x approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+C*u_y+(A+B*u_y)*u_x*exp(-k1*u_x)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input scales both the baseline displacement and the tapered component.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope in u_y is an affine function of u_x * exp(-k1*u_x), not necessarily zero at the origin.",
+          "regime": "Sweeps of u_y at several u_x values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+C*u_y+(A+B*u_y)*(1-exp(-k1*u_x))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative to tapering is exponential saturation with a second-input-dependent plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0+C*u_y+A+B*u_y without turning back toward baseline.",
+          "regime": "Increasing u_x at fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "24a5f3a08849130d7400ec65aa6cfbb4ffecf3fb05aae9b61b4467016c7d9b14",
+  "started_at_utc": "2026-12-01T21:21:58.963507+00:00",
+  "ended_at_utc": "2026-12-01T21:22:34.164519+00:00"
+}

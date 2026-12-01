@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f945068f34924143a829117a8e46570e",
+  "run_id": "480f78beac3acc12",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_480f78beac3acc12_c0002_wnwp1flm",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f945068f34924143a829117a8e46570e",
+      "attempt_uuid": "ebc7d298647c49d49a3129795e3a02df",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "request_sha256": "28c26e2e086043f2bd7050f2ae952e48800e95238c6e305e994b528148a3c190",
+      "known_usage": {
+        "input_tokens": 14511,
+        "cached_input_tokens": 8448,
+        "output_tokens": 595,
+        "scope1_v2_cost_units": 9287.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9287.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "121d0231b575c8629411d481065295267d234bd7ed5771630f45762cee5d78d8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 14511,
+  "uncached_prompt_tokens": 6063,
+  "cached_tokens": 8448,
+  "completion_tokens": 595,
+  "total_tokens": 15106,
+  "proxy_v1_u_025c_1o": 8770,
+  "proxy_v2_u_010c_4o": 9287,
+  "scope1_v2_cost_units": 9287.8,
+  "wall_ms": 20680.99,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Direct transfer is the simplest test, but the reported donor RMSE of 0.071735 already slightly exceeds the 0.07 tolerance. The near-zero query motivates a negative offset, while the earlier peak in dom_2 motivates rescaling n_p. Reusing c_01 with those calibrations tests both branches without changing either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decay law transfers directly to dom_2 with n_p as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls after its peak and does not systematically vary with n_q at fixed n_p.",
+          "regime": "n_p between 2.1 and 2.3"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay shape governs dom_2 with its own input scale, amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as n_p decreases to zero, consistent with the negative observation at 0.02.",
+          "regime": "n_p near zero"
+        },
+        {
+          "expected_behavior": "The same calibration that fits the rising branch predicts the decline from about 1.54 at n_p = 2.13 to 1.47 at n_p = 2.28.",
+          "regime": "Beyond the peak near n_p = 1.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "28c26e2e086043f2bd7050f2ae952e48800e95238c6e305e994b528148a3c190",
+  "started_at_utc": "2026-12-01T21:17:09.070249+00:00",
+  "ended_at_utc": "2026-12-01T21:17:29.751253+00:00"
+}

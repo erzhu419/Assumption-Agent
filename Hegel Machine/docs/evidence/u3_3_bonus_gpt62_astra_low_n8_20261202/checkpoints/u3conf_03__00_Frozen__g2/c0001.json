@@ -1,0 +1,203 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2f37b220389d4869a3b302883d5c7d37",
+  "run_id": "349528fbafc1d4d7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_349528fbafc1d4d7_c0001_81a6m54x",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2f37b220389d4869a3b302883d5c7d37",
+      "attempt_uuid": "d1ddb71ed7564b1fbcc9bf8662e89da1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ddf05fa1338acc6eda55afa2acd10bbdf0d285843e79d21e83dc26850acdfb6a",
+      "known_usage": {
+        "input_tokens": 14747,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1187,
+        "scope1_v2_cost_units": 11891.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11891.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5d968877faf298037e7898e27e641d00e0683c2cf115e9cb391707841e6db8a1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 14747,
+  "uncached_prompt_tokens": 6299,
+  "cached_tokens": 8448,
+  "completion_tokens": 1187,
+  "total_tokens": 15934,
+  "proxy_v1_u_025c_1o": 9598,
+  "proxy_v2_u_010c_4o": 11891,
+  "scope1_v2_cost_units": 11891.8,
+  "wall_ms": 38094.12,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.91, raising r_w from 0.15 to 0.71 accompanies an output increase of 1.33 despite little change in r_u. At the smallest r_u, even a high r_w gives a low output. This motivates a driver-dependent slope for r_w and a separate baseline. The extended dom_0 observations suggest testing turnover as an alternative to saturation, but do not establish that dom_4 shares that turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A+B*r_w)*(1-exp(-k*r_u))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature changes the amplitude of a saturating response to r_u, rather than adding a constant effect at every r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different r_w converge to the same intercept.",
+          "regime": "r_u approaching zero"
+        },
+        {
+          "expected_behavior": "Equal increments in r_w produce equal output increments at fixed r_u.",
+          "regime": "fixed positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*r_w)*r_u/(1+k*r_u+h*r_u**2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          8.0
+        ],
+        "h": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The increasing response can flatten because its denominator grows quadratically with the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to r_w reaches a maximum at r_u = 1/sqrt(h) and then declines.",
+          "regime": "extended positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*r_w)*(1-exp(-k*r_u))*exp(-h*r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          10.0
+        ],
+        "h": [
+          0.005,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rising exponential response with slow attenuation can describe both the initial rise and a later turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response contrast between two fixed r_w levels eventually narrows toward zero after a single maximum.",
+          "regime": "large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ddf05fa1338acc6eda55afa2acd10bbdf0d285843e79d21e83dc26850acdfb6a",
+  "started_at_utc": "2026-12-01T21:18:10.579697+00:00",
+  "ended_at_utc": "2026-12-01T21:18:47.355000+00:00"
+}

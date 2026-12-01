@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "311dce35a4aa4ecc96cdcac8533a0aef",
+  "run_id": "7e7c9b362871da56",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "ebf8618243bc92cf49933187da6ce55be25339da529660009e74b775b9b875ab",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7e7c9b362871da56_c0004_goe1i8zi",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "311dce35a4aa4ecc96cdcac8533a0aef",
+      "attempt_uuid": "a2f7a6993435408cadc49a5156be28df",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "ebf8618243bc92cf49933187da6ce55be25339da529660009e74b775b9b875ab",
+      "request_sha256": "85f70d73792f067c37adc7a84b357bacb742b68057b62cc550e4e2a0b1b8fccd",
+      "known_usage": {
+        "input_tokens": 18884,
+        "cached_input_tokens": 8448,
+        "output_tokens": 647,
+        "scope1_v2_cost_units": 13868.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13868.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "110be5f9d64c86eabb4d4d06eef7e134d1f3d5018631f7735905f9965233b875",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 18884,
+  "uncached_prompt_tokens": 10436,
+  "cached_tokens": 8448,
+  "completion_tokens": 647,
+  "total_tokens": 19531,
+  "proxy_v1_u_025c_1o": 13195,
+  "proxy_v2_u_010c_4o": 13868,
+  "scope1_v2_cost_units": 13868.8,
+  "wall_ms": 19276.24,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 active query distinguishes the two input roles: k_c = 1.62 gives a response of only 0.74 when k_b is near zero, whereas the two rows with large values of both inputs give responses above 18. In the current batch, the response falls from 6.38 to 5.32 as k_b rises but k_c falls. This supports testing the dom_4 amplitude modulation before introducing a new curve. The second candidate allows domain-specific calibration without changing earlier predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ebf8618243bc92cf49933187da6ce55be25339da529660009e74b775b9b875ab",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_46"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers to dom_5 with k_b in the role of q_m and k_c in the role of q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in k_c, with a steeper slope at k_b near 2 than at k_b near zero.",
+          "regime": "Sweep k_c at each of two fixed k_b values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ebf8618243bc92cf49933187da6ce55be25339da529660009e74b775b9b875ab",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*k_c)*c_01(s*k_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 follows the dom_4 response form with its own baseline, amplitude and input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different fixed k_c values converge to c0 as k_b approaches zero.",
+          "regime": "Small positive k_b"
+        },
+        {
+          "expected_behavior": "Changing k_a alone leaves the prediction unchanged.",
+          "regime": "Fixed k_b and k_c"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "85f70d73792f067c37adc7a84b357bacb742b68057b62cc550e4e2a0b1b8fccd",
+  "started_at_utc": "2026-12-01T21:19:17.136588+00:00",
+  "ended_at_utc": "2026-12-01T21:19:36.412847+00:00"
+}

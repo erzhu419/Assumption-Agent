@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d3bec0530f974b2095001f870965c55f",
+  "run_id": "641ab008e8466a84",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "8cbf5a1a19fc3570edb68f178a2a68065443b73f61fbbf3b830a281468df93fc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_641ab008e8466a84_c0003_x5t8y0zw",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d3bec0530f974b2095001f870965c55f",
+      "attempt_uuid": "97aa2851f47943988a8516f661645579",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "8cbf5a1a19fc3570edb68f178a2a68065443b73f61fbbf3b830a281468df93fc",
+      "request_sha256": "6138d32b2f7b0c779914aba7ef10d8d67c776ed8110c5466ff36961aa1bb329e",
+      "known_usage": {
+        "input_tokens": 18972,
+        "cached_input_tokens": 8448,
+        "output_tokens": 833,
+        "scope1_v2_cost_units": 14700.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14700.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b0f88395ed625ef8853da12f171feed29d150f8cc52f011833718e251e7ed552",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 18972,
+  "uncached_prompt_tokens": 10524,
+  "cached_tokens": 8448,
+  "completion_tokens": 833,
+  "total_tokens": 19805,
+  "proxy_v1_u_025c_1o": 13469,
+  "proxy_v2_u_010c_4o": 14700,
+  "scope1_v2_cost_units": 14700.8,
+  "wall_ms": 23148.67,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The intermediate query gives y near 2.48 at v_a near 2.2. The new batch then peaks near 2.51 and falls to 2.29, despite fluctuations in v_b. Rescaling a monotone saturation alone cannot reproduce this reversal. The candidates preserve the near-zero rise and test two distinguishable explanations for the tail: additive loss or declining gain. Neither requires changing c_01 for its other callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8cbf5a1a19fc3570edb68f178a2a68065443b73f61fbbf3b830a281468df93fc",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(v_a) - B*v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the saturating response is opposed by a loss proportional to v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and initially rises.",
+          "regime": "v_a near zero"
+        },
+        {
+          "expected_behavior": "The slope approaches a negative constant as the saturation term flattens.",
+          "regime": "Beyond the observed peak near v_a = 2.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8cbf5a1a19fc3570edb68f178a2a68065443b73f61fbbf3b830a281468df93fc",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(s*v_a) - B*v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise with a domain-specific input scale and a linear loss jointly explain the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The positive slope decreases smoothly through zero without a regime boundary.",
+          "regime": "Between the low-input batch and the peak"
+        },
+        {
+          "expected_behavior": "The decline becomes approximately linear and does not depend on v_b.",
+          "regime": "Upper end of the measured v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8cbf5a1a19fc3570edb68f178a2a68065443b73f61fbbf3b830a281468df93fc",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(s*v_a)*exp(-k*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          3.0
+        ],
+        "k": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the saturating response is attenuated by an exponentially decreasing gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero to a single maximum.",
+          "regime": "Low to intermediate v_a"
+        },
+        {
+          "expected_behavior": "The response stays positive and eventually decays toward zero rather than continuing down a straight line.",
+          "regime": "Far beyond the measured peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6138d32b2f7b0c779914aba7ef10d8d67c776ed8110c5466ff36961aa1bb329e",
+  "started_at_utc": "2026-12-01T21:35:45.780288+00:00",
+  "ended_at_utc": "2026-12-01T21:36:08.928979+00:00"
+}

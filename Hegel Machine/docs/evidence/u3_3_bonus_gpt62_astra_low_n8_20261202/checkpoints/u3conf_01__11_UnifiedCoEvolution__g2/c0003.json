@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "fd9e018a7cf44c3ba8a6288d2b583f4c",
+  "run_id": "90a8b14bc033d7e5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "26dc99bd04959f062d8430d143343578d451a0890a583d8e20a887e6e8c4afdf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_90a8b14bc033d7e5_c0003_cr_1bkl_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fd9e018a7cf44c3ba8a6288d2b583f4c",
+      "attempt_uuid": "592b865adb5040d1b9a58394f1167471",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "26dc99bd04959f062d8430d143343578d451a0890a583d8e20a887e6e8c4afdf",
+      "request_sha256": "5799abb3ab904f45b364f9898ee6f253e6e04c46f3ae3607a2f7fa59d88b3db8",
+      "known_usage": {
+        "input_tokens": 18506,
+        "cached_input_tokens": 8448,
+        "output_tokens": 632,
+        "scope1_v2_cost_units": 13430.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13430.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3b3df7aeca30a58a134a21d12c018f94944731ed6daab1e8cc40fabf72a80e43",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18506,
+  "uncached_prompt_tokens": 10058,
+  "cached_tokens": 8448,
+  "completion_tokens": 632,
+  "total_tokens": 19138,
+  "proxy_v1_u_025c_1o": 12802,
+  "proxy_v2_u_010c_4o": 13430,
+  "scope1_v2_cost_units": 13430.8,
+  "wall_ms": 18446.64,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response becomes less negative as u_y rises from 0.35 to 0.62 and u_z falls from 1.8 to 0.6. This reversal is consistent with u_z modulating the pulse amplitude, as p_1 does in dom_4. The six rows do not establish a common calibration, so exact donor transfer is tested before a domain-specific fit that leaves historical laws unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "26dc99bd04959f062d8430d143343578d451a0890a583d8e20a887e6e8c4afdf",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_48"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers to dom_5, with u_y as the pulse driver and u_z as the amplitude modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between outputs at the two u_z values tends to zero.",
+          "regime": "Decrease u_y toward zero at two fixed u_z values."
+        },
+        {
+          "expected_behavior": "Larger u_z gives a deeper trough without moving its location along u_y.",
+          "regime": "Sweep u_y at two u_z values in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "26dc99bd04959f062d8430d143343578d451a0890a583d8e20a887e6e8c4afdf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*u_z)*c_01(k1*u_y)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the donor calibration does not transfer, dom_5 retains its pulse shape and linear amplitude modulation with domain-specific coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of u_z produce equal output changes at fixed positive u_y; at u_y = 0 all outputs equal c0.",
+          "regime": "Vary u_z at fixed u_y, then repeat at u_y = 0."
+        },
+        {
+          "expected_behavior": "Output remains unchanged.",
+          "regime": "Vary u_x alone."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5799abb3ab904f45b364f9898ee6f253e6e04c46f3ae3607a2f7fa59d88b3db8",
+  "started_at_utc": "2026-12-01T21:25:07.374106+00:00",
+  "ended_at_utc": "2026-12-01T21:25:24.465190+00:00"
+}

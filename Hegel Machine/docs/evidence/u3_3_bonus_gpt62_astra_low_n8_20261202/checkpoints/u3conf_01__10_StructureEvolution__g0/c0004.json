@@ -1,0 +1,186 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "02373b71f52a4440ad4bf499094ad5f1",
+  "run_id": "76d0ab543b5b3795",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "77c02965f696c52e3167e90f9d567978f9c150ca9f3dd6c8b35fb53b65e34c99",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_76d0ab543b5b3795_c0004_g2qy369_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "02373b71f52a4440ad4bf499094ad5f1",
+      "attempt_uuid": "169c72dc88c645618c4bd94076e49ad8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "77c02965f696c52e3167e90f9d567978f9c150ca9f3dd6c8b35fb53b65e34c99",
+      "request_sha256": "7111fb48083128e9da5bf9082b9495db4ed8f5bb6c1f2bda5a443610775b8ff2",
+      "known_usage": {
+        "input_tokens": 12594,
+        "cached_input_tokens": 8448,
+        "output_tokens": 873,
+        "scope1_v2_cost_units": 8482.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8482.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d3696e17253e7a2a69759c9000647e0d26969347a1d4cacb8d7ea618815b2a29",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12594,
+  "uncached_prompt_tokens": 4146,
+  "cached_tokens": 8448,
+  "completion_tokens": 873,
+  "total_tokens": 13467,
+  "proxy_v1_u_025c_1o": 7131,
+  "proxy_v2_u_010c_4o": 8482,
+  "scope1_v2_cost_units": 8482.8,
+  "wall_ms": 25154.45,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise and broad maximum. Direct transfer is the simplest test, but the dom_1 query distinguishes their behavior near zero: the response is negative at q_n = 0.02 and 0.0305 despite substantially different q_m values. Independent exponential amplitudes or a constant output offset can explain this sign change while preserving the maximum. Their large-input limits distinguish the alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "77c02965f696c52e3167e90f9d567978f9c150ca9f3dd6c8b35fb53b65e34c99",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decay law transfers to dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce the negative low-input responses within the query batch tolerance as well as the maximum near q_n = 1.",
+          "regime": "dom_1 low-input query and upper end of the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77c02965f696c52e3167e90f9d567978f9c150ca9f3dd6c8b35fb53b65e34c99",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "(A-B*exp(-k1*q_n))*exp(-k2*q_n)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two decaying exponentials with independent amplitudes allow a negative intercept and a positive maximum without a regime change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero between 0.0305 and 0.0515 independently of q_m.",
+          "regime": "Small q_n"
+        },
+        {
+          "expected_behavior": "The response decreases toward zero after the maximum.",
+          "regime": "Increasing q_n beyond 1.08"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77c02965f696c52e3167e90f9d567978f9c150ca9f3dd6c8b35fb53b65e34c99",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*q_n))*exp(-k2*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, dom_1 has a constant response offset added to the donor's rise-and-decay form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response returns toward the same negative baseline predicted at q_n = 0, rather than approaching zero.",
+          "regime": "Large q_n beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7111fb48083128e9da5bf9082b9495db4ed8f5bb6c1f2bda5a443610775b8ff2",
+  "started_at_utc": "2026-12-01T21:10:19.069370+00:00",
+  "ended_at_utc": "2026-12-01T21:10:42.860027+00:00"
+}

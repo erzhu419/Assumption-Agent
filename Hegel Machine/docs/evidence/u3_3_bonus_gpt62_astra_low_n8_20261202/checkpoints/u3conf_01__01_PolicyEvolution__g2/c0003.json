@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e4243046970a4b1f97a1703c0caba320",
+  "run_id": "0ce680bac8733ee3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "10b6bc4b8890733dc1625472fccb9013344895e682a436ff2db6b8722df3398d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0ce680bac8733ee3_c0003_j27yz9dr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e4243046970a4b1f97a1703c0caba320",
+      "attempt_uuid": "1ee8ff41efe345699696e343bd313363",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "10b6bc4b8890733dc1625472fccb9013344895e682a436ff2db6b8722df3398d",
+      "request_sha256": "06a7967c961bf0a9fb13ca48586b897dad63bce94a031aed18668459567c2099",
+      "known_usage": {
+        "input_tokens": 16296,
+        "cached_input_tokens": 8448,
+        "output_tokens": 843,
+        "scope1_v2_cost_units": 12064.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12064.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cdf8d8b69f7aa86e24a2bdf430292075a9e29acc48611dcc997bf0c738a62c01",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 16296,
+  "uncached_prompt_tokens": 7848,
+  "cached_tokens": 8448,
+  "completion_tokens": 843,
+  "total_tokens": 17139,
+  "proxy_v1_u_025c_1o": 10803,
+  "proxy_v2_u_010c_4o": 12064,
+  "scope1_v2_cost_units": 12064.8,
+  "wall_ms": 23953.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response is more negative at (u_y,u_z)=(0.88,2.0) than at (1.05,1.1), despite the smaller driver. An amplitude modifier can account for this reversal without a regime boundary. The validated dom_4 pulse provides a transfer hypothesis; six rows do not establish that its calibration transfers or that u_x is irrelevant. The independent alternatives test the same feature assignment with local calibration, first without and then with a baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10b6bc4b8890733dc1625472fccb9013344895e682a436ff2db6b8722df3398d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_8"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers to dom_5 with u_y as the driver and u_z as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of u_z produce equal changes in response, regardless of u_x.",
+          "regime": "Fixed positive u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "10b6bc4b8890733dc1625472fccb9013344895e682a436ff2db6b8722df3398d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*u_z)*(1-exp(-k*u_y))*exp(-h*u_y)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "h": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common zero-baseline pulse in u_y is sufficient if its amplitude varies affinely with u_z.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both the response and its sensitivity to u_z approach zero.",
+          "regime": "u_y approaching zero at bounded u_z"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "10b6bc4b8890733dc1625472fccb9013344895e682a436ff2db6b8722df3398d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0+(A+B*u_z)*(1-exp(-k*u_y))*exp(-h*u_y)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "h": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor pulse shape transfers with domain-specific rates, amplitude coefficients and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different u_z converge to the same baseline at both limits; their maximum separation occurs at the same intermediate driver value for every pair.",
+          "regime": "Sweep u_y from zero to large values at several fixed u_z"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "06a7967c961bf0a9fb13ca48586b897dad63bce94a031aed18668459567c2099",
+  "started_at_utc": "2026-12-01T21:19:05.776440+00:00",
+  "ended_at_utc": "2026-12-01T21:19:28.302133+00:00"
+}

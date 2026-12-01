@@ -1,0 +1,243 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "5ab40df13b1b4b6d8f88e845f0761f8b",
+  "run_id": "f4d8c6d68fac70fe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "47454cde32c580a045128a9dbbbb01b6944903a0e14e40ec86a1da8339beb76a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f4d8c6d68fac70fe_c0005_0kx5jdhw",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5ab40df13b1b4b6d8f88e845f0761f8b",
+      "attempt_uuid": "1942e9f1477d459a9a4f8da9b74d546e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "47454cde32c580a045128a9dbbbb01b6944903a0e14e40ec86a1da8339beb76a",
+      "request_sha256": "7fd1824d5e6c53bee0e678fd8abd5f177ca36654b41ec4d8b3d140e53346ef18",
+      "known_usage": {
+        "input_tokens": 17575,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1202,
+        "scope1_v2_cost_units": 14779.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14779.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5d19a2cf981c30aa0b9510c96dddf072421af45e1386c37d680ab7daf9a2378c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 17575,
+  "uncached_prompt_tokens": 9127,
+  "cached_tokens": 8448,
+  "completion_tokens": 1202,
+  "total_tokens": 18777,
+  "proxy_v1_u_025c_1o": 12441,
+  "proxy_v2_u_010c_4o": 14779,
+  "scope1_v2_cost_units": 14779.8,
+  "wall_ms": 30937.61,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, nearly coincident p_0 values around 0.386 give nearly identical outputs despite a large p_1 contrast. The response rises steeply there, flattens near the active-query range, and declines with a diminishing absolute slope in the new batch. Exponential onset times exponential decay explains those observations with one smooth curve. The donor's linear tail would not flatten. Dom_1 also shows a turnover, but its near-zero response at a positive driver motivates testing a separate baseline rather than equating the domains' fitted curves.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "47454cde32c580a045128a9dbbbb01b6944903a0e14e40ec86a1da8339beb76a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rapid onset followed by slower exponential decay accounts for both limbs of the dom_0 response without a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from above, with its logarithmic slope approaching a negative constant.",
+          "regime": "p_0 well beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "47454cde32c580a045128a9dbbbb01b6944903a0e14e40ec86a1da8339beb76a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the same onset and decay mechanism accounts for dom_0 and dom_1 after calibrating their rates, amplitudes and baselines separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each response has a single maximum and then returns toward its own baseline.",
+          "regime": "Positive amplitude and increasing positive driver with both rates positive"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "47454cde32c580a045128a9dbbbb01b6944903a0e14e40ec86a1da8339beb76a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_pulse(k1*p_0,k2*p_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_0 a fitted baseline rather than requiring the pulse to return to zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same baseline is approached at both limits, independently of p_1.",
+          "regime": "Near zero and at very large p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "47454cde32c580a045128a9dbbbb01b6944903a0e14e40ec86a1da8339beb76a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_pulse(k1*k_b,k2*k_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise in dom_1 and the decline in its active-query rows are opposite limbs of a pulse driven by k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues decreasing toward its fitted baseline; changing k_a at fixed k_b has no systematic effect.",
+          "regime": "k_b above the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7fd1824d5e6c53bee0e678fd8abd5f177ca36654b41ec4d8b3d140e53346ef18",
+  "started_at_utc": "2026-12-01T21:24:30.175461+00:00",
+  "ended_at_utc": "2026-12-01T21:24:59.765513+00:00"
+}

@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "98178943571a445eab7f82b3e9f17f4f",
+  "run_id": "e91193f823b5c3f5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2e7a04a200826f26cfc07d1541f84e0ec7c7a876a35c8b39ae8aef327226de63",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e91193f823b5c3f5_c0004_fwbihog0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "98178943571a445eab7f82b3e9f17f4f",
+      "attempt_uuid": "9a8a655b6bc14f19952acc0e642eae49",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "2e7a04a200826f26cfc07d1541f84e0ec7c7a876a35c8b39ae8aef327226de63",
+      "request_sha256": "b839b65cb628e57f8c8a3bff569ad650cbfe3245ab3568c0543c150a31e41113",
+      "known_usage": {
+        "input_tokens": 12639,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1086,
+        "scope1_v2_cost_units": 9379.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9379.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6392f90d1b06095b54abd710a8dbaa168c2cec96e3d7cc54f7e68930f73f221b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12639,
+  "uncached_prompt_tokens": 4191,
+  "cached_tokens": 8448,
+  "completion_tokens": 1086,
+  "total_tokens": 13725,
+  "proxy_v1_u_025c_1o": 7389,
+  "proxy_v2_u_010c_4o": 9379,
+  "scope1_v2_cost_units": 9379.8,
+  "wall_ms": 36155.77,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response falls by about 3.31 as r_w rises from 0.095 to 1.09, but by only another 0.55 by 2.06. The query responses remain ordered by r_w despite large changes in r_u. This supports a smooth, flattening law rather than a regime split. The donor shows similar flattening with opposite sign; the independent candidates allow a nonzero response at the origin and use the query points to distinguish plateau shapes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2e7a04a200826f26cfc07d1541f84e0ec7c7a876a35c8b39ae8aef327226de63",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's diminishing-slope law transfers with a reversed response direction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must also reproduce the shallow decline at all three query points.",
+          "regime": "r_w between 1.82 and 2.07"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2e7a04a200826f26cfc07d1541f84e0ec7c7a876a35c8b39ae8aef327226de63",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*exp(-k*r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response relaxes exponentially toward a negative plateau as r_w increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of r_w reduce the remaining distance to the plateau by a constant fraction, independent of r_u.",
+          "regime": "Positive r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2e7a04a200826f26cfc07d1541f84e0ec7c7a876a35c8b39ae8aef327226de63",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*tanh(k*r_w+h)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ],
+        "h": [
+          -3.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted hyperbolic tangent allows the decline to flatten more rapidly in the query range than a single exponential fitted at low r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau with vanishing slope and no dependence on r_u.",
+          "regime": "Increasing r_w beyond the query points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2e7a04a200826f26cfc07d1541f84e0ec7c7a876a35c8b39ae8aef327226de63",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*exp(-k*r_w-h*r_w**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "h": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional rate at which the response approaches its plateau may increase linearly with r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The log distance from the fitted plateau curves downward rather than remaining linear in r_w.",
+          "regime": "Intermediate through high r_w, if h is positive"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b839b65cb628e57f8c8a3bff569ad650cbfe3245ab3568c0543c150a31e41113",
+  "started_at_utc": "2026-12-01T21:16:38.323144+00:00",
+  "ended_at_utc": "2026-12-01T21:17:13.138126+00:00"
+}

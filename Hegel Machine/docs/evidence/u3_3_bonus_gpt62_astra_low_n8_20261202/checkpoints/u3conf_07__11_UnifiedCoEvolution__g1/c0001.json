@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "cdfd16e08ec24a9994d5f8e2ed183434",
+  "run_id": "480f78beac3acc12",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_480f78beac3acc12_c0001_rl4ycpyo",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cdfd16e08ec24a9994d5f8e2ed183434",
+      "attempt_uuid": "f8a8a728b47f4c7daea6408f33d0796d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "request_sha256": "a77d282b685dbccc8887497a3ae5b0e220909df624cd74a9fd81a430f8bc438f",
+      "known_usage": {
+        "input_tokens": 14170,
+        "cached_input_tokens": 8448,
+        "output_tokens": 749,
+        "scope1_v2_cost_units": 9562.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9562.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5582eca9b1201ba06584c266d19b0a2efac2a63dd47fa10163783d66c5f70477",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 14170,
+  "uncached_prompt_tokens": 5722,
+  "cached_tokens": 8448,
+  "completion_tokens": 749,
+  "total_tokens": 14919,
+  "proxy_v1_u_025c_1o": 8583,
+  "proxy_v2_u_010c_4o": 9562,
+  "scope1_v2_cost_units": 9562.8,
+  "wall_ms": 22713.26,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The direct donor match narrowly misses tolerance (RMSE 0.071735 versus 0.07). The first two dom_2 points suggest a negative baseline on extrapolation to zero, and the response is nearly flat by n_p = 1.19, before c_01 reaches its peak. These observations motivate testing an output offset and then an input scale without changing either validated historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor transfers directly with n_p as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor predicts the batch within RMSE 0.07 without a new domain law.",
+          "regime": "Observed dom_2 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response follows c_01 with a domain-specific output scale and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near n_p = 1.42, the peak location of the unscaled concept.",
+          "regime": "Extension beyond the observed n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific input scale can move the peak while preserving the rise-and-decay shape of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns downward after n_p reaches approximately 1.42/s and tends back toward c0 rather than remaining at a plateau.",
+          "regime": "Large positive n_p"
+        },
+        {
+          "expected_behavior": "Changing n_q leaves the predicted response unchanged.",
+          "regime": "Fixed n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a77d282b685dbccc8887497a3ae5b0e220909df624cd74a9fd81a430f8bc438f",
+  "started_at_utc": "2026-12-01T21:16:47.159265+00:00",
+  "ended_at_utc": "2026-12-01T21:17:08.531728+00:00"
+}

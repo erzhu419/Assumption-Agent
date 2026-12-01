@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "de4047f5823544c8a7de83d5f6be3492",
+  "run_id": "390fb951ec305a98",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "2228f03984652702878442e6812095a75f6c8fbd55b1e46379b2b9a74acd6452",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_390fb951ec305a98_c0001_9crxn85i",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "de4047f5823544c8a7de83d5f6be3492",
+      "attempt_uuid": "f4d588d970644ab0970fe91ae2a7597e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "2228f03984652702878442e6812095a75f6c8fbd55b1e46379b2b9a74acd6452",
+      "request_sha256": "ee86ae07d4ec6a17c21b0e03deb417dcf8e9a83a2959abe4d82d73b8d5e2ec0f",
+      "known_usage": {
+        "input_tokens": 20344,
+        "cached_input_tokens": 8448,
+        "output_tokens": 900,
+        "scope1_v2_cost_units": 16340.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16340.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0c99322e01b86e678293f0e8e6fa78d376699d80db4316461acf88d76b3137a0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 20344,
+  "uncached_prompt_tokens": 11896,
+  "cached_tokens": 8448,
+  "completion_tokens": 900,
+  "total_tokens": 21244,
+  "proxy_v1_u_025c_1o": 14908,
+  "proxy_v2_u_010c_4o": 16340,
+  "scope1_v2_cost_units": 16340.8,
+  "wall_ms": 24902.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Increasing f_0 from 0.45 to 0.8 makes the response less negative as f_1 rises from 0.3 to 2.0, contrary to negative saturation in f_0 alone. The dom_4 law tests affine gain; reciprocal attenuation instead predicts diminishing changes with each increment of f_1. A negative baseline could explain why the response remains appreciable at the smallest driver value despite strong attenuation. Measurements near f_0=0 at several modifier levels would distinguish that baseline from a change in saturation rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2228f03984652702878442e6812095a75f6c8fbd55b1e46379b2b9a74acd6452",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_29"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 saturation law transfers with a reversed gain and a rescaled modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_1 produce equal changes in y.",
+          "regime": "Fixed positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2228f03984652702878442e6812095a75f6c8fbd55b1e46379b2b9a74acd6452",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*f_0)/(1+k*f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The modifier divides the negative saturation response rather than adding to its gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed nonnegative f_1.",
+          "regime": "f_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2228f03984652702878442e6812095a75f6c8fbd55b1e46379b2b9a74acd6452",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*c_01(s*f_0)/(1+k*f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          8.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Only the driver-dependent response is attenuated by f_1; a common baseline remains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Outputs converge to the same negative baseline regardless of f_1.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "Doubling 1+k*f_1 halves the displacement from baseline.",
+          "regime": "Fixed positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ee86ae07d4ec6a17c21b0e03deb417dcf8e9a83a2959abe4d82d73b8d5e2ec0f",
+  "started_at_utc": "2026-12-01T21:22:07.593426+00:00",
+  "ended_at_utc": "2026-12-01T21:22:31.137487+00:00"
+}

@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c58fb11e8e8046bf9a1529c2e12991e9",
+  "run_id": "1de23dfb8b520da3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "858a35163ce6756615b4500d1bacae479907bdb320993e9d4b2f7f6276bb5189",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1de23dfb8b520da3_c0001_q3sa3x_8",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c58fb11e8e8046bf9a1529c2e12991e9",
+      "attempt_uuid": "22eee7c23cef4f4d9b2f008ea58d65cd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "858a35163ce6756615b4500d1bacae479907bdb320993e9d4b2f7f6276bb5189",
+      "request_sha256": "09477cc487c99ce7cb9a11e07ca2c3b0c6ed133371ee03256e99fdcbb38a11e3",
+      "known_usage": {
+        "input_tokens": 20021,
+        "cached_input_tokens": 8448,
+        "output_tokens": 942,
+        "scope1_v2_cost_units": 16185.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16185.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5370eb6f445d1f1096bae5ce1ae03a156565fc2decf9c01c248182277feae0cc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 20021,
+  "uncached_prompt_tokens": 11573,
+  "cached_tokens": 8448,
+  "completion_tokens": 942,
+  "total_tokens": 20963,
+  "proxy_v1_u_025c_1o": 14627,
+  "proxy_v2_u_010c_4o": 16185,
+  "scope1_v2_cost_units": 16185.8,
+  "wall_ms": 27347.03,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Increasing f_0 from 0.45 to 0.8 makes the response less negative when f_1 rises from 0.3 to 2.0; the same reversal occurs between f_0=1.1 and 1.6. This suggests testing attenuation by f_1 rather than fitting a turnover in f_0 alone. A fixed-f_0 modifier sweep would distinguish the donor's affine modulation from divisive attenuation, while measurements at f_0=0 would identify the baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "858a35163ce6756615b4500d1bacae479907bdb320993e9d4b2f7f6276bb5189",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_27"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 amplitude-modulated saturation transfers with a negative response and an attenuating modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_0, equally spaced f_1 values give equally spaced responses.",
+          "regime": "Modifier sweep within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "858a35163ce6756615b4500d1bacae479907bdb320993e9d4b2f7f6276bb5189",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*f_0)/(1+k*f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "f_1 attenuates a negative saturating response by division rather than by an affine amplitude change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at every fixed nonnegative f_1.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in f_1.",
+          "regime": "Fixed positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "858a35163ce6756615b4500d1bacae479907bdb320993e9d4b2f7f6276bb5189",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*f_0)/(1+k*f_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Divisive attenuation acts on the saturating component but leaves a common baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different f_1 converge to c0 rather than necessarily to zero.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "At fixed positive f_0, doubling f_1 produces progressively smaller changes as f_1 becomes large, and the response tends to c0.",
+          "regime": "Large positive f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "09477cc487c99ce7cb9a11e07ca2c3b0c6ed133371ee03256e99fdcbb38a11e3",
+  "started_at_utc": "2026-12-01T21:36:15.541598+00:00",
+  "ended_at_utc": "2026-12-01T21:36:42.888642+00:00"
+}

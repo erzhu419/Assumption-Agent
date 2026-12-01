@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ce9273392674427c8c6a07beae45709d",
+  "run_id": "349528fbafc1d4d7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "98b734f7b628ed56d31dbecd775108299d5883b7444791fd0c5274e823c18088",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_349528fbafc1d4d7_c0005_5dy98yhl",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ce9273392674427c8c6a07beae45709d",
+      "attempt_uuid": "5723833896bd4323ab20bb2ef3ceee82",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "98b734f7b628ed56d31dbecd775108299d5883b7444791fd0c5274e823c18088",
+      "request_sha256": "381e34e35e8669d5c78fcfc2b27658e21bd05f9cfd4742f460fed6440ba62df2",
+      "known_usage": {
+        "input_tokens": 17648,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1173,
+        "scope1_v2_cost_units": 14736.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14736.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4879cc255c1eadd21bb79da99efbd9c102d5694cd531615dbe9888e3c95d663d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 17648,
+  "uncached_prompt_tokens": 9200,
+  "cached_tokens": 8448,
+  "completion_tokens": 1173,
+  "total_tokens": 18821,
+  "proxy_v1_u_025c_1o": 12485,
+  "proxy_v2_u_010c_4o": 14736,
+  "scope1_v2_cost_units": 14736.8,
+  "wall_ms": 30000.79,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0 the response rises from near zero, turns over, and declines across the extended driver range. At b_u = 0.02, two distinct b_v settings give nearly identical outputs. This favors reusing the activation-decay shape of c_01 without transferring the donors' varying amplitude input. The three earlier unresolved domains show rising, flattening responses consistent with the same shape. The joint test allows their scales and baselines to differ but preserves the ratio of activation to decay rates, leaving both validated donor laws unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "98b734f7b628ed56d31dbecd775108299d5883b7444791fd0c5274e823c18088",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(0, k1 * b_u) - c_01(0, 0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_0 follows the pulse in c_01 with its amplitude-modulating input fixed. Subtracting the concept's baseline makes the response vanish at zero driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing b_v at fixed b_u leaves the mean response unchanged.",
+          "regime": "Independent variation of b_v"
+        },
+        {
+          "expected_behavior": "The response approaches zero, rather than continuing the approximately linear decline of the current batch.",
+          "regime": "Large positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "fixed_modulator"
+    },
+    {
+      "base_theory_sha256": "98b734f7b628ed56d31dbecd775108299d5883b7444791fd0c5274e823c18088",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, k1 * c_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_1 uses the same fixed-modulator pulse with its own driver scale, amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The rising response reaches one maximum and then declines toward its zero-driver baseline.",
+          "regime": "Extension to larger c_1 at fixed c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "fixed_modulator"
+    },
+    {
+      "base_theory_sha256": "98b734f7b628ed56d31dbecd775108299d5883b7444791fd0c5274e823c18088",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, k1 * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening in dom_2 is the crest of the pulse driven by d_m, not a permanent plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines after the crest, with no systematic dependence on d_n at fixed d_m.",
+          "regime": "Extension beyond the observed d_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "fixed_modulator"
+    },
+    {
+      "base_theory_sha256": "98b734f7b628ed56d31dbecd775108299d5883b7444791fd0c5274e823c18088",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, k1 * f_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The nearly equal last two responses in dom_3 bracket a broad pulse crest driven by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls below the observed crest rather than staying flat.",
+          "regime": "f_1 well above the observed range at fixed f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "fixed_modulator"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "381e34e35e8669d5c78fcfc2b27658e21bd05f9cfd4742f460fed6440ba62df2",
+  "started_at_utc": "2026-12-01T21:20:07.441836+00:00",
+  "ended_at_utc": "2026-12-01T21:20:36.094429+00:00"
+}

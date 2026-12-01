@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "770a7ee4c8dc48859d21325331edd7c3",
+  "run_id": "e106e186a345e5a0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e106e186a345e5a0_c0001_z4ghrkih",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "770a7ee4c8dc48859d21325331edd7c3",
+      "attempt_uuid": "106c4aa71eb44625ba58296fed1b54ca",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7c2017a4b7bcffd8fca6493027353a7e5dc212a4a117309092282a7a04e2514f",
+      "known_usage": {
+        "input_tokens": 17082,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1232,
+        "scope1_v2_cost_units": 14406.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14406.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "714866d7f6ea2a748009be7fde7922a892f59407fe65c56b96ff36288f184d75",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 17082,
+  "uncached_prompt_tokens": 8634,
+  "cached_tokens": 8448,
+  "completion_tokens": 1232,
+  "total_tokens": 18314,
+  "proxy_v1_u_025c_1o": 11978,
+  "proxy_v2_u_010c_4o": 14406,
+  "scope1_v2_cost_units": 14406.8,
+  "wall_ms": 31213.91,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, increasing f_0 from 0.45 to 0.8 makes the response less negative as f_1 rises from 0.3 to 2.0. A driver-only monotone law misses that reversal. Historical domains motivate testing saturation, but no validated donor establishes how f_1 enters. Crossed measurements near zero and at large f_0 would distinguish a level shift from amplitude modulation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k*f_0))+B*f_1+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response decreases toward a plateau as f_0 rises, while f_1 shifts its level.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_1 produce equal response shifts at both levels of f_0.",
+          "regime": "Vary f_1 at two fixed values of f_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A+B*f_1)*(1-exp(-k*f_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature instead attenuates the amplitude of the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed f_1, and the initial slope depends on f_1.",
+          "regime": "Approach f_0=0 along several fixed f_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A+B*f_1)*(1-exp(-k*f_0))+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Amplitude modulation also permits a common nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to c0 as f_0 approaches zero; their separation grows toward a constant as f_0 increases.",
+          "regime": "Compare two fixed f_1 levels across the driver range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k*f_0))/(1+s*f_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ],
+        "s": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative is that f_1 divides the saturating signal rather than subtracting a fixed fraction per unit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal increases in f_1 have diminishing effects, with y approaching the baseline.",
+          "regime": "Sweep positive f_1 at fixed positive f_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7c2017a4b7bcffd8fca6493027353a7e5dc212a4a117309092282a7a04e2514f",
+  "started_at_utc": "2026-12-01T21:30:05.813787+00:00",
+  "ended_at_utc": "2026-12-01T21:30:35.664687+00:00"
+}

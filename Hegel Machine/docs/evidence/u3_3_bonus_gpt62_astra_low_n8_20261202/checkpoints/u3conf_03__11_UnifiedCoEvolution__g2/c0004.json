@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "9e920dcb3673432b99aceb03fd774152",
+  "run_id": "bc256a2c4205bc51",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "0004ed43f93c87d1d2e571db897a8a06e0e3d3f8b28f94d5529bba9ed4c91f37",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bc256a2c4205bc51_c0004_1xx6v500",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9e920dcb3673432b99aceb03fd774152",
+      "attempt_uuid": "148ceaec2648483dbe1f27020b6d2427",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_05",
+      "base_theory_sha256": "0004ed43f93c87d1d2e571db897a8a06e0e3d3f8b28f94d5529bba9ed4c91f37",
+      "request_sha256": "a1e057ad1f213688204f15c9685d83e6d948eab6a835ede05666863ac4453ae1",
+      "known_usage": {
+        "input_tokens": 17774,
+        "cached_input_tokens": 8448,
+        "output_tokens": 834,
+        "scope1_v2_cost_units": 13506.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13506.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "407b890ca13f5640600a4e68520be81c7ee35a4ce4779fd4176104062a00ce4a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c491545d95b594cf97d02945cb73d587d26077829f04ce389203dad79edbf8bb",
+  "mode": "live",
+  "prompt_tokens": 17774,
+  "uncached_prompt_tokens": 9326,
+  "cached_tokens": 8448,
+  "completion_tokens": 834,
+  "total_tokens": 18608,
+  "proxy_v1_u_025c_1o": 12272,
+  "proxy_v2_u_010c_4o": 13506,
+  "scope1_v2_cost_units": 13506.8,
+  "wall_ms": 24742.61,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 query gives a useful transfer check: the response is only 0.66 at s_1 near 0.02 despite elevated s_2, but exceeds 11 when both inputs are large. This favors testing the dom_4 amplitude modifier before changing c_01 itself. The near-zero point is not at zero, so it tests but does not by itself establish a nonzero baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0004ed43f93c87d1d2e571db897a8a06e0e3d3f8b28f94d5529bba9ed4c91f37",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_57"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers to dom_5 with s_1 as the driver and s_2 as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing s_2 changes the peak height but not the s_1 value at the peak.",
+          "regime": "Sweep s_1 at two fixed positive s_2 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0004ed43f93c87d1d2e571db897a8a06e0e3d3f8b28f94d5529bba9ed4c91f37",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*s_2)*c_01(k1*s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared response shape has a dom_5 input scale and an amplitude affine in s_2, with zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed s_2.",
+          "regime": "s_1 approaches zero from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0004ed43f93c87d1d2e571db897a8a06e0e3d3f8b28f94d5529bba9ed4c91f37",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*s_2)*c_01(k1*s_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 retains the modulated response shape but has a fitted baseline common to all s_2 values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves converge to c0; their differences vanish even if c0 is nonzero.",
+          "regime": "Compare several s_2 values as s_1 approaches zero."
+        },
+        {
+          "expected_behavior": "Equal increments of s_2 produce equal response increments, independent of s_0.",
+          "regime": "Hold s_1 fixed near 2 and vary s_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a1e057ad1f213688204f15c9685d83e6d948eab6a835ede05666863ac4453ae1",
+  "started_at_utc": "2026-12-01T21:11:57.047930+00:00",
+  "ended_at_utc": "2026-12-01T21:12:21.790553+00:00"
+}

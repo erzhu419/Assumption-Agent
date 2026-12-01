@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "80240b253e634149aed4eafe89b6ff0b",
+  "run_id": "6431e7d19100030c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4dba361b9f275281ea08adf943006a911293d1fc0645b3a837460ba2f395cfb8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6431e7d19100030c_c0004_5h9g0gpi",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "80240b253e634149aed4eafe89b6ff0b",
+      "attempt_uuid": "344c27fa264747d0a8a3b083fda21a26",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "4dba361b9f275281ea08adf943006a911293d1fc0645b3a837460ba2f395cfb8",
+      "request_sha256": "d27c97b294b6c6cb2348e8f80b1f9adb7e31c692049f2fdc5574e331568d647d",
+      "known_usage": {
+        "input_tokens": 12572,
+        "cached_input_tokens": 8448,
+        "output_tokens": 564,
+        "scope1_v2_cost_units": 7224.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7224.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c174ce3d5a56db479c0df8cc35531289e1bfe5194f45a17f508743414e34fce3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__00_Frozen__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12572,
+  "uncached_prompt_tokens": 4124,
+  "cached_tokens": 8448,
+  "completion_tokens": 564,
+  "total_tokens": 13136,
+  "proxy_v1_u_025c_1o": 6800,
+  "proxy_v2_u_010c_4o": 7224,
+  "scope1_v2_cost_units": 7224.8,
+  "wall_ms": 16885.12,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show diminishing response increments, but dom_1 decreases with r_w while r_u fluctuates. The near-zero query gives a response of \u22120.461 at r_w = 0.0213; the two queries above 1.8 give responses near \u22124.8. These endpoints test whether the donor shape transfers directly or needs an independent baseline and plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4dba361b9f275281ea08adf943006a911293d1fc0645b3a837460ba2f395cfb8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the saturation law in dom_0 transfers to dom_1 with r_w as the driver and a reversed output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases by progressively smaller amounts.",
+          "regime": "Equal positive increments in r_w at fixed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4dba361b9f275281ea08adf943006a911293d1fc0645b3a837460ba2f395cfb8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A*exp(-k1*r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response relaxes exponentially from a nonzero baseline toward a lower plateau as r_w increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 + A rather than being forced to zero.",
+          "regime": "r_w approaching zero from above"
+        },
+        {
+          "expected_behavior": "Each equal increment in r_w removes the same fraction of the remaining gap to c0, independently of r_u.",
+          "regime": "Positive r_w, including the extended query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d27c97b294b6c6cb2348e8f80b1f9adb7e31c692049f2fdc5574e331568d647d",
+  "started_at_utc": "2026-12-01T21:24:33.471634+00:00",
+  "ended_at_utc": "2026-12-01T21:24:50.356773+00:00"
+}

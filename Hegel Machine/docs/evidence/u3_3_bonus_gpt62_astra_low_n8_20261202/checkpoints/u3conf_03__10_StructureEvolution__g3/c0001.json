@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7adcfb9fdb114ef78597d97ebaebf5eb",
+  "run_id": "e479d37e9e2c654e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e479d37e9e2c654e_c0001_q2mojuk1",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7adcfb9fdb114ef78597d97ebaebf5eb",
+      "attempt_uuid": "03f856e91432492ab67578d23d00ce18",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+      "request_sha256": "bb91432df5d068824caa366e6b09cfb65c19172d79540065e436b69a6cfcfae7",
+      "known_usage": {
+        "input_tokens": 19068,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1509,
+        "scope1_v2_cost_units": 17500.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17500.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "57193bfc8c7d3fce2d0f1aab6f19160532b3d86af3fbeb62e67a1d79a15a69fd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 19068,
+  "uncached_prompt_tokens": 10620,
+  "cached_tokens": 8448,
+  "completion_tokens": 1509,
+  "total_tokens": 20577,
+  "proxy_v1_u_025c_1o": 14241,
+  "proxy_v2_u_010c_4o": 17500,
+  "scope1_v2_cost_units": 17500.8,
+  "wall_ms": 41517.45,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In both historical query batches, outputs differ substantially at nearly equal pulse inputs but different second inputs. A gain proportional to the established pulse explains why those differences can be large near the peak yet small near the origin. The six dom_6 rows suggest a positive n_q effect superimposed on a trough in n_p; they do not establish that the n_q effect vanishes at the origin. The joint hypothesis leaves the four validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second driver changes the gain of the established pulse response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The second-driver slope vanishes at zero pulse input and follows the pulse shape thereafter.",
+          "regime": "Sweep the first input while perturbing the second."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_gain"
+    },
+    {
+      "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*c_gain(s*r_u,k*r_w)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w modulates the amplitude of the r_u pulse about a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of r_w give equal output increments at fixed r_u.",
+          "regime": "Vary r_w at fixed positive r_u."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_gain"
+    },
+    {
+      "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*c_gain(s*s_1,k*s_2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same gain law uses s_1 as pulse input and s_2 as modulator, without s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing s_0 alone leaves the response unchanged.",
+          "regime": "Hold s_1 and s_2 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_gain"
+    },
+    {
+      "base_theory_sha256": "0494c251f67b961e187ce0ba7c6b0e77fce254c05ce84aff9fc572a80a771ce2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_gain(s*n_p,k*n_q)+B*n_q+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          5.0
+        ],
+        "k": [
+          -5.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6 the pulse can be inverted, with an affine dependence of both its gain and its baseline on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q the response approaches the same n_q-dependent baseline at zero and at large n_p.",
+          "regime": "Sweep n_p beyond the sampled interval."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bb91432df5d068824caa366e6b09cfb65c19172d79540065e436b69a6cfcfae7",
+  "started_at_utc": "2026-12-01T21:30:01.764748+00:00",
+  "ended_at_utc": "2026-12-01T21:30:41.919193+00:00"
+}

@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7cdbfa806d4742188e3c2bf717c0ec8b",
+  "run_id": "6d16e79fd7905abd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6d16e79fd7905abd_c0002_q1x0kgik",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7cdbfa806d4742188e3c2bf717c0ec8b",
+      "attempt_uuid": "d1d59301997e469d84fc851960b2e9e4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9493158483017f3f7ec3b2b43fa2819a22ea721418b9b7992f1e4f40ef962c13",
+      "known_usage": {
+        "input_tokens": 11207,
+        "cached_input_tokens": 8448,
+        "output_tokens": 885,
+        "scope1_v2_cost_units": 7143.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7143.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cf2fd5eed5dbcaf0b4e60f7d1496bdf9d2aa56cb96e361c0b98dd60f1ffed174",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ddc8b8bc310400523ece1a546c3354968e41459d079423acc9ec5475f880178",
+  "mode": "live",
+  "prompt_tokens": 11207,
+  "uncached_prompt_tokens": 2759,
+  "cached_tokens": 8448,
+  "completion_tokens": 885,
+  "total_tokens": 12092,
+  "proxy_v1_u_025c_1o": 5756,
+  "proxy_v2_u_010c_4o": 7143,
+  "scope1_v2_cost_units": 7143.8,
+  "wall_ms": 24382.64,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises from 0.24 to 1.93 as b_u increases from 0.05 to 1.20, but falls from 1.70 to 1.67 over the intervention range of 2.24 to 2.32. A monotone plateau misses that reversal. The near-origin trend supports testing zero-offset laws first, and the intervention responses remain ordered by b_u despite the nonmonotone changes in b_v.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*b_u))-B*b_u",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain opposed by a linear loss produces a broad maximum in the response to b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, the slope decreases smoothly through zero and is negative by b_u = 2.24.",
+          "regime": "Between the current batch and the intervention rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*b_u))*exp(-k2*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain multiplied by gradual attenuation can explain both batches without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains positive and eventually approaches zero rather than continuing to decline linearly.",
+          "regime": "Large positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*b_u/(1+k1*b_u+k2*b_u**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic suppression in the denominator is an alternative explanation for the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at b_u = 1/sqrt(k2), then falls with an inverse-b_u tail.",
+          "regime": "Across and beyond the response maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9493158483017f3f7ec3b2b43fa2819a22ea721418b9b7992f1e4f40ef962c13",
+  "started_at_utc": "2026-12-01T21:33:28.018131+00:00",
+  "ended_at_utc": "2026-12-01T21:33:51.039739+00:00"
+}

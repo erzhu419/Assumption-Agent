@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a83084aabb3e46afa32e1375d5d650c5",
+  "run_id": "93c536a2ed466f8b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "ab3aa2e00b5668e3c06003b307e4026bcc736d2e404a0e10da51bccfa21449d4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_93c536a2ed466f8b_c0003_c7qezvdw",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a83084aabb3e46afa32e1375d5d650c5",
+      "attempt_uuid": "7464ff1429d04186a33e2db33823c4d5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_05",
+      "base_theory_sha256": "ab3aa2e00b5668e3c06003b307e4026bcc736d2e404a0e10da51bccfa21449d4",
+      "request_sha256": "3bb4719e72fb964f1a44a75364cbbf4ffd3000eba2e2d0c94ca011dcfe42bb76",
+      "known_usage": {
+        "input_tokens": 17412,
+        "cached_input_tokens": 8448,
+        "output_tokens": 976,
+        "scope1_v2_cost_units": 13712.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13712.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c52d60194f0dfc6691c845ee1d89578df12cbde8612cdd661aea947455f906e9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c491545d95b594cf97d02945cb73d587d26077829f04ce389203dad79edbf8bb",
+  "mode": "live",
+  "prompt_tokens": 17412,
+  "uncached_prompt_tokens": 8964,
+  "cached_tokens": 8448,
+  "completion_tokens": 976,
+  "total_tokens": 18388,
+  "proxy_v1_u_025c_1o": 12052,
+  "proxy_v2_u_010c_4o": 13712,
+  "scope1_v2_cost_units": 13712.8,
+  "wall_ms": 27558.63,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As s_1 rises from 0.35 to 0.62 and from 0.88 to 1.05, y falls both times as s_2 falls. This favors testing dom_4\u2019s amplitude modulation over a driver-only transfer. With only six rows and none at zero driver, test direct reuse before fitting a separate baseline and driver scale; no revision to c_01 is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ab3aa2e00b5668e3c06003b307e4026bcc736d2e404a0e10da51bccfa21449d4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_60"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers to dom_5 with s_1 as the driver and s_2 as the amplitude modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in s_2 produce equal increments in y, independent of s_0.",
+          "regime": "Fixed positive s_1, varying s_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ab3aa2e00b5668e3c06003b307e4026bcc736d2e404a0e10da51bccfa21449d4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * s_2) * c_01(s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The amplitude is affine in s_2, with the reference driver scale and no baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses converge to zero regardless of s_2.",
+          "regime": "s_1 approaching zero at fixed s_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ab3aa2e00b5668e3c06003b307e4026bcc736d2e404a0e10da51bccfa21449d4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * s_2) * c_01(s_1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common baseline accounts for a nonzero response at zero driver without changing the reference driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response curves for different s_2 converge to c0.",
+          "regime": "s_1 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ab3aa2e00b5668e3c06003b307e4026bcc736d2e404a0e10da51bccfa21449d4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * s_2) * c_01(k1 * s_1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 functional form transfers with a dom_5-specific driver scale, amplitude coefficients and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing s_2 changes the peak height but not its location in s_1.",
+          "regime": "Sweep s_1 through the peak at several fixed s_2 values with positive amplitude"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3bb4719e72fb964f1a44a75364cbbf4ffd3000eba2e2d0c94ca011dcfe42bb76",
+  "started_at_utc": "2026-12-01T21:29:08.420404+00:00",
+  "ended_at_utc": "2026-12-01T21:29:34.623997+00:00"
+}

@@ -1,0 +1,210 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0ae762fa963e4548879e4b792cf6c1a8",
+  "run_id": "9d6f1c807aab73b5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9d6f1c807aab73b5_c0001_0rc9d5xs",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0ae762fa963e4548879e4b792cf6c1a8",
+      "attempt_uuid": "4930630eb1284d03b4945763564d59f5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "request_sha256": "a7a02d59d70839a62b53c9e911044071643ca75a65e567ab3bfde3b6651b76b4",
+      "known_usage": {
+        "input_tokens": 18924,
+        "cached_input_tokens": 8448,
+        "output_tokens": 979,
+        "scope1_v2_cost_units": 15236.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15236.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "37a33a17082f1bd2b0ffead951b920d9585ccd53432972c3197aa65e14116923",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18924,
+  "uncached_prompt_tokens": 10476,
+  "cached_tokens": 8448,
+  "completion_tokens": 979,
+  "total_tokens": 19903,
+  "proxy_v1_u_025c_1o": 13567,
+  "proxy_v2_u_010c_4o": 15236,
+  "scope1_v2_cost_units": 15236.8,
+  "wall_ms": 25828.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "From p_0 = 0.45 to 0.8 and again from 1.1 to 1.6, the response becomes less negative as p_1 rises, reversing the overall decline. This argues against direct transfer of a one-input donor. The six rows do not distinguish an additive p_1 effect from attenuation of a transient; a p_1 sweep near p_0 = 0 would separate them without changing the validated donor law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * exp(-k1 * p_0) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating decrease with p_0 and an additive increase with p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of p_1 produce equal response increments, independent of p_0.",
+          "regime": "Vary p_1 at two fixed values of p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * p_0) / (1 + k2 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input attenuates a sign-reversed transient response to the first input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed p_1.",
+          "regime": "p_0 approaches zero."
+        },
+        {
+          "expected_behavior": "The trough occurs at the same p_0 for each p_1.",
+          "regime": "Sweep p_0 at several fixed p_1 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1ca3b96d61e59d327b0804795479d2cf494be1f644fdfdb23d557d55e9bf7dd3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * p_0) / (1 + k2 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A nonzero baseline persists when the attenuated transient vanishes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to a common baseline as p_1 grows.",
+          "regime": "Increase p_1 at several fixed positive p_0 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a7a02d59d70839a62b53c9e911044071643ca75a65e567ab3bfde3b6651b76b4",
+  "started_at_utc": "2026-12-01T21:19:30.011252+00:00",
+  "ended_at_utc": "2026-12-01T21:19:54.470111+00:00"
+}

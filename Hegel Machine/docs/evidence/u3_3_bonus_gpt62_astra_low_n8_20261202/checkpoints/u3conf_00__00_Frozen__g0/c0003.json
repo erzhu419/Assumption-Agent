@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ffeb2d5cc0ae4796b060a56c286418cd",
+  "run_id": "4290a98b43a44c35",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "72b8a7a8e2d6f728169481d2b558e42c78f2ddba381c2b95928cf9683557ecb9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4290a98b43a44c35_c0003_81y68kly",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ffeb2d5cc0ae4796b060a56c286418cd",
+      "attempt_uuid": "a86a8f4882414798bda0eefc6f18e792",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "72b8a7a8e2d6f728169481d2b558e42c78f2ddba381c2b95928cf9683557ecb9",
+      "request_sha256": "311b90db4224cf44f8265f623dc97a71451eeb4c18cd67ee5fb6292d0536715a",
+      "known_usage": {
+        "input_tokens": 12250,
+        "cached_input_tokens": 0,
+        "output_tokens": 827,
+        "scope1_v2_cost_units": 15558.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15558.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bccb7fe21c345e1adf94cb300effddd0467eef225f842ea78cca416d50aeab86",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12250,
+  "uncached_prompt_tokens": 12250,
+  "cached_tokens": 0,
+  "completion_tokens": 827,
+  "total_tokens": 13077,
+  "proxy_v1_u_025c_1o": 13077,
+  "proxy_v2_u_010c_4o": 15558,
+  "scope1_v2_cost_units": 15558.0,
+  "wall_ms": 23696.99,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, y rises monotonically with p_1 despite fluctuations in p_0. The slope falls from about 6 near p_1 = 0.1 to about 1 near p_1 = 1, making the dom_0 exponential form a plausible donor. Direct transfer is not assured: dom_1 already exceeds the donor's fitted plateau. The separate fits test whether changing the amplitude and rate suffices or whether the low-p_1 data also require a baseline offset, without revising the verified dom_0 fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "72b8a7a8e2d6f728169481d2b558e42c78f2ddba381c2b95928cf9683557ecb9",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing saturation law transfers to dom_1 with p_1 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise with diminishing slope toward a finite plateau.",
+          "regime": "p_1 above its observed range, with p_0 fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "72b8a7a8e2d6f728169481d2b558e42c78f2ddba381c2b95928cf9683557ecb9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential saturation curve through the origin may suffice if dom_1 has its own amplitude and rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, independently of p_0.",
+          "regime": "p_1 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "72b8a7a8e2d6f728169481d2b558e42c78f2ddba381c2b95928cf9683557ecb9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response follows exponential saturation in p_1 with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of p_1 produce successively smaller response increments in a constant ratio.",
+          "regime": "Evenly spaced p_1 values at fixed p_0"
+        },
+        {
+          "expected_behavior": "The response approaches c0, predicted to be negative by extrapolation from the lowest observations.",
+          "regime": "p_1 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "311b90db4224cf44f8265f623dc97a71451eeb4c18cd67ee5fb6292d0536715a",
+  "started_at_utc": "2026-12-01T21:09:29.385101+00:00",
+  "ended_at_utc": "2026-12-01T21:09:53.082111+00:00"
+}

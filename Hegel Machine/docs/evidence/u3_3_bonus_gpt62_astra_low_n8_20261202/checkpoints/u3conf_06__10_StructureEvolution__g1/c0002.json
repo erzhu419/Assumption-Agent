@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ba1676e8725345de97eb8781bcfb8cec",
+  "run_id": "f9d5d7ae3106fa85",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "396798195231018f2810a55f7f10b8f86feb647858da248f06f1c0e0b3c2954b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f9d5d7ae3106fa85_c0002_8ll4yylj",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ba1676e8725345de97eb8781bcfb8cec",
+      "attempt_uuid": "10522f552c44434baa7d8928068713d6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "396798195231018f2810a55f7f10b8f86feb647858da248f06f1c0e0b3c2954b",
+      "request_sha256": "19451fe844f3ea42d98a689afe0bd5946d1ec6ce46a5c5749a81b4f933ffcbfb",
+      "known_usage": {
+        "input_tokens": 14465,
+        "cached_input_tokens": 8448,
+        "output_tokens": 859,
+        "scope1_v2_cost_units": 10297.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10297.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fd0409cbd32899a2a91d4bbf28080ed433aa56233a1d2a1153f3aa1863bce5bc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 14465,
+  "uncached_prompt_tokens": 6017,
+  "cached_tokens": 8448,
+  "completion_tokens": 859,
+  "total_tokens": 15324,
+  "proxy_v1_u_025c_1o": 8988,
+  "proxy_v2_u_010c_4o": 10297,
+  "scope1_v2_cost_units": 10297.8,
+  "wall_ms": 23806.41,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At m_0 near 0.069, two responses differ by less than 0.004 despite a change of about 0.66 in m_1. The rise with m_0 then flattens, favoring transfer of c_01. The query points at m_0 = 0.020 and 0.033 imply a positive intercept under local linear extrapolation, making a domain-specific baseline important to test. Neither calibration candidate changes the validated historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "396798195231018f2810a55f7f10b8f86feb647858da248f06f1c0e0b3c2954b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct transfer from dom_0: its positive saturating response has the same qualitative shape as the response to m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce the low-driver responses as well as the flattening at larger m_0, within each batch's tolerance.",
+          "regime": "Both dom_2 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "396798195231018f2810a55f7f10b8f86feb647858da248f06f1c0e0b3c2954b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the established saturation shape, allowing dom_2 its own baseline and response amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of m_1.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The half-rise occurs at the same numerical driver value as in dom_0 when measured relative to each domain's baseline and plateau.",
+          "regime": "Intermediate m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "396798195231018f2810a55f7f10b8f86feb647858da248f06f1c0e0b3c2954b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a domain-specific driver scale if output calibration alone cannot match both the initial rise and the later flattening.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_0 the response does not vary systematically with m_1; as m_0 tends to zero it approaches the fitted baseline.",
+          "regime": "Low m_0"
+        },
+        {
+          "expected_behavior": "After subtracting the baseline and rescaling the two axes, the response follows c_01 without a change of exponent.",
+          "regime": "Across the rise toward saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "19451fe844f3ea42d98a689afe0bd5946d1ec6ce46a5c5749a81b4f933ffcbfb",
+  "started_at_utc": "2026-12-01T21:37:28.500691+00:00",
+  "ended_at_utc": "2026-12-01T21:37:50.924350+00:00"
+}

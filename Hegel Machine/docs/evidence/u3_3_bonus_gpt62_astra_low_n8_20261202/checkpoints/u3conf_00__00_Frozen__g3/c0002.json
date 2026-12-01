@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f8d06b35d36c4eef9d9860b78288e38f",
+  "run_id": "492e1956a8a89b4d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_492e1956a8a89b4d_c0002_70glfkja",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f8d06b35d36c4eef9d9860b78288e38f",
+      "attempt_uuid": "6b2702d9e81f4ab1990b09531007815c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "deb240103c073607b0e33c68858c3eef15745ae72cee14990c652c63540964c9",
+      "known_usage": {
+        "input_tokens": 17942,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1076,
+        "scope1_v2_cost_units": 14642.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14642.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d8aeaa614851447a06ad2256a93c086bdc9ca460ddce7dbe59c7d204a25f6f0f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_00__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 17942,
+  "uncached_prompt_tokens": 9494,
+  "cached_tokens": 8448,
+  "completion_tokens": 1076,
+  "total_tokens": 19018,
+  "proxy_v1_u_025c_1o": 12682,
+  "proxy_v2_u_010c_4o": 14642,
+  "scope1_v2_cost_units": 14642.8,
+  "wall_ms": 28006.35,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The near-zero h_0 probe gives a near-zero response, favoring a law without an offset. At h_0 above 3.6, the response differs almost fourfold between low and high h_1, suggesting that a plateau in h_0 alone is insufficient. The first two candidates distinguish attenuation laws by an h_1 sweep. The third tests whether the weak post-peak decline visible in dom_0 transfers to dom_6, without assuming the domains share coefficients.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*h_0))/(1+k2*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates in h_0, with h_1 reducing its amplitude by reciprocal attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly at fixed h_1.",
+          "regime": "h_0 near zero"
+        },
+        {
+          "expected_behavior": "At fixed positive h_0, the reciprocal response is affine in h_1.",
+          "regime": "h_1 sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*h_0))*exp(-k2*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rather than reciprocal attenuation may explain the contrast between the two high-h_0 probes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in h_1 reduce the response by the same fraction.",
+          "regime": "fixed positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A*(1-exp(-k1*h_0))+B*h_0)/(1+k2*h_1)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A gradual decline after saturation, as seen in dom_0, may also occur beneath the h_1 modulation in dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If B fits negative, increasing h_0 eventually lowers the response; the turnover location does not depend on h_1.",
+          "regime": "extended h_0 sweep at fixed h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "deb240103c073607b0e33c68858c3eef15745ae72cee14990c652c63540964c9",
+  "started_at_utc": "2026-12-01T21:13:09.738816+00:00",
+  "ended_at_utc": "2026-12-01T21:13:36.387260+00:00"
+}

@@ -1,0 +1,187 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "1888ec8629e54d78b71aca96ec4d71b2",
+  "run_id": "8a33e7161f55ed07",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "2279ca35967223fa0fbb6d99761843567130402961a72d2d58ccb34613fc7ce5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8a33e7161f55ed07_c0005_kp6664df",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1888ec8629e54d78b71aca96ec4d71b2",
+      "attempt_uuid": "d58b9af1714043059e46b6f4a0780f1f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "2279ca35967223fa0fbb6d99761843567130402961a72d2d58ccb34613fc7ce5",
+      "request_sha256": "c34f59471bd7654b60b3421b37588a57c4810e51cbaa1d1a16e217862056311c",
+      "known_usage": {
+        "input_tokens": 18104,
+        "cached_input_tokens": 8448,
+        "output_tokens": 963,
+        "scope1_v2_cost_units": 14352.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14352.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9d6c8df3e65062e0a416f749192dc71aa7eb8a472c634f581531ceb72571942a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 18104,
+  "uncached_prompt_tokens": 9656,
+  "cached_tokens": 8448,
+  "completion_tokens": 963,
+  "total_tokens": 19067,
+  "proxy_v1_u_025c_1o": 12731,
+  "proxy_v2_u_010c_4o": 14352,
+  "scope1_v2_cost_units": 14352.8,
+  "wall_ms": 24924.33,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 observations rise from about 0.07 at r_u = 0.02, whereas the extended batch falls from 1.44 to 0.57. A single peaked response can explain both regimes. At r_u = 0.02, changing r_w from 1.09 to 1.67 changes y by only 0.0014, favoring a fixed modulation input rather than binding r_w directly to the donor's amplitude role. The centered c_01 call tests whether rescaling the driver suffices; the independent-rate alternative tests whether the donor's rate ratio also transfers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2279ca35967223fa0fbb6d99761843567130402961a72d2d58ccb34613fc7ce5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_7"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 donor can transfer its rise-and-decay response to dom_0 without introducing appreciable sensitivity to r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Predictions remain near 0.07 at both queried r_w values.",
+          "regime": "r_u = 0.02"
+        },
+        {
+          "expected_behavior": "The transferred response decreases throughout this interval despite variation in r_w.",
+          "regime": "r_u from 2.69 to 5.88"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2279ca35967223fa0fbb6d99761843567130402961a72d2d58ccb34613fc7ce5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(0, k1 * r_u) - c_01(0, 0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_0 uses the unmodulated response of c_01, measured relative to its baseline, with domain-specific driver and amplitude scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with a finite positive slope independent of r_w.",
+          "regime": "r_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "After one maximum the response decays toward zero, with the peak location and tail slope linked by the rates in c_01.",
+          "regime": "Increasing positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2279ca35967223fa0fbb6d99761843567130402961a72d2d58ccb34613fc7ce5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_0 has the donor's rise-and-decay form but independently fitted rise and decay rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing r_w leaves the response unchanged at fixed r_u.",
+          "regime": "Across the observed r_u range"
+        },
+        {
+          "expected_behavior": "The log-response slope approaches the negative decay rate.",
+          "regime": "r_u well beyond the maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c34f59471bd7654b60b3421b37588a57c4810e51cbaa1d1a16e217862056311c",
+  "started_at_utc": "2026-12-01T21:26:12.475957+00:00",
+  "ended_at_utc": "2026-12-01T21:26:36.054243+00:00"
+}

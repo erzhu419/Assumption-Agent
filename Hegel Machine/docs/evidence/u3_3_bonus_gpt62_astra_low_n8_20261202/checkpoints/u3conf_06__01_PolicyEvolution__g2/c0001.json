@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a8e97dad8158483eb22700daef4f05f5",
+  "run_id": "17b1e79fac3becae",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_17b1e79fac3becae_c0001_tv1kzezo",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a8e97dad8158483eb22700daef4f05f5",
+      "attempt_uuid": "4115a6178c064671a252783c0d3af948",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0d22dc79c40f0a42d9adb034332aa9e95ff2056bce1b5c10054753bb523cb7c8",
+      "known_usage": {
+        "input_tokens": 15198,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1118,
+        "scope1_v2_cost_units": 12066.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12066.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a80e4ca36b8d9bdeb4c2664857e0ca6866f2428f404b15bf6e170731daf1c6f9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 15198,
+  "uncached_prompt_tokens": 6750,
+  "cached_tokens": 8448,
+  "completion_tokens": 1118,
+  "total_tokens": 16316,
+  "proxy_v1_u_025c_1o": 9980,
+  "proxy_v2_u_010c_4o": 12066,
+  "scope1_v2_cost_units": 12066.8,
+  "wall_ms": 32298.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near k_b=0, the response rises from 1.43 at k_a=0.28 to 1.84 at 0.39 and 3.04 at 0.82, suggesting a declining slope. In contrast, the sensitivity to k_b grows: nearby rows around k_a=0.29 give a response difference of 1.89 across a k_b difference of 1.64, while those around k_a=0.81 give a difference of 3.07 across 1.37. An amplitude-modulated saturation tests both patterns with one rate. Earlier domains also show flattening, but have no active donor node, and their previews do not establish the same second-feature modulation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*k_b)*(1-exp(-r*k_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "r"
+      ],
+      "parameter_constraints": {
+        "r": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "k_b changes the amplitude of a saturating response to k_a. The response vanishes at zero k_a for every k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling k_a approximately doubles the response.",
+          "regime": "Small positive k_a at fixed k_b"
+        },
+        {
+          "expected_behavior": "At fixed k_a, equal increments in k_b produce equal response increments; their size approaches a constant as k_a increases.",
+          "regime": "Factorial sweep of k_a and k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*k_b)*(1-exp(-r*k_a))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "r"
+      ],
+      "parameter_constraints": {
+        "r": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude modulation may sit above a common nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to c0 independently of k_b.",
+          "regime": "k_a approaching zero"
+        },
+        {
+          "expected_behavior": "After subtracting c0, all k_b levels reach half their respective plateau at the same k_a.",
+          "regime": "Matched k_a sweeps"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-r*k_a))+B*k_b*(1-exp(-s*k_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "r",
+        "s"
+      ],
+      "parameter_constraints": {
+        "r": [
+          0.05,
+          10.0
+        ],
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline response and the sensitivity to k_b may saturate at different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A+B*k_b; the contrast between two k_b levels approaches its limit with rate s, measurable independently of the baseline rate r.",
+          "regime": "Increasing k_a with matched k_b contrasts"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0d22dc79c40f0a42d9adb034332aa9e95ff2056bce1b5c10054753bb523cb7c8",
+  "started_at_utc": "2026-12-01T21:16:42.115038+00:00",
+  "ended_at_utc": "2026-12-01T21:17:13.072631+00:00"
+}

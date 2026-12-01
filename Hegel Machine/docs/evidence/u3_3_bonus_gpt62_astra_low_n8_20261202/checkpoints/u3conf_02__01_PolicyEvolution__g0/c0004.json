@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "29425644c25d4caa9d93c6c87787817f",
+  "run_id": "67c7aefaebe7823b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ea8768061fbf927e196eba3751e25774acda1204a49f405c3fe57b927360d45f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_67c7aefaebe7823b_c0004_spr14ug6",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "low",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "29425644c25d4caa9d93c6c87787817f",
+      "attempt_uuid": "92c677583b8e4cee9b9812cc4040c59a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "ea8768061fbf927e196eba3751e25774acda1204a49f405c3fe57b927360d45f",
+      "request_sha256": "fe78af54eb11262a11cc5139dbaf243f47228c7d8b2b75ae83c486258ec32024",
+      "known_usage": {
+        "input_tokens": 12663,
+        "cached_input_tokens": 0,
+        "output_tokens": 547,
+        "scope1_v2_cost_units": 14851.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14851.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cfe20e775e03404662fc5c8aee6425aabd679cfccb6cd830395e44b3a193bdc0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_astra_low_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12663,
+  "uncached_prompt_tokens": 12663,
+  "cached_tokens": 0,
+  "completion_tokens": 547,
+  "total_tokens": 13210,
+  "proxy_v1_u_025c_1o": 13210,
+  "proxy_v2_u_010c_4o": 14851,
+  "scope1_v2_cost_units": 14851.0,
+  "wall_ms": 16729.51,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show diminishing response magnitude per unit increase in their respective drivers, which motivates testing transfer. The dom_1 baseline is the key distinction: extrapolating from the query at r_w = 0.0213 and the observations near 0.1 gives an intercept near \u22120.3, not zero. An offset exponential tests that difference without changing the verified dom_0 fit or adding dependence on r_u.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ea8768061fbf927e196eba3751e25774acda1204a49f405c3fe57b927360d45f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to dom_1 with r_w as the driver and a reversed response direction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative, but the change per unit increase in r_w diminishes.",
+          "regime": "Increasing r_w from 1 to 2 at fixed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ea8768061fbf927e196eba3751e25774acda1204a49f405c3fe57b927360d45f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*(1-exp(-k1*r_w))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response approaches a negative plateau exponentially from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than zero and does not vary with r_u.",
+          "regime": "r_w approaching zero"
+        },
+        {
+          "expected_behavior": "Each increment reduces the remaining distance to the plateau by the same fraction.",
+          "regime": "Equal positive increments of r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fe78af54eb11262a11cc5139dbaf243f47228c7d8b2b75ae83c486258ec32024",
+  "started_at_utc": "2026-12-01T21:10:13.508997+00:00",
+  "ended_at_utc": "2026-12-01T21:10:28.874711+00:00"
+}
