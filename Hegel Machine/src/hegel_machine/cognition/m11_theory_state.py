@@ -49,6 +49,7 @@ from .m11_contracts import (
     WorldObservation,
     _data_description_bits,
     _expression_description_bits,
+    _fast_copy_plain,
     _numeric_description_bits,
     canonical_json_hash,
     classify_concept_mint_provenance,
@@ -148,6 +149,19 @@ class NonfiniteEvaluationError(ValueError):
 
 
 def _require_finite(result: Any, source: str) -> Any:
+    t = type(result)
+    if t is float or t is int:
+        if not math.isfinite(result):
+            raise NonfiniteEvaluationError(f"Non-finite value in {source}")
+        return result
+    if isinstance(result, np.ndarray):
+        if not np.isfinite(result).all():
+            raise NonfiniteEvaluationError(f"Non-finite value in {source}")
+        return result
+    if isinstance(result, (np.floating, np.integer)):
+        if not math.isfinite(float(result)):
+            raise NonfiniteEvaluationError(f"Non-finite value in {source}")
+        return result
     if not np.all(np.isfinite(result)):
         raise NonfiniteEvaluationError(f"Non-finite value in {source}")
     return result
@@ -513,9 +527,317 @@ def _eval_ast_expression(
     raise ValueError(f"Disallowed AST construct {type(node).__name__} in basis term {term_src!r}")
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=4096)
 def _parse_basis_term(term: str) -> ast.Expression:
     return ast.parse(term, mode="eval")
+
+
+def _eval_concept_call(
+    fn: str,
+    args: list[Any],
+    term_src: str,
+    strict: bool,
+    concept_registry: dict[str, ConceptContract] | None,
+    executed_concepts: dict[str, int] | None,
+    concept_param_bindings: dict[str, dict[str, float]] | None,
+    _call_stack: tuple[str, ...],
+) -> Any:
+    if concept_registry is None or fn not in concept_registry:
+        raise ValueError(f"Disallowed or unknown concept call {fn!r} in basis term {term_src!r}")
+    contract = concept_registry[fn]
+    if fn in _call_stack or len(_call_stack) >= _MAX_CONCEPT_CALL_DEPTH:
+        raise ValueError(f"Concept call cycle or max depth ({_MAX_CONCEPT_CALL_DEPTH}) exceeded: {(*_call_stack, fn)!r}")
+    if (
+        contract.epistemic_status in {"refuted", "deprecated", "archived"}
+        or contract.lifecycle_state in {"deprecated", "archived"}
+        or (strict and not contract.is_executable)
+    ):
+        raise ValueError(
+            f"Concept {fn!r} (status={contract.epistemic_status!r}, lifecycle={contract.lifecycle_state!r}) is not executable"
+        )
+    validate_concept_call_arity_and_values(
+        contract,
+        args,
+        check_finite=strict,
+        term_src=term_src,
+    )
+    for dep_cid, req_ver in contract.dependency_concept_versions.items():
+        if dep_cid not in concept_registry:
+            raise ValueError(f"Concept {fn!r} missing required sub-concept {dep_cid!r}")
+        dep_c = concept_registry[dep_cid]
+        if (
+            dep_c.epistemic_status in {"refuted", "deprecated", "archived"}
+            or dep_c.lifecycle_state in {"deprecated", "archived"}
+            or (strict and not dep_c.is_executable)
+        ):
+            raise ValueError(
+                f"Sub-concept {dep_cid!r} of {fn!r} has non-executable status {dep_c.epistemic_status!r}/{dep_c.lifecycle_state!r}"
+            )
+        if int(dep_c.version) != int(req_ver):
+            raise ValueError(
+                f"Concept {fn!r} requires {dep_cid!r}@v{req_ver}, but live version is v{dep_c.version}"
+            )
+
+    c_env: dict[str, Any] = {}
+    any_arr = False
+    arr_len: int | None = None
+    for r_name, arg_val in zip(contract.input_roles, args):
+        if isinstance(arg_val, np.ndarray):
+            arr_v = arg_val if arg_val.dtype == np.float64 else np.asarray(arg_val, dtype=float)
+            if arr_v.ndim == 1:
+                any_arr = True
+                arr_len = arr_v.shape[0]
+            c_env[r_name] = arr_v
+        else:
+            c_env[r_name] = float(arg_val)
+
+    local_overrides = (
+        concept_param_bindings.get(fn)
+        if isinstance(concept_param_bindings, dict) and isinstance(concept_param_bindings.get(fn), dict)
+        else None
+    )
+    for p_name in contract.parameter_names:
+        p_scope = contract.parameter_scopes.get(p_name, "shared")
+        if p_scope in {"domain", "instance"} and local_overrides is not None and p_name in local_overrides:
+            raw_ov = local_overrides[p_name]
+            if isinstance(raw_ov, bool) or not isinstance(raw_ov, (int, float, np.floating, np.integer)) or not math.isfinite(float(raw_ov)):
+                raise ValueError(f"Concept {fn!r} non-finite {p_scope} override for {p_name!r}")
+            fv = float(raw_ov)
+            lo, hi = contract.parameter_constraints.get(p_name, (None, None))
+            if (lo is not None and fv < lo - 1e-12) or (hi is not None and fv > hi + 1e-12):
+                raise ValueError(f"Concept {fn!r} {p_scope} override {p_name!r}={fv} violates bounds {(lo, hi)!r}")
+            c_env[p_name] = fv
+        elif p_name in contract.parameter_values:
+            c_env[p_name] = float(contract.parameter_values[p_name])
+        else:
+            raise ValueError(f"Concept {fn!r} missing value for parameter {p_name!r} (scope={p_scope!r})")
+
+    if contract.applicability_guard:
+        _eval_concept_guard_on_env(contract.applicability_guard, c_env, fn)
+
+    if executed_concepts is not None:
+        if fn in executed_concepts and executed_concepts[fn] != int(contract.version):
+            raise ValueError(f"Conflicting executed versions for concept {fn!r}")
+        executed_concepts[fn] = int(contract.version)
+
+    c_eval = _compile_basis_term(contract.body_ir.strip())
+    c_out = c_eval(
+        c_env,
+        f"concept:{fn}:{contract.body_ir}",
+        strict,
+        concept_registry,
+        executed_concepts,
+        concept_param_bindings,
+        (*_call_stack, fn),
+    )
+    if any_arr and arr_len is not None and not isinstance(c_out, np.ndarray):
+        return np.full(arr_len, float(c_out), dtype=float)
+    return (c_out if (isinstance(c_out, np.ndarray) and c_out.dtype == np.float64) else np.asarray(c_out, dtype=float)) if any_arr else float(c_out)
+
+
+@lru_cache(maxsize=4096)
+def _compile_basis_term(term_stripped: str):
+    """Compile a strictly AST-whitelisted expression into a flat pre-dispatched closure (ZERO `eval()`)."""
+    parsed = _parse_basis_term(term_stripped)
+
+    def _compile_node(node: ast.AST):
+        if isinstance(node, ast.Expression):
+            return _compile_node(node.body)
+
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+                bad_val = node.value
+                def _bad_const(env, src, strict, creg, exec_c, cpb, cstack):
+                    raise ValueError(f"Unsupported literal {bad_val!r} in basis term {src!r}")
+                return _bad_const
+            fval = float(node.value)
+            if math.isfinite(fval):
+                def _const_ok(env, src, strict, creg, exec_c, cpb, cstack):
+                    return fval
+                return _const_ok
+            def _const_nf(env, src, strict, creg, exec_c, cpb, cstack):
+                return _require_finite(fval, src) if strict else fval
+            return _const_nf
+
+        if isinstance(node, ast.Name):
+            if not isinstance(node.ctx, ast.Load):
+                def _bad_ctx(env, src, strict, creg, exec_c, cpb, cstack):
+                    raise ValueError(f"Unsupported Name context in basis term {src!r}")
+                return _bad_ctx
+            name = node.id
+            if name in _ALLOWED_AST_CALLS:
+                def _bad_fn_name(env, src, strict, creg, exec_c, cpb, cstack):
+                    raise ValueError(f"Function/concept identifier {name!r} cannot be used as bare variable in {src!r}")
+                return _bad_fn_name
+            def _load_name(env, src, strict, creg, exec_c, cpb, cstack):
+                if creg is not None and name in creg:
+                    raise ValueError(f"Function/concept identifier {name!r} cannot be used as bare variable in {src!r}")
+                if name not in env:
+                    raise KeyError(f"Unknown feature {name!r} in basis term {src!r}")
+                val = env[name]
+                return _require_finite(val, src) if strict else val
+            return _load_name
+
+        if isinstance(node, ast.UnaryOp):
+            sub = _compile_node(node.operand)
+            if isinstance(node.op, ast.UAdd):
+                def _uadd(env, src, strict, creg, exec_c, cpb, cstack):
+                    return +sub(env, src, strict, creg, exec_c, cpb, cstack)
+                return _uadd
+            if isinstance(node.op, ast.USub):
+                def _usub(env, src, strict, creg, exec_c, cpb, cstack):
+                    return -sub(env, src, strict, creg, exec_c, cpb, cstack)
+                return _usub
+            op_name = type(node.op).__name__
+            def _bad_uop(env, src, strict, creg, exec_c, cpb, cstack):
+                raise ValueError(f"Unsupported unary operator {op_name} in {src!r}")
+            return _bad_uop
+
+        if isinstance(node, ast.BinOp):
+            lf = _compile_node(node.left)
+            rf = _compile_node(node.right)
+            if isinstance(node.op, ast.Add):
+                def _add(env, src, strict, creg, exec_c, cpb, cstack):
+                    res = lf(env, src, strict, creg, exec_c, cpb, cstack) + rf(env, src, strict, creg, exec_c, cpb, cstack)
+                    if strict:
+                        return _require_finite(res, src)
+                    return np.clip(res, -_VALUE_CLIP, _VALUE_CLIP) if isinstance(res, np.ndarray) else float(max(-_VALUE_CLIP, min(_VALUE_CLIP, float(res))))
+                return _add
+            if isinstance(node.op, ast.Sub):
+                def _sub(env, src, strict, creg, exec_c, cpb, cstack):
+                    res = lf(env, src, strict, creg, exec_c, cpb, cstack) - rf(env, src, strict, creg, exec_c, cpb, cstack)
+                    if strict:
+                        return _require_finite(res, src)
+                    return np.clip(res, -_VALUE_CLIP, _VALUE_CLIP) if isinstance(res, np.ndarray) else float(max(-_VALUE_CLIP, min(_VALUE_CLIP, float(res))))
+                return _sub
+            if isinstance(node.op, ast.Mult):
+                def _mul(env, src, strict, creg, exec_c, cpb, cstack):
+                    res = lf(env, src, strict, creg, exec_c, cpb, cstack) * rf(env, src, strict, creg, exec_c, cpb, cstack)
+                    if strict:
+                        return _require_finite(res, src)
+                    return np.clip(res, -_VALUE_CLIP, _VALUE_CLIP) if isinstance(res, np.ndarray) else float(max(-_VALUE_CLIP, min(_VALUE_CLIP, float(res))))
+                return _mul
+            if isinstance(node.op, ast.Div):
+                def _div(env, src, strict, creg, exec_c, cpb, cstack):
+                    left = lf(env, src, strict, creg, exec_c, cpb, cstack)
+                    right = rf(env, src, strict, creg, exec_c, cpb, cstack)
+                    if not strict:
+                        return _safe_div(left, right)
+                    if isinstance(right, np.ndarray):
+                        if (np.abs(right) < _STRICT_DENOM_EPS).any():
+                            raise ValueError(f"Division requires |denominator| >= {_STRICT_DENOM_EPS:g} in {src!r}")
+                    elif abs(float(right)) < _STRICT_DENOM_EPS:
+                        raise ValueError(f"Division requires |denominator| >= {_STRICT_DENOM_EPS:g} in {src!r}")
+                    return _require_finite(np.divide(left, right), src)
+                return _div
+            if isinstance(node.op, ast.Pow):
+                def _pow(env, src, strict, creg, exec_c, cpb, cstack):
+                    left = lf(env, src, strict, creg, exec_c, cpb, cstack)
+                    right = rf(env, src, strict, creg, exec_c, cpb, cstack)
+                    return _require_finite(np.power(left, right), src) if strict else _safe_pow(left, right)
+                return _pow
+            op_name = type(node.op).__name__
+            def _bad_bop(env, src, strict, creg, exec_c, cpb, cstack):
+                raise ValueError(f"Unsupported binary operator {op_name} in {src!r}")
+            return _bad_bop
+
+        if isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name):
+                ft = type(node.func).__name__
+                def _bad_callee(env, src, strict, creg, exec_c, cpb, cstack):
+                    raise ValueError(f"Disallowed function call {ft!r} in basis term {src!r}")
+                return _bad_callee
+            if node.keywords:
+                def _bad_kw(env, src, strict, creg, exec_c, cpb, cstack):
+                    raise ValueError(f"Keyword arguments disallowed in basis term {src!r}")
+                return _bad_kw
+            fn = node.func.id
+            arg_fns = tuple(_compile_node(a) for a in node.args)
+            if fn in _ALLOWED_AST_CALLS:
+                if fn in {"maximum", "minimum"}:
+                    if len(arg_fns) != 2:
+                        def _bad_arity2(env, src, strict, creg, exec_c, cpb, cstack):
+                            raise ValueError(f"{fn}() expects exactly 2 arguments in {src!r}")
+                        return _bad_arity2
+                    a0, a1 = arg_fns
+                    np_fn = np.maximum if fn == "maximum" else np.minimum
+                    def _call_minmax(env, src, strict, creg, exec_c, cpb, cstack):
+                        out = np_fn(a0(env, src, strict, creg, exec_c, cpb, cstack), a1(env, src, strict, creg, exec_c, cpb, cstack))
+                        res = out if isinstance(out, np.ndarray) else float(out)
+                        return _require_finite(res, src) if strict else res
+                    return _call_minmax
+                if len(arg_fns) != 1:
+                    def _bad_arity1(env, src, strict, creg, exec_c, cpb, cstack):
+                        raise ValueError(f"{fn}() expects exactly 1 argument in {src!r}")
+                    return _bad_arity1
+                a0 = arg_fns[0]
+                if fn == "abs":
+                    def _call_abs(env, src, strict, creg, exec_c, cpb, cstack):
+                        x = a0(env, src, strict, creg, exec_c, cpb, cstack)
+                        if isinstance(x, np.ndarray):
+                            out = np.abs(x)
+                            return _require_finite(out, src) if strict else out
+                        out = abs(float(x))
+                        return _require_finite(out, src) if strict else out
+                    return _call_abs
+                if fn == "sqrt":
+                    def _call_sqrt(env, src, strict, creg, exec_c, cpb, cstack):
+                        x = a0(env, src, strict, creg, exec_c, cpb, cstack)
+                        if isinstance(x, np.ndarray):
+                            if strict and (x < 0.0).any():
+                                raise ValueError(f"sqrt() requires nonnegative input in {src!r}")
+                            out = np.sqrt(x if strict else np.maximum(x, 0.0))
+                            return _require_finite(out, src) if strict else out
+                        fx = float(x)
+                        if strict and fx < 0.0:
+                            raise ValueError(f"sqrt() requires nonnegative input in {src!r}")
+                        out = math.sqrt(fx if strict else max(fx, 0.0))
+                        return _require_finite(out, src) if strict else out
+                    return _call_sqrt
+                if fn == "log1p":
+                    def _call_log1p(env, src, strict, creg, exec_c, cpb, cstack):
+                        x = a0(env, src, strict, creg, exec_c, cpb, cstack)
+                        if isinstance(x, np.ndarray):
+                            if strict and (x <= -1.0).any():
+                                raise ValueError(f"log1p() requires input greater than -1 in {src!r}")
+                            out = np.log1p(x if strict else np.maximum(x, -1.0 + _DENOM_EPS))
+                            return _require_finite(out, src) if strict else out
+                        fx = float(x)
+                        if strict and fx <= -1.0:
+                            raise ValueError(f"log1p() requires input greater than -1 in {src!r}")
+                        out = math.log1p(fx if strict else max(fx, -1.0 + _DENOM_EPS))
+                        return _require_finite(out, src) if strict else out
+                    return _call_log1p
+                if fn == "exp":
+                    def _call_exp(env, src, strict, creg, exec_c, cpb, cstack):
+                        x = a0(env, src, strict, creg, exec_c, cpb, cstack)
+                        if isinstance(x, np.ndarray):
+                            out = np.exp(x if strict else np.clip(x, -40.0, 40.0))
+                            return _require_finite(out, src) if strict else out
+                        out = float(np.exp(float(x) if strict else max(-40.0, min(40.0, float(x)))))
+                        return _require_finite(out, src) if strict else out
+                    return _call_exp
+                np_unary = {"tanh": np.tanh, "sin": np.sin, "cos": np.cos}[fn]
+                def _call_unary(env, src, strict, creg, exec_c, cpb, cstack):
+                    x = a0(env, src, strict, creg, exec_c, cpb, cstack)
+                    is_arr = isinstance(x, np.ndarray)
+                    out = np_unary(x)
+                    res = out if is_arr else float(out)
+                    return _require_finite(res, src) if strict else res
+                return _call_unary
+
+            def _call_concept(env, src, strict, creg, exec_c, cpb, cstack):
+                args = [af(env, src, strict, creg, exec_c, cpb, cstack) for af in arg_fns]
+                res = _eval_concept_call(fn, args, src, strict, creg, exec_c, cpb, cstack)
+                return _require_finite(res, src) if strict else res
+            return _call_concept
+
+        nt = type(node).__name__
+        def _bad_ast(env, src, strict, creg, exec_c, cpb, cstack):
+            raise ValueError(f"Disallowed AST construct {nt} in basis term {src!r}")
+        return _bad_ast
+
+    return _compile_node(parsed)
 
 
 def evaluate_basis_term(
@@ -534,13 +856,13 @@ def evaluate_basis_term(
     """
     if not isinstance(term, str) or not term.strip():
         raise ValueError("Basis term must be a non-empty string")
-    parsed = _parse_basis_term(term.strip())
+    compiled = _compile_basis_term(term.strip())
 
     vector_len: int | None = None
     env: dict[str, Any] = {}
     for k, v in feature_dict.items():
         if isinstance(v, np.ndarray):
-            arr = np.asarray(v, dtype=float)
+            arr = v if v.dtype == np.float64 else np.asarray(v, dtype=float)
             if arr.ndim == 1:
                 vector_len = arr.shape[0]
             env[k] = arr
@@ -553,19 +875,19 @@ def evaluate_basis_term(
             env[k] = float(v)
 
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
-        raw = _eval_ast_node(
-            parsed,
+        raw = compiled(
             env,
             term,
             strict,
-            concept_registry=concept_registry,
-            executed_concepts=executed_concepts,
-            concept_param_bindings=concept_param_bindings,
+            concept_registry,
+            executed_concepts,
+            concept_param_bindings,
+            (),
         )
     if vector_len is not None:
         if isinstance(raw, np.ndarray):
             if strict:
-                return np.asarray(raw, dtype=float)
+                return raw if raw.dtype == np.float64 else np.asarray(raw, dtype=float)
             return np.nan_to_num(np.asarray(raw, dtype=float), nan=0.0, posinf=_VALUE_CLIP, neginf=-_VALUE_CLIP)
         return np.full(vector_len, float(raw), dtype=float)
     if isinstance(raw, np.ndarray):
@@ -591,7 +913,7 @@ def extract_basis_variables(basis_terms: list[str]) -> list[str]:
             _visit(child)
 
     for term in basis_terms:
-        parsed = ast.parse(term.strip(), mode="eval")
+        parsed = _parse_basis_term(term.strip())
         _visit(parsed)
     return seen
 
@@ -603,7 +925,7 @@ def extract_called_concepts(basis_terms: list[str] | tuple[str, ...]) -> list[st
         if not isinstance(term, str) or not term.strip():
             continue
         try:
-            parsed = ast.parse(term.strip(), mode="eval")
+            parsed = _parse_basis_term(term.strip())
         except (SyntaxError, ValueError, RecursionError):
             continue
         for sub in ast.walk(parsed):
@@ -4960,17 +5282,17 @@ class GlobalTheoryState:
 
     def _serialize_forest(self) -> dict[str, Any]:
         return {
-            "nodes": deepcopy(self.forest.nodes),
-            "node_history": deepcopy(self.forest.node_history),
-            "local_implication_edges": deepcopy(self.forest.local_implication_edges),
-            "coarse_graining_edges": deepcopy(self.forest.coarse_graining_edges),
-            "horizontal_wormhole_edges": deepcopy(self.forest.horizontal_wormhole_edges),
-            "wormhole_history": deepcopy(self.forest.wormhole_history),
-            "shared_base_subtrees": deepcopy(self.forest.shared_base_subtrees),
-            "shared_base_subtree_history": deepcopy(self.forest.shared_base_subtree_history),
-            "conflict_relations": deepcopy(self.forest.conflict_relations),
-            "raw_episode_archive": deepcopy(self.forest.raw_episode_archive),
-            "questions": deepcopy(self.forest.questions),
+            "nodes": _fast_copy_plain(self.forest.nodes),
+            "node_history": _fast_copy_plain(self.forest.node_history),
+            "local_implication_edges": _fast_copy_plain(self.forest.local_implication_edges),
+            "coarse_graining_edges": _fast_copy_plain(self.forest.coarse_graining_edges),
+            "horizontal_wormhole_edges": _fast_copy_plain(self.forest.horizontal_wormhole_edges),
+            "wormhole_history": _fast_copy_plain(self.forest.wormhole_history),
+            "shared_base_subtrees": _fast_copy_plain(self.forest.shared_base_subtrees),
+            "shared_base_subtree_history": _fast_copy_plain(self.forest.shared_base_subtree_history),
+            "conflict_relations": _fast_copy_plain(self.forest.conflict_relations),
+            "raw_episode_archive": _fast_copy_plain(self.forest.raw_episode_archive),
+            "questions": _fast_copy_plain(self.forest.questions),
             "artifact_root": self.forest.artifact_root,
             "mutation_epoch": int(self.forest.mutation_epoch),
         }
@@ -4978,18 +5300,34 @@ class GlobalTheoryState:
     @staticmethod
     def _deserialize_forest(data: dict[str, Any]) -> PhilosophicalForest:
         forest = PhilosophicalForest(artifact_root=data.get("artifact_root"))
-        forest.nodes = deepcopy(data.get("nodes") or {})
-        forest.node_history = deepcopy(data.get("node_history") or {})
-        forest.local_implication_edges = deepcopy(data.get("local_implication_edges") or [])
-        forest.coarse_graining_edges = deepcopy(data.get("coarse_graining_edges") or [])
-        forest.horizontal_wormhole_edges = deepcopy(data.get("horizontal_wormhole_edges") or {})
-        forest.wormhole_history = deepcopy(data.get("wormhole_history") or {})
-        forest.shared_base_subtrees = deepcopy(data.get("shared_base_subtrees") or {})
-        forest.shared_base_subtree_history = deepcopy(data.get("shared_base_subtree_history") or {})
-        forest.conflict_relations = deepcopy(data.get("conflict_relations") or [])
-        forest.raw_episode_archive = deepcopy(data.get("raw_episode_archive") or [])
-        forest.questions = deepcopy(data.get("questions") or {})
+        forest.nodes = _fast_copy_plain(data.get("nodes") or {})
+        forest.node_history = _fast_copy_plain(data.get("node_history") or {})
+        forest.local_implication_edges = _fast_copy_plain(data.get("local_implication_edges") or [])
+        forest.coarse_graining_edges = _fast_copy_plain(data.get("coarse_graining_edges") or [])
+        forest.horizontal_wormhole_edges = _fast_copy_plain(data.get("horizontal_wormhole_edges") or {})
+        forest.wormhole_history = _fast_copy_plain(data.get("wormhole_history") or {})
+        forest.shared_base_subtrees = _fast_copy_plain(data.get("shared_base_subtrees") or {})
+        forest.shared_base_subtree_history = _fast_copy_plain(data.get("shared_base_subtree_history") or {})
+        forest.conflict_relations = _fast_copy_plain(data.get("conflict_relations") or [])
+        forest.raw_episode_archive = _fast_copy_plain(data.get("raw_episode_archive") or [])
+        forest.questions = _fast_copy_plain(data.get("questions") or {})
         forest.mutation_epoch = int(data.get("mutation_epoch", 0))
+        return forest
+
+    def _clone_forest_fast(self) -> PhilosophicalForest:
+        forest = PhilosophicalForest(artifact_root=self.forest.artifact_root)
+        forest.nodes = _fast_copy_plain(self.forest.nodes)
+        forest.node_history = _fast_copy_plain(self.forest.node_history)
+        forest.local_implication_edges = _fast_copy_plain(self.forest.local_implication_edges)
+        forest.coarse_graining_edges = _fast_copy_plain(self.forest.coarse_graining_edges)
+        forest.horizontal_wormhole_edges = _fast_copy_plain(self.forest.horizontal_wormhole_edges)
+        forest.wormhole_history = _fast_copy_plain(self.forest.wormhole_history)
+        forest.shared_base_subtrees = _fast_copy_plain(self.forest.shared_base_subtrees)
+        forest.shared_base_subtree_history = _fast_copy_plain(self.forest.shared_base_subtree_history)
+        forest.conflict_relations = _fast_copy_plain(self.forest.conflict_relations)
+        forest.raw_episode_archive = _fast_copy_plain(self.forest.raw_episode_archive)
+        forest.questions = _fast_copy_plain(self.forest.questions)
+        forest.mutation_epoch = int(self.forest.mutation_epoch)
         return forest
 
     def _structure_snapshot(self) -> dict[str, Any]:
@@ -4999,8 +5337,8 @@ class GlobalTheoryState:
             "next_candidate_seq": self.next_candidate_seq,
             "nodes": {nid: node.to_dict() for nid, node in self.nodes.items()},
             "node_order": list(self.nodes),
-            "certificates": [asdict(cert) for cert in self.certificates],
-            "revision_history": deepcopy(self.revision_history),
+            "certificates": [cert.to_dict() for cert in self.certificates],
+            "revision_history": _fast_copy_plain(self.revision_history),
             "forest": self._serialize_forest(),
         }
         if self.wormholes:
@@ -5013,9 +5351,9 @@ class GlobalTheoryState:
         if self.parent_checkpoint_digest:
             snap["parent_checkpoint_digest"] = str(self.parent_checkpoint_digest)
         if self.persistent_epistemic_debt:
-            snap["persistent_epistemic_debt"] = deepcopy(self.persistent_epistemic_debt)
+            snap["persistent_epistemic_debt"] = _fast_copy_plain(self.persistent_epistemic_debt)
         if self.archived_concept_snapshots:
-            snap["archived_concept_snapshots"] = deepcopy(self.archived_concept_snapshots)
+            snap["archived_concept_snapshots"] = _fast_copy_plain(self.archived_concept_snapshots)
         return snap
 
     def _snapshot_for_revision(self) -> dict[str, Any]:
@@ -5025,7 +5363,7 @@ class GlobalTheoryState:
             "obligation_order": list(self.obligations),
         }
         if self.active_query_ledger:
-            snap["active_query_ledger"] = deepcopy(self.active_query_ledger)
+            snap["active_query_ledger"] = _fast_copy_plain(self.active_query_ledger)
         return snap
 
     def to_dict(self) -> dict[str, Any]:
@@ -5145,14 +5483,26 @@ class GlobalTheoryState:
         valid_purposes = {"revision_candidate", "isolated_evaluation", "isolated_branch"}
         if purpose not in valid_purposes:
             raise ValueError(f"Unsupported clone purpose {purpose!r}; expected one of {sorted(valid_purposes)}")
+        state = GlobalTheoryState(forest=self._clone_forest_fast(), next_candidate_seq=self.next_candidate_seq)
+        state.theory_version = int(self.theory_version)
+        state.nodes = {nid: node.fast_clone() for nid, node in self.nodes.items()}
+        state.wormholes = {wid: wh.fast_clone() for wid, wh in self.wormholes.items()}
+        state.obligations = {eid: ob.fast_clone() for eid, ob in self.obligations.items()}
+        state.certificates = [cert.fast_clone() for cert in self.certificates]
+        state.revision_history = _fast_copy_plain(self.revision_history)
+        state.lineage_id = str(self.lineage_id)
+        state.generation_index = int(self.generation_index)
+        state.parent_checkpoint_digest = str(self.parent_checkpoint_digest)
+        state.persistent_epistemic_debt = _fast_copy_plain(self.persistent_epistemic_debt)
+        state.archived_concept_snapshots = _fast_copy_plain(self.archived_concept_snapshots)
+        state._concept_version_history = _fast_copy_plain(self._concept_version_history)
         if purpose == "revision_candidate":
-            state = GlobalTheoryState.from_dict(self._snapshot_for_revision())
             state.verification_receipts = self.verification_receipts
             state.active_query_ledger = self.active_query_ledger
-            state._concept_version_history.update(deepcopy(self._concept_version_history))
             return state
-        state = GlobalTheoryState.from_dict(self.to_dict())
-        state._concept_version_history = deepcopy(self._concept_version_history)
+        state.verification_receipts = VerificationReceiptStore()
+        state.verification_receipts._events = _fast_copy_plain(self.verification_receipts._events)
+        state.active_query_ledger = _fast_copy_plain(self.active_query_ledger)
         return state
 
     def full_checkpoint_digest(self, policy: Any = None) -> str:

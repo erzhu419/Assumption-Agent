@@ -43,6 +43,52 @@ if TYPE_CHECKING:
 
 evaluate_permission_gate = authorize_abstraction_use
 
+_IMMUTABLE_SCALAR_TYPES = (str, int, float, bool, type(None), bytes)
+
+
+def _fast_copy_plain(obj: Any) -> Any:
+    """Fast exact copy for nested JSON/numpy primitives without `copy.deepcopy` memo overhead."""
+    t = type(obj)
+    if t in _IMMUTABLE_SCALAR_TYPES:
+        return obj
+    if t is dict:
+        return {k: _fast_copy_plain(v) for k, v in obj.items()}
+    if t is list:
+        return [_fast_copy_plain(v) for v in obj]
+    if t is tuple:
+        return tuple(_fast_copy_plain(v) for v in obj)
+    if t is set:
+        return {_fast_copy_plain(v) for v in obj}
+    if isinstance(obj, np.ndarray):
+        return obj.copy()
+    if isinstance(obj, (np.floating, np.integer, np.bool_)):
+        return obj
+    return deepcopy(obj)
+
+
+def _assert_json_finite(obj: Any) -> None:
+    """Fast equivalent of `json.dumps(obj, sort_keys=True, allow_nan=False)` without string serialization."""
+    t = type(obj)
+    if t is str or t is int or t is bool or obj is None:
+        return
+    if t is float:
+        if not math.isfinite(obj):
+            raise ValueError("Out of range float values are not JSON compliant")
+        return
+    if t is dict:
+        if not obj:
+            return
+        for k, v in obj.items():
+            if type(k) not in (str, int, float, bool, type(None)):
+                raise TypeError(f"keys must be str, int, float, bool or None, not {type(k).__name__}")
+            _assert_json_finite(v)
+        return
+    if t is list or t is tuple:
+        for item in obj:
+            _assert_json_finite(item)
+        return
+    json.dumps(obj, sort_keys=True, allow_nan=False)
+
 GENERALIZED_WORMHOLE_MORPHISM_KINDS: tuple[str, ...] = (
     "role_permutation",
     "affine_scale",
@@ -236,6 +282,19 @@ class PredictionResult:
         if self.executed_concept_versions:
             out["executed_concept_versions"] = dict(self.executed_concept_versions)
         return out
+
+    def fast_clone(self) -> PredictionResult:
+        vals = self.values.copy() if isinstance(self.values, np.ndarray) else self.values
+        obj = PredictionResult.__new__(PredictionResult)
+        obj.values = vals
+        obj.valid_mask = self.valid_mask
+        obj.in_scope_mask = self.in_scope_mask
+        obj.explanation_path = list(self.explanation_path)
+        obj.bound_node_versions = dict(self.bound_node_versions)
+        obj.execution_status = self.execution_status
+        obj.failure_reason = self.failure_reason
+        obj.executed_concept_versions = dict(self.executed_concept_versions)
+        return obj
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> PredictionResult:
@@ -457,6 +516,29 @@ class ExplanationObligation:
             out["bound_concept_versions"] = dict(sorted(self.bound_concept_versions.items(), key=lambda kv: str(kv[0])))
         return out
 
+    def fast_clone(self) -> "ExplanationObligation":
+        obj = ExplanationObligation.__new__(ExplanationObligation)
+        d = obj.__dict__
+        d["evidence_id"] = self.evidence_id
+        d["domain"] = self.domain
+        d["observation_digest"] = self.observation_digest
+        d["observation"] = self.observation
+        d["tolerance"] = self.tolerance
+        d["explanation_path"] = list(self.explanation_path)
+        d["bound_node_versions"] = dict(self.bound_node_versions)
+        d["bound_guard_digest"] = self.bound_guard_digest
+        d["residual_rmse"] = self.residual_rmse
+        d["residual_max_abs"] = self.residual_max_abs
+        d["epistemic_status"] = self.epistemic_status
+        d["certificate_hash"] = self.certificate_hash
+        d["ever_validated"] = self.ever_validated
+        d["first_validated_at"] = self.first_validated_at
+        d["execution_status"] = self.execution_status
+        d["failure_reason"] = self.failure_reason
+        d["prediction_result"] = self.prediction_result.fast_clone() if self.prediction_result is not None else None
+        d["bound_concept_versions"] = dict(self.bound_concept_versions)
+        return obj
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ExplanationObligation":
         observation = WorldObservation.from_dict(data["observation"])
@@ -548,20 +630,17 @@ def _dict_records(value: Any, name: str) -> tuple[dict[str, Any], ...]:
     return records
 
 
-def _validate_concept_body_ast(
-    body_ir: str,
-    *,
+@lru_cache(maxsize=4096)
+def _validate_concept_body_ast_cached(
+    body_ir_stripped: str,
     concept_id: str,
-    allowed_vars: set[str],
-    declared_dep_concepts: set[str],
-) -> set[str]:
-    """Validate safe typed `ConceptContract.body_ir` AST and return called sub-concept IDs (`U2.0`)."""
-    if not isinstance(body_ir, str) or not body_ir.strip():
-        raise ValueError("ConceptContract body_ir must be a non-empty expression string")
+    allowed_vars: frozenset[str],
+    declared_dep_concepts: frozenset[str],
+) -> tuple[bool, frozenset[str], str]:
     try:
-        tree = ast.parse(body_ir.strip(), mode="eval")
+        tree = ast.parse(body_ir_stripped, mode="eval")
     except (SyntaxError, ValueError, RecursionError) as exc:
-        raise ValueError(f"Invalid ConceptContract body_ir syntax {body_ir!r}: {exc}") from exc
+        return False, frozenset(), f"Invalid ConceptContract body_ir syntax {body_ir_stripped!r}: {exc}"
 
     called_concepts: set[str] = set()
 
@@ -617,24 +696,49 @@ def _validate_concept_body_ast(
             return
         raise ValueError(f"Disallowed AST construct {type(node).__name__} in ConceptContract {concept_id!r}")
 
-    _walk(tree)
-    return called_concepts
+    try:
+        _walk(tree)
+    except ValueError as exc:
+        return False, frozenset(), str(exc)
+    return True, frozenset(called_concepts), ""
 
 
-def _concept_body_has_free_multiplicative_scale_ast(
+def _validate_concept_body_ast(
     body_ir: str,
     *,
+    concept_id: str,
+    allowed_vars: set[str],
+    declared_dep_concepts: set[str],
+) -> set[str]:
+    """Validate safe typed `ConceptContract.body_ir` AST and return called sub-concept IDs (`U2.0`)."""
+    if not isinstance(body_ir, str) or not body_ir.strip():
+        raise ValueError("ConceptContract body_ir must be a non-empty expression string")
+    ok, called, err = _validate_concept_body_ast_cached(
+        body_ir.strip(),
+        str(concept_id),
+        frozenset(allowed_vars),
+        frozenset(declared_dep_concepts),
+    )
+    if not ok:
+        raise ValueError(err)
+    return set(called)
+
+
+@lru_cache(maxsize=4096)
+def _concept_body_has_free_multiplicative_scale_ast_cached(
+    body_ir_stripped: str,
     in_roles: tuple[str, ...],
     p_names: tuple[str, ...],
-    p_vals: dict[str, float],
-    p_constraints: dict[str, tuple[float | None, float | None]],
-    declared_dep_concepts: set[str],
+    p_vals_items: tuple[tuple[str, float], ...],
+    p_constraints_items: tuple[tuple[str, tuple[float | None, float | None]], ...],
+    declared_dep_concepts: frozenset[str],
 ) -> bool:
-    """Verify via safe AST probing that `body_ir` has a genuine free multiplicative output scale parameter (`P1-02`)."""
     if not p_names:
         return False
+    p_vals = dict(p_vals_items)
+    p_constraints = dict(p_constraints_items)
     try:
-        tree = ast.parse(body_ir.strip(), mode="eval")
+        tree = ast.parse(body_ir_stripped, mode="eval")
     except (SyntaxError, ValueError, RecursionError):
         return False
 
@@ -697,7 +801,7 @@ def _concept_body_has_free_multiplicative_scale_ast(
                 for j_idx, arg_v in enumerate(args):
                     acc = acc + (float(j_idx) + 1.17) * np.tanh(0.43 * np.asarray(arg_v, dtype=float) + 0.29)
                 return acc
-        raise ValueError(f"Unsupported AST construct in scale probe for {body_ir!r}")
+        raise ValueError(f"Unsupported AST construct in scale probe for {body_ir_stripped!r}")
 
     mid_params: dict[str, float] = {}
     bounds_num: dict[str, tuple[float, float]] = {}
@@ -722,16 +826,38 @@ def _concept_body_has_free_multiplicative_scale_ast(
                 y2 = np.asarray(np.broadcast_to(_eval_node(tree, {**base_env, **mid_params, pn: 2.0}), probe_pts.shape), dtype=float)
         except (ArithmeticError, KeyError, TypeError, ValueError):
             continue
-        scale_y1 = float(np.max(np.abs(y1))) if np.all(np.isfinite(y1)) else 0.0
+        scale_y1 = float(np.max(np.abs(y1))) if np.isfinite(y1).all() else 0.0
         if (
-            np.all(np.isfinite(y0))
-            and np.all(np.isfinite(y2))
+            np.isfinite(y0).all()
+            and np.isfinite(y2).all()
             and scale_y1 > 1e-6
             and float(np.max(np.abs(y0))) <= 1e-9 * max(1.0, scale_y1)
             and float(np.max(np.abs(y2 - 2.0 * y1))) <= 1e-7 * max(1.0, scale_y1)
         ):
             return True
     return False
+
+
+def _concept_body_has_free_multiplicative_scale_ast(
+    body_ir: str,
+    *,
+    in_roles: tuple[str, ...],
+    p_names: tuple[str, ...],
+    p_vals: dict[str, float],
+    p_constraints: dict[str, tuple[float | None, float | None]],
+    declared_dep_concepts: set[str],
+) -> bool:
+    """Verify via safe AST probing that `body_ir` has a genuine free multiplicative output scale parameter (`P1-02`)."""
+    if not p_names:
+        return False
+    return _concept_body_has_free_multiplicative_scale_ast_cached(
+        body_ir.strip(),
+        tuple(in_roles),
+        tuple(p_names),
+        tuple(sorted((str(k), float(v)) for k, v in p_vals.items())),
+        tuple(sorted((str(k), (None if lo is None else float(lo), None if hi is None else float(hi))) for k, (lo, hi) in p_constraints.items())),
+        frozenset(declared_dep_concepts),
+    )
 
 
 @dataclass(frozen=True)
@@ -858,12 +984,12 @@ class ConceptContract:
             raise ValueError(f"Unknown ConceptContract epistemic_status: {self.epistemic_status!r}")
         if not isinstance(self.preservation_contract, dict):
             raise ValueError("preservation_contract must be a dict")
-        json.dumps(self.preservation_contract, sort_keys=True, allow_nan=False)
+        _assert_json_finite(self.preservation_contract)
 
         if not isinstance(self.reference_gauge, dict):
             raise ValueError("reference_gauge must be a dict")
-        json.dumps(self.reference_gauge, sort_keys=True, allow_nan=False)
-        norm_gauge = deepcopy(self.reference_gauge)
+        _assert_json_finite(self.reference_gauge)
+        norm_gauge = _fast_copy_plain(self.reference_gauge)
         if norm_gauge:
             if "gauge_version" in norm_gauge and (
                 not isinstance(norm_gauge["gauge_version"], str) or not norm_gauge["gauge_version"].strip()
@@ -902,7 +1028,7 @@ class ConceptContract:
             raise ValueError("ConceptContract minted_by must be a string")
         if not isinstance(self.metadata, dict):
             raise ValueError("ConceptContract metadata must be a dict")
-        json.dumps(self.metadata, sort_keys=True, allow_nan=False)
+        _assert_json_finite(self.metadata)
 
         src_ev = tuple(str(x) for x in (self.source_evidence_ids or ()))
         src_wh = tuple(str(x) for x in (self.source_wormhole_ids or ()))
@@ -919,7 +1045,7 @@ class ConceptContract:
         object.__setattr__(self, "parameter_scopes", p_scopes)
         object.__setattr__(self, "dependency_concept_versions", dep_versions)
         object.__setattr__(self, "applicability_guard", guards)
-        object.__setattr__(self, "preservation_contract", deepcopy(self.preservation_contract))
+        object.__setattr__(self, "preservation_contract", _fast_copy_plain(self.preservation_contract))
         object.__setattr__(self, "source_evidence_ids", src_ev)
         object.__setattr__(self, "source_wormhole_ids", src_wh)
         object.__setattr__(self, "verification_receipt_ids", v_recs)
@@ -928,7 +1054,7 @@ class ConceptContract:
         object.__setattr__(self, "scope_tier", sc_tier)
         object.__setattr__(self, "lifecycle_state", lc_state)
         object.__setattr__(self, "minted_by", self.minted_by.strip())
-        object.__setattr__(self, "metadata", deepcopy(self.metadata))
+        object.__setattr__(self, "metadata", _fast_copy_plain(self.metadata))
 
     @property
     def is_executable(self) -> bool:
@@ -1005,7 +1131,7 @@ class ConceptContract:
         if self.minted_by:
             out["minted_by"] = self.minted_by
         if self.metadata:
-            out["metadata"] = deepcopy(self.metadata)
+            out["metadata"] = _fast_copy_plain(self.metadata)
         return out
 
     @classmethod
@@ -1031,18 +1157,18 @@ class ConceptContract:
             dependency_concept_versions={
                 str(k): int(v) for k, v in (data.get("dependency_concept_versions") or {}).items()
             },
-            applicability_guard=tuple(deepcopy(g) for g in (data.get("applicability_guard") or ())),
-            preservation_contract=deepcopy(data.get("preservation_contract") or {}),
+            applicability_guard=tuple(_fast_copy_plain(g) for g in (data.get("applicability_guard") or ())),
+            preservation_contract=_fast_copy_plain(data.get("preservation_contract") or {}),
             source_evidence_ids=tuple(str(x) for x in (data.get("source_evidence_ids") or ())),
             source_wormhole_ids=tuple(str(x) for x in (data.get("source_wormhole_ids") or ())),
             verification_receipt_ids=tuple(str(x) for x in (data.get("verification_receipt_ids") or ())),
             epistemic_status=str(data.get("epistemic_status", "candidate")),
-            reference_gauge=deepcopy(data.get("reference_gauge") or {}),
+            reference_gauge=_fast_copy_plain(data.get("reference_gauge") or {}),
             introduced_generation=int(data.get("introduced_generation", 0)),
             scope_tier=str(data.get("scope_tier", "domain")),
             lifecycle_state=str(data.get("lifecycle_state", "active")),
             minted_by=str(data.get("minted_by", "")),
-            metadata=deepcopy(data.get("metadata") or {}),
+            metadata=_fast_copy_plain(data.get("metadata") or {}),
         )
 
 
@@ -1372,19 +1498,67 @@ class TheoryNode:
         return bits
 
     def to_dict(self) -> dict[str, Any]:
-        out = asdict(self)
-        out["causal_edges"] = [[u, v] for u, v in self.causal_edges]
-        if isinstance(self.metadata.get("symbolic_mechanism"), SymbolicMechanism):
-            out["metadata"]["symbolic_mechanism"] = self.metadata["symbolic_mechanism"].to_dict()
-        equations = out["metadata"].get("structural_equations")
-        if isinstance(equations, dict):
-            # JSON key sorting must not change the execution sequence. Encode old
-            # weighted-basis specs as JSON strings alongside symbolic expressions.
-            out["metadata"]["structural_equations"] = [
-                [str(var), spec if isinstance(spec, str) else json.dumps(spec, sort_keys=True)]
-                for var, spec in equations.items()
-            ]
-        return out
+        meta_out: dict[str, Any] = {}
+        for mk, mv in self.metadata.items():
+            if mk == "symbolic_mechanism" and isinstance(mv, SymbolicMechanism):
+                meta_out[mk] = mv.to_dict()
+            elif mk == "structural_equations" and isinstance(mv, dict):
+                # JSON key sorting must not change the execution sequence. Encode old
+                # weighted-basis specs as JSON strings alongside symbolic expressions.
+                meta_out[mk] = [
+                    [str(var), spec if isinstance(spec, str) else json.dumps(spec, sort_keys=True)]
+                    for var, spec in mv.items()
+                ]
+            elif isinstance(mv, ConceptContract):
+                meta_out[mk] = asdict(mv)
+            else:
+                meta_out[mk] = _fast_copy_plain(mv)
+        return {
+            "node_id": self.node_id,
+            "domain": self.domain,
+            "layer_role": self.layer_role,
+            "claim": self.claim,
+            "basis_terms": list(self.basis_terms),
+            "weights": list(self.weights),
+            "feature_role_map": dict(self.feature_role_map),
+            "scope_guard": _fast_copy_plain(self.scope_guard),
+            "causal_parents": list(self.causal_parents),
+            "causal_edges": [[u, v] for u, v in self.causal_edges],
+            "parent_node_ids": list(self.parent_node_ids),
+            "child_node_ids": list(self.child_node_ids),
+            "wormhole_peer_ids": list(self.wormhole_peer_ids),
+            "executable_code": self.executable_code,
+            "lipschitz_bound": self.lipschitz_bound,
+            "version": self.version,
+            "epistemic_status": self.epistemic_status,
+            "limiting_case_of": self.limiting_case_of,
+            "metadata": meta_out,
+            "epistemic_level": self.epistemic_level,
+        }
+
+    def fast_clone(self) -> "TheoryNode":
+        obj = TheoryNode.__new__(TheoryNode)
+        obj.node_id = self.node_id
+        obj.domain = self.domain
+        obj.layer_role = self.layer_role
+        obj.claim = self.claim
+        obj.basis_terms = list(self.basis_terms)
+        obj.weights = list(self.weights)
+        obj.feature_role_map = dict(self.feature_role_map)
+        obj.scope_guard = _fast_copy_plain(self.scope_guard)
+        obj.causal_parents = list(self.causal_parents)
+        obj.causal_edges = list(self.causal_edges)
+        obj.parent_node_ids = list(self.parent_node_ids)
+        obj.child_node_ids = list(self.child_node_ids)
+        obj.wormhole_peer_ids = list(self.wormhole_peer_ids)
+        obj.executable_code = self.executable_code
+        obj.lipschitz_bound = self.lipschitz_bound
+        obj.version = self.version
+        obj.epistemic_status = self.epistemic_status
+        obj.limiting_case_of = self.limiting_case_of
+        obj.metadata = _fast_copy_plain(self.metadata)
+        obj.epistemic_level = self.epistemic_level
+        return obj
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TheoryNode":
@@ -1467,8 +1641,62 @@ class ConservativeExtensionCert:
         if not self.certificate_hash:
             self.certificate_hash = self.compute_certificate_hash()
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "certificate_id": self.certificate_id,
+            "action": self.action,
+            "candidate_node_id": self.candidate_node_id,
+            "parent_node_ids": list(self.parent_node_ids),
+            "old_success_preservation": self.old_success_preservation,
+            "residual_explanation_gain": self.residual_explanation_gain,
+            "limiting_case_reduction_fidelity": self.limiting_case_reduction_fidelity,
+            "mdl_compression_delta": self.mdl_compression_delta,
+            "novel_prediction_readiness": self.novel_prediction_readiness,
+            "max_historical_regression": self.max_historical_regression,
+            "relation_types": list(self.relation_types),
+            "retroactive_projection_passed": self.retroactive_projection_passed,
+            "approved": self.approved,
+            "reason": self.reason,
+            "certificate_hash": self.certificate_hash,
+            "bound_node_digests": dict(self.bound_node_digests),
+            "bound_evidence_digests": dict(self.bound_evidence_digests),
+            "novel_prediction_witness_ids": list(self.novel_prediction_witness_ids),
+            "parent_reduction_witnesses": _fast_copy_plain(self.parent_reduction_witnesses),
+            "candidate_node_version": self.candidate_node_version,
+            "candidate_semantic_digest": self.candidate_semantic_digest,
+            "candidate_guard_digest": self.candidate_guard_digest,
+            "verifier_version": self.verifier_version,
+        }
+
+    def fast_clone(self) -> "ConservativeExtensionCert":
+        obj = ConservativeExtensionCert.__new__(ConservativeExtensionCert)
+        obj.certificate_id = self.certificate_id
+        obj.action = self.action
+        obj.candidate_node_id = self.candidate_node_id
+        obj.parent_node_ids = list(self.parent_node_ids)
+        obj.old_success_preservation = self.old_success_preservation
+        obj.residual_explanation_gain = self.residual_explanation_gain
+        obj.limiting_case_reduction_fidelity = self.limiting_case_reduction_fidelity
+        obj.mdl_compression_delta = self.mdl_compression_delta
+        obj.novel_prediction_readiness = self.novel_prediction_readiness
+        obj.max_historical_regression = self.max_historical_regression
+        obj.relation_types = list(self.relation_types)
+        obj.retroactive_projection_passed = self.retroactive_projection_passed
+        obj.approved = self.approved
+        obj.reason = self.reason
+        obj.certificate_hash = self.certificate_hash
+        obj.bound_node_digests = dict(self.bound_node_digests)
+        obj.bound_evidence_digests = dict(self.bound_evidence_digests)
+        obj.novel_prediction_witness_ids = list(self.novel_prediction_witness_ids)
+        obj.parent_reduction_witnesses = _fast_copy_plain(self.parent_reduction_witnesses)
+        obj.candidate_node_version = self.candidate_node_version
+        obj.candidate_semantic_digest = self.candidate_semantic_digest
+        obj.candidate_guard_digest = self.candidate_guard_digest
+        obj.verifier_version = self.verifier_version
+        return obj
+
     def compute_certificate_hash(self) -> str:
-        payload = asdict(self)
+        payload = self.to_dict()
         del payload["certificate_hash"]
         payload["relation_types"] = sorted(self.relation_types)
         return canonical_json_hash(payload, length=64)
@@ -1760,19 +1988,42 @@ class GeneralizedWormhole:
             "target_node_id": self.target_node_id,
             "target_node_version": int(self.target_node_version),
             "morphism_kind": self.morphism_kind,
-            "input_mapping": deepcopy(self.input_mapping),
-            "output_mapping": deepcopy(self.output_mapping),
-            "structure_mapping": deepcopy(self.structure_mapping),
-            "applicability_guard": deepcopy(self.applicability_guard),
-            "observation_map": deepcopy(self.observation_map),
-            "scale_map": deepcopy(self.scale_map),
-            "preservation_contract": deepcopy(self.preservation_contract),
+            "input_mapping": _fast_copy_plain(self.input_mapping),
+            "output_mapping": _fast_copy_plain(self.output_mapping),
+            "structure_mapping": _fast_copy_plain(self.structure_mapping),
+            "applicability_guard": _fast_copy_plain(self.applicability_guard),
+            "observation_map": _fast_copy_plain(self.observation_map),
+            "scale_map": _fast_copy_plain(self.scale_map),
+            "preservation_contract": _fast_copy_plain(self.preservation_contract),
             "permission_tier": self.permission_tier,
             "epistemic_status": self.epistemic_status,
             "source_evidence_ids": list(self.source_evidence_ids),
             "verification_receipt_ids": list(self.verification_receipt_ids),
             "composed_from_ids": list(self.composed_from_ids),
         }
+
+    def fast_clone(self) -> "GeneralizedWormhole":
+        obj = GeneralizedWormhole.__new__(GeneralizedWormhole)
+        obj.wormhole_id = self.wormhole_id
+        obj.version = self.version
+        obj.source_node_id = self.source_node_id
+        obj.source_node_version = self.source_node_version
+        obj.target_node_id = self.target_node_id
+        obj.target_node_version = self.target_node_version
+        obj.morphism_kind = self.morphism_kind
+        obj.input_mapping = _fast_copy_plain(self.input_mapping)
+        obj.output_mapping = _fast_copy_plain(self.output_mapping)
+        obj.structure_mapping = _fast_copy_plain(self.structure_mapping)
+        obj.applicability_guard = _fast_copy_plain(self.applicability_guard)
+        obj.observation_map = _fast_copy_plain(self.observation_map)
+        obj.scale_map = _fast_copy_plain(self.scale_map)
+        obj.preservation_contract = _fast_copy_plain(self.preservation_contract)
+        obj.permission_tier = self.permission_tier
+        obj.epistemic_status = self.epistemic_status
+        obj.source_evidence_ids = list(self.source_evidence_ids)
+        obj.verification_receipt_ids = list(self.verification_receipt_ids)
+        obj.composed_from_ids = list(self.composed_from_ids)
+        return obj
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "GeneralizedWormhole":

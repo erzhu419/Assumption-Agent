@@ -79,6 +79,8 @@ from .m11_theory_state import (
     canonicalize_basis_skeleton,
     compute_observation_noise_scale,
     estimate_node_lipschitz_bound,
+    _STRICT_DENOM_EPS,
+    _compile_basis_term,
     evaluate_basis_matrix,
     evaluate_basis_term,
     evaluate_scope_guard_mask,
@@ -375,18 +377,113 @@ def _fit_saturation_basis(
     """Profile out linear weights and refine the best geometric-grid rate."""
     rates = np.geomspace(0.02, 20.0, 65)
     denominator_var = f"abs({variable})" if use_abs else variable
+    present = [batch for batch in batches if batch.x_rows]
+    if not present:
+        term = f"({variable} / (1.0 + {float(rates[0])} * {denominator_var}))"
+        terms = [*leading_terms, term, *trailing_terms]
+        return terms, [0.0 for _ in terms], float("inf")
 
-    def fit(rate: float) -> tuple[list[str], list[float], float]:
+    # Precompute constant columns (`variable`, `denominator_var`, leading/trailing terms, y, weights) ONCE
+    # instead of re-parsing unique float-formatted AST strings ~85 times per call.
+    x_var_blocks: list[np.ndarray] = []
+    denom_blocks: list[np.ndarray] = []
+    lead_blocks: list[np.ndarray] = []
+    trail_blocks: list[np.ndarray] = []
+    y_blocks: list[np.ndarray] = []
+    weight_blocks: list[np.ndarray] = []
+    tols: list[float] = []
+    lengths: list[int] = []
+    precompute_ok = True
+    try:
+        for b_obs in present:
+            x_b = np.asarray(b_obs.x_rows, dtype=float)
+            if x_b.ndim == 1:
+                x_b = x_b.reshape(1, -1)
+            y_b = np.asarray(b_obs.y_values, dtype=float)
+            v_col = evaluate_basis_matrix([variable], b_obs.feature_names, x_b, feature_role_map=role_map)[:, 0]
+            d_col = np.abs(v_col) if use_abs else v_col
+            if leading_terms:
+                lead_blocks.append(evaluate_basis_matrix(list(leading_terms), b_obs.feature_names, x_b, feature_role_map=role_map))
+            if trailing_terms:
+                trail_blocks.append(evaluate_basis_matrix(list(trailing_terms), b_obs.feature_names, x_b, feature_role_map=role_map))
+            x_var_blocks.append(v_col)
+            denom_blocks.append(d_col)
+            y_blocks.append(y_b)
+            tol_b = max(float(b_obs.tolerance), 1e-5)
+            w_row = 1.0 / ((tol_b**2) * float(max(1, x_b.shape[0])))
+            weight_blocks.append(np.full(x_b.shape[0], w_row, dtype=float))
+            tols.append(max(float(b_obs.tolerance), 1e-6))
+            lengths.append(int(x_b.shape[0]))
+    except (FloatingPointError, KeyError, ValueError, SyntaxError):
+        precompute_ok = False
+
+    def fit_exact(rate: float) -> tuple[list[str], list[float], float]:
         term = f"({variable} / (1.0 + {float(rate)} * {denominator_var}))"
         terms = [*leading_terms, term, *trailing_terms]
         weights, _, ratio = _fit_basis_across_batches(terms, batches, feature_role_map=role_map)
         return terms, weights, ratio
 
-    grid_fits = [fit(rate) for rate in rates]
-    best_index = min(range(len(rates)), key=lambda index: grid_fits[index][2])
+    if not precompute_ok:
+        grid_fits = [fit_exact(float(rate)) for rate in rates]
+        best_index = min(range(len(rates)), key=lambda index: grid_fits[index][2])
+        lo, hi = rates[max(0, best_index - 1)], rates[min(len(rates) - 1, best_index + 1)]
+        refined = minimize_scalar(lambda rate: fit_exact(float(rate))[2], bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
+        return min(grid_fits[best_index], fit_exact(float(refined.x)), key=lambda result: result[2])
+
+    x_var_all = np.concatenate(x_var_blocks)
+    denom_all = np.concatenate(denom_blocks)
+    y_all = np.concatenate(y_blocks)
+    sw_all = np.concatenate(weight_blocks)
+    sqrt_sw = np.sqrt(np.maximum(sw_all, 1e-12)).reshape(-1, 1)
+    y_sw = y_all * sqrt_sw.ravel()
+    lead_mat = np.vstack(lead_blocks) if leading_terms else None
+    trail_mat = np.vstack(trail_blocks) if trailing_terms else None
+    n_lead = len(leading_terms)
+    n_trail = len(trailing_terms)
+    p_dim = n_lead + 1 + n_trail
+    phi_buf = np.empty((x_var_all.shape[0], p_dim), dtype=float)
+    if lead_mat is not None:
+        phi_buf[:, :n_lead] = lead_mat
+    if trail_mat is not None:
+        phi_buf[:, n_lead + 1 :] = trail_mat
+    eye_ridge = 1e-8 * np.eye(p_dim, dtype=float)
+    slices: list[tuple[int, int, np.ndarray, float]] = []
+    pos = 0
+    for ln, y_b, tol_v in zip(lengths, y_blocks, tols):
+        slices.append((pos, pos + ln, y_b, tol_v))
+        pos += ln
+
+    def ratio_for_rate(rate: float) -> float:
+        denom = 1.0 + float(rate) * denom_all
+        if (np.abs(denom) < _STRICT_DENOM_EPS).any():
+            return float("inf")
+        sat = np.divide(x_var_all, denom)
+        if not np.isfinite(sat).all():
+            return float("inf")
+        phi_buf[:, n_lead] = sat
+        a_mat = phi_buf * sqrt_sw
+        gram = a_mat.T @ a_mat + eye_ridge
+        rhs = a_mat.T @ y_sw
+        try:
+            w_vec = np.linalg.solve(gram, rhs)
+        except np.linalg.LinAlgError:
+            w_vec = np.linalg.lstsq(a_mat, y_sw, rcond=None)[0]
+        pred_all = phi_buf @ w_vec
+        max_r = 0.0
+        for s_lo, s_hi, y_b, tol_v in slices:
+            diff = y_b - pred_all[s_lo:s_hi]
+            r_val = math.sqrt(float(np.mean(diff * diff))) / tol_v
+            if r_val > max_r:
+                max_r = r_val
+        return max_r
+
+    grid_ratios = [ratio_for_rate(float(rate)) for rate in rates]
+    best_index = min(range(len(rates)), key=lambda index: grid_ratios[index])
     lo, hi = rates[max(0, best_index - 1)], rates[min(len(rates) - 1, best_index + 1)]
-    refined = minimize_scalar(lambda rate: fit(rate)[2], bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
-    return min(grid_fits[best_index], fit(refined.x), key=lambda result: result[2])
+    refined = minimize_scalar(lambda rate: ratio_for_rate(float(rate)), bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
+    cand_grid = fit_exact(float(rates[best_index]))
+    cand_ref = fit_exact(float(refined.x))
+    return min(cand_grid, cand_ref, key=lambda result: result[2])
 
 
 def _discover_generalized_basis_candidates(
@@ -2837,50 +2934,56 @@ class DialecticalRevisionEngine:
         )
         _, abs_terms, _ = canonicalize_basis_skeleton(src_nd.basis_terms) if src_nd.basis_terms else ([], [], "")
         w_donor = np.asarray(src_nd.weights, dtype=float) if src_nd.weights else np.zeros(0, dtype=float)
+        c_call_str = (
+            f"{concept_src_obj.concept_id}(" + ", ".join(concept_src_obj.input_roles) + ")"
+            if concept_src_obj is not None
+            else ""
+        )
+        compiled_c_call = _compile_basis_term(c_call_str) if c_call_str else None
+        compiled_sym_expr = _compile_basis_term(sym_mech.expression.strip()) if sym_mech is not None else None
+        compiled_abs_terms = tuple((t, _compile_basis_term(t.strip())) for t in abs_terms) if abs_terms else ()
+        sym_pvals = dict(sym_mech.parameter_values) if sym_mech is not None else {}
+        l3_y_w = y_cat * l3_row_w
+        l3_rw_sq = float(np.dot(l3_row_w, l3_row_w))
+        l3_rw_yw = float(np.dot(l3_row_w, l3_y_w))
 
         def eval_donor(z_mat: np.ndarray) -> np.ndarray:
-            if concept_src_obj is not None:
-                c_call = f"{concept_src_obj.concept_id}(" + ", ".join(concept_src_obj.input_roles) + ")"
+            n_z = z_mat.shape[0]
+            if concept_src_obj is not None and compiled_c_call is not None:
                 z_c_env = {concept_src_obj.input_roles[idx_c]: z_mat[:, idx_c] for idx_c in range(k)}
-                return np.asarray(
-                    np.broadcast_to(
-                        evaluate_basis_term(c_call, z_c_env, strict=True, concept_registry=concept_reg),
-                        (z_mat.shape[0],),
-                    ),
-                    dtype=float,
-                )
+                with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+                    raw_c = compiled_c_call(z_c_env, c_call_str, True, concept_reg, None, None, ())
+                if isinstance(raw_c, np.ndarray) and raw_c.shape == (n_z,) and raw_c.dtype == np.float64:
+                    return raw_c
+                return np.asarray(np.broadcast_to(raw_c, (n_z,)), dtype=float)
             if has_bound_wh:
                 # `src_nd` is itself a wormhole-mapped intermediate node (e.g. `B` in `A -> B -> C`):
                 # evaluate `src_nd` on synthetic columns matching `src_vars`!
                 return theory.evaluate_single_node(src_nd, src_nd.domain, tuple(src_vars), z_mat, strict=True)
             z_env: dict[str, Any] = {}
             for idx_c in range(k):
-                z_env[src_vars[idx_c]] = z_mat[:, idx_c]
-                z_env[role_names[idx_c]] = z_mat[:, idx_c]
-            if sym_mech is not None:
-                return np.asarray(
-                    np.broadcast_to(
-                        evaluate_basis_term(
-                            sym_mech.expression,
-                            {**z_env, **sym_mech.parameter_values},
-                            strict=True,
-                            concept_registry=concept_reg,
-                        ),
-                        (z_mat.shape[0],),
-                    ),
-                    dtype=float,
-                )
-            cols = [
-                np.broadcast_to(
-                    evaluate_basis_term(t, z_env, strict=True, concept_registry=concept_reg),
-                    (z_mat.shape[0],),
-                )
-                for t in abs_terms
-            ]
+                col_c = z_mat[:, idx_c]
+                z_env[src_vars[idx_c]] = col_c
+                z_env[role_names[idx_c]] = col_c
+            if sym_mech is not None and compiled_sym_expr is not None:
+                z_env.update(sym_pvals)
+                with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+                    raw_s = compiled_sym_expr(z_env, sym_mech.expression, True, concept_reg, None, None, ())
+                if isinstance(raw_s, np.ndarray) and raw_s.shape == (n_z,) and raw_s.dtype == np.float64:
+                    return raw_s
+                return np.asarray(np.broadcast_to(raw_s, (n_z,)), dtype=float)
+            cols = []
+            with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+                for t_src, t_fn in compiled_abs_terms:
+                    raw_t = t_fn(z_env, t_src, True, concept_reg, None, None, ())
+                    if isinstance(raw_t, np.ndarray) and raw_t.shape == (n_z,):
+                        cols.append(raw_t)
+                    else:
+                        cols.append(np.broadcast_to(raw_t, (n_z,)))
             return np.column_stack(cols) @ w_donor
 
         def score_pred(y_hat: np.ndarray) -> tuple[float, float]:
-            if not np.all(np.isfinite(y_hat)):
+            if not np.isfinite(y_hat).all():
                 return float("inf"), float("inf")
             splits = np.split(y_cat - y_hat, offsets)
             rmses = [float(np.sqrt(np.mean(r**2))) for r in splits]
@@ -2888,21 +2991,21 @@ class DialecticalRevisionEngine:
             return max(ratios), max(rmses)
 
         def solve_out_affine(g_vec: np.ndarray, allow_shift: bool) -> tuple[float, float] | None:
-            if not np.all(np.isfinite(g_vec)):
+            if not np.isfinite(g_vec).all():
                 return None
+            gw = g_vec * l3_row_w
             if not allow_shift:
-                gw = g_vec * l3_row_w
-                denom = float(np.dot(gw, gw))
-                if denom < 1e-12:
+                a_val = float(np.dot(gw, gw))
+                if a_val < 1e-12:
                     return None
-                sy = float(np.dot(gw, y_cat * l3_row_w) / denom)
+                sy = float(np.dot(gw, l3_y_w) / a_val)
                 if abs(sy) < 1e-6 or not math.isfinite(sy):
                     return None
                 return sy, 0.0
             if float(np.std(g_vec)) < 1e-10:
                 return None
-            phi = np.column_stack([g_vec * l3_row_w, l3_row_w])
-            sol = np.linalg.lstsq(phi, y_cat * l3_row_w, rcond=None)[0]
+            phi = np.column_stack([gw, l3_row_w])
+            sol = np.linalg.lstsq(phi, l3_y_w, rcond=None)[0]
             sy, ty = float(sol[0]), float(sol[1])
             if abs(sy) < 1e-6 or not (math.isfinite(sy) and math.isfinite(ty)):
                 return None
@@ -3080,9 +3183,14 @@ class DialecticalRevisionEngine:
                         return np.full(n_rows, 1e3, dtype=float)
 
                 starts_sx = [ones_k, sx_mom if has_mom else np.full(k, 2.0), np.full(k, 0.5)]
+                seen_sx: set[tuple[float, ...]] = set()
                 for s0 in starts_sx:
                     s0_clean = np.nan_to_num(s0, nan=1.0, posinf=25.0, neginf=-25.0)
                     s0_clip = np.clip(np.where(np.abs(s0_clean) < min_abs_sx, np.maximum(1.0, min_abs_sx), s0_clean), -25.0, 25.0)
+                    key_sx = tuple(float(v) for v in s0_clip.tolist())
+                    if key_sx in seen_sx:
+                        continue
+                    seen_sx.add(key_sx)
                     opt = least_squares(_res_scale, s0_clip, bounds=(-30.0, 30.0), max_nfev=45)
                     if np.all(np.abs(opt.x) >= min_abs_sx):
                         try:
@@ -3119,11 +3227,16 @@ class DialecticalRevisionEngine:
             ]
             lo_b = np.concatenate([np.full(k, -30.0), np.full(k, -50.0)])
             hi_b = np.concatenate([np.full(k, 30.0), np.full(k, 50.0)])
+            seen_th: set[tuple[float, ...]] = set()
             for th0 in init_thetas:
                 th0_clean = np.nan_to_num(th0, nan=0.0, posinf=25.0, neginf=-25.0)
                 th0_c = np.clip(th0_clean, lo_b + 1e-3, hi_b - 1e-3)
                 th0_c[:k] = np.where(np.abs(th0_c[:k]) < min_abs_sx, np.maximum(1.0, min_abs_sx), th0_c[:k])
                 th0_c = np.clip(th0_c, lo_b + 1e-3, hi_b - 1e-3)
+                key_th = tuple(float(v) for v in th0_c.tolist())
+                if key_th in seen_th:
+                    continue
+                seen_th.add(key_th)
                 opt_f = least_squares(_res_full, th0_c, bounds=(lo_b, hi_b), max_nfev=55)
                 sx_opt, tx_opt = opt_f.x[:k], opt_f.x[k:]
                 if np.all(np.abs(sx_opt) >= min_abs_sx):
@@ -4343,41 +4456,51 @@ class DialecticalRevisionEngine:
             seed_list.append(1.0)
         lo_arr = np.asarray(lo_list, dtype=float)
         hi_arr = np.asarray(hi_list, dtype=float)
+        y_w = y_cat * row_w
+        rw_sq = float(np.dot(row_w, row_w))
+        rw_yw = float(np.dot(row_w, y_w))
+        base_cols = [x_cat[:, idx_r] for idx_r in range(k)]
+        n_params = len(param_names)
+        compiled_body = _compile_basis_term(body_ir.strip())
+        env_buf: dict[str, Any] = {input_roles[idx_r]: base_cols[idx_r] for idx_r in range(k)}
 
         def _eval_and_project(theta: np.ndarray) -> tuple[np.ndarray, float, float] | None:
-            sx0 = float(theta[-1]) if allow_input_scale_slot0 else 1.0
-            p_dict = {param_names[i]: float(theta[i]) for i in range(len(param_names))}
-            env: dict[str, Any] = {}
-            for idx_r in range(k):
-                col = x_cat[:, idx_r] * sx0 if idx_r == 0 else x_cat[:, idx_r]
-                env[input_roles[idx_r]] = col
-            env.update(p_dict)
+            if allow_input_scale_slot0:
+                env_buf[input_roles[0]] = base_cols[0] * float(theta[-1])
+            for i in range(n_params):
+                env_buf[param_names[i]] = float(theta[i])
             try:
-                g_vec = np.asarray(
-                    np.broadcast_to(
-                        evaluate_basis_term(body_ir, env, strict=True, concept_registry=concept_registry),
-                        (n_rows,),
-                    ),
-                    dtype=float,
-                )
+                with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+                    raw_g = compiled_body(env_buf, body_ir, True, concept_registry, None, None, ())
+                if isinstance(raw_g, np.ndarray):
+                    g_vec = raw_g if (raw_g.shape == (n_rows,) and raw_g.dtype == np.float64) else np.asarray(np.broadcast_to(raw_g, (n_rows,)), dtype=float)
+                else:
+                    g_vec = np.full(n_rows, float(raw_g), dtype=float)
             except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
                 return None
-            if not np.all(np.isfinite(g_vec)):
+            if not np.isfinite(g_vec).all():
                 return None
+            gw = g_vec * row_w
+            a_val = float(np.dot(gw, gw))
             if not allow_output_shift:
-                gw = g_vec * row_w
-                denom = float(np.dot(gw, gw))
-                if denom < 1e-12:
+                if a_val < 1e-12:
                     return None
-                sy = float(np.dot(gw, y_cat * row_w) / denom)
+                sy = float(np.dot(gw, y_w) / a_val)
                 if abs(sy) < 1e-6 or not math.isfinite(sy):
                     return None
                 return sy * g_vec, sy, 0.0
             if float(np.std(g_vec)) < 1e-10:
                 return None
-            phi = np.column_stack([g_vec * row_w, row_w])
-            sol = np.linalg.lstsq(phi, y_cat * row_w, rcond=None)[0]
-            sy, ty = float(sol[0]), float(sol[1])
+            b_val = float(np.dot(gw, row_w))
+            det = a_val * rw_sq - b_val * b_val
+            if det > 1e-10 * max(a_val * rw_sq, 1e-18):
+                gw_yw = float(np.dot(gw, y_w))
+                sy = (rw_sq * gw_yw - b_val * rw_yw) / det
+                ty = (a_val * rw_yw - b_val * gw_yw) / det
+            else:
+                phi = np.column_stack([gw, row_w])
+                sol = np.linalg.lstsq(phi, y_w, rcond=None)[0]
+                sy, ty = float(sol[0]), float(sol[1])
             if abs(sy) < 1e-6 or not (math.isfinite(sy) and math.isfinite(ty)):
                 return None
             return sy * g_vec + ty, sy, ty
@@ -4398,10 +4521,15 @@ class DialecticalRevisionEngine:
                 return np.full(n_rows, 1e3, dtype=float)
             return (proj[0] - y_cat) * row_w
 
-        starts = [np.clip(np.asarray(seed_list, dtype=float), lo_arr + 1e-5, hi_arr - 1e-5)]
-        for mult in (0.35, 1.0, 2.8):
-            cand_s = np.clip(np.asarray(seed_list, dtype=float) * mult, lo_arr + 1e-5, hi_arr - 1e-5)
-            starts.append(cand_s)
+        seed_arr = np.asarray(seed_list, dtype=float)
+        starts: list[np.ndarray] = []
+        seen_starts: set[tuple[float, ...]] = set()
+        for mult in (1.0, 0.35, 2.8):
+            cand_s = np.clip(seed_arr * mult, lo_arr + 1e-5, hi_arr - 1e-5)
+            key_s = tuple(float(v) for v in cand_s.tolist())
+            if key_s not in seen_starts:
+                seen_starts.add(key_s)
+                starts.append(cand_s)
         best_fit: tuple[float, float, dict[str, float], float, float, float] | None = None
         best_rank_key: tuple[int, float] | None = None
         for s0 in starts:
