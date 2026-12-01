@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "da8a4bc2dc4046ad8a3075254d29abd8",
+  "run_id": "6da870be71d7aa7a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "ebacc2392f47c12e9af84341f6361f660c94ad06e818ed84fe04b64b47e7b0e7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6da870be71d7aa7a_c0002_pqe1r_ak",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "da8a4bc2dc4046ad8a3075254d29abd8",
+      "attempt_uuid": "b7faed0e7ec94360a760b8a622cd1fb4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "ebacc2392f47c12e9af84341f6361f660c94ad06e818ed84fe04b64b47e7b0e7",
+      "request_sha256": "13491ec88999f04cda18e17a0f44adfa0d470ccf250a91593adef0114c59697e",
+      "known_usage": {
+        "input_tokens": 17491,
+        "cached_input_tokens": 8448,
+        "output_tokens": 952,
+        "scope1_v2_cost_units": 13695.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13695.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5a6d7d1dd24a8001424462af58f58582acc6230c5f2f933d5027525e9cd146cb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 17491,
+  "uncached_prompt_tokens": 9043,
+  "cached_tokens": 8448,
+  "completion_tokens": 952,
+  "total_tokens": 18443,
+  "proxy_v1_u_025c_1o": 12107,
+  "proxy_v2_u_010c_4o": 13695,
+  "scope1_v2_cost_units": 13695.8,
+  "wall_ms": 28536.04,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At w_q = 0.88 and w_r = 2.0, the response exceeds that at w_q = 1.05 and w_r = 1.1, consistent with the amplitude modulation seen in dom_4. Direct transfer is the simplest test, but its diagnostic RMSE of 0.095273 narrowly exceeds the 0.095 tolerance. The fallbacks therefore fit dom_5 scales without revising c_01 or its historical callers. No observation at w_q = 0 fixes the baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ebacc2392f47c12e9af84341f6361f660c94ad06e818ed84fe04b64b47e7b0e7",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_28"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers to dom_5 with w_q as the saturation driver and w_r as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing w_r changes the plateau but not the w_q value at which half the plateau is reached.",
+          "regime": "Sweep w_q at two fixed values of w_r."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ebacc2392f47c12e9af84341f6361f660c94ad06e818ed84fe04b64b47e7b0e7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * w_r) * c_01(k1 * w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 functional form holds with independently fitted dom_5 amplitude and rate parameters.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses approach zero as w_q approaches zero; at positive w_q, equal increments in w_r produce equal response increments.",
+          "regime": "Vary w_r at fixed nonnegative w_q."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ebacc2392f47c12e9af84341f6361f660c94ad06e818ed84fe04b64b47e7b0e7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * w_r) * c_01(k1 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The amplitude-modulated saturation may instead start from a dom_5 baseline independent of w_r.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Every curve extrapolates to the same fitted c0, and the difference between curves vanishes at zero.",
+          "regime": "Measure near w_q = 0 at several w_r values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "13491ec88999f04cda18e17a0f44adfa0d470ccf250a91593adef0114c59697e",
+  "started_at_utc": "2026-12-01T20:49:27.404136+00:00",
+  "ended_at_utc": "2026-12-01T20:49:54.678563+00:00"
+}

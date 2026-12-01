@@ -1,0 +1,237 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "1e291682c24a4b71b965e2968f7da853",
+  "run_id": "263d44d48245346c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_263d44d48245346c_c0004_4deg5fr4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1e291682c24a4b71b965e2968f7da853",
+      "attempt_uuid": "ba41c0fc45314032a617254d2e2d70de",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ce7e1931a8007a5a5955927b111cb9f4943b48eb82be230e4597c2ae1fb5e242",
+      "known_usage": {
+        "input_tokens": 16150,
+        "cached_input_tokens": 0,
+        "output_tokens": 1737,
+        "scope1_v2_cost_units": 23098.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23098.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "796b327dc77c7803f51698dc716e99b0156f3de0b13a1b24015cf468d810e8ba",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_04__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 16150,
+  "uncached_prompt_tokens": 16150,
+  "cached_tokens": 0,
+  "completion_tokens": 1737,
+  "total_tokens": 17887,
+  "proxy_v1_u_025c_1o": 17887,
+  "proxy_v2_u_010c_4o": 23098,
+  "scope1_v2_cost_units": 23098.0,
+  "wall_ms": 49763.9,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y is near 0.068 at v_a = 0.02 despite a substantial change in v_b. It rises to 2.48 near v_a = 2.2, peaks near 2.8, and falls to 2.29 by 5.87. This supports a zero-intercept turnover law rather than extrapolation of the current batch's negative slope. The shared candidate tests whether dom_1 has the same curvature after input rescaling and sign reversal; turnover there is a prediction, not an observation. The independent alternative tests dom_0 without requiring that transfer.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An initially proportional response can peak and then decline if its denominator grows quadratically with the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response magnitude has exactly one maximum, at normalized input 1/sqrt(q).",
+          "regime": "Positive normalized input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0 + q * __a0**2)",
+        "parameter_names": [
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.001,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_turnover(s * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The early rise and late decline in dom_0 are two parts of one response to v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises smoothly toward the broad maximum without a jump or a systematic dependence on v_b.",
+          "regime": "Between the early batch and v_a near 2.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_turnover(s * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response in dom_1 may be the sign-reversed rising branch of the same law, driven by u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The negative response eventually reaches a minimum and then moves back toward zero, rather than settling at a negative plateau.",
+          "regime": "Extending u_y beyond its observed positive range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * v_a)) / (1 + d * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "d": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A competing dom_0 law combines exponential saturation of the numerator with continued linear growth of the denominator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the exponential term is negligible, the reciprocal response is approximately linear in v_a.",
+          "regime": "Beyond the observed maximum on the declining branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ce7e1931a8007a5a5955927b111cb9f4943b48eb82be230e4597c2ae1fb5e242",
+  "started_at_utc": "2026-12-01T20:20:22.473752+00:00",
+  "ended_at_utc": "2026-12-01T20:21:09.776509+00:00"
+}

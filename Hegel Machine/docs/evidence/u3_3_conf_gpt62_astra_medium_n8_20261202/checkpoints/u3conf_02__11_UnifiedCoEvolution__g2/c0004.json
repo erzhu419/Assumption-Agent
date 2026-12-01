@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "504a6b8d06054e2586daae5bb0ea453e",
+  "run_id": "20edae4d6b87a2ad",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_20edae4d6b87a2ad_c0004_vtkc27fq",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "504a6b8d06054e2586daae5bb0ea453e",
+      "attempt_uuid": "70158083d3df424282b615db48704617",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+      "request_sha256": "15630714b578bf785a72eb9418020248b13cb6470b97326c03a6ac3114bd310c",
+      "known_usage": {
+        "input_tokens": 17394,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1178,
+        "scope1_v2_cost_units": 14502.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14502.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1073a19411c3f3431e8f23e99542021d3ba034ff766b747108d947da6a7d84f6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 17394,
+  "uncached_prompt_tokens": 8946,
+  "cached_tokens": 8448,
+  "completion_tokens": 1178,
+  "total_tokens": 18572,
+  "proxy_v1_u_025c_1o": 12236,
+  "proxy_v2_u_010c_4o": 14502,
+  "scope1_v2_cost_units": 14502.8,
+  "wall_ms": 30426.64,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A unary donor alone cannot explain dom_5: the response falls from 6.38 to 5.32 as k_b rises from 0.35 to 0.62 and k_c falls from 1.8 to 0.6. Yet at k_b near zero the response is small even with appreciable k_c. This suggests multiplying the established saturation curve by an affine function of k_c rather than adding an independent k_c effect. The dom_4 query shows the analogous contrast for q_m and q_n. The atomic candidate tests this amplitude modulation in both domains and its constant-amplitude form in dom_2 and dom_3 without changing either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*c_01(s*w_p)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decrease with w_p is a sign-reversed saturation with a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a lower plateau independent of w_q.",
+          "regime": "Increasing w_p at fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    },
+    {
+      "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A*c_01(s*n_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The diminishing increments with n_q follow the same saturation shape, with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Further equal increments in n_q produce successively smaller positive changes, regardless of n_p.",
+          "regime": "n_q above the five observed levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    },
+    {
+      "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*q_n)*c_01(s*q_m)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "q_n changes the amplitude of saturation in q_m, not its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between the two levels vanishes as q_m approaches zero and approaches a constant at large q_m.",
+          "regime": "Two fixed q_n levels, varying q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    },
+    {
+      "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*k_c)*c_01(s*k_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "k_b drives saturation while k_c changes its amplitude; k_a is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in k_c, with a steeper slope at the larger k_b. Both curves extrapolate to the same baseline as k_b goes to zero.",
+          "regime": "Sweep k_c at two positive k_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "15630714b578bf785a72eb9418020248b13cb6470b97326c03a6ac3114bd310c",
+  "started_at_utc": "2026-12-01T20:28:01.519716+00:00",
+  "ended_at_utc": "2026-12-01T20:28:30.700155+00:00"
+}

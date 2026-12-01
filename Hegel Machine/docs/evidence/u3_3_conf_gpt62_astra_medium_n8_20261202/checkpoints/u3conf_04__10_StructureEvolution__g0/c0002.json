@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "80d576da08c3471f9c624ecaceabc120",
+  "run_id": "5c20034637f14eda",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5c20034637f14eda_c0002_v2c29n4c",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "80d576da08c3471f9c624ecaceabc120",
+      "attempt_uuid": "358438ec0b6f4bbba37542c6a04482b3",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "09865ee0dcbbcb9c6ebc3a742ea327c21b94643ea690fd8ad5bc1567f509746d",
+      "known_usage": {
+        "input_tokens": 11207,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1229,
+        "scope1_v2_cost_units": 8519.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8519.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f7fd9e1262732ecfcb8cf09ad506d6c098c6347b39338c9af5cd968cccef2504",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d47d33d9d441d041694970414bf1d21f20f48e831c90c86a984ff6457fc0a02d",
+  "mode": "live",
+  "prompt_tokens": 11207,
+  "uncached_prompt_tokens": 2759,
+  "cached_tokens": 8448,
+  "completion_tokens": 1229,
+  "total_tokens": 12436,
+  "proxy_v1_u_025c_1o": 6100,
+  "proxy_v2_u_010c_4o": 8519,
+  "scope1_v2_cost_units": 8519.8,
+  "wall_ms": 35099.84,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The rise from 0.21 at v_a = 0.061 to 2.10 at 1.17 slows to a gain of only about 0.38 by 2.26. The three interventional responses differ by less than 0.01 despite a v_b span of about 1, so a smooth law in v_a alone is the first test. The alternatives relax the zero baseline and the zero limiting slope separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and approaches a finite plateau exponentially in v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of v_a produce successively smaller gains in y, with a constant ratio between successive gains.",
+          "regime": "Equally spaced positive v_a at fixed v_b"
+        },
+        {
+          "expected_behavior": "The response remains near 2.48 across the observed spread of v_b.",
+          "regime": "Interventional rows near v_a = 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential approach to a plateau may begin from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being constrained to zero.",
+          "regime": "v_a approaching zero"
+        },
+        {
+          "expected_behavior": "The response tends to A + c0 independently of v_b.",
+          "regime": "Large positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) + B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The apparent plateau may instead combine an exponentially saturating response with a residual linear trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B; a persistent nonzero slope distinguishes this model from a finite plateau.",
+          "regime": "v_a beyond the interventional range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "09865ee0dcbbcb9c6ebc3a742ea327c21b94643ea690fd8ad5bc1567f509746d",
+  "started_at_utc": "2026-12-01T20:29:31.950716+00:00",
+  "ended_at_utc": "2026-12-01T20:30:05.756971+00:00"
+}

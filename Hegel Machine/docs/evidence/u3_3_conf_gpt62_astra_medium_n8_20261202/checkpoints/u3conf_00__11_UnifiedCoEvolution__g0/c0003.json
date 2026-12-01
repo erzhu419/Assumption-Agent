@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "2342de2e5f7f4e13bbbd8eafb0ab570d",
+  "run_id": "a833bf0d316755ff",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c497795ba054e65303bea976339212f7b08f7b3ab2d01ad76996a3e35021b5c2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a833bf0d316755ff_c0003_aeqiosg9",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2342de2e5f7f4e13bbbd8eafb0ab570d",
+      "attempt_uuid": "9098e933a0884cc6b5d9c2cf83dfb35a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "c497795ba054e65303bea976339212f7b08f7b3ab2d01ad76996a3e35021b5c2",
+      "request_sha256": "d2d36b49f26a71c1482e3124b08d77adc4c52c63af6b1e1c079911202e030e39",
+      "known_usage": {
+        "input_tokens": 12305,
+        "cached_input_tokens": 8448,
+        "output_tokens": 978,
+        "scope1_v2_cost_units": 8613.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8613.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e8d0ed7bced95a9269af3853ff907dcb396c08c64237153b559dd656c07a5387",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12305,
+  "uncached_prompt_tokens": 3857,
+  "cached_tokens": 8448,
+  "completion_tokens": 978,
+  "total_tokens": 13283,
+  "proxy_v1_u_025c_1o": 6947,
+  "proxy_v2_u_010c_4o": 8613,
+  "scope1_v2_cost_units": 8613.8,
+  "wall_ms": 26802.37,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a rise with diminishing slope, so donor reuse is worth testing. The first two dom_1 rows imply a slope near 6.3 and a tangent intercept near \u22120.24, making a zero baseline questionable. The independent alternatives therefore allow an offset and differ on a testable point: whether the slope vanishes at large p_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c497795ba054e65303bea976339212f7b08f7b3ab2d01ad76996a3e35021b5c2",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing dom_0 law also explains the diminishing slope in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With p_1 serving as the driver, the unified law fits dom_1 within tolerance without losing the fit to the high-m_0 intervention.",
+          "regime": "Joint verification across both domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c497795ba054e65303bea976339212f7b08f7b3ab2d01ad76996a3e35021b5c2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The slope decays exponentially with p_1, and the response need not pass through zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments decrease by a constant ratio, independent of p_0.",
+          "regime": "Equal increments in p_1"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A.",
+          "regime": "Large positive p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c497795ba054e65303bea976339212f7b08f7b3ab2d01ad76996a3e35021b5c2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1)) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential transient may sit on top of a persistent linear trend, as in the donor model, but with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B rather than necessarily vanishing; variation in p_0 at fixed p_1 does not change the prediction.",
+          "regime": "Beyond the observed p_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d2d36b49f26a71c1482e3124b08d77adc4c52c63af6b1e1c079911202e030e39",
+  "started_at_utc": "2026-12-01T20:41:31.075648+00:00",
+  "ended_at_utc": "2026-12-01T20:41:56.620797+00:00"
+}

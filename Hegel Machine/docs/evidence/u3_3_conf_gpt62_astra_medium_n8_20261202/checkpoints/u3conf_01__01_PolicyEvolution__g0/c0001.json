@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9face1930b8748f5b58ea94b3d1ed814",
+  "run_id": "6c90c530afc2f766",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6c90c530afc2f766_c0001_p7wvjayl",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9face1930b8748f5b58ea94b3d1ed814",
+      "attempt_uuid": "5523a05fd9bb49f9b66324155733d17d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+      "known_usage": {
+        "input_tokens": 10861,
+        "cached_input_tokens": 0,
+        "output_tokens": 1043,
+        "scope1_v2_cost_units": 15033.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15033.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cf4c30cc7a03042532fc6adef8450dbdd98a8e3e4d5ea6c2c45bc508a510fb02",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 10861,
+  "uncached_prompt_tokens": 10861,
+  "cached_tokens": 0,
+  "completion_tokens": 1043,
+  "total_tokens": 11904,
+  "proxy_v1_u_025c_1o": 11904,
+  "proxy_v2_u_010c_4o": 15033,
+  "scope1_v2_cost_units": 15033.0,
+  "wall_ms": 26767.21,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises smoothly with n_p despite reversals in n_q. It gains about 0.26 between n_p = 0.056 and 0.119 but only 0.01 between 1.072 and 1.152. This favors diminishing slope, but does not establish a plateau. Measurements nearer zero would test the baseline; measurements above 1.15 would distinguish continued saturation from a downturn.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to n_p is a saturating exponential with zero baseline; n_q is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio less than one, independent of n_q.",
+          "regime": "Equal positive steps in n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential response may start from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of n_q.",
+          "regime": "n_p approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))+B*n_p",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear contribution opposing the saturating rise could explain the nearly flat upper end without shifting the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B rather than zero; a negative fitted B predicts an eventual downturn.",
+          "regime": "n_p beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+  "started_at_utc": "2026-12-01T20:23:24.384378+00:00",
+  "ended_at_utc": "2026-12-01T20:23:49.894715+00:00"
+}

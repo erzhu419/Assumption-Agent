@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ed88a4939a59480abd5f6bd141561da1",
+  "run_id": "a0f123f51e6050ed",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a0f123f51e6050ed_c0001_tarktqrs",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ed88a4939a59480abd5f6bd141561da1",
+      "attempt_uuid": "069f2b68c184432d995b40f493b0e2e0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ddf05fa1338acc6eda55afa2acd10bbdf0d285843e79d21e83dc26850acdfb6a",
+      "known_usage": {
+        "input_tokens": 14739,
+        "cached_input_tokens": 0,
+        "output_tokens": 1585,
+        "scope1_v2_cost_units": 21079.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21079.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "94ad40e617151948d562eca676cef7c6a61fb0a35efa866f6ccba11b9ec8f8d6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 14739,
+  "uncached_prompt_tokens": 14739,
+  "cached_tokens": 0,
+  "completion_tokens": 1585,
+  "total_tokens": 16324,
+  "proxy_v1_u_025c_1o": 16324,
+  "proxy_v2_u_010c_4o": 21079,
+  "scope1_v2_cost_units": 21079.0,
+  "wall_ms": 39160.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.92, increasing r_w from 0.15 to 0.71 accompanies a response increase of 1.33 despite little change in drive. At low drive, even r_w = 1.64 gives a response of only 1.12. This motivates testing drive-dependent gain rather than attributing the scatter to noise. The decline at extended drive in dom_0 motivates turnover alternatives, but does not establish turnover in dom_4 or justify merging the domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*r_w)*(1-exp(-k1*r_u))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to r_u has an amplitude affine in r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The r_w slope starts at zero and approaches B; all r_w levels extrapolate to the same baseline c0 at zero drive.",
+          "regime": "Sweep r_w at fixed r_u, repeating from low to high drive."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*r_w)*(1-exp(-k1*r_u))*exp(-k2*r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second, slower attenuation of the driven response permits a smooth turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, the r_w slope peaks and then decays toward zero instead of remaining on a plateau.",
+          "regime": "Extend r_u beyond the sampled range while varying r_w."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*r_w)*r_u/(1+k1*r_u+k2*r_u**2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational gain curve provides an alternative smooth saturation or turnover law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive k2 the r_w slope peaks at r_u = 1/sqrt(k2) and falls inversely with drive at large r_u.",
+          "regime": "Compare r_w contrasts at increasing positive drive."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + C*r_w + (A+B*r_w)*(1-exp(-k1*r_u))*exp(-k2*r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The offset itself may depend on r_w even before the driven response develops.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The limiting r_w slope is C rather than necessarily zero; subtracting this baseline slope leaves a contrast proportional to the driven response.",
+          "regime": "Vary r_w at drives approaching zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ddf05fa1338acc6eda55afa2acd10bbdf0d285843e79d21e83dc26850acdfb6a",
+  "started_at_utc": "2026-12-01T20:27:13.993955+00:00",
+  "ended_at_utc": "2026-12-01T20:27:50.684642+00:00"
+}

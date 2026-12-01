@@ -1,0 +1,186 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "45af7a6df8204a748b3d0ae3f17e2e56",
+  "run_id": "29887aa61974a887",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "e362673c06c4d6b7924998ac39d61fe33706e022c0f83728f05f19d6351fe27d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_29887aa61974a887_c0002_yazfirh7",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "45af7a6df8204a748b3d0ae3f17e2e56",
+      "attempt_uuid": "a39ff0805b8e4d8ba4478de74f240700",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "e362673c06c4d6b7924998ac39d61fe33706e022c0f83728f05f19d6351fe27d",
+      "request_sha256": "0841e35b3f4e2707fa423bb73c7862fec1b00fea065d24e163a9fb49e1908ea4",
+      "known_usage": {
+        "input_tokens": 19267,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1047,
+        "scope1_v2_cost_units": 15851.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15851.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c926b215603b1ab5b4ebea47d57e4b662e561f28206b9b803197fcd77d74774d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 19267,
+  "uncached_prompt_tokens": 10819,
+  "cached_tokens": 8448,
+  "completion_tokens": 1047,
+  "total_tokens": 20314,
+  "proxy_v1_u_025c_1o": 13978,
+  "proxy_v2_u_010c_4o": 15851,
+  "scope1_v2_cost_units": 15851.8,
+  "wall_ms": 27593.75,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched g_a (1.60 and 1.59), the response falls from 1.48 to 0.89 as g_b rises from 1.20 to 3.65. This challenges direct pulse transfer and motivates testing attenuation rather than a new pulse shape. At g_a = 0.02 the response is still 0.34, motivating a fitted baseline. Both attenuated laws preserve the validated concept and predict that changing g_b alters peak height, not peak location.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e362673c06c4d6b7924998ac39d61fe33706e022c0f83728f05f19d6351fe27d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 pulse alone may transfer to dom_6; this is the one-driver comparison.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains unchanged within tolerance.",
+          "regime": "Vary g_b while holding g_a near 1.6."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e362673c06c4d6b7924998ac39d61fe33706e022c0f83728f05f19d6351fe27d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * g_a) / (1 + k * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "g_a drives the established pulse, while g_b reduces its amplitude by a reciprocal factor above a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal of the response above baseline is affine in g_b.",
+          "regime": "Sweep g_b at fixed positive g_a."
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline at every g_b.",
+          "regime": "Reduce g_a toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e362673c06c4d6b7924998ac39d61fe33706e022c0f83728f05f19d6351fe27d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * g_a) * exp(-k * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, equal increments of g_b attenuate the pulse above baseline by a constant fraction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive responses above baseline have the same ratio, unlike reciprocal attenuation.",
+          "regime": "Measure at three equally spaced g_b values with g_a fixed near the pulse maximum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0841e35b3f4e2707fa423bb73c7862fec1b00fea065d24e163a9fb49e1908ea4",
+  "started_at_utc": "2026-12-01T20:38:15.878576+00:00",
+  "ended_at_utc": "2026-12-01T20:38:42.214707+00:00"
+}

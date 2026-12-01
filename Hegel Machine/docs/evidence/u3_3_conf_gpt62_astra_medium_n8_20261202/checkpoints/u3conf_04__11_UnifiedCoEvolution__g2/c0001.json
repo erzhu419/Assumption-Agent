@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "bccd90de44644c5ab472cfbd2bc113c4",
+  "run_id": "6da870be71d7aa7a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "be0485cbdafd9c647946aeed7dfa735bc729bd8d3b5145f95d4819a0f708f6d8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6da870be71d7aa7a_c0001_63bugo3f",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bccd90de44644c5ab472cfbd2bc113c4",
+      "attempt_uuid": "d69305cadd8a412d8698e26e35678a7d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_04",
+      "base_theory_sha256": "be0485cbdafd9c647946aeed7dfa735bc729bd8d3b5145f95d4819a0f708f6d8",
+      "request_sha256": "437cd70cf3966b9005d0b30b422ed981dc5eb882140edd72ab42d324734f8a02",
+      "known_usage": {
+        "input_tokens": 15446,
+        "cached_input_tokens": 8448,
+        "output_tokens": 979,
+        "scope1_v2_cost_units": 11758.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11758.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a18205ef4d0a8c3ef82f50ee11c8c6973ca0fc14e55dc66c75a29f5cfc9cdd13",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7a33e5d00cc28209a59aa75f81da55e747e21e08a1cb5464e2dc9ef832ee417f",
+  "mode": "live",
+  "prompt_tokens": 15446,
+  "uncached_prompt_tokens": 6998,
+  "cached_tokens": 8448,
+  "completion_tokens": 979,
+  "total_tokens": 16425,
+  "proxy_v1_u_025c_1o": 10089,
+  "proxy_v2_u_010c_4o": 11758,
+  "scope1_v2_cost_units": 11758.8,
+  "wall_ms": 26583.03,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, the two rows near c_0 = 1.15 differ by 3.44 in output as c_1 rises from 0.01 to 1.51. The smaller responses at low c_0 suggest testing a gain on the saturating curve rather than a constant additive effect of c_1. The same established curve can be tested against both historical gaps without altering its validated callers: dom_2 appears consistent with a zero baseline, while the five dom_3 points suggest a vertical offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "be0485cbdafd9c647946aeed7dfa735bc729bd8d3b5145f95d4819a0f708f6d8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * c_1) * c_01(k1 * c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, c_0 drives saturation and c_1 changes its amplitude, not its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference in output between two fixed c_1 levels tends to zero.",
+          "regime": "c_0 approaching zero"
+        },
+        {
+          "expected_behavior": "Output is affine in c_1, with a larger positive slope at larger c_0.",
+          "regime": "c_1 sweeps at two fixed positive c_0 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_transfer"
+    },
+    {
+      "base_theory_sha256": "be0485cbdafd9c647946aeed7dfa735bc729bd8d3b5145f95d4819a0f708f6d8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response is a negatively scaled saturation in h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output decreases with diminishing slope magnitude, independently of h_1.",
+          "regime": "Increasing positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_transfer"
+    },
+    {
+      "base_theory_sha256": "be0485cbdafd9c647946aeed7dfa735bc729bd8d3b5145f95d4819a0f708f6d8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * b_v) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 series follows a decreasing saturation in b_v with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output approaches the fitted baseline with no systematic dependence on b_u.",
+          "regime": "b_v approaching zero at different b_u values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "437cd70cf3966b9005d0b30b422ed981dc5eb882140edd72ab42d324734f8a02",
+  "started_at_utc": "2026-12-01T20:49:01.061968+00:00",
+  "ended_at_utc": "2026-12-01T20:49:26.363881+00:00"
+}

@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7393ca2c8fb047748794929fe1239058",
+  "run_id": "94b0396ce506b225",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_94b0396ce506b225_c0001_0bjuf8ob",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7393ca2c8fb047748794929fe1239058",
+      "attempt_uuid": "560e5aef1d7e4121b77868f5850f864d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+      "request_sha256": "eeb54d7ffce2175cc5a97ba109350346426410ecd1cfd927ffa3985a04db4513",
+      "known_usage": {
+        "input_tokens": 16287,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1425,
+        "scope1_v2_cost_units": 14383.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14383.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ac07e2e806880a1741cf375fd527589815cb5e23c4864660a5998435d1c3e2e5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 16287,
+  "uncached_prompt_tokens": 7839,
+  "cached_tokens": 8448,
+  "completion_tokens": 1425,
+  "total_tokens": 17712,
+  "proxy_v1_u_025c_1o": 11376,
+  "proxy_v2_u_010c_4o": 14383,
+  "scope1_v2_cost_units": 14383.8,
+  "wall_ms": 36920.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, y falls from 6.35 to 4.26 as v_a rises slightly from 0.986 to 1.013 and v_b falls from 1.86 to 0.70. A one-driver donor would miss this contrast. The first candidate tests gain modulation alone; the joint alternative allows a baseline effect and tests whether signed adaptations of the unchanged concept also explain the two unresolved historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * v_b) * c_01(k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b modulates the amplitude of the established response to v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response contrast between two fixed v_b levels shrinks to zero.",
+          "regime": "v_a approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * v_b) * c_01(k1 * v_a) + C * v_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 gain interaction can coexist with a baseline that depends on v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope against v_b is C + B * c_01(k1 * v_a); it need not vanish at zero driver.",
+          "regime": "Sweeps of v_b at several fixed v_a levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output scale and a baseline adapt c_01 to the decreasing dom_2 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The decrease becomes shallower, with no response to changing k_b at fixed k_a.",
+          "regime": "Upper observed k_a range, including the active query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3 the same response shape acts on g_b rather than g_a, with domain-specific scaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases smoothly with g_b and is invariant to g_a at fixed g_b.",
+          "regime": "Additional observations between the five sampled g_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "eeb54d7ffce2175cc5a97ba109350346426410ecd1cfd927ffa3985a04db4513",
+  "started_at_utc": "2026-12-01T20:43:19.456039+00:00",
+  "ended_at_utc": "2026-12-01T20:43:55.101653+00:00"
+}

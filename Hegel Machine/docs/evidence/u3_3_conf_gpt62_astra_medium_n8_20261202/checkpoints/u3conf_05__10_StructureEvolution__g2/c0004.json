@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "80bb3a45ec86461a89a8f6300bd3e0f9",
+  "run_id": "b671172fd2555b9d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "66cb34e53be032c0b566ce75809688c9a7cf32c6322d225f259968ae7d12fc30",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b671172fd2555b9d_c0004_lksvz8xi",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "80bb3a45ec86461a89a8f6300bd3e0f9",
+      "attempt_uuid": "9fb6c8bba32340708ed068afb1c2a5b6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "66cb34e53be032c0b566ce75809688c9a7cf32c6322d225f259968ae7d12fc30",
+      "request_sha256": "3888895eda7a9b39f3baa4e1fbed2b3ac776c97f9615f458e9deefa18b6d4934",
+      "known_usage": {
+        "input_tokens": 19475,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1490,
+        "scope1_v2_cost_units": 17831.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17831.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6b0e48ccde43da090f6da851cf072228d8b213968fee2140898ad53ffcc45f19",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 19475,
+  "uncached_prompt_tokens": 11027,
+  "cached_tokens": 8448,
+  "completion_tokens": 1490,
+  "total_tokens": 20965,
+  "proxy_v1_u_025c_1o": 14629,
+  "proxy_v2_u_010c_4o": 17831,
+  "scope1_v2_cost_units": 17831.8,
+  "wall_ms": 37469.72,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the response falls from 1.20 at p_0=4.43 to 1.08 at 4.90 and 0.87 at 5.79: the fractional decline per unit driver is nearly constant. Exponential attenuation explains that tail while a saturating rise accounts for the earlier peak. A local replacement leaves validated callers of c_01 unchanged. The joint candidate also tests whether c_02 explains the unresolved dom_4 batches, where larger u_y is associated with a more negative response at comparable u_x.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "66cb34e53be032c0b566ce75809688c9a7cf32c6322d225f259968ae7d12fc30",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_63"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise attenuated by exponential decay can explain both the initial increase and the positive, flattening tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with initial slope A*k1.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "After the peak, the response stays positive and its logarithmic slope approaches -k2, independently of p_1.",
+          "regime": "Large positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "66cb34e53be032c0b566ce75809688c9a7cf32c6322d225f259968ae7d12fc30",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_63"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decay may instead be measured relative to a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero and its limiting value in the tail both equal c0.",
+          "regime": "Zero driver versus very large positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "66cb34e53be032c0b566ce75809688c9a7cf32c6322d225f259968ae7d12fc30",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_63"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test exponential attenuation in dom_0 jointly with reuse of the established two-input concept in dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The decline slows toward zero rather than continuing at constant slope.",
+          "regime": "Beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_both"
+    },
+    {
+      "base_theory_sha256": "66cb34e53be032c0b566ce75809688c9a7cf32c6322d225f259968ae7d12fc30",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*c_02(k1*u_x,k2*u_y)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_x sets the response shape and u_y modulates its amplitude, with domain-specific scales and a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in u_y, with slope proportional to c_01(k1*u_x).",
+          "regime": "Vary u_y at fixed u_x"
+        },
+        {
+          "expected_behavior": "The effect of u_y vanishes and all responses approach c0.",
+          "regime": "u_x approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_both"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3888895eda7a9b39f3baa4e1fbed2b3ac776c97f9615f458e9deefa18b6d4934",
+  "started_at_utc": "2026-12-01T20:21:18.467850+00:00",
+  "ended_at_utc": "2026-12-01T20:21:54.723210+00:00"
+}

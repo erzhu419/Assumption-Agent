@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4c176a5b68d74f66be5560271a53ac9f",
+  "run_id": "6c0bff1e6bc2dea7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "39755bb6de33bcb65f161cb1f472b45a5fedeb41836065572ff3a42b6bee73d5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6c0bff1e6bc2dea7_c0001_gk6xstzt",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4c176a5b68d74f66be5560271a53ac9f",
+      "attempt_uuid": "84477baadfbf40a0ad592234bcb80212",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "39755bb6de33bcb65f161cb1f472b45a5fedeb41836065572ff3a42b6bee73d5",
+      "request_sha256": "0a2e6a78dd540d115fa41caa55db48712eb617b08a8aa6b121e3df3cda2e8c20",
+      "known_usage": {
+        "input_tokens": 16335,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1337,
+        "scope1_v2_cost_units": 14079.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14079.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "433a11cac71d1c7f82ba6fc2e164eec29736617e59e46ab2d795f681add2d826",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16335,
+  "uncached_prompt_tokens": 7887,
+  "cached_tokens": 8448,
+  "completion_tokens": 1337,
+  "total_tokens": 17672,
+  "proxy_v1_u_025c_1o": 11336,
+  "proxy_v2_u_010c_4o": 14079,
+  "scope1_v2_cost_units": 14079.8,
+  "wall_ms": 39314.19,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched r_u (0.912 and 0.920), y rises from 3.50 to 4.82 as r_w rises from 0.15 to 0.71. A donor curve driven by r_u alone misses this contrast. The candidates retain the validated c_01 shape, test whether r_w scales its amplitude, and distinguish baseline hypotheses by their predictions at r_u = 0. None requires changing an earlier domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "39755bb6de33bcb65f161cb1f472b45a5fedeb41836065572ff3a42b6bee73d5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(s * r_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w modulates the amplitude of the established r_u response without moving its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different r_w converge to zero.",
+          "regime": "r_u approaches zero at fixed r_w"
+        },
+        {
+          "expected_behavior": "The response is affine in r_w, with slope proportional to the response at r_w = 0.",
+          "regime": "Sweep r_w at several positive r_u values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "39755bb6de33bcb65f161cb1f472b45a5fedeb41836065572ff3a42b6bee73d5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * r_w) * c_01(s * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The modulated response sits above a common baseline independent of r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Every r_w setting gives the same intercept c0.",
+          "regime": "r_u = 0"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the ratio between the two curves is constant across positive r_u.",
+          "regime": "Matched r_u sweeps at two fixed r_w settings with nonzero response amplitudes"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "39755bb6de33bcb65f161cb1f472b45a5fedeb41836065572ff3a42b6bee73d5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + D * r_w + (A + B * r_w) * c_01(s * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative, r_w modulates both the baseline and the amplitude of the established curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The intercept varies affinely with r_w, with slope D.",
+          "regime": "Sweep r_w at r_u = 0"
+        },
+        {
+          "expected_behavior": "The slope with respect to r_w returns toward D as the concept response decays.",
+          "regime": "Large positive r_u beyond the response peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0a2e6a78dd540d115fa41caa55db48712eb617b08a8aa6b121e3df3cda2e8c20",
+  "started_at_utc": "2026-12-01T20:39:44.343484+00:00",
+  "ended_at_utc": "2026-12-01T20:40:22.382322+00:00"
+}

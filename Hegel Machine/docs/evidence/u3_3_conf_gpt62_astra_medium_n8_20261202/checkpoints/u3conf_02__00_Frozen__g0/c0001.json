@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "06fe77f74ba741febcc0b77c0b506b51",
+  "run_id": "197ac959954a3f0a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_197ac959954a3f0a_c0001_4j81i1q7",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "06fe77f74ba741febcc0b77c0b506b51",
+      "attempt_uuid": "4a2a7682b7d845f8886b4fdced3235dc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "569fd4d28bb4bce1e0357ba0aee4a1b3324beb1caa8d2b95d76bf68a4a6e7dfa",
+      "known_usage": {
+        "input_tokens": 10870,
+        "cached_input_tokens": 8448,
+        "output_tokens": 958,
+        "scope1_v2_cost_units": 7098.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7098.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c13c0e6734faf969c179d947a21ad4606a0550b839f2709dc5afffb2fab01420",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__00_Frozen__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 10870,
+  "uncached_prompt_tokens": 2422,
+  "cached_tokens": 8448,
+  "completion_tokens": 958,
+  "total_tokens": 11828,
+  "proxy_v1_u_025c_1o": 5492,
+  "proxy_v2_u_010c_4o": 7098,
+  "scope1_v2_cost_units": 7098.8,
+  "wall_ms": 29710.0,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the only batch, the slope in f_0 falls from about 3.4 near 0.1 to about 1 near 1.1, with no comparable response to swings in f_1. The low-end trend extrapolates close to zero, favoring an exponential rise from zero. A hyperbolic law tests a different rate of flattening; the offset variant tests the unmeasured baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and approaches a plateau exponentially as f_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each increment in y is a constant fraction of the preceding increment.",
+          "regime": "Successive equal increases in f_0 at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * f_0 / (1 + k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A competing zero-baseline law approaches its plateau hyperbolically rather than exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "f_0 / y is affine in f_0, including beyond the observed range.",
+          "regime": "Positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation holds, but the baseline need not be zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted c0 independently of f_1.",
+          "regime": "f_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "569fd4d28bb4bce1e0357ba0aee4a1b3324beb1caa8d2b95d76bf68a4a6e7dfa",
+  "started_at_utc": "2026-12-01T20:33:56.939695+00:00",
+  "ended_at_utc": "2026-12-01T20:34:25.384361+00:00"
+}

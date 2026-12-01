@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e01c365b2c804045a2900a5af77bd2f3",
+  "run_id": "f7ff6105c0a263c0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f7ff6105c0a263c0_c0001_4xjjeau_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e01c365b2c804045a2900a5af77bd2f3",
+      "attempt_uuid": "44ea079c62fe4e95808b251800158b88",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+      "known_usage": {
+        "input_tokens": 10870,
+        "cached_input_tokens": 8448,
+        "output_tokens": 916,
+        "scope1_v2_cost_units": 6930.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6930.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25fe355464f24df199a714d8193926111ea1876b444c234fa292b15415ba1677",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__00_Frozen__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f9d13a4262c4ffcb3e6a86e3c81556a1fbb2d9f97096fc9fbcbba917fbc85bd4",
+  "mode": "live",
+  "prompt_tokens": 10870,
+  "uncached_prompt_tokens": 2422,
+  "cached_tokens": 8448,
+  "completion_tokens": 916,
+  "total_tokens": 11786,
+  "proxy_v1_u_025c_1o": 5450,
+  "proxy_v2_u_010c_4o": 6930,
+  "scope1_v2_cost_units": 6930.8,
+  "wall_ms": 25134.15,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The slope falls from about 3.2 between the first two points to about 0.35 between the last two, favoring a smooth saturating response. Near p_0 = 0.385, p_1 changes from \u22120.48 to 0.39 while the response changes by less than 0.001, so no p_1 term is warranted. The low-input trend extrapolates close to zero; measurements near zero would test the baseline, while measurements beyond the observed range would distinguish the two plateau approaches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a finite plateau, closing a constant fraction of the remaining gap per unit increase in p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio below one, independent of p_1.",
+          "regime": "Equal positive steps in p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * p_0 / (k1 + p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative zero-baseline law approaches the plateau hyperbolically rather than exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling p_0 approximately halves the remaining gap to the plateau.",
+          "regime": "p_0 much larger than k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation may start from a nonzero baseline, since p_0 = 0 was not sampled.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 with initial slope A * k1.",
+          "regime": "p_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+  "started_at_utc": "2026-12-01T20:47:39.290773+00:00",
+  "ended_at_utc": "2026-12-01T20:48:04.424939+00:00"
+}

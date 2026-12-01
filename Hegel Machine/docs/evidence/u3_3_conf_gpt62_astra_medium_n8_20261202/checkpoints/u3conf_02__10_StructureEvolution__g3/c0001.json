@@ -1,0 +1,212 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "62e52a55d6ad4afa91d4b71d764596e4",
+  "run_id": "7a08bb47dd7485af",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7a08bb47dd7485af_c0001_o7flx19r",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "62e52a55d6ad4afa91d4b71d764596e4",
+      "attempt_uuid": "8ab9e30a925e46bc9174ce63f1246968",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+      "request_sha256": "d50d556a355d5c3b2f5bc13718814c0905be0cde1e74e6d84b8601fec4902b49",
+      "known_usage": {
+        "input_tokens": 18924,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1230,
+        "scope1_v2_cost_units": 16240.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16240.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2a08fc0a49d1887e2a8ed1ece3ecf8ad442f655ad94594834bded7d097e0eca1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 18924,
+  "uncached_prompt_tokens": 10476,
+  "cached_tokens": 8448,
+  "completion_tokens": 1230,
+  "total_tokens": 20154,
+  "proxy_v1_u_025c_1o": 13818,
+  "proxy_v2_u_010c_4o": 16240,
+  "scope1_v2_cost_units": 16240.8,
+  "wall_ms": 32294.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response falls from 1.89 to 1.47 as m_0 rises from 0.45 to 0.8 and m_1 rises from 0.3 to 2.0. A second fall accompanies the next increase in m_1. These reversals argue against transferring either one-input donor unchanged. Each candidate retains the validated c_01 shape and tests attenuation by m_1 without revising earlier callers. Measurements near m_0 = 0 at different m_1 levels would distinguish the three baseline predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input attenuates the amplitude of the established response to the first input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal response is affine and increasing in m_1.",
+          "regime": "Hold m_0 fixed within the observed range and vary m_1."
+        },
+        {
+          "expected_behavior": "The response tends to zero for every fixed nonnegative m_1.",
+          "regime": "Take m_0 toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Attenuation acts on the driver-dependent response but not on its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both responses approach the same fitted baseline c0.",
+          "regime": "Take m_0 toward zero at two different m_1 values."
+        },
+        {
+          "expected_behavior": "The reciprocal of y minus c0 is affine in m_1.",
+          "regime": "Hold positive m_0 fixed and sweep m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(c0 + A * c_01(s * m_0)) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the second input attenuates the baseline and the driver-dependent response together.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 divided by 1 + k * m_1, rather than a common nonzero baseline.",
+          "regime": "Take m_0 toward zero at different m_1 values."
+        },
+        {
+          "expected_behavior": "The ratio of responses at two fixed m_1 levels is independent of m_0 wherever the responses are nonzero.",
+          "regime": "Cross two m_1 levels with several m_0 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d50d556a355d5c3b2f5bc13718814c0905be0cde1e74e6d84b8601fec4902b49",
+  "started_at_utc": "2026-12-01T20:49:56.298986+00:00",
+  "ended_at_utc": "2026-12-01T20:50:27.318516+00:00"
+}

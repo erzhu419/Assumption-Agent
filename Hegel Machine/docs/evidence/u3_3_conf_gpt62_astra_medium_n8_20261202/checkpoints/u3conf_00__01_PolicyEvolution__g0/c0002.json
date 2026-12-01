@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e159e6e4248447df97ff068a40e15896",
+  "run_id": "f0b85bef90db6cea",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f0b85bef90db6cea_c0002_8gilb5x2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e159e6e4248447df97ff068a40e15896",
+      "attempt_uuid": "9acf9f7ef3324b5a806b5c5d9afd4fab",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dca605083471d3fbc823951224fa07272f477a6c003ed7fd0d72bf91b4266aa3",
+      "known_usage": {
+        "input_tokens": 11213,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1160,
+        "scope1_v2_cost_units": 8249.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8249.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3002da729c54511bd754b43b1860cf6d99baf320b225ed3c4f1978ada1cb30cc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7742a944f5a3df5589a65a0254d8d5e4f22d0ea24b0fcc71cb68cfff1d48db91",
+  "mode": "live",
+  "prompt_tokens": 11213,
+  "uncached_prompt_tokens": 2765,
+  "cached_tokens": 8448,
+  "completion_tokens": 1160,
+  "total_tokens": 12373,
+  "proxy_v1_u_025c_1o": 6037,
+  "proxy_v2_u_010c_4o": 8249,
+  "scope1_v2_cost_units": 8249.8,
+  "wall_ms": 34324.06,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises by about 0.11 between m_0 = 0.093 and 0.121, but only by 0.029 between 1.97 and 2.27. Those three high-range measurements constrain the plateau despite substantial variation in m_1. A smooth saturation law is therefore preferable to a split; the alternatives test whether deviations from simple exponential saturation reflect a baseline offset or a changing fractional rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau can explain the rise with m_0 without using m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in m_0 remove a constant fraction of the remaining gap to the plateau, regardless of m_1.",
+          "regime": "Positive m_0, including the three extended-range observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential saturation may start from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero, with the same decay rate for the plateau gap at small and large m_0.",
+          "regime": "Measurements near zero and across the extended range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0 - k2 * m_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional rate of closing the plateau gap may increase linearly with m_0 rather than remain constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive k2, the fraction of the remaining gap removed over a fixed increment is larger near m_0 = 2 than near m_0 = 1.",
+          "regime": "Equal increments at intermediate and high m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dca605083471d3fbc823951224fa07272f477a6c003ed7fd0d72bf91b4266aa3",
+  "started_at_utc": "2026-12-01T20:32:10.751190+00:00",
+  "ended_at_utc": "2026-12-01T20:32:43.809357+00:00"
+}

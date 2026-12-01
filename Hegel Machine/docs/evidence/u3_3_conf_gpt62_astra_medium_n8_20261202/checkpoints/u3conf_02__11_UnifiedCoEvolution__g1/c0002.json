@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "15b03ca7f8ce4c84b5fcb282bc267118",
+  "run_id": "676c52569d61a428",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_676c52569d61a428_c0002_v0fc2tgk",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "15b03ca7f8ce4c84b5fcb282bc267118",
+      "attempt_uuid": "9a731dfc574b4df4ac037bf6a2d49909",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_02",
+      "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+      "request_sha256": "87a42e621eea97ba760defa087091da84a84770981da3949524ce668f75f0219",
+      "known_usage": {
+        "input_tokens": 14498,
+        "cached_input_tokens": 8448,
+        "output_tokens": 607,
+        "scope1_v2_cost_units": 9322.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9322.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "066c90558a5025fad3a770b788da3c9d9f34bf806313f684c0830a38ebb6f042",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7179c22a63b712c90e65b250406fa43d6ad97afe23abd3e64cce91888b3ab905",
+  "mode": "live",
+  "prompt_tokens": 14498,
+  "uncached_prompt_tokens": 6050,
+  "cached_tokens": 8448,
+  "completion_tokens": 607,
+  "total_tokens": 15105,
+  "proxy_v1_u_025c_1o": 8769,
+  "proxy_v2_u_010c_4o": 9322,
+  "scope1_v2_cost_units": 9322.8,
+  "wall_ms": 20113.37,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The near-zero query gives positive y, while y is already negative at w_p = 0.094. This rules out a negative multiple of c_01 alone, which vanishes at zero. The decline flattens through the two queries above w_p = 2 despite their different w_q values. The dom_1 donor therefore merits testing first; the second candidate explicitly fits the baseline and scales in dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_28"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 follows the same decreasing saturation law as dom_1, with w_p in the role of r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in w_p produce progressively smaller decreases in y.",
+          "regime": "Increasing positive w_p at fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dff37303aafcf8524d91f92a767856791a386ec0d0ead5a9442b06873709bf7a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output scale and a positive baseline adapt c_01 to dom_2 without changing either earlier domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "y approaches the positive baseline c0, independently of w_q.",
+          "regime": "w_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "y approaches a finite negative plateau from above without reversing direction.",
+          "regime": "w_p beyond the largest query value"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87a42e621eea97ba760defa087091da84a84770981da3949524ce668f75f0219",
+  "started_at_utc": "2026-12-01T20:26:05.055744+00:00",
+  "ended_at_utc": "2026-12-01T20:26:23.908369+00:00"
+}

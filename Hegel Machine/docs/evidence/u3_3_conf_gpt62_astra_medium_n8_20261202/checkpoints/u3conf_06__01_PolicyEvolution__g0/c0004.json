@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "1b5930e17fea41cb9c1ba1cfd78d8fc7",
+  "run_id": "8025127618726dd2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "9b454cf7db2c37d8bd77a39421f797247136c1d8d2f49e288d6a76c84d480d0e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8025127618726dd2_c0004_ck_coor5",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1b5930e17fea41cb9c1ba1cfd78d8fc7",
+      "attempt_uuid": "6efa8187947c4ddd8a7325f098056926",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "9b454cf7db2c37d8bd77a39421f797247136c1d8d2f49e288d6a76c84d480d0e",
+      "request_sha256": "ea319bb908681a5d2563b2a3df7333f30c85e83bd35a405da662335c4b8b84d1",
+      "known_usage": {
+        "input_tokens": 12615,
+        "cached_input_tokens": 8448,
+        "output_tokens": 940,
+        "scope1_v2_cost_units": 8771.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8771.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "577d9ea6177d933282c3f0da5be35c9c1d74ce20c610d12926723da4fcf0491a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12615,
+  "uncached_prompt_tokens": 4167,
+  "cached_tokens": 8448,
+  "completion_tokens": 940,
+  "total_tokens": 13555,
+  "proxy_v1_u_025c_1o": 7219,
+  "proxy_v2_u_010c_4o": 8771,
+  "scope1_v2_cost_units": 8771.8,
+  "wall_ms": 24808.44,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response changes by about \u22120.47 between s_1 = 0.10 and 0.20 but by only \u22120.03 between 1.77 and 2.00, despite substantial variation in s_0. This supports testing the dom_0 saturation shape with reversed sign before fitting a separate law. The low-input rows are consistent with a zero baseline; the high-input query rows help distinguish a constant exponential rate from one that increases with input.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9b454cf7db2c37d8bd77a39421f797247136c1d8d2f49e288d6a76c84d480d0e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to dom_1 with s_1 as the driver and the output sign reversed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to decrease, but with smaller changes per unit of s_1 than near zero.",
+          "regime": "s_1 between 1.7 and 2.1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9b454cf7db2c37d8bd77a39421f797247136c1d8d2f49e288d6a76c84d480d0e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential rate may suffice for dom_1 without changing the historical dom_0 fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each increment removes the same fraction of the remaining distance to the fitted plateau.",
+          "regime": "Equal positive increments of s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9b454cf7db2c37d8bd77a39421f797247136c1d8d2f49e288d6a76c84d480d0e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-s_1 * (k1 + k2 * s_1)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the constant-rate fit misses the high-input rows, dom_1 may require its own rate that increases with s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive k2, an equal increment at higher s_1 removes a larger fraction of the remaining plateau gap, independently of s_0.",
+          "regime": "Comparing equal s_1 increments near 0.5 and near 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ea319bb908681a5d2563b2a3df7333f30c85e83bd35a405da662335c4b8b84d1",
+  "started_at_utc": "2026-12-01T20:23:39.714457+00:00",
+  "ended_at_utc": "2026-12-01T20:24:03.266014+00:00"
+}

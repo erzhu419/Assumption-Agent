@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "fccddec4b43c4560adfd6ee87f0525f9",
+  "run_id": "218bb2633ccd0758",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "03f14996140439f1e9eef5b0ff75322b23f8549ec18458528e55aa434c91da38",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_218bb2633ccd0758_c0003_osnoqkcm",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fccddec4b43c4560adfd6ee87f0525f9",
+      "attempt_uuid": "a23e736db528474282f5f93242e72313",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "03f14996140439f1e9eef5b0ff75322b23f8549ec18458528e55aa434c91da38",
+      "request_sha256": "a52d7a8174f657a31f912ce3f8949560ecc945d9b46564dd7867a8628f0c2692",
+      "known_usage": {
+        "input_tokens": 17129,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1324,
+        "scope1_v2_cost_units": 14821.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14821.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "848058a3b706eb7496cfcb2058afe9eeeb60f6c17c9a103c9e99b1038483ccf5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 17129,
+  "uncached_prompt_tokens": 8681,
+  "cached_tokens": 8448,
+  "completion_tokens": 1324,
+  "total_tokens": 18453,
+  "proxy_v1_u_025c_1o": 12117,
+  "proxy_v2_u_010c_4o": 14821,
+  "scope1_v2_cost_units": 14821.8,
+  "wall_ms": 32864.81,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match merits testing, but its reported RMSE does not establish transfer across the full history. In dom_0 the response rises from 0.398 at m_0 = 0.093 to about 2.8 near m_0 = 2.3\u20132.7, then falls to 2.554 at 5.966 despite fluctuations in m_1. A saturating rise with a small linear loss explains this reversal without a regime boundary; multiplicative decay makes a distinct prediction farther into the tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "03f14996140439f1e9eef5b0ff75322b23f8549ec18458528e55aa434c91da38",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the diagnosed affine transfer also explains the early rise and the active-query rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same transfer meets the 0.06 RMSE tolerance on each batch without batch-specific recalibration.",
+          "regime": "All three dom_0 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "03f14996140439f1e9eef5b0ff75322b23f8549ec18458528e55aa434c91da38",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) - B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear loss gives one smooth maximum without dependence on m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a positive initial slope.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The slope approaches a constant negative value, unchanged when m_1 varies at fixed m_0.",
+          "regime": "Upper end of the observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "03f14996140439f1e9eef5b0ff75322b23f8549ec18458528e55aa434c91da38",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) * exp(-k2 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the saturation amplitude decays gradually, producing a turnover but preserving a positive tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines toward zero with diminishing absolute slope rather than continuing a linear decline.",
+          "regime": "m_0 well above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "03f14996140439f1e9eef5b0ff75322b23f8549ec18458528e55aa434c91da38",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) - B * m_0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the linear-loss mechanism but allow a nonzero baseline, since no observation pins the response at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, while the turnover location is independent of c0 and m_1.",
+          "regime": "Extrapolation to m_0 = 0 and comparison across m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a52d7a8174f657a31f912ce3f8949560ecc945d9b46564dd7867a8628f0c2692",
+  "started_at_utc": "2026-12-01T20:19:37.379480+00:00",
+  "ended_at_utc": "2026-12-01T20:20:09.002910+00:00"
+}

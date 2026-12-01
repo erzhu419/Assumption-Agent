@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "114addf537364cc9bebc68fae825acc3",
+  "run_id": "cf3b465e5434f3a3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cf3b465e5434f3a3_c0001_8qctputo",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "114addf537364cc9bebc68fae825acc3",
+      "attempt_uuid": "6d8fe18355c644908f180d34a8cf901e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "6e2586dc910060803d0791e234972b712399bf9d3fabf226e57e593db460cfdb",
+      "known_usage": {
+        "input_tokens": 13536,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1438,
+        "scope1_v2_cost_units": 11684.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11684.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e78385b71f691e9c78ded759dec8144d08038ef7e72d7113c1d18634f334de20",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 13536,
+  "uncached_prompt_tokens": 5088,
+  "cached_tokens": 8448,
+  "completion_tokens": 1438,
+  "total_tokens": 14974,
+  "proxy_v1_u_025c_1o": 8638,
+  "proxy_v2_u_010c_4o": 11684,
+  "scope1_v2_cost_units": 11684.8,
+  "wall_ms": 37776.09,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended-range queries distinguish flattening from a plateau: the mean response falls as p_0 goes from 2.19 to 2.27 and as k_b goes from 1.94 to 2.08, reversing the earlier rises. Adding a linear term to exponential saturation allows that reversal while retaining a single smooth law. Reversing the curvature sign accommodates dom_2. Low-driver extrapolation supports a zero baseline in dom_0 but a negative offset in the other two domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to saturation, superposed on a linear trend, can explain both the initial curvature and the later slope reversal without a breakpoint.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equally spaced driver values, successive second differences decay by a constant positive ratio within each domain.",
+          "regime": "Increasing driver at fixed secondary feature"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curvature"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat(s * p_0) + B * p_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response starts near zero and rises with p_0; a negative linear trend accounts for the decline in the extended-range query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero independently of p_1.",
+          "regime": "p_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The slope remains negative and approaches a constant.",
+          "regime": "p_0 beyond the extended-range query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curvature"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sat(s * k_b) + B * k_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 driver is k_b. Its steep initial rise from a negative extrapolated baseline and its high-driver downturn can share the dom_0 curvature law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is negative at zero and crosses zero with positive slope.",
+          "regime": "k_b between zero and the lowest observed driver value"
+        },
+        {
+          "expected_behavior": "The response decreases as k_b increases even when k_a is held fixed.",
+          "regime": "k_b around 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curvature"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_sat(s * g_a) + B * g_a + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response has the opposite curvature sign: it falls steeply with g_a from a negative baseline, then nearly levels off.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to g_a continues to increase through the nearly flat regime, while changes in g_b at fixed g_a do not shift the mean.",
+          "regime": "g_a near and just beyond the observed upper limit"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curvature"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6e2586dc910060803d0791e234972b712399bf9d3fabf226e57e593db460cfdb",
+  "started_at_utc": "2026-12-01T20:49:25.819974+00:00",
+  "ended_at_utc": "2026-12-01T20:50:02.334427+00:00"
+}

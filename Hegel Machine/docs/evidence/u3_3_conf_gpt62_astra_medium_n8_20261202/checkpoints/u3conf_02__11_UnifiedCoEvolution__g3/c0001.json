@@ -1,0 +1,252 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0af213f5401c4b968f6e3193a1f400e7",
+  "run_id": "5426458fb85f868c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "4d08f41e59f6065d92d804f7cee7e525c8ab9fa739005cfc9ff75bd0a6f54414",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5426458fb85f868c_c0001_54g9irem",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0af213f5401c4b968f6e3193a1f400e7",
+      "attempt_uuid": "2c67e750da31416c8ea8adc4cb3202cc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "4d08f41e59f6065d92d804f7cee7e525c8ab9fa739005cfc9ff75bd0a6f54414",
+      "request_sha256": "2c300ef88e541f1be95b2c53a50bc0eb93eadeb8de616e94dc40ee3d83c8cc59",
+      "known_usage": {
+        "input_tokens": 19162,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1383,
+        "scope1_v2_cost_units": 17090.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17090.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bda9c2e37de97c8fb3a3b2d8906948662f8f89a26288a2fc00df655aca7e3d3f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 19162,
+  "uncached_prompt_tokens": 10714,
+  "cached_tokens": 8448,
+  "completion_tokens": 1383,
+  "total_tokens": 20545,
+  "proxy_v1_u_025c_1o": 14209,
+  "proxy_v2_u_010c_4o": 17090,
+  "scope1_v2_cost_units": 17090.8,
+  "wall_ms": 37593.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, increasing m_0 from 0.45 to 0.8 lowers the response while m_1 rises from 0.3 to 2.0. A second reversal occurs from m_0 = 1.1 to 1.6. Neither monotone single-driver donor accounts for both reversals. The candidates reuse c_01 and distinguish attenuation of the plateau from attenuation of the input by a fixed-m_1 sweep. The baseline candidate also addresses the historical dom_0 downturn without changing c_01 for its validated dom_1 caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4d08f41e59f6065d92d804f7cee7e525c8ab9fa739005cfc9ff75bd0a6f54414",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*m_0)/(1+b*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "b"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ],
+        "b": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input attenuates the amplitude of a saturating response to the first.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at every fixed m_1.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Doubling m_1 from zero to one and then from one to two in unit steps produces a smaller absolute decrease on the second step.",
+          "regime": "fixed positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4d08f41e59f6065d92d804f7cee7e525c8ab9fa739005cfc9ff75bd0a6f54414",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*c_01(s*m_0)/(1+b*m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "b"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ],
+        "b": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Attenuation acts on the saturating increment but not on the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Different m_1 levels converge to the same fitted baseline.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The plateau remains lower at larger m_1, but the m_0 value giving half the plateau increment is unchanged.",
+          "regime": "m_0 swept at fixed m_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "baseline_and_tail"
+    },
+    {
+      "base_theory_sha256": "4d08f41e59f6065d92d804f7cee7e525c8ab9fa739005cfc9ff75bd0a6f54414",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(s*f_0)+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ],
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 a linear loss competes with the saturating increment. The loss becomes visible once the increment's slope is small.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one smooth maximum, with no jump at the onset of the decline.",
+          "regime": "f_0 swept through 2.7 to 3.6"
+        },
+        {
+          "expected_behavior": "The slope approaches a constant negative value.",
+          "regime": "f_0 beyond the measured peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "baseline_and_tail"
+    },
+    {
+      "base_theory_sha256": "4d08f41e59f6065d92d804f7cee7e525c8ab9fa739005cfc9ff75bd0a6f54414",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*c_01(s*m_0/(1+b*m_1))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "b"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ],
+        "b": [
+          0.0,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, m_1 reduces the effective input rather than the plateau height.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves approach the same plateau, but larger m_1 shifts the half-response point to larger m_0.",
+          "regime": "extend m_0 at two fixed positive m_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2c300ef88e541f1be95b2c53a50bc0eb93eadeb8de616e94dc40ee3d83c8cc59",
+  "started_at_utc": "2026-12-01T20:29:01.354874+00:00",
+  "ended_at_utc": "2026-12-01T20:29:37.687418+00:00"
+}

@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "efe62259b96f4bb39a18d42e39c3f12d",
+  "run_id": "5b60137bdcb492a8",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5b60137bdcb492a8_c0001_msmzlfn0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "efe62259b96f4bb39a18d42e39c3f12d",
+      "attempt_uuid": "7a75c6e3764b4c459c637c54e89ba0ca",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "569fd4d28bb4bce1e0357ba0aee4a1b3324beb1caa8d2b95d76bf68a4a6e7dfa",
+      "known_usage": {
+        "input_tokens": 10866,
+        "cached_input_tokens": 0,
+        "output_tokens": 1142,
+        "scope1_v2_cost_units": 15434.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15434.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d2873048d707c7dd6374790ce99f6e143f0fc9dd627ad5d8655d2b9a4e166df2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 10866,
+  "uncached_prompt_tokens": 10866,
+  "cached_tokens": 0,
+  "completion_tokens": 1142,
+  "total_tokens": 12008,
+  "proxy_v1_u_025c_1o": 12008,
+  "proxy_v2_u_010c_4o": 15434,
+  "scope1_v2_cost_units": 15434.0,
+  "wall_ms": 29196.28,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The slope with respect to f_0 falls from about 3.5 near 0.1 to about 1 near 1.1, with no visible systematic displacement as f_1 changes sign. The roughly proportional decline in slope favors exponential saturation. The lowest observations extrapolate close to zero, but no row measures the baseline directly. Measurements near zero would test the offset; measurements beyond the upper end would distinguish the proposed tails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response approaches a plateau exponentially with f_0, starting at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_0 close the same fraction of the remaining gap to A.",
+          "regime": "Increasing positive f_0 at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * f_0 / (k1 + f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A hyperbolic saturation law is an alternative with a slower approach to its plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling f_0 approximately halves the remaining gap to A.",
+          "regime": "f_0 much larger than k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Logarithmic growth can produce the observed declining slope without a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive doublings of f_0 yield approximately equal, nonvanishing response increments.",
+          "regime": "k1 * f_0 much larger than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponential law may have a baseline that is not fixed at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted c0, independently of f_1.",
+          "regime": "f_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "569fd4d28bb4bce1e0357ba0aee4a1b3324beb1caa8d2b95d76bf68a4a6e7dfa",
+  "started_at_utc": "2026-12-01T20:16:18.675451+00:00",
+  "ended_at_utc": "2026-12-01T20:16:46.628033+00:00"
+}

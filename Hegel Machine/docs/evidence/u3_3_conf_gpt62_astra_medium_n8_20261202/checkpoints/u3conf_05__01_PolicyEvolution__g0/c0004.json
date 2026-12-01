@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "fa2c377965634540905fdf4913fcb2e4",
+  "run_id": "69ff5a9aacc22a50",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4f732b3b2442776e0f2bb3b9abb04e32ee9793b888dd22afd2e559b9a908e98b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_69ff5a9aacc22a50_c0004_gmn16mg2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fa2c377965634540905fdf4913fcb2e4",
+      "attempt_uuid": "ffa8ffd15b40465bbfbfa0c65148000a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_01",
+      "base_theory_sha256": "4f732b3b2442776e0f2bb3b9abb04e32ee9793b888dd22afd2e559b9a908e98b",
+      "request_sha256": "991b99ba8f7bdf1fd7634fc68a675d24e8745ffb87f5701ae54d3b8cba2a9a83",
+      "known_usage": {
+        "input_tokens": 12593,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1387,
+        "scope1_v2_cost_units": 10537.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10537.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2e3258836e05c2900d91a0f3aae9cbde33aa248d503989a4e16a59c568cc4466",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7298d65afcaf7532c3f5364b7b48f4ea6edc8017b04652de033ec7c75f30fc1e",
+  "mode": "live",
+  "prompt_tokens": 12593,
+  "uncached_prompt_tokens": 4145,
+  "cached_tokens": 8448,
+  "completion_tokens": 1387,
+  "total_tokens": 13980,
+  "proxy_v1_u_025c_1o": 7644,
+  "proxy_v2_u_010c_4o": 10537,
+  "scope1_v2_cost_units": 10537.8,
+  "wall_ms": 39872.33,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the response rises with k_b despite large changes in k_a, but the three high-k_b query rows show a decline. This supports testing the dom_0 law before adding a new form. The strongest evidence against direct transfer is at the low end: the response is nearly zero at k_b = 0.054 and rises by 0.25 over the next 0.050. The second candidate therefore allows a dom_1 baseline offset while preserving the existing dom_0 curve exactly as a parameterized family.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4f732b3b2442776e0f2bb3b9abb04e32ee9793b888dd22afd2e559b9a908e98b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing gain-minus-loss law transfers to dom_1 without changing its structure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases as k_b increases, despite its positive slope below k_b = 1.",
+          "regime": "k_b between 1.94 and 2.08"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4f732b3b2442776e0f2bb3b9abb04e32ee9793b888dd22afd2e559b9a908e98b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent the common response as exponential saturation minus a loss proportional to the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope decreases smoothly and approaches a negative constant; there can be at most one maximum.",
+          "regime": "Positive driver, gain and loss scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_loss",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)-__a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "adapted_gain_loss"
+    },
+    {
+      "base_theory_sha256": "4f732b3b2442776e0f2bb3b9abb04e32ee9793b888dd22afd2e559b9a908e98b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_gain_loss(k1*p_0,k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 caller retains the existing zero-baseline law, with p_0 driving both gain and loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero independently of p_1.",
+          "regime": "p_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "adapted_gain_loss"
+    },
+    {
+      "base_theory_sha256": "4f732b3b2442776e0f2bb3b9abb04e32ee9793b888dd22afd2e559b9a908e98b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_gain_loss(k1*k_b,k2*k_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, k_b drives the same two processes, but the near-zero response occurs at a positive k_b rather than at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to a negative baseline.",
+          "regime": "k_b approaching zero from above"
+        },
+        {
+          "expected_behavior": "The curve has a single maximum in this interval, at the same k_b for different k_a.",
+          "regime": "k_b between 1.08 and 1.94"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "adapted_gain_loss"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "991b99ba8f7bdf1fd7634fc68a675d24e8745ffb87f5701ae54d3b8cba2a9a83",
+  "started_at_utc": "2026-12-01T20:30:47.555951+00:00",
+  "ended_at_utc": "2026-12-01T20:31:24.949150+00:00"
+}

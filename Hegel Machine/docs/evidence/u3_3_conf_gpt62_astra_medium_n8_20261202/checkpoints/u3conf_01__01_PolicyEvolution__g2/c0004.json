@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "fcb1d48cdd0b46b7b5fb8ca88d078f6c",
+  "run_id": "8db5ff19efcd5e61",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8db5ff19efcd5e61_c0004_php0l74y",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fcb1d48cdd0b46b7b5fb8ca88d078f6c",
+      "attempt_uuid": "99995429b16b42309f37c47728b813e3",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_06",
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "request_sha256": "0109aa48c708aedf272e5b42314fae884b11ceb57c2e2a8afa6ae7616c994687",
+      "known_usage": {
+        "input_tokens": 17021,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1700,
+        "scope1_v2_cost_units": 16217.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16217.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d66ea571b72d33e7a6f33a850a04e3d7be21c65eec00dc74ce79db9a41cf81d3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c400a9f67a645da4804c2fdc1aa0084d89ec354c287741b964e3a130536e276d",
+  "mode": "live",
+  "prompt_tokens": 17021,
+  "uncached_prompt_tokens": 8573,
+  "cached_tokens": 8448,
+  "completion_tokens": 1700,
+  "total_tokens": 18721,
+  "proxy_v1_u_025c_1o": 12385,
+  "proxy_v2_u_010c_4o": 16217,
+  "scope1_v2_cost_units": 16217.8,
+  "wall_ms": 44765.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0 the response rises from 0.26 near n_p=0.056 to nearly 1.95, is already falling near 2.2, and declines from 1.45 to 0.55 over the new range. The decline is nearly exponential despite variation in n_q. Donor reuse is a low-cost test of the peak shape; the alternatives let the early rise and late decay have distinct scales. Neither endpoint limit is directly observed, so the baseline is tested rather than assumed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's peaked response transfers to dom_0 after recalibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted curve rises through the early observations and falls through the extended range.",
+          "regime": "Across all three dom_0 batches at fixed n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay gives a single peak and an approximately exponential tail without a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, independent of n_q.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments of n_p eventually reduce the response by a constant fraction.",
+          "regime": "Large n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p*exp(-k2*n_p)/(1+k1*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a rational saturating rise instead of an exponential rise; this gives a slower approach to exponential tail behavior.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The logarithmic slope of the response equals 1/(n_p*(1+k1*n_p))-k2, including between the sampled peak and tail.",
+          "regime": "Positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the exponential rise-and-decay response to depart from and return to a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two endpoint limits agree at c0, which need not be zero.",
+          "regime": "n_p approaching zero or becoming arbitrarily large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0109aa48c708aedf272e5b42314fae884b11ceb57c2e2a8afa6ae7616c994687",
+  "started_at_utc": "2026-12-01T20:29:50.079636+00:00",
+  "ended_at_utc": "2026-12-01T20:30:32.265187+00:00"
+}

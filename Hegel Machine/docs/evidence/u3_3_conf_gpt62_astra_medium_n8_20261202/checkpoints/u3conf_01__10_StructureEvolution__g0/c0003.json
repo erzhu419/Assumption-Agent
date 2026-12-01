@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a26cb46d41a84d2c91dff67a567ff337",
+  "run_id": "c78dea4f3de51558",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "3d8c547c1b33cbf83c4436763b92358f2a4402c9840ead056f172ab0aab290fc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c78dea4f3de51558_c0003_jwe4vhqs",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a26cb46d41a84d2c91dff67a567ff337",
+      "attempt_uuid": "49bc403cc4bc4ea3a4d75d16b804970f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "3d8c547c1b33cbf83c4436763b92358f2a4402c9840ead056f172ab0aab290fc",
+      "request_sha256": "fd8252889f9262a625065891307029357ffaa30f8302ff04ac4729959e0ddbb6",
+      "known_usage": {
+        "input_tokens": 12251,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1190,
+        "scope1_v2_cost_units": 9407.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9407.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e5e3159bb55137d775a00adf579af24ec85cb77e7a5a6352d03412d39aa7025b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12251,
+  "uncached_prompt_tokens": 3803,
+  "cached_tokens": 8448,
+  "completion_tokens": 1190,
+  "total_tokens": 13441,
+  "proxy_v1_u_025c_1o": 7105,
+  "proxy_v2_u_010c_4o": 9407,
+  "scope1_v2_cost_units": 9407.8,
+  "wall_ms": 31598.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response tracks q_n despite fluctuations in q_m: it rises steeply, peaks near q_n = 0.99, then falls slightly. This makes direct transfer worth testing first. The first two points, however, extrapolate locally to a negative intercept rather than the donor's zero intercept. The grouped alternative tests an output offset in dom_1 while preserving the dom_0 expression exactly. Measurements near zero and well past the peak would distinguish the alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3d8c547c1b33cbf83c4436763b92358f2a4402c9840ead056f172ab0aab290fc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 rise-and-decay law may transfer to dom_1 with q_n as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines beyond its peak rather than remaining on a plateau.",
+          "regime": "q_n above 1.1 with q_m held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3d8c547c1b33cbf83c4436763b92358f2a4402c9840ead056f172ab0aab290fc",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both curves may be products of a saturating rise and exponential attenuation, with different driver scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one interior maximum and then returns toward its baseline.",
+          "regime": "Both inputs increase proportionally from zero at positive rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "3d8c547c1b33cbf83c4436763b92358f2a4402c9840ead056f172ab0aab290fc",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_turnover(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared operator reproduces the existing dom_0 law without changing its functional form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero.",
+          "regime": "n_p approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "3d8c547c1b33cbf83c4436763b92358f2a4402c9840ead056f172ab0aab290fc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_turnover(k1*q_n,k2*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the same turnover shape can have a nonzero output baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response approaches c0 in both limits.",
+          "regime": "q_n approaches zero or grows large"
+        },
+        {
+          "expected_behavior": "The mean response does not change with q_m.",
+          "regime": "q_m varied at fixed q_n near the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fd8252889f9262a625065891307029357ffaa30f8302ff04ac4729959e0ddbb6",
+  "started_at_utc": "2026-12-01T20:17:33.877232+00:00",
+  "ended_at_utc": "2026-12-01T20:18:04.256190+00:00"
+}

@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4ec02fbffef2450dbd084328d48a27c1",
+  "run_id": "a06ecc8be2d46c1b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a06ecc8be2d46c1b_c0002_bqud5deh",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4ec02fbffef2450dbd084328d48a27c1",
+      "attempt_uuid": "40f5e953680e4e00913301563c796f45",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+      "known_usage": {
+        "input_tokens": 11218,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1091,
+        "scope1_v2_cost_units": 7978.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7978.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "060783c605ba31698038d2a3cec85b0a9da30821be76dcccefbcd3cbe14cb3ff",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7742a944f5a3df5589a65a0254d8d5e4f22d0ea24b0fcc71cb68cfff1d48db91",
+  "mode": "live",
+  "prompt_tokens": 11218,
+  "uncached_prompt_tokens": 2770,
+  "cached_tokens": 8448,
+  "completion_tokens": 1091,
+  "total_tokens": 12309,
+  "proxy_v1_u_025c_1o": 5973,
+  "proxy_v2_u_010c_4o": 7978,
+  "scope1_v2_cost_units": 7978.8,
+  "wall_ms": 27889.92,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises by about 0.109 as m_0 goes from 0.093 to 0.121, but by only 0.028 as m_0 goes from 1.972 to 2.267 in the historical query. A smooth saturating law can account for both slopes without a regime boundary or an m_1 term. The simplest candidate assumes a zero baseline and exponential approach; the alternatives test the baseline and the shape of the approach separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a finite plateau, with a constant fractional decay rate for the remaining gap.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal increments in m_0 reduce the gap to the plateau by the same factor, regardless of m_1.",
+          "regime": "Equally spaced positive m_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gap to the plateau decays exponentially, but the zero-input response need not vanish.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with finite slope A * k1.",
+          "regime": "m_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) / (1 + B * exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "B"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "B": [
+          -0.9,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero, but the fractional decay rate of the plateau gap can differ between low and high inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fractional decay rate of the gap starts at k1 / (1 + B) and approaches k1 at large m_0.",
+          "regime": "A sweep from near-zero m_0 through the approach to saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+  "started_at_utc": "2026-12-01T20:23:28.449162+00:00",
+  "ended_at_utc": "2026-12-01T20:23:55.082207+00:00"
+}

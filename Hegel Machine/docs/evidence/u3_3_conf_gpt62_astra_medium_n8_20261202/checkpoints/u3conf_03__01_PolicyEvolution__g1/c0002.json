@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a7f8098fcfcf4a08ad358517f39d5ec9",
+  "run_id": "96088bbbca2287f0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_96088bbbca2287f0_c0002_q6nw8l7_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a7f8098fcfcf4a08ad358517f39d5ec9",
+      "attempt_uuid": "42e265bb8b3c4788973105d531bd40bc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_03",
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "request_sha256": "43d769a06c5088b7047aaa5bc9f7bb39b3aef9e7e8f6181a41784bb49cf36b15",
+      "known_usage": {
+        "input_tokens": 13760,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1308,
+        "scope1_v2_cost_units": 11388.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11388.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a17dd7512d17b0e17cfab98392826f755b52890322d256a26eab9721eb2e0cda",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "603847f4d8e097c1283e044ad3f423cf9a58fab7949ef3e113497f81202b8bb4",
+  "mode": "live",
+  "prompt_tokens": 13760,
+  "uncached_prompt_tokens": 5312,
+  "cached_tokens": 8448,
+  "completion_tokens": 1308,
+  "total_tokens": 15068,
+  "proxy_v1_u_025c_1o": 8732,
+  "proxy_v2_u_010c_4o": 11388,
+  "scope1_v2_cost_units": 11388.8,
+  "wall_ms": 32251.79,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match on f_1 has RMSE 0.059487, below the current tolerance of 0.075, over nearly the same driver range as dom_2. This supports reusing the quadratic locally, not extrapolating it. For the unresolved histories, both early responses are consistent with a rise from near zero with diminishing slope. Only dom_0 supplies clear evidence of a later decline: the queried response falls from 1.699 to 1.672 as b_u increases from 2.243 to 2.320. A linear correction tests that turnover without introducing a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the measured interval, f_1 can take the driver role of d_m in the donor quadratic.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, the predicted response does not change with f_0.",
+          "regime": "0.12 <= f_1 <= 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "joint_history"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rise toward a finite limit can be represented by one dimensionless response shared across domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal successive input increments produce output increments in a constant geometric ratio.",
+          "regime": "Positive input to the rise component"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "joint_history"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_rise(k*c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response rises from zero toward a plateau as c_1 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite slope A*k, independently of c_0.",
+          "regime": "c_1 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "joint_history"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise(k*b_u)+B*b_u",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ],
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 a negative linear contribution eventually outweighs the diminishing gain from the rise component.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is a single smooth maximum between the early rise and the declining query rows; varying b_v at fixed b_u does not shift it.",
+          "regime": "Intermediate through queried b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "joint_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "43d769a06c5088b7047aaa5bc9f7bb39b3aef9e7e8f6181a41784bb49cf36b15",
+  "started_at_utc": "2026-12-01T20:47:38.035602+00:00",
+  "ended_at_utc": "2026-12-01T20:48:10.287407+00:00"
+}

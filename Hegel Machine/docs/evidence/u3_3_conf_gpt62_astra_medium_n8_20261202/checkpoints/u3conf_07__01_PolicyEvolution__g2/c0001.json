@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ef387dc0adca48b2a5176d2ce54514de",
+  "run_id": "f6bec8dbe4671802",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f6bec8dbe4671802_c0001_j_ifl1vl",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ef387dc0adca48b2a5176d2ce54514de",
+      "attempt_uuid": "ee0bf33ef4e64ae28fa0198e75b6bd5c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f6ddb91d2d6b2c07ba4e96b2be59f929665bc963c931a85c1af23442853794cb",
+      "known_usage": {
+        "input_tokens": 15181,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1493,
+        "scope1_v2_cost_units": 13549.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13549.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea3ff8b09f2cef297866ef340775a4a119ada0311ad473f29bf82b0b749cef17",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15181,
+  "uncached_prompt_tokens": 6733,
+  "cached_tokens": 8448,
+  "completion_tokens": 1493,
+  "total_tokens": 16674,
+  "proxy_v1_u_025c_1o": 10338,
+  "proxy_v2_u_010c_4o": 13549,
+  "scope1_v2_cost_units": 13549.8,
+  "wall_ms": 42859.54,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near s_0=0.20, the response difference per unit difference in s_1 is about 0.58; near s_0=0.95 it is about 1.53. These close pairs suggest increasing sensitivity to s_1, not a constant additive effect. The first two candidates test saturation of that sensitivity. The last two allow turnover, motivated by the lower responses in the extended-driver observations of dom_0. Those observations motivate a shape to test, not a verified cross-domain identification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*s_1)*(1-exp(-k1*s_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with s_0, and s_1 changes the amplitude rather than the onset of saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response and its sensitivity to s_1 both approach zero.",
+          "regime": "s_0 approaching zero at fixed s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*s_1)*(1-exp(-k1*s_0))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating response starts from a common nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves at different s_1 converge to c0, while their initial slopes differ.",
+          "regime": "s_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*s_1)*s_0*exp(-k1*s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An initially linear response is attenuated exponentially as s_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At positive amplitude the response peaks at s_0=1/k1, independently of s_1.",
+          "regime": "Extending s_0 at fixed s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*s_1)*(1-exp(-k1*s_0))*exp(-k2*s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating activation and slower attenuation can have distinct rates, with s_1 modulating their combined amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive attenuation, the separation between responses at two s_1 values eventually shrinks toward zero instead of plateauing.",
+          "regime": "Large s_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f6ddb91d2d6b2c07ba4e96b2be59f929665bc963c931a85c1af23442853794cb",
+  "started_at_utc": "2026-12-01T20:53:59.136196+00:00",
+  "ended_at_utc": "2026-12-01T20:54:40.713736+00:00"
+}

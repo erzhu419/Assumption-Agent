@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "5058444247d44deeb7803d2edc71ea91",
+  "run_id": "94b0396ce506b225",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "e0bf5e916e075c711e61ff36e529bcb8ce1d40d4dfb8832e57c0abd770cab29d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_94b0396ce506b225_c0004_55fig_3n",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5058444247d44deeb7803d2edc71ea91",
+      "attempt_uuid": "1e99bfd31afb4c07b9c7c29cc8eb55fd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "e0bf5e916e075c711e61ff36e529bcb8ce1d40d4dfb8832e57c0abd770cab29d",
+      "request_sha256": "9fd47c1061e165b6ff1070c33cc04525190fa684753cf7b23f1c7ad805fe337d",
+      "known_usage": {
+        "input_tokens": 18940,
+        "cached_input_tokens": 8448,
+        "output_tokens": 818,
+        "scope1_v2_cost_units": 14608.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14608.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e2e2eb80efb7e1115fc7a9e89e9de8165fc12376339be2eff25876f45d530cd9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 18940,
+  "uncached_prompt_tokens": 10492,
+  "cached_tokens": 8448,
+  "completion_tokens": 818,
+  "total_tokens": 19758,
+  "proxy_v1_u_025c_1o": 13422,
+  "proxy_v2_u_010c_4o": 14608,
+  "scope1_v2_cost_units": 14608.8,
+  "wall_ms": 25085.41,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As c_1 rises from 0.88 to 1.05, c_2 drops from 2.0 to 1.1 and y falls from 7.64 to 6.17. This favors testing the gain-modulated dom_4 donor over a curve driven by c_1 alone. The query row at c_1 = 0.0207 still gives y = 0.566; it helps distinguish a positive baseline from a zero-baseline curve with a steeper initial slope.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e0bf5e916e075c711e61ff36e529bcb8ce1d40d4dfb8832e57c0abd770cab29d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_44"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers to dom_5 with c_1 in the driver role and c_2 in the gain role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in c_2 produce equal increments in y, regardless of c_0.",
+          "regime": "Vary c_2 at fixed positive c_1 within the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e0bf5e916e075c711e61ff36e529bcb8ce1d40d4dfb8832e57c0abd770cab29d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * c_2) * c_01(s * c_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 follows the established curve with a c_2-dependent gain and zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both y and its sensitivity to c_2 approach zero.",
+          "regime": "Take c_1 toward zero at fixed finite c_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e0bf5e916e075c711e61ff36e529bcb8ce1d40d4dfb8832e57c0abd770cab29d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * c_2) * c_01(s * c_1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 retains the gain-modulated curve but has a fitted baseline independent of c_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves converge to the same fitted baseline c0, while their initial slopes vary affinely with c_2.",
+          "regime": "Measure y near c_1 = 0 at several c_2 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9fd47c1061e165b6ff1070c33cc04525190fa684753cf7b23f1c7ad805fe337d",
+  "started_at_utc": "2026-12-01T20:45:11.116615+00:00",
+  "ended_at_utc": "2026-12-01T20:45:34.915482+00:00"
+}

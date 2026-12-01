@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d659cbc5913c44d3a3d0a7e7ea37d97e",
+  "run_id": "bea465b50fc81cb1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bea465b50fc81cb1_c0001_7hr05k5s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d659cbc5913c44d3a3d0a7e7ea37d97e",
+      "attempt_uuid": "a525946d0292482189ea69ecdeb905c7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d8c4298ca580fedb09f2de96afe0dd482c8c1bbc8dc033afaa562e2b8e47f61b",
+      "known_usage": {
+        "input_tokens": 18022,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1718,
+        "scope1_v2_cost_units": 17290.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17290.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25acd4c0416be1078f46fef9e378350f83f1b1d363acafc7b2712ac9b6b6af4b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 18022,
+  "uncached_prompt_tokens": 9574,
+  "cached_tokens": 8448,
+  "completion_tokens": 1718,
+  "total_tokens": 19740,
+  "proxy_v1_u_025c_1o": 13404,
+  "proxy_v2_u_010c_4o": 17290,
+  "scope1_v2_cost_units": 17290.8,
+  "wall_ms": 48912.09,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended dom_0 observations distinguish a peaked response from a saturating plateau: after the initial rise, the output falls from 1.45 at n_p=2.71 to 0.55 at 5.90. This motivates testing the same shape in dom_6, where g_a and g_b vary together and the peak is less certain. The two candidates make distinct predictions for a crossed sweep: multiplicative attenuation preserves response ratios, whereas an additive baseline preserves response differences.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*g_a))*exp(-k2*g_a-k3*g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          15.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ],
+        "k3": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A response that rises and then decays with g_a is attenuated by g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as g_a approaches zero and has one interior maximum.",
+          "regime": "Fixed g_b, varying positive g_a"
+        },
+        {
+          "expected_behavior": "The ratio of responses at two g_b values is independent of g_a.",
+          "regime": "Crossed measurements at positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating growth followed by exponential decay can be represented by one response function with independently scaled growth and decay inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one maximum and eventually decreases exponentially.",
+          "regime": "Both inputs proportional to the same increasing positive driver with positive scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_peak(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same n_p response accounts for the early rise and the extended falling tail without a contribution from n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays constant as n_q changes at fixed n_p.",
+          "regime": "Independent n_q sweep"
+        },
+        {
+          "expected_behavior": "The logarithmic slope with respect to n_p approaches a negative constant.",
+          "regime": "Large n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_peak(k1*g_a,k2*g_a)+B*g_b+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          15.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative to multiplicative attenuation is that g_b shifts the baseline of the peaked g_a response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in g_b produce the same response change at every g_a.",
+          "regime": "Crossed g_a and g_b sweeps"
+        },
+        {
+          "expected_behavior": "The response approaches the g_b-dependent baseline from above.",
+          "regime": "Increasing g_a far beyond its observed peak at fixed g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d8c4298ca580fedb09f2de96afe0dd482c8c1bbc8dc033afaa562e2b8e47f61b",
+  "started_at_utc": "2026-12-01T20:31:04.888671+00:00",
+  "ended_at_utc": "2026-12-01T20:31:52.552216+00:00"
+}

@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "cc6930705ae6488da1a69c6b20c16589",
+  "run_id": "56895086a9867441",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_56895086a9867441_c0001_wu06dri4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cc6930705ae6488da1a69c6b20c16589",
+      "attempt_uuid": "3c29f79143434f83adbb4aa00b5d06a5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "68f362ab7b0ef26d37e08fdeb9145e10ecd5ffd0eb87459904d70252f46e438f",
+      "known_usage": {
+        "input_tokens": 15199,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1404,
+        "scope1_v2_cost_units": 13211.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13211.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e7d58ae2ab6349ace7c4ceac27a27b83ccef51f2f3d5d28d5b400a3f9c0b7c97",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 15199,
+  "uncached_prompt_tokens": 6751,
+  "cached_tokens": 8448,
+  "completion_tokens": 1404,
+  "total_tokens": 16603,
+  "proxy_v1_u_025c_1o": 10267,
+  "proxy_v2_u_010c_4o": 13211,
+  "scope1_v2_cost_units": 13211.8,
+  "wall_ms": 44275.54,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At similar k_a, the contrast associated with k_b grows from roughly 1.9 response units near k_a=0.29 to 4.4 near k_a=0.86. This favors a gain on the rising response over a constant additive effect. The extended queries in dom_0 and dom_1 independently favor leveling off, despite opposite response signs. The grouped candidate tests one saturation shape while leaving rates and output scales domain-specific; it does not assume that dom_2 or dom_3 has been explained.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common response shape approaches a plateau exponentially as the scaled driver increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal positive increments in the scaled driver close equal fractions of the remaining gap to the plateau.",
+          "regime": "At fixed output scale and offset"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*k_b)*c_sat(k1*k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, k_b changes the amplitude of saturation in k_a, not its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different fixed k_b converge to zero.",
+          "regime": "k_a approaching zero"
+        },
+        {
+          "expected_behavior": "The plateau increases linearly with k_b, while the k_a needed to reach half the plateau stays fixed.",
+          "regime": "Sweeps of k_a at fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_sat(k1*q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise in dom_0 and its near-plateau in the extended query are one response to q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Further increases in q_m produce diminishing positive increments, independent of q_n.",
+          "regime": "q_m above the original sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_sat(k1*s_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 has the same saturating shape with a negative output scale and a possible baseline shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite negative plateau independent of s_0, rather than continuing to fall at the initial slope.",
+          "regime": "Large positive s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "68f362ab7b0ef26d37e08fdeb9145e10ecd5ffd0eb87459904d70252f46e438f",
+  "started_at_utc": "2026-12-01T20:42:15.278585+00:00",
+  "ended_at_utc": "2026-12-01T20:42:58.265982+00:00"
+}

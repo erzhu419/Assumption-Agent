@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "8096bf37160f45afadfaa016bfbb82c3",
+  "run_id": "8025127618726dd2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8025127618726dd2_c0002_jkeluzgj",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8096bf37160f45afadfaa016bfbb82c3",
+      "attempt_uuid": "48f2cf55cc1544118a0dfce08486cbf7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "37a73efa93c76d2af98060610167083a233e5e2c8ac6d6a2000e238b5f62a670",
+      "known_usage": {
+        "input_tokens": 11198,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1044,
+        "scope1_v2_cost_units": 7770.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7770.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6202cf60e8b6467f9b9e8419b54d02469823e884dc24d6b1a7cb6280e2332d9b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "52736c91e3942e56427485928a5e33a34e517460bcb56f846d92bea71ab20397",
+  "mode": "live",
+  "prompt_tokens": 11198,
+  "uncached_prompt_tokens": 2750,
+  "cached_tokens": 8448,
+  "completion_tokens": 1044,
+  "total_tokens": 12242,
+  "proxy_v1_u_025c_1o": 5906,
+  "proxy_v2_u_010c_4o": 7770,
+  "scope1_v2_cost_units": 7770.8,
+  "wall_ms": 31126.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first two rows imply a slope of about 4.1 in q_m, while the three historical query rows imply slopes near 0.1 despite large changes in q_n. This favors a single saturating curve over a regime split. The simplest candidate tests a constant exponential rate; the alternatives separately test a baseline offset and curvature in the log plateau gap.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and approaches a plateau exponentially in q_m, independently of q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equal increments in q_m, the remaining distance to the plateau shrinks by a constant factor.",
+          "regime": "Across both observed q_m ranges"
+        },
+        {
+          "expected_behavior": "Changing q_n alone leaves the mean response unchanged.",
+          "regime": "At fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The approach to the plateau is exponential, but the zero-input baseline need not vanish.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with initial slope A*k1.",
+          "regime": "As q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A+c0 for all q_n.",
+          "regime": "At large q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-q_m * (k1 + k2 * q_m)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rate that increases with q_m may account for stronger flattening in the historical high-input rows without changing the zero-input baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The log of the remaining plateau gap is quadratic in q_m, with second derivative -2*k2.",
+          "regime": "Across intermediate and high q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "37a73efa93c76d2af98060610167083a233e5e2c8ac6d6a2000e238b5f62a670",
+  "started_at_utc": "2026-12-01T20:22:33.882651+00:00",
+  "ended_at_utc": "2026-12-01T20:23:03.756121+00:00"
+}

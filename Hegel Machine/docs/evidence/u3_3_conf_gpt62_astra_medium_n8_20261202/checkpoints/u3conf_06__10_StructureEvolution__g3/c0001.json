@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "de71e2baee544c3f82dbf1a4dd6747bc",
+  "run_id": "4c29651574b51f06",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "2e41fe7e951bba4dc3ece148774ede4bfc57b3cd069a1918e641c20eb5de3064",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4c29651574b51f06_c0001_g4ie40uc",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "de71e2baee544c3f82dbf1a4dd6747bc",
+      "attempt_uuid": "1518f91c00604ed9b4a1861200d66469",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "2e41fe7e951bba4dc3ece148774ede4bfc57b3cd069a1918e641c20eb5de3064",
+      "request_sha256": "c27f1424aa2771e566f4b3600e598a22623cf6079f489354100f06381b8f3829",
+      "known_usage": {
+        "input_tokens": 21153,
+        "cached_input_tokens": 0,
+        "output_tokens": 1890,
+        "scope1_v2_cost_units": 28713.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28713.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "045278339e6711d99d0c78a335be2763c24f3d1abc4fd31545d26c5d58f5a765",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 21153,
+  "uncached_prompt_tokens": 21153,
+  "cached_tokens": 0,
+  "completion_tokens": 1890,
+  "total_tokens": 23043,
+  "proxy_v1_u_025c_1o": 23043,
+  "proxy_v2_u_010c_4o": 28713,
+  "scope1_v2_cost_units": 28713.0,
+  "wall_ms": 86307.56,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6 the response becomes less negative from v_a=0.45 to 0.8 and again from 1.1 to 1.6; both reversals accompany increases in v_b. This motivates testing a moderator rather than a one-driver negative saturation law. The six rows contain no fixed-driver moderator sweep, so they do not establish whether v_b changes the baseline, the amplitude, or both. Measurements near v_a=0 at several v_b levels would distinguish a baseline effect from pure amplitude modulation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2e41fe7e951bba4dc3ece148774ede4bfc57b3cd069a1918e641c20eb5de3064",
+      "operation": "Unify",
+      "target_node_ids": [
+        "gen_c2_dom_5_40"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the two-input saturation law from dom_5 transfers to dom_6 with a different output sign and moderator scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Differences between moderator levels shrink toward zero.",
+          "regime": "v_a approaches zero at fixed v_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2e41fe7e951bba4dc3ece148774ede4bfc57b3cd069a1918e641c20eb5de3064",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * v_a) + B * v_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "v_b shifts the response additively rather than changing the saturation amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same increment in v_b produces the same output change at both driver levels.",
+          "regime": "Matched v_b sweeps at low and high v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2e41fe7e951bba4dc3ece148774ede4bfc57b3cd069a1918e641c20eb5de3064",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_02(s * v_a, t * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "t"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ],
+        "t": [
+          -3.0,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common baseline and a locally rescaled c_02 explain the negative responses without revising either historical concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All v_b levels approach the same fitted baseline; at large v_a their plateaus differ linearly with v_b.",
+          "regime": "Sweep v_a from zero to saturation at several fixed v_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2e41fe7e951bba4dc3ece148774ede4bfc57b3cd069a1918e641c20eb5de3064",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * v_b) * c_01(s * v_a) + D * v_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "v_b may affect both the zero-driver baseline and the amplitude of the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to v_b changes smoothly between two finite values as v_a increases; each fixed-v_a sweep remains linear.",
+          "regime": "Factorial sweep of both features"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c27f1424aa2771e566f4b3600e598a22623cf6079f489354100f06381b8f3829",
+  "started_at_utc": "2026-12-01T20:54:21.871692+00:00",
+  "ended_at_utc": "2026-12-01T20:55:44.265960+00:00"
+}

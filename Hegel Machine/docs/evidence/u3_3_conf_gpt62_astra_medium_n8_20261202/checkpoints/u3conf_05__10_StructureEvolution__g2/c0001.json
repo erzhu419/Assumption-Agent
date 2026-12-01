@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "25237bb85dce4702b4785132338ca709",
+  "run_id": "b671172fd2555b9d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b671172fd2555b9d_c0001_iemnnjxi",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "25237bb85dce4702b4785132338ca709",
+      "attempt_uuid": "cebb07acb4d24a0483d0984b3f715829",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+      "request_sha256": "33bc51699c7fa69ec2d761df4584533f450d2dd107e8d78dbda19c5fd5210d89",
+      "known_usage": {
+        "input_tokens": 16937,
+        "cached_input_tokens": 0,
+        "output_tokens": 1133,
+        "scope1_v2_cost_units": 21469.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21469.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ab072c94ff95e7a1aa118bc56b4e4a82de75a275eb283ee06424e75c24ba4f90",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 16937,
+  "uncached_prompt_tokens": 16937,
+  "cached_tokens": 0,
+  "completion_tokens": 1133,
+  "total_tokens": 18070,
+  "proxy_v1_u_025c_1o": 18070,
+  "proxy_v2_u_010c_4o": 21469,
+  "scope1_v2_cost_units": 21469.0,
+  "wall_ms": 35734.31,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near u_x=0.15, raising u_y by about 0.78 accompanies a response drop of 0.51 despite a slightly smaller u_x. Near u_x=0.87, a rise of 1.05 in u_y accompanies a much larger drop of 2.82. This suggests testing a sensitivity to u_y that grows in magnitude with u_x, rather than transferring a one-feature donor unchanged. The candidates reuse c_01 without revising its validated historical callers; measurements near u_x=0 would distinguish their baseline predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*u_y)*c_01(s*u_x)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature changes the amplitude of the established response to u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to zero for every fixed u_y.",
+          "regime": "u_x approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*u_y)*c_01(s*u_x)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both the response at u_y=0 and the sensitivity to u_y follow the same curve in u_x, with a domain-specific response baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves converge to c0 at zero and reach their turning points at the same u_x for nonzero amplitudes.",
+          "regime": "Sweeps of u_x at distinct fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*u_y)*c_01(s*u_x)+D*u_y+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature may shift the baseline as well as change the amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to u_y approaches D rather than necessarily vanishing.",
+          "regime": "u_x approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "33bc51699c7fa69ec2d761df4584533f450d2dd107e8d78dbda19c5fd5210d89",
+  "started_at_utc": "2026-12-01T20:19:22.081616+00:00",
+  "ended_at_utc": "2026-12-01T20:19:56.588704+00:00"
+}

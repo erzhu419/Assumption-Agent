@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "84e2fb01f1b64b1db3d863d99c291a88",
+  "run_id": "ddfc6d61201e5dcd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ddfc6d61201e5dcd_c0001_ey0ad32t",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "84e2fb01f1b64b1db3d863d99c291a88",
+      "attempt_uuid": "9ee3fd5e2b9a455eb435b43336dd8ee6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+      "request_sha256": "4273de32dc5e4bf727858b1bd4c2ce7c9526b966ef7b71af9c81a286b6fa235d",
+      "known_usage": {
+        "input_tokens": 19066,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1751,
+        "scope1_v2_cost_units": 18466.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18466.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8c9f5f675f84db8b495a336a24c6f73fa36f0632d47e002549a2afb08139e802",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 19066,
+  "uncached_prompt_tokens": 10618,
+  "cached_tokens": 8448,
+  "completion_tokens": 1751,
+  "total_tokens": 20817,
+  "proxy_v1_u_025c_1o": 14481,
+  "proxy_v2_u_010c_4o": 18466,
+  "scope1_v2_cost_units": 18466.8,
+  "wall_ms": 50110.12,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 and dom_5 query rows distinguish amplitude modulation from a second independent driver: high modifier values accompany large outputs at pulse inputs near two, yet dom_5 remains near baseline at s_1 = 0.021 despite s_2 = 1.62. In dom_6, subtracting a positive linear contribution in n_q instead leaves a trough in n_p, consistent with a sign-reversed pulse. A crossed sweep would distinguish additive and multiplicative effects. The joint candidate leaves all four validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input modulates the amplitude of the established pulse without changing its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to the modifier vanishes as the pulse input approaches zero.",
+          "regime": "Near zero pulse input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modpulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_and_modifier"
+    },
+    {
+      "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_modpulse(k1 * r_u, k2 * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w controls pulse amplitude and r_u controls pulse position.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing r_w gives a linear response whose slope is greatest near the r_u pulse peak.",
+          "regime": "Sweep r_w at several fixed r_u values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_and_modifier"
+    },
+    {
+      "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_modpulse(k1 * s_1, k2 * s_2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same modulated pulse applies to s_1 and s_2, without a contribution from s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Outputs approach the same baseline at different fixed s_2 values, even for large s_2.",
+          "regime": "s_1 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_and_modifier"
+    },
+    {
+      "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * n_p) + B * n_q + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, a negative pulse in n_p and an additive positive n_q contribution can account for the trough without changing c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The n_q slope remains constant across n_p, while the response at fixed n_q falls and then recovers as n_p increases.",
+          "regime": "Crossed sweeps of n_p and n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_and_modifier"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4273de32dc5e4bf727858b1bd4c2ce7c9526b966ef7b71af9c81a286b6fa235d",
+  "started_at_utc": "2026-12-01T20:20:55.198345+00:00",
+  "ended_at_utc": "2026-12-01T20:21:42.868881+00:00"
+}

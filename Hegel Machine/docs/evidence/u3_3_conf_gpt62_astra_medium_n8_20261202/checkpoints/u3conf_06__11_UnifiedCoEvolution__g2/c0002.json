@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7cdc0e2a63de492ab28b6d4e56d73bac",
+  "run_id": "b19bcfd564154ce3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "12d13a1c0d21ddfc11ce667db3db27a14ac5e7cc13691552f01d94e08b323df8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b19bcfd564154ce3_c0002___22u1p0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7cdc0e2a63de492ab28b6d4e56d73bac",
+      "attempt_uuid": "98f9e0f7707a4a6b8cef34f6ef364546",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_05",
+      "base_theory_sha256": "12d13a1c0d21ddfc11ce667db3db27a14ac5e7cc13691552f01d94e08b323df8",
+      "request_sha256": "fec21fd6f8064bd8e50a7bfbdfde78e939868d6862f84c23908145c0ac23a84e",
+      "known_usage": {
+        "input_tokens": 18229,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1191,
+        "scope1_v2_cost_units": 15389.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15389.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f3a3ac974b26d0cacbe7c880c26f06b7cd27ce52aec4c8797f88415c31a7f4bc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1bf5a1c24824c8bd8e5ce00cb2b9946fcba9942a8768542ab8ebd25028289d0",
+  "mode": "live",
+  "prompt_tokens": 18229,
+  "uncached_prompt_tokens": 9781,
+  "cached_tokens": 8448,
+  "completion_tokens": 1191,
+  "total_tokens": 19420,
+  "proxy_v1_u_025c_1o": 13084,
+  "proxy_v2_u_010c_4o": 15389,
+  "scope1_v2_cost_units": 15389.8,
+  "wall_ms": 29924.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As h_1 rises from 0.88 to 1.05, the response falls from 9.44 to 7.46 while h_2 falls from 2.0 to 1.1. This is consistent with h_2 modulating amplitude rather than h_1 alone determining the response. Direct transfer from dom_4 is the simplest test, but its diagnostic RMSE of 0.102908 exceeds the 0.095 tolerance. The alternative retains the dom_4 functional form while allowing the relative modifier strength to differ. It neither changes c_01 nor assumes the candidate links to k_b are valid.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "12d13a1c0d21ddfc11ce667db3db27a14ac5e7cc13691552f01d94e08b323df8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_37"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 mechanism transfers to dom_5 with h_1 as the saturation driver and h_2 as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_2, the response approaches a plateau; increasing h_2 raises that plateau.",
+          "regime": "Extend h_1 beyond its observed range at two fixed h_2 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "12d13a1c0d21ddfc11ce667db3db27a14ac5e7cc13691552f01d94e08b323df8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine amplitude modifier multiplies the established saturation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The modifier slope is proportional to c_01 of the scaled driver, so it vanishes at zero driver.",
+          "regime": "Vary the modifier at several fixed driver levels."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modsat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_modulation"
+    },
+    {
+      "base_theory_sha256": "12d13a1c0d21ddfc11ce667db3db27a14ac5e7cc13691552f01d94e08b323df8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_37"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_modsat(s * k_a, t * k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "t"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "t": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law can be expressed by the shared operator without changing the roles of k_a and k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing k_b rescales the entire k_a curve without shifting its half-saturation point.",
+          "regime": "Sweep k_a at two fixed k_b levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_modulation"
+    },
+    {
+      "base_theory_sha256": "12d13a1c0d21ddfc11ce667db3db27a14ac5e7cc13691552f01d94e08b323df8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_modsat(s * h_1, t * h_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "t"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "t": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 uses the same interaction with its own driver scale, modifier strength and overall amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response contrast between the two h_2 levels shrinks toward zero and is independent of h_0.",
+          "regime": "Compare two fixed h_2 levels as h_1 approaches zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_modulation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fec21fd6f8064bd8e50a7bfbdfde78e939868d6862f84c23908145c0ac23a84e",
+  "started_at_utc": "2026-12-01T20:34:11.074251+00:00",
+  "ended_at_utc": "2026-12-01T20:34:39.744052+00:00"
+}

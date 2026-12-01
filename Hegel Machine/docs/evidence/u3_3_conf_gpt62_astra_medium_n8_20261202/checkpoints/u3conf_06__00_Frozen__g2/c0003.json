@@ -1,0 +1,180 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "19c51ecdcb314bbc88a2add370acc013",
+  "run_id": "56895086a9867441",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "bb9189a18508cd00375eed6fdd72243df2afe585ceed42dff713957d5ea360ab",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_56895086a9867441_c0003_lkvvfhi3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "19c51ecdcb314bbc88a2add370acc013",
+      "attempt_uuid": "9c225a7a58c340ffb6f66c23e637d6c5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "bb9189a18508cd00375eed6fdd72243df2afe585ceed42dff713957d5ea360ab",
+      "request_sha256": "3557e85b901612c0e6998b60705ff52fcda98ca3f7266d8ed6611b9d0c17608a",
+      "known_usage": {
+        "input_tokens": 16795,
+        "cached_input_tokens": 8448,
+        "output_tokens": 937,
+        "scope1_v2_cost_units": 12939.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12939.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d52ef4086c32a42253979efa24773a1f45a51cc5ad2e9cab8ce6e02829d13e41",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 16795,
+  "uncached_prompt_tokens": 8347,
+  "cached_tokens": 8448,
+  "completion_tokens": 937,
+  "total_tokens": 17732,
+  "proxy_v1_u_025c_1o": 11396,
+  "proxy_v2_u_010c_4o": 12939,
+  "scope1_v2_cost_units": 12939.8,
+  "wall_ms": 26297.13,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match merits testing, but nearly matched q_n values distinguish saturation from turnover: at q_n near \u22120.45, the response falls from 2.692 to 2.611 as q_m increases from 4.53 to 5.43. Earlier observations rise steeply and the active-query responses approach the peak despite wide variation in q_n. The two dom_0 alternatives explain that full sequence with one smooth curve and differ in their tail predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bb9189a18508cd00375eed6fdd72243df2afe585ceed42dff713957d5ea360ab",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_5_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_5's saturation law transfers to dom_0 within tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a plateau monotonically; a sustained decline at fixed q_n would rule out this transfer.",
+          "regime": "Increasing q_m at fixed q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bb9189a18508cd00375eed6fdd72243df2afe585ceed42dff713957d5ea360ab",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*q_m))+B*q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise plus a negative linear trend explains both sides of the dom_0 peak without using q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with positive initial slope.",
+          "regime": "q_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments of q_m produce nearly equal decreases in response, regardless of q_n.",
+          "regime": "Beyond the peak, once the exponential term is negligible"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bb9189a18508cd00375eed6fdd72243df2afe585ceed42dff713957d5ea360ab",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*q_m))*exp(-k2*q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, slow exponential attenuation of the saturating response produces the turnover while keeping the tail positive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of q_m produce a nearly constant fractional loss rather than a constant absolute loss.",
+          "regime": "Large q_m after the initial rise has saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3557e85b901612c0e6998b60705ff52fcda98ca3f7266d8ed6611b9d0c17608a",
+  "started_at_utc": "2026-12-01T20:43:30.024438+00:00",
+  "ended_at_utc": "2026-12-01T20:43:55.046804+00:00"
+}

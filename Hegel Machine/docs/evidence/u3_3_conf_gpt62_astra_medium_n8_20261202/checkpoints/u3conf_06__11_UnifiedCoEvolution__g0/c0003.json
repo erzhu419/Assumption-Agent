@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b1219138027844c6b4ed74111b8620ef",
+  "run_id": "2fe8e1eeab1c3d48",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "51cde9997a9579d9168503309c7e3b42bb5320a8e683df17c1ca2fd6ff3a6197",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2fe8e1eeab1c3d48_c0003_g9r4z72e",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b1219138027844c6b4ed74111b8620ef",
+      "attempt_uuid": "b58cfd2aeecc4b5f92f0412fb5ff59b9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "51cde9997a9579d9168503309c7e3b42bb5320a8e683df17c1ca2fd6ff3a6197",
+      "request_sha256": "adb60d324430fae13a922d7a11ea8b7c50e43582ad7d30fd2cf58ebe7a19827a",
+      "known_usage": {
+        "input_tokens": 12270,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1037,
+        "scope1_v2_cost_units": 8814.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8814.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1f42815cfe22a0b596d0914cf80786c314a8beed605fc08cdb4f77dc46b0a632",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12270,
+  "uncached_prompt_tokens": 3822,
+  "cached_tokens": 8448,
+  "completion_tokens": 1037,
+  "total_tokens": 13307,
+  "proxy_v1_u_025c_1o": 6971,
+  "proxy_v2_u_010c_4o": 8814,
+  "scope1_v2_cost_units": 8814.8,
+  "wall_ms": 29490.67,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The magnitude of the dom_1 response increases smoothly with s_1 and flattens even as s_0 varies. This matches the qualitative shape, but not the sign, of the dom_0 response. Direct transfer is the first test. The alternative shares only the exponential shape: the existing dom_0 power is close to one, and separate amplitudes and rates allow the plateaus and initial slopes to differ. The high-q_m query rows are the key historical check on removing that power.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "51cde9997a9579d9168503309c7e3b42bb5320a8e683df17c1ca2fd6ff3a6197",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 saturation curve may transfer to dom_1 with s_1 as the driver and a reversed output sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative, but equal increments in s_1 produce progressively smaller changes in magnitude.",
+          "regime": "Increasing s_1 beyond its observed maximum at fixed s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "51cde9997a9579d9168503309c7e3b42bb5320a8e683df17c1ca2fd6ff3a6197",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both responses may be scaled versions of a unit exponential approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal input increments reduce the remaining distance to the plateau by the same fraction.",
+          "regime": "Within either domain at fixed input scale"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp"
+    },
+    {
+      "base_theory_sha256": "51cde9997a9579d9168503309c7e3b42bb5320a8e683df17c1ca2fd6ff3a6197",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical dom_0 batches may not require a free power on q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same amplitude and rate fitted to the lower range predict the approach to the positive plateau within historical tolerance.",
+          "regime": "Historical high-q_m query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp"
+    },
+    {
+      "base_theory_sha256": "51cde9997a9579d9168503309c7e3b42bb5320a8e683df17c1ca2fd6ff3a6197",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_rise(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific negative amplitude and positive rate may explain dom_1 without an offset or an s_0 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero from below regardless of s_0.",
+          "regime": "s_1 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "adb60d324430fae13a922d7a11ea8b7c50e43582ad7d30fd2cf58ebe7a19827a",
+  "started_at_utc": "2026-12-01T20:31:45.839909+00:00",
+  "ended_at_utc": "2026-12-01T20:32:14.093337+00:00"
+}

@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "311d66e01e1646dcae71d9cac0d2f2b7",
+  "run_id": "8ea588f190cd86ca",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8ea588f190cd86ca_c0002_d6hfifpv",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "311d66e01e1646dcae71d9cac0d2f2b7",
+      "attempt_uuid": "67f32332e8aa41d280cc612bb218642e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+      "request_sha256": "e366221f6251e978ba62acd14feb944bc90265f7f66967b4c213758f8d10cc58",
+      "known_usage": {
+        "input_tokens": 16692,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1034,
+        "scope1_v2_cost_units": 13224.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13224.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a51c6dbfc6ec4a4e9acbfdb4a9f340afd07a2cb8de470599ec11b5c30a1333f5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16692,
+  "uncached_prompt_tokens": 8244,
+  "cached_tokens": 8448,
+  "completion_tokens": 1034,
+  "total_tokens": 17726,
+  "proxy_v1_u_025c_1o": 11390,
+  "proxy_v2_u_010c_4o": 13224,
+  "scope1_v2_cost_units": 13224.8,
+  "wall_ms": 28447.12,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u=0.92, increasing r_w from 0.15 to 0.71 accompanies a response increase of 1.33 despite almost no change in r_u. The query near r_u=2.24 also shows strong r_w dependence. A one-input donor alone misses this contrast. The candidates retain its validated response shape and test whether r_w scales that shape, shifts its baseline, or both, without changing any earlier domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B*r_w)*c_01(s*r_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w changes the amplitude of the established r_u response rather than its shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed r_w.",
+          "regime": "r_u approaching zero"
+        },
+        {
+          "expected_behavior": "The response is linear in r_w, with slope proportional to c_01(s*r_u).",
+          "regime": "r_w varied at fixed positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*r_w)*c_01(s*r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The amplitude-modulated response sits above a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to the same baseline c0 irrespective of r_w.",
+          "regime": "r_u approaching zero"
+        },
+        {
+          "expected_behavior": "Curves at different r_w peak at the same r_u and differ only by a constant factor after subtracting c0.",
+          "regime": "r_u swept through the peak at fixed positive gains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "92e64a5f0a2ab78c34f237582db4813ab1fa56efc12b1dff8c3553039f85ec8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + D*r_w + (A + B*r_w)*c_01(s*r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline as well as the response amplitude may depend on r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to r_w approaches D instead of necessarily vanishing.",
+          "regime": "r_u approaching zero"
+        },
+        {
+          "expected_behavior": "The same limiting slope D is recovered on the decaying tail.",
+          "regime": "large r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e366221f6251e978ba62acd14feb944bc90265f7f66967b4c213758f8d10cc58",
+  "started_at_utc": "2026-12-01T20:19:31.225896+00:00",
+  "ended_at_utc": "2026-12-01T20:19:58.445784+00:00"
+}

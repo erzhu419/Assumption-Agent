@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "099667057c8c4d2e8e89141b74fee3c7",
+  "run_id": "c37dbfb541ad8547",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "a441adbfb1dfede3dee409b92d5bee356600bb19f0b160396456571272d4e7cf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c37dbfb541ad8547_c0004_ub_4ptk6",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "099667057c8c4d2e8e89141b74fee3c7",
+      "attempt_uuid": "fb9793b4c215425bbe49488b0b528678",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "a441adbfb1dfede3dee409b92d5bee356600bb19f0b160396456571272d4e7cf",
+      "request_sha256": "d8885fe13d939b0937a2239831e16700197e3d650c71a7a878c88f9b907eca30",
+      "known_usage": {
+        "input_tokens": 17634,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1400,
+        "scope1_v2_cost_units": 15630.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15630.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9be77219b82571a133db4a66b4133a8f70873259296d0ffa78543e7e48cf18f1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 17634,
+  "uncached_prompt_tokens": 9186,
+  "cached_tokens": 8448,
+  "completion_tokens": 1400,
+  "total_tokens": 19034,
+  "proxy_v1_u_025c_1o": 12698,
+  "proxy_v2_u_010c_4o": 15630,
+  "scope1_v2_cost_units": 15630.8,
+  "wall_ms": 76956.35,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y rises from 0.26 at p_0 = 0.072 to 1.66 at 0.80, remains near 1.86 around 2.2, then falls to 0.87 at 5.79. Neither a line fitted to the latest batch nor a monotone saturating donor explains both limbs. Multiplying a saturating rise by exponential attenuation gives one smooth peak without a regime boundary. A zero baseline is tested first. The dom_1 preview also suggests a turnover, motivating a reusable form without assuming that transfer is validated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a441adbfb1dfede3dee409b92d5bee356600bb19f0b160396456571272d4e7cf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises from zero as p_0 increases, peaks, and then decays toward zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues decreasing, with a log slope approaching -k2 regardless of p_1.",
+          "regime": "p_0 beyond the current range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a441adbfb1dfede3dee409b92d5bee356600bb19f0b160396456571272d4e7cf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common baseline for the origin and the far tail may be nonzero; the excursion above it follows the same rise and decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach c0, with a single maximum between them.",
+          "regime": "Near zero and at very large p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a441adbfb1dfede3dee409b92d5bee356600bb19f0b160396456571272d4e7cf",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential buildup followed by attenuation is a candidate reusable response shape, with separate input scales for the two processes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response shape has exactly one maximum when both arguments increase in fixed positive proportion from zero.",
+          "regime": "Proportional buildup and attenuation inputs"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "pulse"
+    },
+    {
+      "base_theory_sha256": "a441adbfb1dfede3dee409b92d5bee356600bb19f0b160396456571272d4e7cf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*c_attenuated_rise(k1*p_0,k2*p_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 the same driver sets both the buildup and attenuation inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response stays constant as p_1 varies, on both sides of the peak.",
+          "regime": "Fixed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d8885fe13d939b0937a2239831e16700197e3d650c71a7a878c88f9b907eca30",
+  "started_at_utc": "2026-12-01T20:34:37.951534+00:00",
+  "ended_at_utc": "2026-12-01T20:35:52.376348+00:00"
+}

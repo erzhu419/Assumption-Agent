@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "fcaf5d74a76c4557941e016ccbff1374",
+  "run_id": "714641df0df44cf9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ccef9667aa8aec88c1799d2ddca5864b89a5b6e3b16ed24724b24b9899f16c8e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_714641df0df44cf9_c0003_lr0ccnco",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fcaf5d74a76c4557941e016ccbff1374",
+      "attempt_uuid": "40a49e53dcfd449b89a48ae189a566f1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "ccef9667aa8aec88c1799d2ddca5864b89a5b6e3b16ed24724b24b9899f16c8e",
+      "request_sha256": "3efe62bb2d66b63307dc622dff59f5fd9865af2f46fb2151c003dce75db20eb8",
+      "known_usage": {
+        "input_tokens": 12224,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1342,
+        "scope1_v2_cost_units": 9988.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9988.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "97b549a9d8834931307bd76eb8b9bb4ac2c7f53a376452e15657d081444fdacf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12224,
+  "uncached_prompt_tokens": 3776,
+  "cached_tokens": 8448,
+  "completion_tokens": 1342,
+  "total_tokens": 13566,
+  "proxy_v1_u_025c_1o": 7230,
+  "proxy_v2_u_010c_4o": 9988,
+  "scope1_v2_cost_units": 9988.8,
+  "wall_ms": 34707.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the first two observations imply a slope of about 4.2, whereas the last two imply about 0.46. This declining slope is compatible with the rising branch of the dom_0 law, but the first secant extrapolates below zero. The first candidate tests direct transfer; the second preserves the historical law while allowing dom_1 its own baseline and scales. Measurements near zero test the baseline, while measurements beyond the current range test the predicted turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ccef9667aa8aec88c1799d2ddca5864b89a5b6e3b16ed24724b24b9899f16c8e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing dom_0 law transfers directly, with w_q playing the role of r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred zero-offset law predicts a response tending to zero.",
+          "regime": "w_q approaching zero"
+        },
+        {
+          "expected_behavior": "Changing w_p does not change the predicted response.",
+          "regime": "Fixed w_q, varied w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ccef9667aa8aec88c1799d2ddca5864b89a5b6e3b16ed24724b24b9899f16c8e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent the shared response as a saturating gain minus a loss proportional to exposure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The gain approaches a constant while the loss continues to grow, producing an eventual decline.",
+          "regime": "Both inputs increasing in positive proportion to the driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_loss",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)-__a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_loss"
+    },
+    {
+      "base_theory_sha256": "ccef9667aa8aec88c1799d2ddca5864b89a5b6e3b16ed24724b24b9899f16c8e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_gain_loss(k*r_u,b*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "b": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the dom_0 law exactly in the shared notation: A*b is its original linear loss coefficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response decreases with increasing r_u on the high-driver branch sampled by the active query.",
+          "regime": "r_u near 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_loss"
+    },
+    {
+      "base_theory_sha256": "ccef9667aa8aec88c1799d2ddca5864b89a5b6e3b16ed24724b24b9899f16c8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_gain_loss(k*w_q,b*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "b": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the same shape for dom_1 but allow a distinct baseline, as suggested by the steep rise from a nearly zero response at positive w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to a negative baseline rather than passing through the origin.",
+          "regime": "w_q below the smallest observed value, approaching zero"
+        },
+        {
+          "expected_behavior": "The slope continues to decrease; a positive fitted loss predicts a turnover rather than a permanent plateau.",
+          "regime": "w_q above 1.07"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_loss"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3efe62bb2d66b63307dc622dff59f5fd9865af2f46fb2151c003dce75db20eb8",
+  "started_at_utc": "2026-12-01T20:51:52.060767+00:00",
+  "ended_at_utc": "2026-12-01T20:52:25.476506+00:00"
+}

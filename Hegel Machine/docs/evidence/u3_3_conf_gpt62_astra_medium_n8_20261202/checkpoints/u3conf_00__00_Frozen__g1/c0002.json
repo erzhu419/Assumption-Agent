@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a094f9e9ab6847f3b39285e86d8922c0",
+  "run_id": "332311ec586defd2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_332311ec586defd2_c0002__wdk5qke",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a094f9e9ab6847f3b39285e86d8922c0",
+      "attempt_uuid": "b3a2f9d7c51c4775ab2afca21c2ef60b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_03",
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "request_sha256": "349227edeaf26ce14b701deabfd6bd46781b6f2c9d727149234296807ac07073",
+      "known_usage": {
+        "input_tokens": 13697,
+        "cached_input_tokens": 0,
+        "output_tokens": 1223,
+        "scope1_v2_cost_units": 18589.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18589.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "55ad5c8dc50d88ac2770f15348b1629196e22a16dde90107c2ad277a37d2666c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1570d0d4bd17601a9b72885006f4f35568207fa35491bd05b974060c9ef6a01f",
+  "mode": "live",
+  "prompt_tokens": 13697,
+  "uncached_prompt_tokens": 13697,
+  "cached_tokens": 0,
+  "completion_tokens": 1223,
+  "total_tokens": 14920,
+  "proxy_v1_u_025c_1o": 14920,
+  "proxy_v2_u_010c_4o": 18589,
+  "scope1_v2_cost_units": 18589.0,
+  "wall_ms": 35992.02,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_3 rows support testing the existing negative saturation law first. They also distinguish a plausible alternative: successive drops in response are roughly halved over nearly equal increments of g_b, as expected for exponential relaxation. The same shape with positive amplitude can account for the diminishing slopes in dom_0 and dom_1. The extended m_0 observations test the plateau rather than just the initial slope; the validated dom_2 fit need not change.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 saturation law transfers to dom_3 with g_b as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve fits the five responses within batch tolerance without a contribution from g_a.",
+          "regime": "Observed g_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_relax(s * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Model dom_3 as exponential relaxation from zero toward a negative plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of g_b close a constant fraction of the remaining gap to the plateau, independently of g_a.",
+          "regime": "Positive g_b"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_relax",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "exp_relaxation"
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_relax(s * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise with m_0 and the near-plateau in the intervention batch follow one relaxation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same scale and plateau fit both batches despite the wider spread of m_1 in the intervention rows.",
+          "regime": "Original and extended m_0 ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exp_relaxation"
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_relax(s * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to p_1 has the same relaxation shape with its own baseline, amplitude and rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1 the response is independent of p_0; at increasing p_1 the slope decays exponentially.",
+          "regime": "Positive p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exp_relaxation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "349227edeaf26ce14b701deabfd6bd46781b6f2c9d727149234296807ac07073",
+  "started_at_utc": "2026-12-01T20:17:58.547596+00:00",
+  "ended_at_utc": "2026-12-01T20:18:33.330930+00:00"
+}

@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a04a901acea448ed9da2c21a303fca81",
+  "run_id": "b671172fd2555b9d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b671172fd2555b9d_c0003_hmyspof0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a04a901acea448ed9da2c21a303fca81",
+      "attempt_uuid": "67e035caffd74400843d0ee4eeeac4ce",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_05",
+      "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+      "request_sha256": "ccc5c7f9a2a00111837513bb7e6942b4c804fc2b653c9ebd48d786ae32f927f4",
+      "known_usage": {
+        "input_tokens": 17685,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1475,
+        "scope1_v2_cost_units": 15981.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15981.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "178ec1c4a12a5432383ee8019a38ad5e2f6de16d43fe87f954e97c87f3fe73e6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54493fdfa73f58afc243d873ac39a4773115dddf1175231cb413611aa606f689",
+  "mode": "live",
+  "prompt_tokens": 17685,
+  "uncached_prompt_tokens": 9237,
+  "cached_tokens": 8448,
+  "completion_tokens": 1475,
+  "total_tokens": 19160,
+  "proxy_v1_u_025c_1o": 12824,
+  "proxy_v2_u_010c_4o": 15981,
+  "scope1_v2_cost_units": 15981.8,
+  "wall_ms": 46642.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_5 the response becomes less negative as d_n rises from 0.35 to 0.62 and d_l falls from 1.8 to 0.6. In the dom_4 query, nearly matched high u_x values yield substantially different responses as u_y varies. A modulated c_01 curve tests both patterns without changing any validated caller. A fixed-u_x sweep near zero would distinguish gain modulation from an additive u_y effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second input modulates the amplitude of the established response curve rather than shifting its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in the second input, with slope proportional to c_01 of the first input.",
+          "regime": "Sweep the second input at several fixed first inputs."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0)*(1+__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain"
+    },
+    {
+      "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*c_gain(s*u_x,g*u_y)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "g"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ],
+        "g": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_x sets the curve position and u_y changes its amplitude about a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The separation between responses at different u_y shrinks to zero as u_x approaches zero.",
+          "regime": "Small u_x with independently varied u_y."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain"
+    },
+    {
+      "base_theory_sha256": "d5d257fae97638a74d014391bc151ba04844443acb6cc7aedf1210f84f9b5bba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*c_gain(s*d_n,g*d_l)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "g"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ],
+        "g": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, d_n sets the curve position and d_l modulates its amplitude; d_m is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing d_l changes the depth but not the d_n position of the response minimum.",
+          "regime": "Sweep d_n at two fixed positive values of d_l."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ccc5c7f9a2a00111837513bb7e6942b4c804fc2b653c9ebd48d786ae32f927f4",
+  "started_at_utc": "2026-12-01T20:20:33.132954+00:00",
+  "ended_at_utc": "2026-12-01T20:21:17.314762+00:00"
+}

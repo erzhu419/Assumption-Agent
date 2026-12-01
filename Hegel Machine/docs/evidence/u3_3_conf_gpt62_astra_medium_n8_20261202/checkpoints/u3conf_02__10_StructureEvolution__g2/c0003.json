@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "842b7b488fcb40daae115b161cd6e185",
+  "run_id": "b0984d1486b45200",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "61719c43c7e11875db6d1a20d622e642b714dd483bc4d125ad7cec00d427357f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b0984d1486b45200_c0003_1pyp2sp2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "842b7b488fcb40daae115b161cd6e185",
+      "attempt_uuid": "08189cf5b60f4d919eba91e01aa63fe4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "61719c43c7e11875db6d1a20d622e642b714dd483bc4d125ad7cec00d427357f",
+      "request_sha256": "28ca9db6f0e1e4ee32a33e3aae9587619a551adb4c1276181b718d998d55fced",
+      "known_usage": {
+        "input_tokens": 18456,
+        "cached_input_tokens": 8448,
+        "output_tokens": 800,
+        "scope1_v2_cost_units": 14052.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14052.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "37aa188d161755995dacf9dbc1dc4568f127411c0d551fa3b8be55ef674f9ad6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 18456,
+  "uncached_prompt_tokens": 10008,
+  "cached_tokens": 8448,
+  "completion_tokens": 800,
+  "total_tokens": 19256,
+  "proxy_v1_u_025c_1o": 12920,
+  "proxy_v2_u_010c_4o": 14052,
+  "scope1_v2_cost_units": 14052.8,
+  "wall_ms": 22799.71,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Output falls from 6.38 to 5.32 as k_b rises from 0.35 to 0.62 and k_c drops from 1.8 to 0.6. A second reversal occurs when k_c drops from 2.0 to 1.1. This makes dom_4's gain-modulated response a better transfer hypothesis than a monotone response to k_b alone. No row has k_b = 0, so the baseline remains a testable distinction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "61719c43c7e11875db6d1a20d622e642b714dd483bc4d125ad7cec00d427357f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_48"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the dom_4 law with k_b in the q_m driver role and k_c in the q_n gain role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of k_c produce equal output increments at fixed k_b, but smaller increments near k_b = 0 than near k_b = 1.",
+          "regime": "Sweep k_c at two fixed k_b values in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "61719c43c7e11875db6d1a20d622e642b714dd483bc4d125ad7cec00d427357f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*k_c)*c_01(k1*k_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific gain and input scale suffice if the response has zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output approaches zero at every fixed k_c.",
+          "regime": "Take k_b toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "61719c43c7e11875db6d1a20d622e642b714dd483bc4d125ad7cec00d427357f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*k_c)*c_01(k1*k_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain-modulated response allows a common fitted baseline independent of k_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to c0 as k_b approaches zero; differences between k_c settings grow in proportion to c_01(k1*k_b).",
+          "regime": "Compare k_b sweeps at distinct fixed k_c settings."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "28ca9db6f0e1e4ee32a33e3aae9587619a551adb4c1276181b718d998d55fced",
+  "started_at_utc": "2026-12-01T20:49:11.482183+00:00",
+  "ended_at_utc": "2026-12-01T20:49:33.000770+00:00"
+}

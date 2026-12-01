@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a9794b7aa5bb4ec98923c5754d37d6b9",
+  "run_id": "d25432bf69ce7e52",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "fdc67d096e2559f647d26f9df664ea02d97c52864ff78a3da00085dabcd175c7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d25432bf69ce7e52_c0003_rg7uc7q5",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a9794b7aa5bb4ec98923c5754d37d6b9",
+      "attempt_uuid": "30d0e2e32bef4d20a287a0f85ee8752b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_08",
+      "base_theory_sha256": "fdc67d096e2559f647d26f9df664ea02d97c52864ff78a3da00085dabcd175c7",
+      "request_sha256": "86a17702f1624a04bfc539c8d783c77c804981dea107ce4497b2af1465e97194",
+      "known_usage": {
+        "input_tokens": 19269,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1102,
+        "scope1_v2_cost_units": 16073.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16073.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9e8d3b71ed7564f001a44a11dc2a519a74d2fa7e0ce2482dde879a91adc0d253",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a51606e7a22ea750b9481e76157f3710ce47cf2343c91e10f37f2de43cdebc4a",
+  "mode": "live",
+  "prompt_tokens": 19269,
+  "uncached_prompt_tokens": 10821,
+  "cached_tokens": 8448,
+  "completion_tokens": 1102,
+  "total_tokens": 20371,
+  "proxy_v1_u_025c_1o": 14035,
+  "proxy_v2_u_010c_4o": 16073,
+  "scope1_v2_cost_units": 16073.8,
+  "wall_ms": 28408.51,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_7, y/b_u stays between 5.46 and 5.51 even as b_v changes sign. This favors a through-origin line over transferring the dom_6 donor's strong second-input attenuation. The five small inputs do not distinguish proportionality from the onset of saturation. The alternative tests that onset jointly with dom_0, where the wider input range reveals both curvature and a declining tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fdc67d096e2559f647d26f9df664ea02d97c52864ff78a3da00085dabcd175c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*b_u",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_7, the response is proportional to b_u, with no detectable offset or b_v effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling b_u doubles the response at fixed b_v; changing b_v alone leaves the response unchanged.",
+          "regime": "Positive b_u, including values above the sampled interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fdc67d096e2559f647d26f9df664ea02d97c52864ff78a3da00085dabcd175c7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with unit initial slope can describe both an apparently proportional onset and a curved response at larger inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The component reaches one minus the reciprocal of e at unit input and approaches one at large input.",
+          "regime": "Positive scaled input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset"
+    },
+    {
+      "base_theory_sha256": "fdc67d096e2559f647d26f9df664ea02d97c52864ff78a3da00085dabcd175c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*c_sat(k1*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_7 measurements may sample just the onset of saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope falls toward zero rather than remaining constant; the plateau does not depend on b_v.",
+          "regime": "b_u comparable to or greater than the fitted inverse rate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset"
+    },
+    {
+      "base_theory_sha256": "fdc67d096e2559f647d26f9df664ea02d97c52864ff78a3da00085dabcd175c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_sat(k1*m_0)+B*m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise plus negative linear drift explains the broad maximum and subsequent decline without an m_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches a constant negative value, with no shift when m_1 alone changes.",
+          "regime": "m_0 beyond the observed maximum-response region"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "86a17702f1624a04bfc539c8d783c77c804981dea107ce4497b2af1465e97194",
+  "started_at_utc": "2026-12-01T20:39:36.442034+00:00",
+  "ended_at_utc": "2026-12-01T20:40:03.539832+00:00"
+}

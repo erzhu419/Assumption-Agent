@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b17bb3a94d2741a090ca4d6df477ec26",
+  "run_id": "a833bf0d316755ff",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a833bf0d316755ff_c0002_wzl0g6hc",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b17bb3a94d2741a090ca4d6df477ec26",
+      "attempt_uuid": "ab405f840f634bda88fed81c1de5161f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+      "known_usage": {
+        "input_tokens": 11212,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1159,
+        "scope1_v2_cost_units": 8244.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8244.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4de6505ad8b469e1a09d771dcffc8e78659de7fe8bb013b841f4b18add64820b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7742a944f5a3df5589a65a0254d8d5e4f22d0ea24b0fcc71cb68cfff1d48db91",
+  "mode": "live",
+  "prompt_tokens": 11212,
+  "uncached_prompt_tokens": 2764,
+  "cached_tokens": 8448,
+  "completion_tokens": 1159,
+  "total_tokens": 12371,
+  "proxy_v1_u_025c_1o": 6035,
+  "proxy_v2_u_010c_4o": 8244,
+  "scope1_v2_cost_units": 8244.8,
+  "wall_ms": 33883.31,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises by about 2.09 as m_0 goes from 0.093 to 1.190, but by only 0.028 from 1.972 to 2.267 in the historical query. The query responses remain ordered by m_0 despite large reversals in m_1. This favors a single smooth diminishing-slope law over a regime split. The first candidate tests saturation from zero; the alternatives separately relax the unmeasured baseline and the assumption of zero asymptotic slope.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a finite plateau, closing a constant fraction of the remaining gap per unit of m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of m_0 produce progressively smaller positive response increments, regardless of m_1.",
+          "regime": "Across the observed and extended positive m_0 ranges"
+        },
+        {
+          "expected_behavior": "The response approaches zero with finite positive slope.",
+          "regime": "As m_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential approach to a plateau may begin at a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The limiting response is c0 rather than being constrained to zero.",
+          "regime": "As m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A + c0 decays exponentially.",
+          "regime": "At large positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A residual linear trend may persist after the exponential rise has nearly finished.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B instead of being constrained to vanish; further high-driver measurements can distinguish drift from a plateau.",
+          "regime": "Beyond the high-m_0 query points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+  "started_at_utc": "2026-12-01T20:40:58.086496+00:00",
+  "ended_at_utc": "2026-12-01T20:41:30.694876+00:00"
+}

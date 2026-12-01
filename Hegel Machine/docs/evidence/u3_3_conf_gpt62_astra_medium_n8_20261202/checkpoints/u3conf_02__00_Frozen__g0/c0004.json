@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "373dd378c97a43bf9fe006eaa7c4813f",
+  "run_id": "197ac959954a3f0a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "0add9d5a547fba9437d0cf957c9acad9b0ce33500eff407c4433ad64a776ad6e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_197ac959954a3f0a_c0004_qam6gmqg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "373dd378c97a43bf9fe006eaa7c4813f",
+      "attempt_uuid": "696c70d380894114a4baf3919df96ad1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "0add9d5a547fba9437d0cf957c9acad9b0ce33500eff407c4433ad64a776ad6e",
+      "request_sha256": "aa9dfe9dfbd121152dc4a2cdea67dd42adb3a423d653f89f2234f36c4a9b3d3e",
+      "known_usage": {
+        "input_tokens": 12624,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1235,
+        "scope1_v2_cost_units": 9960.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9960.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0f79d6f4a857815f64044bda84af739d5028facffff3fd8fb7d763c1a6305fa6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__00_Frozen__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12624,
+  "uncached_prompt_tokens": 4176,
+  "cached_tokens": 8448,
+  "completion_tokens": 1235,
+  "total_tokens": 13859,
+  "proxy_v1_u_025c_1o": 7523,
+  "proxy_v2_u_010c_4o": 9960,
+  "scope1_v2_cost_units": 9960.8,
+  "wall_ms": 30715.31,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response tracks r_w despite fluctuations in r_u. The query rows distinguish a baseline from a plateau: the response is already \u22120.46 at r_w = 0.021, but changes by only 0.05 between r_w = 1.82 and 2.06. This supports testing the dom_0 exponential shape with a reversed amplitude, while allowing a nonzero baseline if direct transfer fails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0add9d5a547fba9437d0cf957c9acad9b0ce33500eff407c4433ad64a776ad6e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to r_w with a reversed output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a finite plateau, with progressively smaller changes for equal increments of r_w.",
+          "regime": "Increasing positive r_w at fixed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0add9d5a547fba9437d0cf957c9acad9b0ce33500eff407c4433ad64a776ad6e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*exp(-k1*r_w)-A",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the gap to a lower plateau decays exponentially with r_w, from a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "r_w approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response remains unchanged within tolerance when only r_u varies.",
+          "regime": "Fixed r_w near the upper end of the query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0add9d5a547fba9437d0cf957c9acad9b0ce33500eff407c4433ad64a776ad6e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both response shapes are compatible with the same dimensionless exponential saturation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments multiply the remaining normalized gap by the same factor.",
+          "regime": "Nonnegative scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_saturation"
+    },
+    {
+      "base_theory_sha256": "0add9d5a547fba9437d0cf957c9acad9b0ce33500eff407c4433ad64a776ad6e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_sat(k1*r_w)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A signed amplitude, baseline and horizontal scale adapt the saturation curve to dom_1 without a separate high-r_w branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same parameters that describe the low-r_w decline predict flattening toward c0+A.",
+          "regime": "r_w between 1.8 and 2.1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "aa9dfe9dfbd121152dc4a2cdea67dd42adb3a423d653f89f2234f36c4a9b3d3e",
+  "started_at_utc": "2026-12-01T20:35:15.818897+00:00",
+  "ended_at_utc": "2026-12-01T20:35:45.248556+00:00"
+}

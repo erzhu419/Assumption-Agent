@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0149593ff450431daa91a9557acf966e",
+  "run_id": "d25432bf69ce7e52",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d25432bf69ce7e52_c0002_vkpqnqtj",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0149593ff450431daa91a9557acf966e",
+      "attempt_uuid": "cb7653ad6f8e40d5bbaefb0c17ba87d1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "294751ef7e1757e35b7ca18f4defde2a125171ae4fc6a68445423e27ea733d5a",
+      "known_usage": {
+        "input_tokens": 18333,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1807,
+        "scope1_v2_cost_units": 17957.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17957.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d3d0b79a449d9ee499f6e7ec3a0dd01d4cefec099d14fc256c86bf8250b7ba5f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 18333,
+  "uncached_prompt_tokens": 9885,
+  "cached_tokens": 8448,
+  "completion_tokens": 1807,
+  "total_tokens": 20140,
+  "proxy_v1_u_025c_1o": 13804,
+  "proxy_v2_u_010c_4o": 17957,
+  "scope1_v2_cost_units": 17957.8,
+  "wall_ms": 48435.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Multiplying y by (1+h_1) gives approximately 0.87, 2.05, 2.65, 2.99, 3.14 and 3.21 across the current sweep, revealing a saturating rise despite the nonmonotone raw responses. The near-zero query favors testing a zero baseline first. The two high-h_0 queries give slightly lower rescaled responses, motivating a test for drift rather than a regime split. Since those queries also differ in h_1, they do not by themselves establish a downturn.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*h_0))/(1+k2*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates in h_0, with h_1 reducing its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_1, doubling a sufficiently small h_0 approximately doubles the response.",
+          "regime": "Near h_0 = 0"
+        },
+        {
+          "expected_behavior": "At fixed h_1, the response approaches a plateau without turning down.",
+          "regime": "Large h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*h_0))/(1+k2*h_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated saturating response may sit on a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different h_1 converge to the same baseline c0.",
+          "regime": "h_0 approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*h_0))/(1+k2*h_1)+B*h_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A slow linear drift in h_0 may remain after the saturating component levels off.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the exponential is negligible, the slope in h_0 is B regardless of h_1.",
+          "regime": "Upper end of the h_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A*(1-exp(-k1*h_0))+B*h_0)/(1+k2*h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, h_1 attenuates the slow drift along with the saturating component.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing h_1 rescales the whole h_0 curve, including its late slope, by the same factor.",
+          "regime": "Sweep h_0 at two fixed h_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "294751ef7e1757e35b7ca18f4defde2a125171ae4fc6a68445423e27ea733d5a",
+  "started_at_utc": "2026-12-01T20:38:48.872723+00:00",
+  "ended_at_utc": "2026-12-01T20:39:35.991192+00:00"
+}

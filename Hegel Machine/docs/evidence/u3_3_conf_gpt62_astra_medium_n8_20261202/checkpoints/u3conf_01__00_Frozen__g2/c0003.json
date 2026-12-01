@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c4832bdf8d5a40399f3d79e42bd74464",
+  "run_id": "b81f23dc0ee6173a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "a209bdf057a1274d4c4914feee341ca69506bbedbb0b4487db94c8564a6af0ec",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b81f23dc0ee6173a_c0003_geum98co",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c4832bdf8d5a40399f3d79e42bd74464",
+      "attempt_uuid": "aa28d2a56e6a48499d96757e451e917c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "a209bdf057a1274d4c4914feee341ca69506bbedbb0b4487db94c8564a6af0ec",
+      "request_sha256": "ff255e69d817f3c38336f54a29628f532a9c489f38037f91a8b24245d53a4b08",
+      "known_usage": {
+        "input_tokens": 16305,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1098,
+        "scope1_v2_cost_units": 13093.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13093.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "caf569227cb0c0ac7267519bab1d16eb2935fedb6a32a4a9435fc36f8300a444",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 16305,
+  "uncached_prompt_tokens": 7857,
+  "cached_tokens": 8448,
+  "completion_tokens": 1098,
+  "total_tokens": 17403,
+  "proxy_v1_u_025c_1o": 11067,
+  "proxy_v2_u_010c_4o": 13093,
+  "scope1_v2_cost_units": 13093.8,
+  "wall_ms": 29303.9,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Direct donor reuse is the first test: the six dom_5 rows suggest that larger u_z deepens the negative response as u_y rises, but they do not independently establish a turnover. The alternative tests a shared pulse shape against dom_0, where the observed maximum of 1.95 exceeds all three responses near n_p = 2.2. It lets the domains differ in baseline, input scale and amplitude without requiring a second-feature effect in dom_0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a209bdf057a1274d4c4914feee341ca69506bbedbb0b4487db94c8564a6af0ec",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_7"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the dom_4 law in dom_5, with u_y as the driver and u_z as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in u_z and does not vary with u_x.",
+          "regime": "Fixed u_y, with u_x and u_z varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a209bdf057a1274d4c4914feee341ca69506bbedbb0b4487db94c8564a6af0ec",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Separate the donor's pulse shape from its amplitude modifier so the shape can also describe a response with constant amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized pulse has a single maximum and then decays toward zero.",
+          "regime": "Increasing positive scaled input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-h*__a0)",
+        "parameter_names": [
+          "h"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "h": [
+            0.01,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_05"
+    },
+    {
+      "base_theory_sha256": "a209bdf057a1274d4c4914feee341ca69506bbedbb0b4487db94c8564a6af0ec",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*c_pulse(k*n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant-amplitude pulse in n_p accounts for both the initial rise and the lower responses at n_p above two.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with n_p regardless of n_q.",
+          "regime": "Beyond the fitted n_p maximum, including the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_05"
+    },
+    {
+      "base_theory_sha256": "a209bdf057a1274d4c4914feee341ca69506bbedbb0b4487db94c8564a6af0ec",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A+B*u_z)*c_pulse(k*u_y)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_z changes the amplitude of the pulse in u_y but not its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference in response between the two u_z levels tends to zero as u_y approaches zero and has greatest magnitude at the pulse peak.",
+          "regime": "Sweep u_y at two fixed u_z levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_05"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff255e69d817f3c38336f54a29628f532a9c489f38037f91a8b24245d53a4b08",
+  "started_at_utc": "2026-12-01T20:48:14.180966+00:00",
+  "ended_at_utc": "2026-12-01T20:48:42.218223+00:00"
+}

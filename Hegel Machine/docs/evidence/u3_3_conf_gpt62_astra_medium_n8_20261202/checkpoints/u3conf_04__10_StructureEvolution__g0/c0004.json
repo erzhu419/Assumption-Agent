@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "2d718fc02ccc4dd28c87a7d19a93b0ec",
+  "run_id": "5c20034637f14eda",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "f424ac9c0786dfe12015316f25927c47a27b617bd47f1346cb924fc7faa68e37",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5c20034637f14eda_c0004_ihowbv9r",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2d718fc02ccc4dd28c87a7d19a93b0ec",
+      "attempt_uuid": "70c56305a21340de959d5e28922c6e73",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_01",
+      "base_theory_sha256": "f424ac9c0786dfe12015316f25927c47a27b617bd47f1346cb924fc7faa68e37",
+      "request_sha256": "1c6c8b65985d051bca3b1d2379526590f5a09501bba3240e8a902411b443a796",
+      "known_usage": {
+        "input_tokens": 12572,
+        "cached_input_tokens": 8448,
+        "output_tokens": 860,
+        "scope1_v2_cost_units": 8408.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8408.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "015056fb6c069e14d0931d5ab448ef6c8c4ab4a975f573b938f7db29f30f7364",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b1707758522bcf525dd2fb5cf0f7af236a776fd8cc8f00b760b0859c71f8ff",
+  "mode": "live",
+  "prompt_tokens": 12572,
+  "uncached_prompt_tokens": 4124,
+  "cached_tokens": 8448,
+  "completion_tokens": 860,
+  "total_tokens": 13432,
+  "proxy_v1_u_025c_1o": 7096,
+  "proxy_v2_u_010c_4o": 8408,
+  "scope1_v2_cost_units": 8408.8,
+  "wall_ms": 25449.48,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the response drops by about 0.37 as u_y rises from 0.054 to 0.129, but by only 0.018 from 1.912 to 2.075. This flattening resembles dom_0 after sign reversal. The near-origin trend supports testing zero intercept first. The high-u_y intervention batch tests whether the simpler exponential flattens at the right level or needs the donor law\u2019s linear term.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f424ac9c0786dfe12015316f25927c47a27b617bd47f1346cb924fc7faa68e37",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_14"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response shape may transfer to dom_1 with u_y as the driver and the output sign reversed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred shape predicts the three intervention responses within the batch RMSE tolerance of 0.07 despite their spread in u_x.",
+          "regime": "u_y between 1.91 and 2.08"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f424ac9c0786dfe12015316f25927c47a27b617bd47f1346cb924fc7faa68e37",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * u_y))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a negative plateau suffices in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, and equal increments of u_y produce successively smaller drops whose magnitudes have a constant ratio.",
+          "regime": "Nonnegative u_y at fixed u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f424ac9c0786dfe12015316f25927c47a27b617bd47f1346cb924fc7faa68e37",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * u_y)) + B * u_y",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If a pure exponential misses the high-driver observations, dom_1 may require its own residual linear trend as well as exponential saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B rather than necessarily vanishing; changing u_x at fixed u_y leaves the response unchanged.",
+          "regime": "u_y beyond the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1c6c8b65985d051bca3b1d2379526590f5a09501bba3240e8a902411b443a796",
+  "started_at_utc": "2026-12-01T20:30:36.408960+00:00",
+  "ended_at_utc": "2026-12-01T20:31:00.627861+00:00"
+}

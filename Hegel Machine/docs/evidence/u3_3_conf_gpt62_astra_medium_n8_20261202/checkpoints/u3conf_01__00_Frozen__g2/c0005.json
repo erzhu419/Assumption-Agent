@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "8f2abe87fe1444efb388b8b4b375d65f",
+  "run_id": "b81f23dc0ee6173a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "3d04623924022856b09574b6c609a875c7a316854806da23abfff6386ff77131",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b81f23dc0ee6173a_c0005_foagys8h",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8f2abe87fe1444efb388b8b4b375d65f",
+      "attempt_uuid": "eac329a60d49462a88fac9f4388cb939",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_06",
+      "base_theory_sha256": "3d04623924022856b09574b6c609a875c7a316854806da23abfff6386ff77131",
+      "request_sha256": "01242b7d3c9d1d33692ab05a0d2a91d452e7d936c73b802dba18e4fe2fffebe3",
+      "known_usage": {
+        "input_tokens": 18100,
+        "cached_input_tokens": 8448,
+        "output_tokens": 948,
+        "scope1_v2_cost_units": 14288.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14288.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea89eddae86f69dbb42c446a1284f64218ac41a713169b4c7f6174d3e1f19f77",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c400a9f67a645da4804c2fdc1aa0084d89ec354c287741b964e3a130536e276d",
+  "mode": "live",
+  "prompt_tokens": 18100,
+  "uncached_prompt_tokens": 9652,
+  "cached_tokens": 8448,
+  "completion_tokens": 948,
+  "total_tokens": 19048,
+  "proxy_v1_u_025c_1o": 12712,
+  "proxy_v2_u_010c_4o": 14288,
+  "scope1_v2_cost_units": 14288.8,
+  "wall_ms": 26836.9,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The small-driver query gives y\u22480.098 at n_p=0.02, consistent with the initial slope of the historical rise. The current batch falls smoothly, and the query at n_p=11.65 continues that decline. These observations favor a single pulse over a regime boundary. The validated donor supplies the pulse shape, but its second-feature amplitude modulation is not apparent in dom_0. Fixing the modulator tests shape transfer without imposing that dependence; fitting the two rates independently tests whether their ratio transfers as well.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3d04623924022856b09574b6c609a875c7a316854806da23abfff6386ff77131",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_7"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 pulse transfers to dom_0 under a change of variable roles and calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single calibration must reproduce both the early rise and the late decline without introducing a substantial dependence on n_q.",
+          "regime": "Full dom_0 history"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3d04623924022856b09574b6c609a875c7a316854806da23abfff6386ff77131",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(0, s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_0 follows a constant-modulator slice of c_01 with a domain-specific driver scale, amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response is unchanged at fixed n_p.",
+          "regime": "Variation in n_q"
+        },
+        {
+          "expected_behavior": "Both limits have the same baseline; the ratio of rise and decay rates is fixed by c_01.",
+          "regime": "Near zero and at large n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3d04623924022856b09574b6c609a875c7a316854806da23abfff6386ff77131",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.03,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline pulse with independently fitted rise and decay rates explains dom_0 without n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with slope A*k1.",
+          "regime": "Small positive n_p"
+        },
+        {
+          "expected_behavior": "After one maximum the response decays toward zero, with log slope approaching -k2.",
+          "regime": "Increasing n_p past the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "01242b7d3c9d1d33692ab05a0d2a91d452e7d936c73b802dba18e4fe2fffebe3",
+  "started_at_utc": "2026-12-01T20:49:13.064256+00:00",
+  "ended_at_utc": "2026-12-01T20:49:39.901173+00:00"
+}

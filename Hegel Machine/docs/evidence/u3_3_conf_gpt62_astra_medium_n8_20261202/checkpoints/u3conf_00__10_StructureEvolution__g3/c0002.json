@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f21839ee8da4402baa6767d0a1a1f3b9",
+  "run_id": "bdb3e32dc91aa61b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bdb3e32dc91aa61b_c0002_0ctipzop",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f21839ee8da4402baa6767d0a1a1f3b9",
+      "attempt_uuid": "cf4aaa9d12a4453da928106b8120ebd0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "request_sha256": "fe5a40a5b766f4a76e81ad0e6854bcb250416e7af5716b1c2acbd46784b6942a",
+      "known_usage": {
+        "input_tokens": 19504,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1844,
+        "scope1_v2_cost_units": 19276.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19276.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "73950d72220e00e5613bddee2539160ed7530eece2e31781c1d885dc586d76fe",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 19504,
+  "uncached_prompt_tokens": 11056,
+  "cached_tokens": 8448,
+  "completion_tokens": 1844,
+  "total_tokens": 21348,
+  "proxy_v1_u_025c_1o": 15012,
+  "proxy_v2_u_010c_4o": 19276,
+  "scope1_v2_cost_units": 19276.8,
+  "wall_ms": 46127.61,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 query gives responses of 2.615 and 0.671 at similarly large h_0 but markedly different h_1. This disfavors direct transfer of a one-input saturation curve. Reciprocal attenuation preserves the near-zero response at small h_0 and predicts a testable dependence on h_1. The joint alternative addresses a separate discrepancy: dom_0 falls from 2.805 to 2.554 as m_0 increases from 2.68 to 5.97. Revising the shared curve is warranted only if its earlier fits, including dom_1, survive re-verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*h_0)/(1+k*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_0 drives the established saturating response, while h_1 reduces its amplitude through a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "h_0 approaches zero at fixed h_1"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in h_1.",
+          "regime": "h_1 varies at fixed positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*h_0)/(1+k*h_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline may remain after attenuation of the h_0-dependent response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different h_1 converge to the same fitted baseline.",
+          "regime": "h_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The baseline-subtracted response approaches zero.",
+          "regime": "h_1 increases at fixed positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A slowly increasing denominator can explain the dom_0 maximum and subsequent decline without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With positive p2 the response declines smoothly rather than returning to its earlier maximum.",
+          "regime": "dom_0 beyond the observed peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0*(1-exp(-p1*__a0))/(1+p2*__a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.01,
+            12.0
+          ],
+          "p1": [
+            0.01,
+            10.0
+          ],
+          "p2": [
+            0.0,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_transfer"
+    },
+    {
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*h_0)/(1+k*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The revised turnover curve also describes dom_6 after input rescaling and attenuation by h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing h_1 lowers the peak height but does not shift the peak along h_0.",
+          "regime": "h_0 swept through the maximum at different fixed h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fe5a40a5b766f4a76e81ad0e6854bcb250416e7af5716b1c2acbd46784b6942a",
+  "started_at_utc": "2026-12-01T20:29:02.660351+00:00",
+  "ended_at_utc": "2026-12-01T20:29:47.527169+00:00"
+}

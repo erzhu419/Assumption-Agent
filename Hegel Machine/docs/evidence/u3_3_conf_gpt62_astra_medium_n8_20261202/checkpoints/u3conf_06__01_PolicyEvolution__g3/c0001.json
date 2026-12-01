@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1b6da6710186484f9e5fd6d8eadd4983",
+  "run_id": "95bd8e8be26bc20d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_95bd8e8be26bc20d_c0001_5t88qne5",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1b6da6710186484f9e5fd6d8eadd4983",
+      "attempt_uuid": "a73a30b990074e64820c02236fb3e148",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "2a01177f4c7b9a9257b3d0e4bf130688537b1c1d6715912dc4dfd5fabbaf2f73",
+      "known_usage": {
+        "input_tokens": 17551,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1781,
+        "scope1_v2_cost_units": 17071.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17071.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "da6498ae279b024d67a14c3e62a1f35f1074a2474765fbc498488c7949bd74ac",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 17551,
+  "uncached_prompt_tokens": 9103,
+  "cached_tokens": 8448,
+  "completion_tokens": 1781,
+  "total_tokens": 19332,
+  "proxy_v1_u_025c_1o": 12996,
+  "proxy_v2_u_010c_4o": 17071,
+  "scope1_v2_cost_units": 17071.8,
+  "wall_ms": 51619.7,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows vary both inputs simultaneously, so they do not establish an interaction. Test the additive law first. The stronger evidence for a reusable nonlinear term comes from dom_0: the response rises steeply near zero, peaks near q_m = 2.6, then declines with nearly constant slope. A saturating rise plus linear decline predicts both regimes without a boundary. The grouped alternative tests whether the same saturating component works in dom_6 with a v_b-dependent amplitude; matched-input sweeps would distinguish that interpretation from the additive law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*v_a))+B*v_b",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating decrease with v_a and an additive increase with v_b explain dom_6 without an independent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as v_a approaches zero.",
+          "regime": "v_b = 0"
+        },
+        {
+          "expected_behavior": "The response difference between two fixed v_b levels is independent of v_a.",
+          "regime": "Crossed sweeps of v_a and v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a limit can serve as the common nonlinear component, without requiring different domains to have the same baseline, amplitude, or rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting additive background terms, equal increments of the scaled driver produce geometrically diminishing response increments.",
+          "regime": "Equally spaced positive inputs with other features fixed"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_relax",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_relax(k1*q_m)+B*q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 a negative linear trend outlasts the initially dominant saturating rise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches a constant negative value rather than leveling off at zero.",
+          "regime": "q_m above the observed maximum"
+        },
+        {
+          "expected_behavior": "Changing q_n alone leaves the response unchanged.",
+          "regime": "Matched q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A+B*v_b)*c_relax(k1*v_a)+C*v_b+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, v_b may change both the baseline and the amplitude of the saturating response to v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each fixed v_b the response approaches a plateau with the same decay rate, but the plateau depends affinely on v_b.",
+          "regime": "Independent v_a sweeps at several v_b levels"
+        },
+        {
+          "expected_behavior": "The response is affine in v_b even before saturation.",
+          "regime": "Fixed intermediate v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2a01177f4c7b9a9257b3d0e4bf130688537b1c1d6715912dc4dfd5fabbaf2f73",
+  "started_at_utc": "2026-12-01T20:28:00.613701+00:00",
+  "ended_at_utc": "2026-12-01T20:28:49.739739+00:00"
+}

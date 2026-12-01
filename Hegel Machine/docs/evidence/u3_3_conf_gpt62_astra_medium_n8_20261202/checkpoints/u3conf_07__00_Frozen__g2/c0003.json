@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "55e9bcd638324d3f91fc1e54e2570fce",
+  "run_id": "1e9f830c59196a74",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "9b27d107a6ec9b67801ca4c34b2cf18f7f467b66e2a3728e5d2246d6ff5de1f4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1e9f830c59196a74_c0003_8o_osq2k",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "55e9bcd638324d3f91fc1e54e2570fce",
+      "attempt_uuid": "53c67412ca924520ada6c498b0527d67",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "9b27d107a6ec9b67801ca4c34b2cf18f7f467b66e2a3728e5d2246d6ff5de1f4",
+      "request_sha256": "d3df9a44d6b2af4741f67bfb0e03424360c8a76a4e1937e17cee5e4ec8bf76c9",
+      "known_usage": {
+        "input_tokens": 16679,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1637,
+        "scope1_v2_cost_units": 15623.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15623.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3a23095ceb4b7f153ccd69a4763b488ece8aa9552b4ecae199f3bfff410c04e4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 16679,
+  "uncached_prompt_tokens": 8231,
+  "cached_tokens": 8448,
+  "completion_tokens": 1637,
+  "total_tokens": 18316,
+  "proxy_v1_u_025c_1o": 11980,
+  "proxy_v2_u_010c_4o": 15623,
+  "scope1_v2_cost_units": 15623.8,
+  "wall_ms": 45253.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the early response rises to about 1.73, the query gives about 1.59 near r_u = 2.24, and the new observations fall to 0.57. The monotone dom_5 donor cannot explain that reversal at fixed gain. The first candidate tests a zero-baseline transient. The grouped alternative allows a baseline and tests the same shape in dom_1, where the query response falls from 2.05 at w_q = 1.80 to 1.97 at 2.04.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9b27d107a6ec9b67801ca4c34b2cf18f7f467b66e2a3728e5d2246d6ff5de1f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*r_u))*exp(-k2*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.02,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises from zero as one process saturates, then falls as exponential attenuation dominates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope, independent of r_w.",
+          "regime": "r_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to fall, and its logarithmic slope approaches a constant.",
+          "regime": "r_u above the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9b27d107a6ec9b67801ca4c34b2cf18f7f467b66e2a3728e5d2246d6ff5de1f4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by a decaying factor gives a reusable single-peaked response with separately scalable rise and decay rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive gain, the curve has exactly one maximum and returns toward its baseline.",
+          "regime": "Both inputs proportional to the same nonnegative driver with positive rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "9b27d107a6ec9b67801ca4c34b2cf18f7f467b66e2a3728e5d2246d6ff5de1f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_transient(k1*r_u,k2*r_u)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.02,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The early rise, intermediate query responses and late decline in dom_0 lie on one transient curve with a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a smooth maximum before the intermediate query points; changing r_w at fixed r_u does not shift that maximum.",
+          "regime": "Between the early rising observations and r_u = 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "9b27d107a6ec9b67801ca4c34b2cf18f7f467b66e2a3728e5d2246d6ff5de1f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_transient(k1*w_q,k2*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.02,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response has the same transient form in w_q, but starts from a negative baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines toward its low-driver baseline rather than remaining near its observed maximum.",
+          "regime": "w_q beyond 2.05 at fixed w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d3df9a44d6b2af4741f67bfb0e03424360c8a76a4e1937e17cee5e4ec8bf76c9",
+  "started_at_utc": "2026-12-01T20:36:27.925137+00:00",
+  "ended_at_utc": "2026-12-01T20:37:10.629641+00:00"
+}

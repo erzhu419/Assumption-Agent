@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3de532ac771b432b96722d7b110a7d95",
+  "run_id": "8db5ff19efcd5e61",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8db5ff19efcd5e61_c0003_rxfq3b0z",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3de532ac771b432b96722d7b110a7d95",
+      "attempt_uuid": "fb94b9480cad47df839b61609afe801f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "request_sha256": "7aa5b57b8d1dd870be6f34a1db0e680ffedbfd82bf70b471cd095868cc6941e8",
+      "known_usage": {
+        "input_tokens": 16329,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1528,
+        "scope1_v2_cost_units": 14837.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14837.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "41dd1a678c7f52ca9322828c23c1f83a2839c92096c2c061ce774b15652bad1e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 16329,
+  "uncached_prompt_tokens": 7881,
+  "cached_tokens": 8448,
+  "completion_tokens": 1528,
+  "total_tokens": 17857,
+  "proxy_v1_u_025c_1o": 11521,
+  "proxy_v2_u_010c_4o": 14837,
+  "scope1_v2_cost_units": 14837.8,
+  "wall_ms": 43362.35,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The high-u_z query gives a useful contrast: the response is \u22123.30 at u_y = 0.078 but \u221213.60 at u_y = 2.17 despite similar u_z. This motivates testing a driver-dependent amplitude rather than an additive u_z effect. The validated dom_4 pulse is the simplest transfer to test. A domain-specific fit separates shared shape from shared coefficients; the two-rate alternative tests whether the extended driver range distinguishes rise from decay.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers to dom_5 with u_y as the driver and u_z as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in u_z and independent of u_x.",
+          "regime": "Fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*u_z)*u_y*exp(-k*u_y)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's pulse shape transfers, but dom_5 may require its own amplitude, baseline and decay rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_z has no effect at zero driver; its effect per unit u_z is greatest in magnitude at u_y = 1/k.",
+          "regime": "Sweep u_y from zero through the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay gives a reusable pulse; a slow rise recovers the donor shape up to amplitude scaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The pulse starts at zero, has exactly one maximum, and returns toward zero.",
+          "regime": "Both inputs proportional to the same nonnegative driver with positive slopes"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "c58716bf061351e3925f3130b19117030f17b76b20a5cca871f9119cee03dd69",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*u_z)*c_rise_decay(k1*u_y,k2*u_y)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Distinct rise and decay rates may explain both the initial slope and the response at u_y above two without introducing a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The departure from c0 eventually decays at exponential rate k2, with the same turnover location for every nonzero amplitude.",
+          "regime": "Increasing u_y at fixed u_z"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7aa5b57b8d1dd870be6f34a1db0e680ffedbfd82bf70b471cd095868cc6941e8",
+  "started_at_utc": "2026-12-01T20:29:07.086028+00:00",
+  "ended_at_utc": "2026-12-01T20:29:49.187582+00:00"
+}

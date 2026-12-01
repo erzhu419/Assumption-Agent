@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "76f4efeb838f43f2b4cdcea09e3d2ddd",
+  "run_id": "b949a4635e88e456",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "92155bbd39b7c986af9998dc2597fa8d52238074eddf271e97bf0ed93e597d34",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b949a4635e88e456_c0003_3a8s49t0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "76f4efeb838f43f2b4cdcea09e3d2ddd",
+      "attempt_uuid": "7d50bca02d71464d8b35eb6caa8d384f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "92155bbd39b7c986af9998dc2597fa8d52238074eddf271e97bf0ed93e597d34",
+      "request_sha256": "b3d49e17a7daed3ec26c4b1dd9b80296a54d7abac5f6a680aee37fe186b44410",
+      "known_usage": {
+        "input_tokens": 18511,
+        "cached_input_tokens": 8448,
+        "output_tokens": 810,
+        "scope1_v2_cost_units": 14147.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14147.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a5aa3ce8308d44f03755184979890e2ee630a9d7271a636b3494fcf5b96faa5d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18511,
+  "uncached_prompt_tokens": 10063,
+  "cached_tokens": 8448,
+  "completion_tokens": 810,
+  "total_tokens": 19321,
+  "proxy_v1_u_025c_1o": 12985,
+  "proxy_v2_u_010c_4o": 14147,
+  "scope1_v2_cost_units": 14147.8,
+  "wall_ms": 21894.15,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As u_y increases from 0.35 to 0.62 and then 0.88, the response becomes less negative and then more negative, tracking the fall and rise in u_z. This favors testing dom_4\u2019s amplitude-modulated pulse before introducing a new shape. The six rows contain no zero-driver measurement, so a near-zero u_y sweep would distinguish the zero-baseline model from the fitted-offset alternative without revising earlier domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "92155bbd39b7c986af9998dc2597fa8d52238074eddf271e97bf0ed93e597d34",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_44"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 mechanism transfers to dom_5, with u_y as the pulse driver and u_z as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Larger u_z gives a deeper trough at the same u_y.",
+          "regime": "Sweep u_y at two fixed u_z values in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "92155bbd39b7c986af9998dc2597fa8d52238074eddf271e97bf0ed93e597d34",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * c_01(k * u_y)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A pulse with domain-specific input scale and affine amplitude accounts for dom_5 without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed u_z.",
+          "regime": "u_y approaches zero from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "92155bbd39b7c986af9998dc2597fa8d52238074eddf271e97bf0ed93e597d34",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * c_01(k * u_y) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_5 pulse has its own baseline, shared across u_z, in addition to domain-specific amplitude and input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0 independently of u_z and u_x.",
+          "regime": "u_y equals zero."
+        },
+        {
+          "expected_behavior": "Equal increments in u_z produce equal changes in response; varying u_x alone produces none.",
+          "regime": "Hold u_y fixed near the trough."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b3d49e17a7daed3ec26c4b1dd9b80296a54d7abac5f6a680aee37fe186b44410",
+  "started_at_utc": "2026-12-01T20:20:31.503016+00:00",
+  "ended_at_utc": "2026-12-01T20:20:52.161239+00:00"
+}

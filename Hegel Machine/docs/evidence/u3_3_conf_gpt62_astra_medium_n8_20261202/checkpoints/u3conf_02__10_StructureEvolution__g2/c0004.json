@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "310b0ed41ed14f06890071bfdc1c6ca1",
+  "run_id": "b0984d1486b45200",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "61719c43c7e11875db6d1a20d622e642b714dd483bc4d125ad7cec00d427357f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b0984d1486b45200_c0004_txx6untt",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "310b0ed41ed14f06890071bfdc1c6ca1",
+      "attempt_uuid": "c16b0b40bbc84bfb8a952bd15db1857f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "61719c43c7e11875db6d1a20d622e642b714dd483bc4d125ad7cec00d427357f",
+      "request_sha256": "cd75ec4088147042da4a75cb27b857c440abab3fef3c28fccd43499210443bbf",
+      "known_usage": {
+        "input_tokens": 18833,
+        "cached_input_tokens": 8448,
+        "output_tokens": 663,
+        "scope1_v2_cost_units": 13881.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13881.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e5d94fc5ee0d011ec4c9d677519faebf94f3c799d101400cb56963a59449cded",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 18833,
+  "uncached_prompt_tokens": 10385,
+  "cached_tokens": 8448,
+  "completion_tokens": 663,
+  "total_tokens": 19496,
+  "proxy_v1_u_025c_1o": 13160,
+  "proxy_v2_u_010c_4o": 13881,
+  "scope1_v2_cost_units": 13881.8,
+  "wall_ms": 20871.58,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The query separates the two roles: k_c = 1.62 produces only 0.74 when k_b is near zero, whereas high values of both produce 21.95. In the six current rows, the response drops as k_b rises from 0.35 to 0.62 while k_c falls from 1.8 to 0.6. These contrasts favor testing the dom_4 gain law before introducing any dependence on k_a. The second candidate retains that law but lets dom_5 calibrate it without changing historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "61719c43c7e11875db6d1a20d622e642b714dd483bc4d125ad7cec00d427357f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_48"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 is the closest donor: k_b appears to play the response-driver role of q_m, and k_c the gain-control role of q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing k_c has little effect near zero k_b but a much larger positive effect near k_b = 2.",
+          "regime": "Compare equal k_c increments at low and high k_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "61719c43c7e11875db6d1a20d622e642b714dd483bc4d125ad7cec00d427357f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*k_c)*c_01(k1*k_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains can share a gain-modulated response shape even if their input scale, gain coefficients and baseline differ.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All k_c levels approach the same baseline c0.",
+          "regime": "k_b approaches zero at fixed k_c."
+        },
+        {
+          "expected_behavior": "The response is affine in k_c with slope B*c_01(k1*k_b), independent of k_a.",
+          "regime": "Hold k_b fixed and vary k_c."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cd75ec4088147042da4a75cb27b857c440abab3fef3c28fccd43499210443bbf",
+  "started_at_utc": "2026-12-01T20:49:33.848552+00:00",
+  "ended_at_utc": "2026-12-01T20:49:53.458491+00:00"
+}

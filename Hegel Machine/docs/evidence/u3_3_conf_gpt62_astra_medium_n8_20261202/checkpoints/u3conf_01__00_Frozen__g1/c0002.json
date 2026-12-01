@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a9da3d344bc641c78ab49672d3e9daba",
+  "run_id": "1c1899506af5f499",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1c1899506af5f499_c0002_nrrevwia",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a9da3d344bc641c78ab49672d3e9daba",
+      "attempt_uuid": "784375adcb1c434bb99bcde1eafabe9b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_03",
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "request_sha256": "6badabc0d199319be7b85f4ad317480929bbf2e6e0d89d6dd899bbd5b36335da",
+      "known_usage": {
+        "input_tokens": 14205,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1421,
+        "scope1_v2_cost_units": 12285.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12285.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8f7a332ec7f57633af51b435114fa7d40f4ea0ddb10d1930945d24136fb02bd8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f594c3018fd2ba189f041fbefd390697496333b4d07832e104797602ca62db5c",
+  "mode": "live",
+  "prompt_tokens": 14205,
+  "uncached_prompt_tokens": 5757,
+  "cached_tokens": 8448,
+  "completion_tokens": 1421,
+  "total_tokens": 15626,
+  "proxy_v1_u_025c_1o": 9290,
+  "proxy_v2_u_010c_4o": 12285,
+  "scope1_v2_cost_units": 12285.8,
+  "wall_ms": 35992.58,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor quadratic achieves a reported dom_3 RMSE of 0.06724 against a tolerance of 0.075, supporting transfer over the sampled range without establishing quadratic behavior beyond it. The unresolved histories pose a different test: dom_0 declines at high n_p, ruling out a monotone saturation, while dom_1 has a negative low-driver baseline. A saturating rise plus a negative linear trend permits a smooth maximum in both domains without a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 quadratic can describe the shallow minimum in dom_3 when its driver role is mapped to m_1 and its coefficients are adapted.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing m_0 at fixed m_1 leaves the predicted response unchanged.",
+          "regime": "Within the observed m_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "history_and_transfer"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise with a linear trend can account for both the rapid initial increase and the later loss of slope in the unresolved domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive output scale the curvature is negative and its magnitude decays exponentially.",
+          "regime": "Both inputs proportional to the same increasing driver, with positive first-input scale"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_trend",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)+__a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "history_and_transfer"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_trend(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          -2.0,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 the response rises from zero, peaks, then declines as a negative trend outlasts the initial rise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to n_p is negative regardless of n_q.",
+          "regime": "n_p near 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "history_and_transfer"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_rise_trend(k1*q_n,k2*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          12.0
+        ],
+        "k2": [
+          -2.0,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise and trend in q_n, with a nonzero baseline, explain why dom_1 crosses zero at small positive q_n and flattens near one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains negative near 0.02 and rises through zero before 0.06, independently of q_m.",
+          "regime": "Low q_n intervention"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "history_and_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6badabc0d199319be7b85f4ad317480929bbf2e6e0d89d6dd899bbd5b36335da",
+  "started_at_utc": "2026-12-01T20:46:00.543903+00:00",
+  "ended_at_utc": "2026-12-01T20:46:35.209350+00:00"
+}

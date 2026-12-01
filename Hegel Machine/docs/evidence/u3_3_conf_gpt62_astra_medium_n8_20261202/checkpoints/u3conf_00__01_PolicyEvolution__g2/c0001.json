@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ad3ad74fd31c4aa38a07749e0c3eb308",
+  "run_id": "ddc8442185c0700d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ddc8442185c0700d_c0001_zyzkg6dy",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ad3ad74fd31c4aa38a07749e0c3eb308",
+      "attempt_uuid": "7b0adb77992a4dcbb52e2ae565e70a87",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b6c58e7c3d55a248ec3d5013a0de6333c04db56012b269e93aaf6120a16efd7c",
+      "known_usage": {
+        "input_tokens": 15190,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1676,
+        "scope1_v2_cost_units": 14290.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14290.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3a8c900369f9f02af3fa47544280aadbe78f3ecda448f7c64618e5962d6a03f4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 15190,
+  "uncached_prompt_tokens": 6742,
+  "cached_tokens": 8448,
+  "completion_tokens": 1676,
+  "total_tokens": 16866,
+  "proxy_v1_u_025c_1o": 10530,
+  "proxy_v2_u_010c_4o": 14290,
+  "scope1_v2_cost_units": 14290.8,
+  "wall_ms": 48245.64,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At low v_b the output rises with diminishing increments in v_a. Higher v_b raises the response more near v_a=1 than near v_a=0.1, suggesting an interaction rather than a constant additive effect. The candidates test whether one saturation curve explains both trends before allowing separate rates. Earlier domains also suggest saturation, but their previews do not establish the v_b-like modulation seen here, and there is no validated donor node.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*v_b)*(1-exp(-k1*v_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b scales the amplitude of a saturating response to v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different v_b converge to zero.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "Equal increments in v_b produce equal output increments.",
+          "regime": "fixed positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*v_b)*(1-exp(-k1*v_a))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The amplitude-modulated exponential response starts from a common, possibly nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output tends to c0 independently of v_b.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed v_b, each equal step in v_a reduces the remaining distance to the plateau by the same fraction.",
+          "regime": "positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*v_b)*tanh(k1*v_a)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A hyperbolic tangent is an alternative saturation profile with the same amplitude modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b the response has a linear onset about c0 with no quadratic term.",
+          "regime": "small positive v_a"
+        },
+        {
+          "expected_behavior": "The slope with respect to v_b approaches B.",
+          "regime": "large v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*(1-exp(-k1*v_a))+B*v_b*(1-exp(-k2*v_a))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline response and the sensitivity to v_b may approach their plateaus at different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output follows a single exponential approach to c0+A.",
+          "regime": "v_b equals zero"
+        },
+        {
+          "expected_behavior": "The output difference divided by the v_b contrast follows a single saturation curve with rate k2.",
+          "regime": "paired v_b measurements across v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b6c58e7c3d55a248ec3d5013a0de6333c04db56012b269e93aaf6120a16efd7c",
+  "started_at_utc": "2026-12-01T20:34:46.795975+00:00",
+  "ended_at_utc": "2026-12-01T20:35:32.510069+00:00"
+}

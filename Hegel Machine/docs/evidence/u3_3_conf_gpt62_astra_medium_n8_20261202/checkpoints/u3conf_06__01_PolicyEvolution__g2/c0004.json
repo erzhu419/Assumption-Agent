@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "b4ba3f7f6546423eba36624744753a00",
+  "run_id": "5d3ab199b1f7e8a8",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "4175235c1f5d7fbc401c705b3acb33e283a2f8a052f3503b2d73e089a428c147",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5d3ab199b1f7e8a8_c0004_s2sndaom",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b4ba3f7f6546423eba36624744753a00",
+      "attempt_uuid": "89a1d8cbf6944e6693fb547cd3bb47e7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "4175235c1f5d7fbc401c705b3acb33e283a2f8a052f3503b2d73e089a428c147",
+      "request_sha256": "16735041b1e3a0c9f9999965841a7c19a3d7e5618727e062fecf0ecb409781ca",
+      "known_usage": {
+        "input_tokens": 17150,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1208,
+        "scope1_v2_cost_units": 14378.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14378.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "01aef3b022a1418d5b5c527b55c78d783f59fc189f8d40837c0db78bd29b3786",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 17150,
+  "uncached_prompt_tokens": 8702,
+  "cached_tokens": 8448,
+  "completion_tokens": 1208,
+  "total_tokens": 18358,
+  "proxy_v1_u_025c_1o": 12022,
+  "proxy_v2_u_010c_4o": 14378,
+  "scope1_v2_cost_units": 14378.8,
+  "wall_ms": 30339.0,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match merits testing, but its reported RMSE does not establish a fit across the full history. In dom_0, y rises from about 0.09 at q_m=0.02 to 2.82 near 2.62, then falls to 2.57 by 5.86. At q_m=0.02, changing q_n from 1.42 to 2.10 changes y by less than 0.002. These observations favor testing smooth, zero-intercept laws driven by q_m alone. The alternatives differ in whether the tail loses a constant amount, a constant fraction, or approaches an inverse-power law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4175235c1f5d7fbc401c705b3acb33e283a2f8a052f3503b2d73e089a428c147",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_5_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's saturating response fits dom_0 within tolerance after adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The adapted response is monotone at fixed q_n; a resolved maximum would reject the shared form.",
+          "regime": "Sweep q_m from 0 to 6 at fixed q_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4175235c1f5d7fbc401c705b3acb33e283a2f8a052f3503b2d73e089a428c147",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*q_m))+B*q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise plus a negative linear trend accounts for the turnover without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches the same negative constant B regardless of q_n.",
+          "regime": "Increase q_m beyond the observed maximum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4175235c1f5d7fbc401c705b3acb33e283a2f8a052f3503b2d73e089a428c147",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*q_m))*exp(-k2*q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation of a saturating amplitude produces a single positive peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of q_m produce approximately equal fractional losses once the rising factor has saturated.",
+          "regime": "Far above the observed peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4175235c1f5d7fbc401c705b3acb33e283a2f8a052f3503b2d73e089a428c147",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*q_m))/(1+k2*q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation is an alternative to exponential decay on the descending branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The product q_m*y approaches a nonzero constant rather than decaying to zero.",
+          "regime": "q_m large compared with both inverse rates."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "16735041b1e3a0c9f9999965841a7c19a3d7e5618727e062fecf0ecb409781ca",
+  "started_at_utc": "2026-12-01T20:27:30.485248+00:00",
+  "ended_at_utc": "2026-12-01T20:27:59.589874+00:00"
+}

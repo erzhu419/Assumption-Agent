@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "3490cc6defbc4e688c7797fa33d549cc",
+  "run_id": "66d94c3c77f34f98",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "6a8caa916d46efe4b3a9836b20e38c80b3ef2f698160908bc76c47cd34b80833",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_66d94c3c77f34f98_c0005_w97avrmn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3490cc6defbc4e688c7797fa33d549cc",
+      "attempt_uuid": "70fa3a5ef3b64e64a9ed8b4f4b403ef6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "6a8caa916d46efe4b3a9836b20e38c80b3ef2f698160908bc76c47cd34b80833",
+      "request_sha256": "b0716157065102804bf30b78c68c4c4877214724e04662b61a4f0ecdac6d810c",
+      "known_usage": {
+        "input_tokens": 21067,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1207,
+        "scope1_v2_cost_units": 18291.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18291.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0aa1427da9395b808bc1c726a782e073a3501998bad23ce596e50e68e9e86c1d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 21067,
+  "uncached_prompt_tokens": 12619,
+  "cached_tokens": 8448,
+  "completion_tokens": 1207,
+  "total_tokens": 22274,
+  "proxy_v1_u_025c_1o": 15938,
+  "proxy_v2_u_010c_4o": 18291,
+  "scope1_v2_cost_units": 18291.8,
+  "wall_ms": 32405.87,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 queries still rise through m_0 = 2.27. The new batch peaks near 2.68 and then declines smoothly from 2.81 to 2.55 despite reversals in m_1. A smooth loss term can reconcile both ranges without a threshold or a change to other domains. Linear, reciprocal, and exponential losses make distinct predictions beyond the measured tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6a8caa916d46efe4b3a9836b20e38c80b3ef2f698160908bc76c47cd34b80833",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(m_0) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response plus a negative linear trend explains the rise and turnover in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches a constant negative value as the saturating term flattens.",
+          "regime": "m_0 above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6a8caa916d46efe4b3a9836b20e38c80b3ef2f698160908bc76c47cd34b80833",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * m_0) / (1 + k * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ],
+        "k": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 saturation amplitude decreases reciprocally with drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling the drive approximately halves the response once k times the drive is much greater than one.",
+          "regime": "High m_0, after saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6a8caa916d46efe4b3a9836b20e38c80b3ef2f698160908bc76c47cd34b80833",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * m_0) * exp(-k * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ],
+        "k": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential loss of amplitude can instead account for the declining response after saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of drive produce approximately equal fractional losses once the saturation term is flat.",
+          "regime": "Large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6a8caa916d46efe4b3a9836b20e38c80b3ef2f698160908bc76c47cd34b80833",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-s * m_0)) / (1 + k * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          5.0
+        ],
+        "k": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise may follow a single exponential approach to saturation, attenuated by a reciprocal gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with slope A times s, independently of m_1.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The response stays positive but declines toward zero, with m_0 times the response approaching A divided by k.",
+          "regime": "Very large m_0 and positive fitted k"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b0716157065102804bf30b78c68c4c4877214724e04662b61a4f0ecdac6d810c",
+  "started_at_utc": "2026-12-01T20:27:40.139873+00:00",
+  "ended_at_utc": "2026-12-01T20:28:11.311364+00:00"
+}

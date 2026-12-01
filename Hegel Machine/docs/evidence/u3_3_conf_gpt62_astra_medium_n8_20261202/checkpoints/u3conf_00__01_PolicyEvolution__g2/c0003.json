@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "257dcfee923c4b85963c3ca8f0ae2e96",
+  "run_id": "ddc8442185c0700d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ddc8442185c0700d_c0003_czh2x1yh",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "257dcfee923c4b85963c3ca8f0ae2e96",
+      "attempt_uuid": "55c76dddb70d467182b5515dff6bfdca",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "615373f2b2749522dd401fd19cd97ec6f07981fecbd1caacbcf2777c1da72809",
+      "known_usage": {
+        "input_tokens": 15944,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1553,
+        "scope1_v2_cost_units": 14552.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14552.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4e63f43803a0fdc8a2879f0fd3d6387f3796bd54406c52bb024351dd5938199e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 15944,
+  "uncached_prompt_tokens": 7496,
+  "cached_tokens": 8448,
+  "completion_tokens": 1553,
+  "total_tokens": 17497,
+  "proxy_v1_u_025c_1o": 11161,
+  "proxy_v2_u_010c_4o": 14552,
+  "scope1_v2_cost_units": 14552.8,
+  "wall_ms": 38730.43,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_5, the response falls from 7.64 to 6.17 as c_1 rises from 0.88 to 1.05 and c_2 falls from 2.0 to 1.1. This motivates testing c_2 as an amplitude modifier rather than treating c_1 as the sole predictor. The zero-baseline law is the simpler test; no row at c_1=0 establishes that baseline. Dom_4 offers a separate test of the offset law: its high-v_a query rows show a pronounced dependence on v_b even where the driver varies little. The compound candidate shares only the saturation shape, not the coefficients.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A+B*c_2)*(1-exp(-k1*c_1))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, c_1 drives a saturating response whose amplitude varies linearly with c_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed c_2.",
+          "regime": "c_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in c_2 produce equal increments in the response, independent of c_0.",
+          "regime": "fixed positive c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau is a candidate shared shape for dom_4 and dom_5.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each equal input increment removes the same fraction of the remaining gap to the plateau.",
+          "regime": "positive scaled driver at fixed amplitude"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0+(A+B*c_2)*c_sat(k1*c_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, c_2 changes the saturation amplitude but not the baseline or rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different c_2 converge to the same fitted baseline c0, not necessarily zero.",
+          "regime": "c_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0+A+B*c_2.",
+          "regime": "large c_1 at fixed c_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*v_b)*c_sat(k1*v_a)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b changes the amplitude of the response to v_a, with a domain-specific baseline and rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to v_b approaches B rather than continuing to grow with v_a.",
+          "regime": "large v_a, including the active-query range"
+        },
+        {
+          "expected_behavior": "Sensitivity to v_b vanishes.",
+          "regime": "v_a approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "615373f2b2749522dd401fd19cd97ec6f07981fecbd1caacbcf2777c1da72809",
+  "started_at_utc": "2026-12-01T20:36:24.388112+00:00",
+  "ended_at_utc": "2026-12-01T20:37:01.829048+00:00"
+}

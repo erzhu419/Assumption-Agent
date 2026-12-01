@@ -1,0 +1,168 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e3792f56181042e6aa0db7b2d7370c5c",
+  "run_id": "5426458fb85f868c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "ca856c275904d32f9c4ccb0b3b23449b74b40f3c0a82470819fae00ffee14e20",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5426458fb85f868c_c0003_ij8qwnse",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e3792f56181042e6aa0db7b2d7370c5c",
+      "attempt_uuid": "17c8def867aa47729ac02aab7360dbbb",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_08",
+      "base_theory_sha256": "ca856c275904d32f9c4ccb0b3b23449b74b40f3c0a82470819fae00ffee14e20",
+      "request_sha256": "493fc86dfd954479f9c4912d36d738ec0e396bd78ca64da8ad8a0232bb076616",
+      "known_usage": {
+        "input_tokens": 20498,
+        "cached_input_tokens": 8448,
+        "output_tokens": 883,
+        "scope1_v2_cost_units": 16426.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16426.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cd1147f4543a5c7641e1e37c3b47b1ff296e03be33cca5c193f31a2455883c82",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48442d626f3ad7f37c159210434b5d145be7aee87cdf8f0738994c2930133c41",
+  "mode": "live",
+  "prompt_tokens": 20498,
+  "uncached_prompt_tokens": 12050,
+  "cached_tokens": 8448,
+  "completion_tokens": 883,
+  "total_tokens": 21381,
+  "proxy_v1_u_025c_1o": 15045,
+  "proxy_v2_u_010c_4o": 16426,
+  "scope1_v2_cost_units": 16426.8,
+  "wall_ms": 23672.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match has RMSE 0.003187 against a tolerance of 0.06, so transfer is worth testing first. It does not establish saturation: across the five dom_7 rows, y/p_0 stays between 5.35 and 5.43. The alternative keeps dom_7 proportional and repairs dom_0, where the response peaks near f_0 = 3.06 and falls through f_0 = 5.95. A domain-specific linear term tests that decline without changing c_01 for its other callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ca856c275904d32f9c4ccb0b3b23449b74b40f3c0a82470819fae00ffee14e20",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether p_0 plays the same driver role in dom_7 as f_0 does in the dom_0 donor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, changing p_1 leaves the predicted response unchanged.",
+          "regime": "Within the sampled p_0 range"
+        },
+        {
+          "expected_behavior": "Successive equal increases in p_0 produce smaller response increments.",
+          "regime": "Positive p_0 well beyond the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ca856c275904d32f9c4ccb0b3b23449b74b40f3c0a82470819fae00ffee14e20",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative to transferring saturation, test a proportional response in dom_7.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling p_0 doubles the predicted response, rather than reducing the response per unit of p_0.",
+          "regime": "Positive p_0 above the observed range at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "separate_driver_laws"
+    },
+    {
+      "base_theory_sha256": "ca856c275904d32f9c4ccb0b3b23449b74b40f3c0a82470819fae00ffee14e20",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(k1*f_0)+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a negative linear contribution persists after the saturating contribution levels off, accounting for both the initial rise and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with positive slope.",
+          "regime": "f_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The slope changes sign once near the observed maximum, then tends toward a constant negative value.",
+          "regime": "f_0 increasing through and beyond the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "separate_driver_laws"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "493fc86dfd954479f9c4912d36d738ec0e396bd78ca64da8ad8a0232bb076616",
+  "started_at_utc": "2026-12-01T20:30:17.734514+00:00",
+  "ended_at_utc": "2026-12-01T20:30:40.121004+00:00"
+}

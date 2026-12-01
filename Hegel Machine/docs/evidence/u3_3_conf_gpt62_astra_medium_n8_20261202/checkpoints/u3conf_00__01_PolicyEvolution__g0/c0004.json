@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "498dc9a94cb34df38c91348d06e5fa83",
+  "run_id": "f0b85bef90db6cea",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "28d91fb862bf0ffad2643a7b8a25670bf30bb471aba5d4178d2eb687a8e3e219",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f0b85bef90db6cea_c0004_e9x201nb",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "498dc9a94cb34df38c91348d06e5fa83",
+      "attempt_uuid": "da1d1151723348d683283a14aaf7cdaf",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "28d91fb862bf0ffad2643a7b8a25670bf30bb471aba5d4178d2eb687a8e3e219",
+      "request_sha256": "52ebb4f89484aa090ed8354bae2b343586f7073418693ab888e482da9ca7074a",
+      "known_usage": {
+        "input_tokens": 12680,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1067,
+        "scope1_v2_cost_units": 9344.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9344.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d02b9c47a066025db158f6564210e4d5fe649198cd55df510f2f0f5e816490e5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12680,
+  "uncached_prompt_tokens": 4232,
+  "cached_tokens": 8448,
+  "completion_tokens": 1067,
+  "total_tokens": 13747,
+  "proxy_v1_u_025c_1o": 7411,
+  "proxy_v2_u_010c_4o": 9344,
+  "scope1_v2_cost_units": 9344.8,
+  "wall_ms": 29307.06,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise toward a plateau, so donor reuse is worth testing. The strongest evidence against literal transfer is the dom_1 query at p_1 = 0.02: its response is negative, whereas the donor rises from zero. The two upper queries approach 3.55 despite markedly different p_0 values. An exponential with a free baseline tests both ends of the range without introducing a p_0 term or a regime boundary; the quadratic exponent tests whether the fractional decay rate also changes with p_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "28d91fb862bf0ffad2643a7b8a25670bf30bb471aba5d4178d2eb687a8e3e219",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the saturating response in dom_0 transfers to dom_1 with p_1 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve must reproduce the negative response within the query tolerance, not merely fit the rising observational series.",
+          "regime": "Low-p_1 active query at p_1 = 0.02"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "28d91fb862bf0ffad2643a7b8a25670bf30bb471aba5d4178d2eb687a8e3e219",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_1))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the gap to a plateau decays exponentially with p_1, from a baseline that need not be zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve crosses zero between these driver values, independently of p_0.",
+          "regime": "p_1 between 0.02 and 0.0846"
+        },
+        {
+          "expected_behavior": "Equal increments of p_1 reduce the remaining gap to the plateau by the same fraction.",
+          "regime": "Positive p_1, including the upper query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "28d91fb862bf0ffad2643a7b8a25670bf30bb471aba5d4178d2eb687a8e3e219",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_1 - k2 * p_1**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's quadratic exponent may describe dom_1 if its baseline and rate parameters are fitted separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, equal driver increments close a larger fraction of the remaining plateau gap at higher p_1 than at lower p_1.",
+          "regime": "Middle versus upper p_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "52ebb4f89484aa090ed8354bae2b343586f7073418693ab888e482da9ca7074a",
+  "started_at_utc": "2026-12-01T20:33:12.786157+00:00",
+  "ended_at_utc": "2026-12-01T20:33:40.809936+00:00"
+}

@@ -1,0 +1,202 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "0f8779192df7425e81e2fa818f47392d",
+  "run_id": "a0f123f51e6050ed",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "c53096fced217fdbc55b7986736f57fa65241f4dd56779f740c6ea2e5e108e01",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a0f123f51e6050ed_c0005_hbwu4_w1",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0f8779192df7425e81e2fa818f47392d",
+      "attempt_uuid": "f4176a5619e44f4aa1cfbdf230c35c2c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "c53096fced217fdbc55b7986736f57fa65241f4dd56779f740c6ea2e5e108e01",
+      "request_sha256": "098697792dbde22a19d0fcb306272339287a769675f4d752bb7c65184a3a1d7b",
+      "known_usage": {
+        "input_tokens": 17648,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1080,
+        "scope1_v2_cost_units": 14364.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14364.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d12f4213dce0490f3c79360ee9b010fabaced5950544f3a8e32665396a3abe54",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 17648,
+  "uncached_prompt_tokens": 9200,
+  "cached_tokens": 8448,
+  "completion_tokens": 1080,
+  "total_tokens": 18728,
+  "proxy_v1_u_025c_1o": 12392,
+  "proxy_v2_u_010c_4o": 14364,
+  "scope1_v2_cost_units": 14364.8,
+  "wall_ms": 29462.42,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 rows rise steeply, the intermediate query near b_u=2.3 is already on the declining branch, and the new batch extends that decline to b_u=5.98. At b_u=0.02, changing b_v by about 0.61 changes y by only 0.004, arguing against transferring the donors' variable amplitude. The first candidate instead transfers their pulse shape alone. The second tests whether the tail requires a different rate ratio; the third relaxes the zero-baseline prediction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c53096fced217fdbc55b7986736f57fa65241f4dd56779f740c6ea2e5e108e01",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(0, s * b_u) - c_01(0, 0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "At fixed amplitude, the pulse in c_01 may transfer to dom_0 by rescaling its driver and measuring its output relative to baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at the donor pulse's rescaled maximum and then declines with the donor's fixed ratio of rise and decay rates.",
+          "regime": "Across the turnover in b_u"
+        },
+        {
+          "expected_behavior": "The response is unchanged within measurement scatter.",
+          "regime": "Vary b_v at fixed b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c53096fced217fdbc55b7986736f57fa65241f4dd56779f740c6ea2e5e108e01",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and tail in dom_0 follow a single pulse with independently fitted rise and decay rates and zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1.",
+          "regime": "b_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in b_u eventually reduce the response by a constant fraction, independent of b_v.",
+          "regime": "b_u well beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c53096fced217fdbc55b7986736f57fa65241f4dd56779f740c6ea2e5e108e01",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same pulse may have a nonzero baseline common to its onset and late tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero and the limiting response at large b_u both equal c0.",
+          "regime": "Compare onset with the far tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "098697792dbde22a19d0fcb306272339287a769675f4d752bb7c65184a3a1d7b",
+  "started_at_utc": "2026-12-01T20:29:47.800214+00:00",
+  "ended_at_utc": "2026-12-01T20:30:15.969052+00:00"
+}

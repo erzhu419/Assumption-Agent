@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "263fd913dc4d4921a3537938f22758b7",
+  "run_id": "7a08bb47dd7485af",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7a08bb47dd7485af_c0002_cujwaq_g",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "263fd913dc4d4921a3537938f22758b7",
+      "attempt_uuid": "343c2f9291944450ac7138590a89d8f1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+      "request_sha256": "1e6bd0427533ff7bd7f5a4e28b0da4b756d6b1cb764d962b1eb06f21ef07442e",
+      "known_usage": {
+        "input_tokens": 19265,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1242,
+        "scope1_v2_cost_units": 16629.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16629.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5df7723e0bfa6a4199df4f7e8f3a0810ebcb9c4eedfb433a1fc5f46d66fee7a5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 19265,
+  "uncached_prompt_tokens": 10817,
+  "cached_tokens": 8448,
+  "completion_tokens": 1242,
+  "total_tokens": 20507,
+  "proxy_v1_u_025c_1o": 14171,
+  "proxy_v2_u_010c_4o": 16629,
+  "scope1_v2_cost_units": 16629.8,
+  "wall_ms": 34525.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched m_0 (0.150 and 0.152), the response rises from 0.678 to 0.804 as m_1 falls from 1.60 to 0.85. This motivates testing attenuation against direct donor transfer. The response of 0.340 at m_0 = 0.02 motivates a fitted baseline. Placing attenuation outside versus inside c_01 distinguishes a change in amplitude from a change in driver scale without revising either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_33"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 donor is a baseline test of whether the rising response transfers without a second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing m_1 alone does not change the response.",
+          "regime": "Matched m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(m_0)/(1+k*m_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "m_1 attenuates the amplitude of the established driver response, but not its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different m_1 converge to c0.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The reciprocal of the response above baseline is affine in m_1.",
+          "regime": "Fixed positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*m_0)/(1+k*m_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated response transfers with a domain-specific scale for m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline subtraction, the ratio of the two response curves is independent of m_0 wherever the denominator response is nonzero.",
+          "regime": "Sweep m_0 at two fixed m_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "34ca427f898cd7fdfa27fd6a70d97a450da9578156ebebd8c633b45a1198b166",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*m_0/(1+k*m_1))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative to amplitude attenuation, m_1 reduces the effective driver input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses coincide for different input pairs with the same m_0/(1+k*m_1).",
+          "regime": "Matched effective input"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1e6bd0427533ff7bd7f5a4e28b0da4b756d6b1cb764d962b1eb06f21ef07442e",
+  "started_at_utc": "2026-12-01T20:50:27.932174+00:00",
+  "ended_at_utc": "2026-12-01T20:51:01.175701+00:00"
+}

@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c8ec94002135498386b2b7b9119e29e8",
+  "run_id": "82a452604e21e744",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_82a452604e21e744_c0002_zhrpbvd7",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c8ec94002135498386b2b7b9119e29e8",
+      "attempt_uuid": "dfd9dfe3de4e412fbc36aec738a921fa",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ffaed355b6fccb4abe985f98ffb50a50c4b01a3f8bbaa6daa26011e1aac21325",
+      "known_usage": {
+        "input_tokens": 15530,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2043,
+        "scope1_v2_cost_units": 16098.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16098.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "78ad25fb0f3a3e4c562bfebf0b4037951d456ab62c5137dbe51579f2d59c5394",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06cde3e8e3050e961595289ab34b3d1dbfa78d4d2434f0b9d0068cdf6ab18254",
+  "mode": "live",
+  "prompt_tokens": 15530,
+  "uncached_prompt_tokens": 7082,
+  "cached_tokens": 8448,
+  "completion_tokens": 2043,
+  "total_tokens": 17573,
+  "proxy_v1_u_025c_1o": 11237,
+  "proxy_v2_u_010c_4o": 16098,
+  "scope1_v2_cost_units": 16098.8,
+  "wall_ms": 63437.17,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near q_m = 0.96, the two contrasting q_n values imply a slope of about 3.6; near q_m = 2.2, the query rows imply about 4.3. This favors a growing but leveling q_n effect rather than an additive q_n term or an unbounded product. The earlier domains also suggest saturation in one driver, but do not establish the q_n modulation seen here. The last candidate tests a reusable saturation shape without imposing that modulation on earlier domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * (1 + q_n) * (1 - exp(-k1 * q_m))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_n scales a response that saturates exponentially in q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to q_n tends to zero, and y tends to a common baseline.",
+          "regime": "q_m approaches zero at fixed q_n"
+        },
+        {
+          "expected_behavior": "Increasing q_n by one unit adds approximately the same amount at different sufficiently large q_m values.",
+          "regime": "large q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * (1 - exp(-k1 * q_m))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The q_n-independent and q_n-dependent responses share a saturation rate but may have different amplitudes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Halving the distance of the q_n slope to its plateau takes the same increment in q_m as halving the distance of the q_n-independent response to its plateau.",
+          "regime": "q_m varied across matched q_n levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response can have a slower or faster initial rise than a single exponential while retaining an exponential tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response approaches one, with its remaining deficit asymptotically proportional to the exponential of the negative drive.",
+          "regime": "large positive scaled drive at fixed shape input greater than minus one"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_shape",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) / (1 + __a1 * exp(-__a0))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_shape"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_sat_shape(k1 * q_m, k2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          -0.9,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation shape governs the intercept above baseline and the q_n slope in dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0 and dividing by A + B*q_n, all q_n levels follow one curve, including the higher-q_m query rows.",
+          "regime": "matched and extrapolated q_m across q_n levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_shape"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ffaed355b6fccb4abe985f98ffb50a50c4b01a3f8bbaa6daa26011e1aac21325",
+  "started_at_utc": "2026-12-01T20:20:01.976775+00:00",
+  "ended_at_utc": "2026-12-01T20:21:04.178017+00:00"
+}

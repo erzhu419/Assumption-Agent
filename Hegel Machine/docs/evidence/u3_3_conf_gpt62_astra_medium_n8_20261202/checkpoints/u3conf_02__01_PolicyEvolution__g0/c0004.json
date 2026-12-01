@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "526b74f1149949e8b34805d5c03c134c",
+  "run_id": "5b60137bdcb492a8",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "1e4a0584ec4de0f4ecbc9410c2c43ee00cf686bcc15a97311062fba3f70419fc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5b60137bdcb492a8_c0004_b17ths5v",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "526b74f1149949e8b34805d5c03c134c",
+      "attempt_uuid": "e04b41b1ebda4db9adbe2729a7ad2769",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "1e4a0584ec4de0f4ecbc9410c2c43ee00cf686bcc15a97311062fba3f70419fc",
+      "request_sha256": "80836ca71188a1db65020e322363eb1151a25e188eee08e398db1e36134f47c2",
+      "known_usage": {
+        "input_tokens": 12622,
+        "cached_input_tokens": 0,
+        "output_tokens": 925,
+        "scope1_v2_cost_units": 16322.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16322.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0ff5d3f74326a06620f8f9f8c62d276a1fa72c3778449629f84864b0b8dd66f0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12622,
+  "uncached_prompt_tokens": 12622,
+  "cached_tokens": 0,
+  "completion_tokens": 925,
+  "total_tokens": 13547,
+  "proxy_v1_u_025c_1o": 13547,
+  "proxy_v2_u_010c_4o": 16322,
+  "scope1_v2_cost_units": 16322.0,
+  "wall_ms": 26243.91,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response decreases smoothly with r_w despite large changes in r_u. The query points at r_w = 1.82 and 2.06 differ in response by only 0.05, supporting saturation. This motivates testing the donor form first, but the low-end slope and the response of \u22120.46 at r_w = 0.021 together favor a negative baseline rather than the donor's zero intercept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1e4a0584ec4de0f4ecbc9410c2c43ee00cf686bcc15a97311062fba3f70419fc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the saturation law from dom_0 transfers to dom_1 with r_w as the driver and a reversed output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative with diminishing slope magnitude as r_w increases.",
+          "regime": "Increasing r_w at fixed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1e4a0584ec4de0f4ecbc9410c2c43ee00cf686bcc15a97311062fba3f70419fc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * r_w))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a domain-specific exponential approach to a negative plateau with zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero independently of r_u.",
+          "regime": "r_w approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1e4a0584ec4de0f4ecbc9410c2c43ee00cf686bcc15a97311062fba3f70419fc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * r_w)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts below zero and decreases toward a finite plateau; its remaining distance to that plateau decays exponentially in r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline rather than zero.",
+          "regime": "r_w approaching zero from above"
+        },
+        {
+          "expected_behavior": "Successive response changes shrink by a constant factor independent of r_u.",
+          "regime": "Equal positive increments in r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "80836ca71188a1db65020e322363eb1151a25e188eee08e398db1e36134f47c2",
+  "started_at_utc": "2026-12-01T20:17:33.949845+00:00",
+  "ended_at_utc": "2026-12-01T20:17:58.974367+00:00"
+}

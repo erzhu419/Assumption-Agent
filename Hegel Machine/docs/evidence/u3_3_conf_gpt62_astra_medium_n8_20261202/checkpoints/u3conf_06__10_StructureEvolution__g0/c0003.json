@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "293130c69f1e421fbd3bb7a331dee160",
+  "run_id": "fb923cfbb94637ac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "290ab5167ddc9d0851e8a5c17cb4b522202e9190689102b27463c713d6a4a801",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fb923cfbb94637ac_c0003_n11t65bc",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "293130c69f1e421fbd3bb7a331dee160",
+      "attempt_uuid": "266b1c9753d948b482cdbc32cc29b4e2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "290ab5167ddc9d0851e8a5c17cb4b522202e9190689102b27463c713d6a4a801",
+      "request_sha256": "b935d0198fca994d18ec62df75238e8e6b3e3b779d42a6a2269f0cfc2a5de67a",
+      "known_usage": {
+        "input_tokens": 12260,
+        "cached_input_tokens": 8448,
+        "output_tokens": 999,
+        "scope1_v2_cost_units": 8652.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8652.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b37cfa72d93c86c3a867b0cb6ac292a0deb8bad04143594c9e9eeede9bd2893c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12260,
+  "uncached_prompt_tokens": 3812,
+  "cached_tokens": 8448,
+  "completion_tokens": 999,
+  "total_tokens": 13259,
+  "proxy_v1_u_025c_1o": 6923,
+  "proxy_v2_u_010c_4o": 8652,
+  "scope1_v2_cost_units": 8652.8,
+  "wall_ms": 30123.74,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all 20 dom_1 rows, the response decreases as s_1 increases, with a progressively shallower slope despite fluctuations in s_0. This resembles the dom_0 response after sign reversal, so donor transfer is worth testing. The independent candidates leave dom_0 unchanged and test whether dom_1 needs only a constant fractional decay rate. Measurements near zero would distinguish a baseline shift from saturation starting at zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "290ab5167ddc9d0851e8a5c17cb4b522202e9190689102b27463c713d6a4a801",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to dom_1 with s_1 as the driver and a reversed response sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative toward a finite plateau; changing s_0 at fixed s_1 does not shift it.",
+          "regime": "Increasing positive s_1 with s_0 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "290ab5167ddc9d0851e8a5c17cb4b522202e9190689102b27463c713d6a4a801",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential decay of the gap to a negative plateau may suffice for dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as s_1 approaches zero, and equal increments of s_1 remove equal fractions of the remaining gap to the plateau.",
+          "regime": "Nonnegative s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "290ab5167ddc9d0851e8a5c17cb4b522202e9190689102b27463c713d6a4a801",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponential response may start from a nonzero baseline, which is not directly measured in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted c0, while the large-s_1 plateau is c0 + A.",
+          "regime": "s_1 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b935d0198fca994d18ec62df75238e8e6b3e3b779d42a6a2269f0cfc2a5de67a",
+  "started_at_utc": "2026-12-01T20:50:45.772276+00:00",
+  "ended_at_utc": "2026-12-01T20:51:14.613883+00:00"
+}

@@ -1,0 +1,109 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "52055efc0f1640969246b740412eb93d",
+  "run_id": "98203b81be11907a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_98203b81be11907a_c0001_k6x9wdzg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "52055efc0f1640969246b740412eb93d",
+      "attempt_uuid": "87f0e69527c24436a465c002cb2b92b6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f3e73b19ef4edd62342003f8c6112099fa72af06a8bf044ab0b1a524b28b589c",
+      "known_usage": {
+        "input_tokens": 10857,
+        "cached_input_tokens": 0,
+        "output_tokens": 467,
+        "scope1_v2_cost_units": 12725.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12725.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0b0c0a05652d86c6416e10fa7b43dd11415d8d103a76043ffdc1519f45070f0e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_04__00_Frozen__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d47d33d9d441d041694970414bf1d21f20f48e831c90c86a984ff6457fc0a02d",
+  "mode": "live",
+  "prompt_tokens": 10857,
+  "uncached_prompt_tokens": 10857,
+  "cached_tokens": 0,
+  "completion_tokens": 467,
+  "total_tokens": 11324,
+  "proxy_v1_u_025c_1o": 11324,
+  "proxy_v2_u_010c_4o": 12725,
+  "scope1_v2_cost_units": 12725.0,
+  "wall_ms": 15798.98,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the observed range, equal-sized increases in v_a produce progressively smaller gains in y. For example, y rises by about 0.49 from v_a near 0.29 to 0.53, but only 0.25 from 0.93 to 1.17. The lowest measurements are consistent with a zero intercept, and large swings in v_b at nearly fixed v_a have little effect. A two-parameter saturating exponential tests all three features without an offset or a second driver.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a finite plateau, with its slope decreasing exponentially in v_a. No v_b term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite slope A*k1.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "Successive response increments shrink by the same factor exp(-k1*h), regardless of v_b.",
+          "regime": "Equal positive steps h in v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f3e73b19ef4edd62342003f8c6112099fa72af06a8bf044ab0b1a524b28b589c",
+  "started_at_utc": "2026-12-01T20:16:22.675331+00:00",
+  "ended_at_utc": "2026-12-01T20:16:37.230629+00:00"
+}

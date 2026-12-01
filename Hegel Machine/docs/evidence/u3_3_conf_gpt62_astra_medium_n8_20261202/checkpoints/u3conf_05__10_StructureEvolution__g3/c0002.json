@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0ca49dc73f83412c9e3963d401d9fb9f",
+  "run_id": "3a647064e98b2197",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7c7e2f0d428a591ec4c63523e8f63a6c7f1ca1263b0dbce024a0d77f2c7a616c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3a647064e98b2197_c0002_q6fhndr7",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0ca49dc73f83412c9e3963d401d9fb9f",
+      "attempt_uuid": "edb30a23b375492bb2ce379aa9f80f3d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "7c7e2f0d428a591ec4c63523e8f63a6c7f1ca1263b0dbce024a0d77f2c7a616c",
+      "request_sha256": "0e311fe71db6e2bacbc5a31325f97a993084cdc52c0537ad2c7b4a75de709e50",
+      "known_usage": {
+        "input_tokens": 20763,
+        "cached_input_tokens": 0,
+        "output_tokens": 1237,
+        "scope1_v2_cost_units": 25711.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25711.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c1ff877c2702948a168084fc3a515d66610ab870b81d9e2fbab8736272b1bb16",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 20763,
+  "uncached_prompt_tokens": 20763,
+  "cached_tokens": 0,
+  "completion_tokens": 1237,
+  "total_tokens": 22000,
+  "proxy_v1_u_025c_1o": 22000,
+  "proxy_v2_u_010c_4o": 25711,
+  "scope1_v2_cost_units": 25711.0,
+  "wall_ms": 31140.2,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly the same b_u (1.60 versus 1.59), increasing b_v from 1.20 to 3.65 accompanies a drop from 1.60 to 0.91. The high-b_v query responses remain positive and vary little across b_u. This favors testing attenuation of the established c_01 response rather than transferring the increasing affine gain in c_02 unchanged. The reciprocal candidates test whether the attenuation acts on the whole response or only its excess above a baseline; exponential attenuation provides a distinct prediction for a fixed-b_u sweep. None requires revising a historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7c7e2f0d428a591ec4c63523e8f63a6c7f1ca1263b0dbce024a0d77f2c7a616c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*b_u)/(1+k1*b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k1"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the established rise-and-decay response to b_u is attenuated by a reciprocal factor in b_v, with no background response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at every fixed b_v.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in b_v.",
+          "regime": "fixed positive b_u, varying nonnegative b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7c7e2f0d428a591ec4c63523e8f63a6c7f1ca1263b0dbce024a0d77f2c7a616c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*b_u)/(1+k1*b_v)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k1"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Only the driver-dependent part of the response undergoes reciprocal attenuation; a common baseline remains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different b_v converge to c0.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The reciprocal of y minus c0 is affine in b_v, and the peak in b_u stays at the same location.",
+          "regime": "repeat b_u sweeps at several fixed nonnegative b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7c7e2f0d428a591ec4c63523e8f63a6c7f1ca1263b0dbce024a0d77f2c7a616c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*b_u)*exp(-k1*b_v)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k1"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, equal increments in b_v may remove a constant fraction of the response above baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equal increments of b_v, successive values of y minus c0 have a constant ratio, unlike reciprocal attenuation.",
+          "regime": "fixed positive b_u, equally spaced b_v sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0e311fe71db6e2bacbc5a31325f97a993084cdc52c0537ad2c7b4a75de709e50",
+  "started_at_utc": "2026-12-01T20:23:14.617317+00:00",
+  "ended_at_utc": "2026-12-01T20:23:44.500637+00:00"
+}

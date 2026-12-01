@@ -1,0 +1,164 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "96a3f99247424814a5cb425f744dfcfa",
+  "run_id": "bdb3e32dc91aa61b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "c3f288d69bcb2797bbd63968a1bb882944e0a537ee4cb3ef2f028a9a4c7f5310",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bdb3e32dc91aa61b_c0003_ye128u94",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "96a3f99247424814a5cb425f744dfcfa",
+      "attempt_uuid": "9e2a730f54c14cc4a2bd35a92ee9e0ef",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_08",
+      "base_theory_sha256": "c3f288d69bcb2797bbd63968a1bb882944e0a537ee4cb3ef2f028a9a4c7f5310",
+      "request_sha256": "94f2e27dded8390f8b8c4a810809be6df9df3ba56493321f708e767689aa39ab",
+      "known_usage": {
+        "input_tokens": 20450,
+        "cached_input_tokens": 8448,
+        "output_tokens": 820,
+        "scope1_v2_cost_units": 16126.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16126.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "62347a4e61309bca9d65d7b5057a5a1e6d2cac1dd527779a88d15379225c7852",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a51606e7a22ea750b9481e76157f3710ce47cf2343c91e10f37f2de43cdebc4a",
+  "mode": "live",
+  "prompt_tokens": 20450,
+  "uncached_prompt_tokens": 12002,
+  "cached_tokens": 8448,
+  "completion_tokens": 820,
+  "total_tokens": 21270,
+  "proxy_v1_u_025c_1o": 14934,
+  "proxy_v2_u_010c_4o": 16126,
+  "scope1_v2_cost_units": 16126.8,
+  "wall_ms": 25301.1,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match has reported RMSE 0.00323 against tolerance 0.06, making transfer worth testing first. But y/b_u stays close to 5.5 throughout the five rows, so they do not distinguish saturation from proportionality. The alternative keeps dom_7 proportional while repairing a separate failure in dom_0: its response falls from 2.805 to 2.554 as m_0 rises from 2.68 to 5.97. A domain-specific linear term can explain that decline without changing c_01 for its other callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c3f288d69bcb2797bbd63968a1bb882944e0a537ee4cb3ef2f028a9a4c7f5310",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether b_u plays the donor's driver role in dom_7; the five low-input rows do not establish that the donor's saturation transfers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is unchanged within tolerance.",
+          "regime": "Vary b_v at fixed b_u."
+        },
+        {
+          "expected_behavior": "The incremental slope decreases rather than remaining at its near-zero value.",
+          "regime": "Extend b_u toward 1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c3f288d69bcb2797bbd63968a1bb882944e0a537ee4cb3ef2f028a9a4c7f5310",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*b_u",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative to transfer, dom_7 has a proportional response to b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling b_u doubles the response, including beyond the observed interval.",
+          "regime": "Increase positive b_u at fixed b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "distinct_laws"
+    },
+    {
+      "base_theory_sha256": "c3f288d69bcb2797bbd63968a1bb882944e0a537ee4cb3ef2f028a9a4c7f5310",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(s*m_0)+B*m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 a negative linear contribution becomes visible once the rising component saturates, explaining the turnover without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal increases in m_0 produce nearly equal negative changes in response.",
+          "regime": "At and just beyond the upper end of the observed m_0 range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "distinct_laws"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "94f2e27dded8390f8b8c4a810809be6df9df3ba56493321f708e767689aa39ab",
+  "started_at_utc": "2026-12-01T20:29:48.417517+00:00",
+  "ended_at_utc": "2026-12-01T20:30:12.425028+00:00"
+}

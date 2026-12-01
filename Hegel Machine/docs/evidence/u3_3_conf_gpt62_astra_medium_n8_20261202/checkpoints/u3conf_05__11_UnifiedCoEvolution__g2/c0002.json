@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "292bd395527a452797b56403670cad94",
+  "run_id": "b1fe84bf01ff4453",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b1fe84bf01ff4453_c0002__asfpjsc",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "292bd395527a452797b56403670cad94",
+      "attempt_uuid": "d33ab848f2524fe3b5ca43429708593b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "request_sha256": "ff993ce01c05d5b842d12b0d3f97ebbff8486e6be653126c4779361b7409a44b",
+      "known_usage": {
+        "input_tokens": 16240,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1328,
+        "scope1_v2_cost_units": 13948.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13948.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "61159d971982ffab04314acb182cc8cc628e5001d6a5f0ab90755e8f3b2f70de",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 16240,
+  "uncached_prompt_tokens": 7792,
+  "cached_tokens": 8448,
+  "completion_tokens": 1328,
+  "total_tokens": 17568,
+  "proxy_v1_u_025c_1o": 11232,
+  "proxy_v2_u_010c_4o": 13948,
+  "scope1_v2_cost_units": 13948.8,
+  "wall_ms": 36393.23,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At u_x = 0.02 the output is near zero despite large u_y, whereas near u_x = 2.2 the output differs by about four units between two u_y levels. This favors a gain that multiplies the driver response over a constant additive u_y effect. The independent candidate tests that interaction; the atomic candidate also tests whether the established c_01 shape explains dom_2's observed recovery and dom_3's slowing rise without changing either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * u_y) * c_01(s * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_y changes the gain of the c_01 response to u_x, not its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_y has a vanishing effect on the output, which approaches c0.",
+          "regime": "u_x approaching zero"
+        },
+        {
+          "expected_behavior": "Output decreases linearly with u_y; the magnitude of that slope peaks at an intermediate u_x.",
+          "regime": "u_y sweeps at successive positive u_x values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 downturn and subsequent recovery are a sign-reversed, horizontally rescaled c_01 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output rises back toward c0 regardless of g_b.",
+          "regime": "g_a beyond the response minimum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations sample the rising limb of c_01 with v_b as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually peaks and decreases rather than continuing to rise to a plateau.",
+          "regime": "v_b extended beyond the observed range at fixed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * u_y) * c_01(s * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same response shape transfers to dom_4 if its amplitude varies affinely with u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response differences between u_y levels are proportional to c_01(s * u_x), with no difference at zero.",
+          "regime": "matched u_x values across u_y levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff993ce01c05d5b842d12b0d3f97ebbff8486e6be653126c4779361b7409a44b",
+  "started_at_utc": "2026-12-01T20:41:40.711964+00:00",
+  "ended_at_utc": "2026-12-01T20:42:15.847972+00:00"
+}

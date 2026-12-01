@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "185b48bab4164411a0990c2af06ff26d",
+  "run_id": "218bb2633ccd0758",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_218bb2633ccd0758_c0001_49_rh92e",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "185b48bab4164411a0990c2af06ff26d",
+      "attempt_uuid": "6eebbaca4d944e928f3474b89be2ae28",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e7f08b0e6e741d005eda2b315456f0c2faca8eb700ca2a124eb666dfb7d369dc",
+      "known_usage": {
+        "input_tokens": 14743,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1616,
+        "scope1_v2_cost_units": 13603.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13603.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ba07b3512f23f3749d191f6fa9b8ffe2d29a2e0e302f82589436ff52b4b838af",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 14743,
+  "uncached_prompt_tokens": 6295,
+  "cached_tokens": 8448,
+  "completion_tokens": 1616,
+  "total_tokens": 16359,
+  "proxy_v1_u_025c_1o": 10023,
+  "proxy_v2_u_010c_4o": 13603,
+  "scope1_v2_cost_units": 13603.8,
+  "wall_ms": 50199.1,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 extended-range observations constrain a plateau more strongly than the initial batch alone. In dom_4, the contrast between low and high v_b grows with v_a, suggesting an amplitude change rather than a constant additive effect. The shared candidate tests whether one saturation shape explains both domains; the independent alternative relaxes the common-rate and common-intercept predictions within dom_4.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau is a candidate shared response shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of the scaled input close a constant fraction of the remaining gap to the plateau.",
+          "regime": "Positive scaled input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*c_sat(k1*m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, m_0 alone determines the approach to the plateau, including in the extended-range query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains close to its plateau despite variation in m_1.",
+          "regime": "m_0 above 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*v_b)*c_sat(k1*v_a)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b changes the amplitude of the saturating response to v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different fixed v_b converge to the same intercept.",
+          "regime": "v_a approaching zero"
+        },
+        {
+          "expected_behavior": "The response difference for a unit change in v_b approaches a constant.",
+          "regime": "Large v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*(1-exp(-k1*v_a))+v_b*(D+B*(1-exp(-k2*v_a)))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the baseline and the sensitivity to v_b saturate at distinct rates and may both be nonzero at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in v_b, with intercept and slope each approaching a plateau exponentially as v_a increases.",
+          "regime": "Sweeps of v_b at successive fixed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e7f08b0e6e741d005eda2b315456f0c2faca8eb700ca2a124eb666dfb7d369dc",
+  "started_at_utc": "2026-12-01T20:18:33.525258+00:00",
+  "ended_at_utc": "2026-12-01T20:19:22.502780+00:00"
+}

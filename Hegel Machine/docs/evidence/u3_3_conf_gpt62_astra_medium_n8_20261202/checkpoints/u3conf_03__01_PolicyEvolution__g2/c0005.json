@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f126c12bb25a458292f0fbcbc30a2723",
+  "run_id": "02277180211f4e15",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "2455e871b8482e1ed54d0bf61f9fde3f3d2579d463137f647a7efe054a47829e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_02277180211f4e15_c0005_714dehkg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f126c12bb25a458292f0fbcbc30a2723",
+      "attempt_uuid": "78273b2229aa414aa57f479e91dbd249",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "2455e871b8482e1ed54d0bf61f9fde3f3d2579d463137f647a7efe054a47829e",
+      "request_sha256": "84a991155340b73825ce1716e8f602abe887fa8f55a816d8a18525da224d6bdb",
+      "known_usage": {
+        "input_tokens": 17506,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1331,
+        "scope1_v2_cost_units": 15226.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15226.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0b65b2a2d8159f01f84b1d7bdc72d55a79e2c777c9f6bdd11f2c99aec406ef2a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 17506,
+  "uncached_prompt_tokens": 9058,
+  "cached_tokens": 8448,
+  "completion_tokens": 1331,
+  "total_tokens": 18837,
+  "proxy_v1_u_025c_1o": 12501,
+  "proxy_v2_u_010c_4o": 15226,
+  "scope1_v2_cost_units": 15226.8,
+  "wall_ms": 33094.71,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0 the response rises from about 0.10 at b_u=0.02, turns over, and then falls by nearly the same fraction from b_u\u22483 to 4 as from 4 to 5. This favors a saturating rise with an exponential tail over either monotone donor. The two queries at b_u=0.02 differ by only 0.004 in response despite a substantial change in b_v. The first candidate therefore omits b_v and the offset. The alternative tests transfer to dom_3, where the last two responses are nearly equal but a declining tail has not yet been established.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2455e871b8482e1ed54d0bf61f9fde3f3d2579d463137f647a7efe054a47829e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*b_u))*exp(-k2*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise multiplied by exponential attenuation explains both sides of the peak using b_u alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope, independent of b_v.",
+          "regime": "b_u approaching zero"
+        },
+        {
+          "expected_behavior": "The response continues to decrease, with the slope of log response approaching a negative constant.",
+          "regime": "b_u beyond the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2455e871b8482e1ed54d0bf61f9fde3f3d2579d463137f647a7efe054a47829e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable response shape separates the scale of the initial rise from the scale of subsequent attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above baseline has exactly one maximum for positive gain.",
+          "regime": "Both inputs increase in fixed positive proportion to the driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "2455e871b8482e1ed54d0bf61f9fde3f3d2579d463137f647a7efe054a47829e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_attenuated_rise(k1*b_u,k2*b_u)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared shape explains dom_0 with domain-specific rates and a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward the same baseline it has at zero driver.",
+          "regime": "Large b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "2455e871b8482e1ed54d0bf61f9fde3f3d2579d463137f647a7efe054a47829e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A*c_attenuated_rise(k1*f_1,k2*f_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The leveling and slight decline in dom_3 are consistent with the same response shape driven by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines rather than remaining on a saturation plateau, with no systematic dependence on f_0.",
+          "regime": "f_1 well above 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "84a991155340b73825ce1716e8f602abe887fa8f55a816d8a18525da224d6bdb",
+  "started_at_utc": "2026-12-01T20:50:02.598942+00:00",
+  "ended_at_utc": "2026-12-01T20:50:34.418637+00:00"
+}

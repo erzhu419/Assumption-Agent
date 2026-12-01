@@ -1,0 +1,243 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "50f23c60d25d4b0b9b4ab5e9ada070d6",
+  "run_id": "c9cc745c37e2a8fe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c9cc745c37e2a8fe_c0001_1yfoptku",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "50f23c60d25d4b0b9b4ab5e9ada070d6",
+      "attempt_uuid": "f3632c5d6d2149a0ac8e7c78fa70755e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "6e2586dc910060803d0791e234972b712399bf9d3fabf226e57e593db460cfdb",
+      "known_usage": {
+        "input_tokens": 13534,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1509,
+        "scope1_v2_cost_units": 11966.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11966.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c5f23227c318384d1be6d62b251d3a629318d6e7717348b403f35bf6687e2542",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 13534,
+  "uncached_prompt_tokens": 5086,
+  "cached_tokens": 8448,
+  "completion_tokens": 1509,
+  "total_tokens": 15043,
+  "proxy_v1_u_025c_1o": 8707,
+  "proxy_v2_u_010c_4o": 11966,
+  "scope1_v2_cost_units": 11966.8,
+  "wall_ms": 44170.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The high-driver queries distinguish a turnover from simple saturation: in both historical domains the output falls as the driver increases across the query points, opposite to the initial trend. In dom_2 the slope instead starts negative and approaches zero. A shared exponential-plus-linear law tests whether these are rescaled instances of one shape without requiring a sharp boundary or attributing the trend to the second, scattered feature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential contribution opposed by a linear contribution can produce both the initial rise and the shallow turnover seen in the historical domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal increments of the scaled driver reduce the magnitude of curvature by the same factor.",
+          "regime": "Fixed second input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1-exp(-__a0)+__a1*__a0",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_turnover(s*p_0,r)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "r"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          8.0
+        ],
+        "r": [
+          -1.0,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 rise and subsequent shallow decline are consistent with a single response to p_0 starting at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope is negative near the upper query points regardless of p_1.",
+          "regime": "p_0 near 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_turnover(s*k_b,r)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "r"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          8.0
+        ],
+        "r": [
+          -1.0,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_1 follows the same turnover family in k_b, with a baseline below zero as suggested by the steep rise from nearly zero at positive k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output decreases with k_b through the query interval, with no systematic dependence on k_a at fixed k_b.",
+          "regime": "k_b between 1.94 and 2.08"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*c_turnover(s*g_a,r)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "r"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          8.0
+        ],
+        "r": [
+          -1.0,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 decline is consistent with a sign reversal of the shared curve, with a nonzero baseline and g_a as driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted opposing slope is nonzero, the decline reaches a minimum and reverses rather than approaching a horizontal plateau.",
+          "regime": "g_a beyond the measured interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6e2586dc910060803d0791e234972b712399bf9d3fabf226e57e593db460cfdb",
+  "started_at_utc": "2026-12-01T20:31:25.873518+00:00",
+  "ended_at_utc": "2026-12-01T20:32:08.806530+00:00"
+}

@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "5ded5ca92f0e40a18ac0ff6d9373f70f",
+  "run_id": "74239868a486e88c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2852da23e8efcf02e9cad444fb6ad8d042e9696f58d86a9277f5412ba54975de",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_74239868a486e88c_c0003_blwqex5s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5ded5ca92f0e40a18ac0ff6d9373f70f",
+      "attempt_uuid": "f969dd28b8a049238ff8e8c8645b8a68",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "2852da23e8efcf02e9cad444fb6ad8d042e9696f58d86a9277f5412ba54975de",
+      "request_sha256": "7d5c0c9e2d074d4050a021fa3d0371dbf8dbfdf9f1cabcba7dce7fb079e7eba8",
+      "known_usage": {
+        "input_tokens": 12245,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1139,
+        "scope1_v2_cost_units": 9197.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9197.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0394932f03b22c1b93c0789fe3834be92f866bb791007692a04c1d4ebd0de924",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12245,
+  "uncached_prompt_tokens": 3797,
+  "cached_tokens": 8448,
+  "completion_tokens": 1139,
+  "total_tokens": 13384,
+  "proxy_v1_u_025c_1o": 7048,
+  "proxy_v2_u_010c_4o": 9197,
+  "scope1_v2_cost_units": 9197.8,
+  "wall_ms": 30155.51,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with q_n and turns down near q_n = 1 despite fluctuations in q_m. This supports testing the dom_0 donor first. The main difference is near zero: extrapolating the first two dom_1 points gives a negative intercept, whereas the dom_0 law passes through zero. The grouped alternative frees that intercept only in dom_1 and leaves the historical dom_0 expression algebraically unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2852da23e8efcf02e9cad444fb6ad8d042e9696f58d86a9277f5412ba54975de",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response shape may transfer to dom_1, with q_n playing the role of n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines beyond the observed maximum rather than continuing to rise.",
+          "regime": "q_n above 1.1 at fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2852da23e8efcf02e9cad444fb6ad8d042e9696f58d86a9277f5412ba54975de",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both curves may reflect a saturating rise multiplied by exponential attenuation, with domain-specific scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With positive amplitude the response has a single maximum and approaches its baseline from above.",
+          "regime": "Both concept inputs increasing proportionally from zero at positive rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "2852da23e8efcf02e9cad444fb6ad8d042e9696f58d86a9277f5412ba54975de",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared concept preserves the historical dom_0 law without adding an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero independently of n_q.",
+          "regime": "n_p approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "2852da23e8efcf02e9cad444fb6ad8d042e9696f58d86a9277f5412ba54975de",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_rise_decay(k1*q_n,k2*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 curve has the same rise and attenuation structure but need not pass through the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative intercept rather than zero, regardless of q_m.",
+          "regime": "q_n approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response falls toward the same intercept after the peak.",
+          "regime": "Large positive q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7d5c0c9e2d074d4050a021fa3d0371dbf8dbfdf9f1cabcba7dce7fb079e7eba8",
+  "started_at_utc": "2026-12-01T20:44:22.670391+00:00",
+  "ended_at_utc": "2026-12-01T20:44:51.548025+00:00"
+}

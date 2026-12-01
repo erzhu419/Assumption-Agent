@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "09cdf3e24a224e9fb001650d185c8b4a",
+  "run_id": "73e92a175a8ff480",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_73e92a175a8ff480_c0001_ocbu045t",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "09cdf3e24a224e9fb001650d185c8b4a",
+      "attempt_uuid": "2e3a92dc32624c47aaa41edc38bbdb5d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "24a5f3a08849130d7400ec65aa6cfbb4ffecf3fb05aae9b61b4467016c7d9b14",
+      "known_usage": {
+        "input_tokens": 15190,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1432,
+        "scope1_v2_cost_units": 13314.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13314.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1cd218782571ac65aba2b8d581ad4c4f73423341efe1dde5670da726a2448db6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 15190,
+  "uncached_prompt_tokens": 6742,
+  "cached_tokens": 8448,
+  "completion_tokens": 1432,
+  "total_tokens": 16622,
+  "proxy_v1_u_025c_1o": 10286,
+  "proxy_v2_u_010c_4o": 13314,
+  "scope1_v2_cost_units": 13314.8,
+  "wall_ms": 43150.17,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near u_x = 0.4\u20130.5, the observed output contrast per unit u_y is roughly \u22122; near u_x = 0.9 it is closer to \u22122.7. Meanwhile, the low-u_y response falls more slowly as u_x increases. A shared saturation factor tests both patterns with one rate. The alternatives relax either the baseline plateau or the shared rate. The earlier domains show curvature but do not establish the same second-input interaction, so no cross-domain merge is assumed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*u_y)*(1 - exp(-k1*u_x))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both the baseline response and the sensitivity to u_y approach plateaus on the same u_x scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different fixed u_y converge to the same intercept c0.",
+          "regime": "u_x approaching zero"
+        },
+        {
+          "expected_behavior": "Equal increments in u_y produce equal output changes, with a slope approaching B.",
+          "regime": "Large positive u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + C*u_x + (A + B*u_y)*(1 - exp(-k1*u_x))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The u_y sensitivity saturates, but the baseline retains a linear trend in u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to u_x approaches C at every fixed u_y.",
+          "regime": "Large positive u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A*(1 - exp(-k1*u_x)) + B*u_y*(1 - exp(-k2*u_x))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and the u_y sensitivity saturate at independently fitted rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The baseline reaches half its total change at log(2)/k1, while the u_y slope reaches half its limiting value at log(2)/k2.",
+          "regime": "Sweep u_x at two fixed u_y levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "24a5f3a08849130d7400ec65aa6cfbb4ffecf3fb05aae9b61b4467016c7d9b14",
+  "started_at_utc": "2026-12-01T20:50:32.241522+00:00",
+  "ended_at_utc": "2026-12-01T20:51:14.109560+00:00"
+}

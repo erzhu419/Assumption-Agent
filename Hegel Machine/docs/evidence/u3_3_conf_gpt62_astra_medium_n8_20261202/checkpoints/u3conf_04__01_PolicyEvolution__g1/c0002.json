@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7f8091ab6a5a4434b2ef8a15435116d9",
+  "run_id": "df093974ce2c0ac3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "ba8baa24b36d66c06071f30f29b64c7f723a56a712d782476882a17a3268d432",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_df093974ce2c0ac3_c0002_3oouc8va",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7f8091ab6a5a4434b2ef8a15435116d9",
+      "attempt_uuid": "4ee587f6795a4226a300506bb162f06a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_03",
+      "base_theory_sha256": "ba8baa24b36d66c06071f30f29b64c7f723a56a712d782476882a17a3268d432",
+      "request_sha256": "9cc4a80e71e7e2c14aa9ca9317d7faa4c88c93ef613570436b1faa446db425e5",
+      "known_usage": {
+        "input_tokens": 13773,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1043,
+        "scope1_v2_cost_units": 10341.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10341.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0f21aec02d0a584904ee06513b1bb1fa4669b83287833c090202722dd0554ed9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "093680f7a99aef7447216e4c1722ae8ad3907fe61dcdadd685af0cea8eb2b988",
+  "mode": "live",
+  "prompt_tokens": 13773,
+  "uncached_prompt_tokens": 5325,
+  "cached_tokens": 8448,
+  "completion_tokens": 1043,
+  "total_tokens": 14816,
+  "proxy_v1_u_025c_1o": 8480,
+  "proxy_v2_u_010c_4o": 10341,
+  "scope1_v2_cost_units": 10341.8,
+  "wall_ms": 30644.47,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match on b_v has diagnostic RMSE 0.045 against a tolerance of 0.075, so transfer is the simplest current hypothesis. The joint alternative also addresses historical debt: dom_0 and dom_1 show diminishing response increments with opposite signs and near-zero extrapolated intercepts. The dom_0 active query is particularly informative because it tests the predicted flattening well beyond the low-driver rows.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ba8baa24b36d66c06071f30f29b64c7f723a56a712d782476882a17a3268d432",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 saturation law transfers to dom_3 with b_v as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing b_v lowers y, with a smaller decrease per unit near 1.15 than near 0.12.",
+          "regime": "Vary b_v across the observed range at fixed b_u."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ba8baa24b36d66c06071f30f29b64c7f723a56a712d782476882a17a3268d432",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the same donor transfer while testing the two unresolved historical domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law predicts no change in y.",
+          "regime": "Vary b_u while holding b_v fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_history"
+    },
+    {
+      "base_theory_sha256": "ba8baa24b36d66c06071f30f29b64c7f723a56a712d782476882a17a3268d432",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 the response rises from zero toward a positive plateau as v_a increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both batches follow the same curve: its slope is positive but much smaller near 2.2 than near zero, irrespective of v_b.",
+          "regime": "Compare the original low-v_a rows with the high-v_a active query."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_history"
+    },
+    {
+      "base_theory_sha256": "ba8baa24b36d66c06071f30f29b64c7f723a56a712d782476882a17a3268d432",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * u_y))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the same exponential form has negative amplitude and is driven by u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive decreases in y shrink by a constant ratio, independent of u_x.",
+          "regime": "Take equally spaced positive u_y values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9cc4a80e71e7e2c14aa9ca9317d7faa4c88c93ef613570436b1faa446db425e5",
+  "started_at_utc": "2026-12-01T20:39:08.955750+00:00",
+  "ended_at_utc": "2026-12-01T20:39:38.282736+00:00"
+}

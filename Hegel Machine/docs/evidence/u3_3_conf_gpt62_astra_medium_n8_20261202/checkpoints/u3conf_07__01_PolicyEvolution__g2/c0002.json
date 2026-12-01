@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c1bc8d5b1cdf444cb1dfb97dbf3f3bad",
+  "run_id": "f6bec8dbe4671802",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f6bec8dbe4671802_c0002_ewbshnf2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c1bc8d5b1cdf444cb1dfb97dbf3f3bad",
+      "attempt_uuid": "ec8e4584547b4f2790910f2789e28741",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8f894cceeca8ad5600eb745c4630fcd868374b83c2764d16c8fc3b084714b482",
+      "known_usage": {
+        "input_tokens": 15526,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1915,
+        "scope1_v2_cost_units": 15582.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15582.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "41e0144826818fbb0e46cc04447bfa2dc1de80ee9068b977113e42004cb072ae",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15526,
+  "uncached_prompt_tokens": 7078,
+  "cached_tokens": 8448,
+  "completion_tokens": 1915,
+  "total_tokens": 17441,
+  "proxy_v1_u_025c_1o": 11105,
+  "proxy_v2_u_010c_4o": 15582,
+  "scope1_v2_cost_units": 15582.8,
+  "wall_ms": 63068.8,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near s_0=0.2, a 1.93 increase in s_1 accompanies a response increase of 1.11. Near s_0=0.95, a smaller 0.73 contrast accompanies a similar 1.12 response difference. These near-matched pairs favor a driver-dependent slope over an additive s_1 term. The three extended-range rows test whether that slope remains substantial near s_0=2.2. The candidates distinguish a zero from a free intercept and exponential from algebraic attenuation without splitting the two batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*s_1)*s_0*exp(-k*s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sensitivity to s_1 rises and then falls with s_0; the same curve sets the baseline response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both the response and its sensitivity to s_1 approach zero.",
+          "regime": "s_0 approaching zero at fixed s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*s_1)*s_0*exp(-k*s_0)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background remains when the driver-dependent response vanishes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two response curves approach the same intercept c0, while their difference initially grows linearly with s_0.",
+          "regime": "Small s_0 at two fixed s_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*s_1)*(1-exp(-k*s_0))*exp(-h*s_0)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          6.0
+        ],
+        "h": [
+          0.02,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating activation followed by exponential attenuation can produce a broader peak than the damped linear driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to s_1 eventually decreases exponentially, with its tail rate set by h rather than the initial activation rate k.",
+          "regime": "Large positive s_0 with s_1 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*s_1)*s_0/(1+k*s_0+h*s_0**2)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          5.0
+        ],
+        "h": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response with a slower tail may account for the substantial s_1 sensitivity still present in the extended range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling s_0 approximately halves the response contrast between two fixed s_1 levels.",
+          "regime": "s_0 large enough for the quadratic denominator term to dominate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8f894cceeca8ad5600eb745c4630fcd868374b83c2764d16c8fc3b084714b482",
+  "started_at_utc": "2026-12-01T20:54:41.030074+00:00",
+  "ended_at_utc": "2026-12-01T20:55:41.467601+00:00"
+}

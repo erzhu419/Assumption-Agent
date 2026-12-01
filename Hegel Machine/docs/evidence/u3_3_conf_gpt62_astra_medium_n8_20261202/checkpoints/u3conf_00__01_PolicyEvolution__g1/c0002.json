@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0b0b51c0ab2541ce8522fcad01b57707",
+  "run_id": "bdc5f6ea1b98d97b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bdc5f6ea1b98d97b_c0002_1fb_61tf",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0b0b51c0ab2541ce8522fcad01b57707",
+      "attempt_uuid": "2783b240fe894d27be089729bb07133f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_03",
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "request_sha256": "dae917be10ae822ec27727419073767a0c26b795ce824ddf31aa6164ae46d440",
+      "known_usage": {
+        "input_tokens": 14150,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1308,
+        "scope1_v2_cost_units": 11778.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11778.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "66ad9d7b6edbdfe9012babf8a503d319a52a7aaff3b08cefc2d1dc3406af3053",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1570d0d4bd17601a9b72885006f4f35568207fa35491bd05b974060c9ef6a01f",
+  "mode": "live",
+  "prompt_tokens": 14150,
+  "uncached_prompt_tokens": 5702,
+  "cached_tokens": 8448,
+  "completion_tokens": 1308,
+  "total_tokens": 15458,
+  "proxy_v1_u_025c_1o": 9122,
+  "proxy_v2_u_010c_4o": 11778,
+  "scope1_v2_cost_units": 11778.8,
+  "wall_ms": 35585.56,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_3, the successive slope magnitudes fall from about 4.69 to 2.72, 1.52 and 0.89 over nearly equal driver intervals. That roughly geometric decline motivates an exponential approach to a plateau. Dom_0 provides an independent check: its final two equal-width m_0 intervals yield gains of 0.0172 and 0.0123. The shared shape permits different rates, baselines and response directions. The near-zero dom_1 query motivates retaining its baseline. The already accurate dom_2 fit is left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gap to a plateau shrinks by a constant fraction for each equal increment of the scaled driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio strictly between zero and one.",
+          "regime": "Equally spaced, increasing driver values within one domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_plateau",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_plateau"
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_plateau(s * g_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decline in dom_3 follows the plateau law in g_b, with no g_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to decrease, but by less than it did over an equal preceding interval.",
+          "regime": "g_b above 1.15 at fixed g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_plateau"
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_plateau(s * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One rising plateau in m_0 accounts for both the initial rise and the small increases in the extended-range query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing m_0 gives progressively smaller positive increments regardless of m_1.",
+          "regime": "m_0 near and above 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_plateau"
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_plateau(s * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response rises from a negative baseline toward a positive plateau as p_1 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At similarly high p_0, setting p_1 close to zero gives a negative response while setting it near 2 gives a response near the upper plateau.",
+          "regime": "Repeat the low- and high-p_1 query conditions"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_plateau"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dae917be10ae822ec27727419073767a0c26b795ce824ddf31aa6164ae46d440",
+  "started_at_utc": "2026-12-01T20:34:11.801651+00:00",
+  "ended_at_utc": "2026-12-01T20:34:46.132708+00:00"
+}

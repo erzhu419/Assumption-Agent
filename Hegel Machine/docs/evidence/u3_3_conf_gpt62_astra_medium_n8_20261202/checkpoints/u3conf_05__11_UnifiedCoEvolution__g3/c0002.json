@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e9158992568c4ee4b34f2372029c21af",
+  "run_id": "0f57b98fc1308b94",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0f57b98fc1308b94_c0002_8amuq7vn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e9158992568c4ee4b34f2372029c21af",
+      "attempt_uuid": "8f8f768a42f84371819d75cacaf98ce3",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "request_sha256": "9d4b114c1e195ab82d04734e7241ae21eb8d8f694c7ab7ea62531dd2202f44dd",
+      "known_usage": {
+        "input_tokens": 18943,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2061,
+        "scope1_v2_cost_units": 19583.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19583.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ac841909fee3f99c041cb8ea239a340340902e11ce91bc5f711ab3de9542c9f2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 18943,
+  "uncached_prompt_tokens": 10495,
+  "cached_tokens": 8448,
+  "completion_tokens": 2061,
+  "total_tokens": 21004,
+  "proxy_v1_u_025c_1o": 14668,
+  "proxy_v2_u_010c_4o": 19583,
+  "scope1_v2_cost_units": 19583.8,
+  "wall_ms": 48707.74,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched b_u (2.40 and 2.49), increasing b_v from 0.50 to 3.51 accompanies a response drop from 1.95 to 0.82. A direct transfer using b_u alone misses that contrast. The candidates retain the validated rise-and-decay concept without changing its existing callers. The response of 0.33 at b_u=0.02 motivates testing a baseline; that single near-zero point cannot establish whether b_v attenuates the baseline too.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*b_u)/(1+k*b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ],
+        "k": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and fall with b_u follow c_01, but b_v attenuates the response rather than changing the location of its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at the same b_u for both sweeps; the ratio of the two responses is constant for positive b_u.",
+          "regime": "Sweep b_u at two fixed positive values of b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*b_u)/(1+k*b_v)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ],
+        "k": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the c_01 response above a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All sweeps approach c0, independent of b_v.",
+          "regime": "Let b_u approach zero at several fixed b_v values."
+        },
+        {
+          "expected_behavior": "At fixed positive b_u the excess over c0 falls inversely with 1+k*b_v.",
+          "regime": "Increase b_v beyond the current range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(s*b_u)*exp(-k*b_v)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ],
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline is independent of b_v, but equal increments of b_v remove a constant fraction of the signal above baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The excess over c0 forms a geometric progression, rather than the reciprocal curve predicted by the preceding candidate.",
+          "regime": "Use evenly spaced b_v values at a fixed b_u near the peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aab4cfd9cc4bef385080a0339ea5873cdf5c3a6d163f28dacd498339d2f1b379",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A*c_01(s*b_u)+B)/(1+k*b_v)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ],
+        "k": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on both a basal response and the b_u-driven response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero b_u varies as B/(1+k*b_v), rather than staying at a common offset.",
+          "regime": "Vary b_v with b_u held at zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9d4b114c1e195ab82d04734e7241ae21eb8d8f694c7ab7ea62531dd2202f44dd",
+  "started_at_utc": "2026-12-01T20:43:59.033383+00:00",
+  "ended_at_utc": "2026-12-01T20:44:46.482159+00:00"
+}

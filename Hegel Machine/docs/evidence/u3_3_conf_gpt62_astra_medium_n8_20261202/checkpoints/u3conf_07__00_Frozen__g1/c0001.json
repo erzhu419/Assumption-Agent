@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "dcd04d9bf19a440798da9fe599e34b59",
+  "run_id": "b185f4388633fce6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b185f4388633fce6_c0001_srbf0l7c",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dcd04d9bf19a440798da9fe599e34b59",
+      "attempt_uuid": "44e3522860614b0eaa3457d169753d2a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "183c0bc03ffd80bb32866464487f8b74bda19544c710c43be629d7b06f09c285",
+      "known_usage": {
+        "input_tokens": 13519,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1695,
+        "scope1_v2_cost_units": 12695.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12695.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "33c5fdfb53a0d47c67efcb06046db38174b4d320352c0b0777c8bc7ccad17b4a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_07__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 13519,
+  "uncached_prompt_tokens": 5071,
+  "cached_tokens": 8448,
+  "completion_tokens": 1695,
+  "total_tokens": 15214,
+  "proxy_v1_u_025c_1o": 8878,
+  "proxy_v2_u_010c_4o": 12695,
+  "scope1_v2_cost_units": 12695.8,
+  "wall_ms": 45824.19,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All three domains show a steep initial rise followed by diminishing slope. The historical queries distinguish turnover from simple saturation: dom_0 falls below its earlier maximum, and dom_1 gives a lower response at w_q = 2.04 than at 1.80. The atomic proposal tests whether the same rise-to-decay rate ratio explains all three shapes after rescaling. It omits an offset in dom_0, whose low-driver trend extrapolates near zero, but allows offsets in dom_1 and dom_2, whose low-driver trends extrapolate below zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by a slower decay can explain both the initial increase and the later turnover with one smooth curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After input scaling, every response peaks at log1p(1/k) and then declines toward its baseline.",
+          "regime": "Positive driver extended beyond the observed rise"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-k*__a0)",
+        "parameter_names": [
+          "k"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k": [
+            0.01,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(s*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises from approximately zero with r_u and is already declining at the active-query points.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response decreases as r_u increases, irrespective of r_w.",
+          "regime": "r_u near 2.2 to 2.3"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_rise_decay(s*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the driver is w_q, with a negative baseline and a turnover before the largest query value.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains negative sufficiently close to zero even when w_p varies.",
+          "regime": "w_q approaching zero"
+        },
+        {
+          "expected_behavior": "The response continues to decline.",
+          "regime": "w_q just above 2.04"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*c_rise_decay(s*n_p)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening in dom_2 is the approach to a maximum along n_p rather than evidence for a permanent plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A sweep far enough beyond the observed range reveals a decline after a single maximum.",
+          "regime": "Increasing n_p above 1.19"
+        },
+        {
+          "expected_behavior": "Changing n_q at fixed n_p produces no systematic response shift.",
+          "regime": "Within the measured n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "183c0bc03ffd80bb32866464487f8b74bda19544c710c43be629d7b06f09c285",
+  "started_at_utc": "2026-12-01T20:33:17.809366+00:00",
+  "ended_at_utc": "2026-12-01T20:34:01.084928+00:00"
+}

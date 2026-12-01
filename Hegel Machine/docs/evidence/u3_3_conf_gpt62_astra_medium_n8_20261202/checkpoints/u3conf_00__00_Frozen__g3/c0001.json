@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "30e3640ce4824d8b85c8d02ec78baf6d",
+  "run_id": "b98a7fa769354150",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b98a7fa769354150_c0001_oa90qili",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "30e3640ce4824d8b85c8d02ec78baf6d",
+      "attempt_uuid": "43f0b6a72b0845f6b7e1ec0fdec51f96",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0cb7366d4148c160f4109a7dfc53a2d26bc4053102d90a7ad72d0c1ba7e0c8d1",
+      "known_usage": {
+        "input_tokens": 17096,
+        "cached_input_tokens": 0,
+        "output_tokens": 1407,
+        "scope1_v2_cost_units": 22724.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22724.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7d37c447406d37c8ac46ed477d4e6a6ab04ba3ed53b157739f6ed0bcdf3c31c7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 17096,
+  "uncached_prompt_tokens": 17096,
+  "cached_tokens": 0,
+  "completion_tokens": 1407,
+  "total_tokens": 18503,
+  "proxy_v1_u_025c_1o": 18503,
+  "proxy_v2_u_010c_4o": 22724,
+  "scope1_v2_cost_units": 22724.0,
+  "wall_ms": 37787.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Multiplying the six dom_6 responses by (1 + h_1) gives approximately 0.87, 2.05, 2.65, 2.99, 3.14 and 3.21 in order of increasing h_0. This suggests a saturating driver with divisive modulation; the modulation strength should be fitted, not fixed. The grouped alternative tests the same rise against dom_0, where the near-zero response and the sustained decline beyond the peak constrain a separate tail term. The data do not justify imposing dom_6's modulation on dom_0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_0 drives a saturating rise and h_1 divides its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling the driver from a sufficiently small positive value approximately doubles the response.",
+          "regime": "h_0 near zero at fixed h_1"
+        },
+        {
+          "expected_behavior": "The reciprocal plateau height is affine in h_1.",
+          "regime": "large h_0 across several h_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a limiting response is a candidate common component, not necessarily the entire law in each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal input increments give geometrically decreasing increments of the component.",
+          "regime": "uniform steps in scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_tail"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_rise(k1 * h_0) / (1 + k2 * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The h_1-dependent rise in dom_6 may sit on a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All h_1 levels approach the same baseline as h_0 tends to zero; their responses separate as h_0 increases.",
+          "regime": "sweep h_0 at fixed nonnegative h_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_tail"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise(k1 * m_0) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 a negative linear contribution continues after the initial rise levels off, producing a smooth maximum without a regime switch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches a constant negative value rather than returning to zero over the extended range.",
+          "regime": "upper end of the m_0 sweep"
+        },
+        {
+          "expected_behavior": "Changing m_1 leaves the response unchanged within tolerance.",
+          "regime": "fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_tail"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0cb7366d4148c160f4109a7dfc53a2d26bc4053102d90a7ad72d0c1ba7e0c8d1",
+  "started_at_utc": "2026-12-01T20:20:35.753658+00:00",
+  "ended_at_utc": "2026-12-01T20:21:12.315830+00:00"
+}

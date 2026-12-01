@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f804e7c82c174a9c915eaa5cf2b48b2b",
+  "run_id": "08ee5ce2fef51e61",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_08ee5ce2fef51e61_c0001_z6ajjhe2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f804e7c82c174a9c915eaa5cf2b48b2b",
+      "attempt_uuid": "0d4ec01fa6cb4d6ab4dd423029d05520",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7f254c37ef000f9a27cefe393e15ea91289e99b61117efed785ea67db0191576",
+      "known_usage": {
+        "input_tokens": 18025,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1698,
+        "scope1_v2_cost_units": 17213.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17213.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8563f23fe942f71bc65a87e5c965d1576373fdcbb54c81c3c38123304b727c74",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 18025,
+  "uncached_prompt_tokens": 9577,
+  "cached_tokens": 8448,
+  "completion_tokens": 1698,
+  "total_tokens": 19723,
+  "proxy_v1_u_025c_1o": 13387,
+  "proxy_v2_u_010c_4o": 17213,
+  "scope1_v2_cost_units": 17213.8,
+  "wall_ms": 48459.27,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6 the low responses at b_v of 1.6 and 2.0 suggest testing a negative b_v contribution. Allowing for that contribution leaves a possible peak in b_u, but the six rows contain no fixed-b_v sweep to identify its shape. The quadratic is a local test. The competing transient has stronger independent motivation in dom_0: the response is near zero at p_0 = 0.02, exceeds 1.8 near 2.2, and falls to 0.24 by 11.2. A fixed-b_v sweep beyond the sampled peak would distinguish a return to baseline from continued quadratic decline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*b_u+B*b_u**2+C*b_v+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the sampled range, b_u has a concave quadratic response and b_v shifts the response linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in b_v produce equal response changes.",
+          "regime": "Fixed b_u"
+        },
+        {
+          "expected_behavior": "Second differences in the response are constant and negative.",
+          "regime": "Equally spaced b_u at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay gives a reusable single-peak response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, has exactly one maximum, and returns toward zero.",
+          "regime": "Both inputs proportional to the same nonnegative driver with positive scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_transient(k1*p_0,k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The early rise and late decline in dom_0 are two portions of one transient driven by p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero regardless of p_1.",
+          "regime": "p_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The logarithmic slope approaches a constant negative value.",
+          "regime": "Large p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_transient(k1*b_u,k2*b_u)+B*b_v+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, a transient in b_u is superimposed on a baseline that depends on b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline at zero and at large b_u, with an interior peak.",
+          "regime": "Sweep b_u at fixed b_v"
+        },
+        {
+          "expected_behavior": "The peak location in b_u does not move.",
+          "regime": "Change b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7f254c37ef000f9a27cefe393e15ea91289e99b61117efed785ea67db0191576",
+  "started_at_utc": "2026-12-01T20:36:25.890850+00:00",
+  "ended_at_utc": "2026-12-01T20:37:11.801169+00:00"
+}

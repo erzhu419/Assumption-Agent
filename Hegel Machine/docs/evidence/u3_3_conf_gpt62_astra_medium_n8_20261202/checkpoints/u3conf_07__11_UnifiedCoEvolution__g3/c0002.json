@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c7390486340b41d688e1560ac619312c",
+  "run_id": "adf484e88dde85d7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_adf484e88dde85d7_c0002_7kqut1d3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c7390486340b41d688e1560ac619312c",
+      "attempt_uuid": "1292d6ef7d29433f9122c761264eb29f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "request_sha256": "8c95f4795696cfb6339d55fc40f3ac64e30ad234a7e5a20fc1d0a0882299e3e0",
+      "known_usage": {
+        "input_tokens": 18764,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1493,
+        "scope1_v2_cost_units": 17132.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17132.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d8c7c5bf2ae4b3bdfe71a0f7f3d7aeaf904081e7f19b3c97fea6f8233ea1927a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18764,
+  "uncached_prompt_tokens": 10316,
+  "cached_tokens": 8448,
+  "completion_tokens": 1493,
+  "total_tokens": 20257,
+  "proxy_v1_u_025c_1o": 13921,
+  "proxy_v2_u_010c_4o": 17132,
+  "scope1_v2_cost_units": 17132.8,
+  "wall_ms": 43361.5,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near p_0 = 4, the response changes from \u22121.71 at p_1 = 0.18 to \u22120.68 at p_1 = 3.24. The six current rows also tend to be less negative at higher p_1. This argues against transferring a single-driver donor unchanged. The candidates instead reuse its validated pulse shape and test whether p_1 controls the depth of the trough. A sweep of p_1 at fixed p_0 would distinguish reciprocal from exponential attenuation without confounding the two inputs.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * p_0) / (1 + k * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reciprocal function of p_1 attenuates a negative pulse in p_0, with zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed p_1.",
+          "regime": "p_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in p_1, and the location of the trough in p_0 does not move.",
+          "regime": "positive p_0, varying p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * p_0) / (1 + k * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same attenuated pulse acts relative to a constant background rather than zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response returns toward the same baseline approached at p_0 = 0.",
+          "regime": "large p_0 at fixed p_1"
+        },
+        {
+          "expected_behavior": "The reciprocal of the departure from baseline is affine in p_1.",
+          "regime": "fixed positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * p_0) * exp(-k * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, equal increments of p_1 may attenuate the pulse by a constant fraction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive p_0, equal increments in p_1 give equal ratios of baseline-subtracted responses.",
+          "regime": "equally spaced p_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8c95f4795696cfb6339d55fc40f3ac64e30ad234a7e5a20fc1d0a0882299e3e0",
+  "started_at_utc": "2026-12-01T20:27:49.917044+00:00",
+  "ended_at_utc": "2026-12-01T20:28:32.032338+00:00"
+}

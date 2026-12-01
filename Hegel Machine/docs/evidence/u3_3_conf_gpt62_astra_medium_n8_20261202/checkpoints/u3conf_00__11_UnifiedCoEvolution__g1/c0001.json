@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4cee338c4f2945a682b4b314e3ba00ea",
+  "run_id": "177b3633e3543cac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_177b3633e3543cac_c0001_9ehtpwmj",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4cee338c4f2945a682b4b314e3ba00ea",
+      "attempt_uuid": "5ca08daf137744a9887411ce0ed9a7ab",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+      "request_sha256": "b77389271e01b1bf81dcc2f3005126014ca80144b306164f82d1a0b622e82cda",
+      "known_usage": {
+        "input_tokens": 14175,
+        "cached_input_tokens": 8448,
+        "output_tokens": 763,
+        "scope1_v2_cost_units": 9623.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9623.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d11d3ef3f9d4f15137cd6fa476a8c9f0d724debe8feed5f9106544c2abea8f87",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 14175,
+  "uncached_prompt_tokens": 5727,
+  "cached_tokens": 8448,
+  "completion_tokens": 763,
+  "total_tokens": 14938,
+  "proxy_v1_u_025c_1o": 8602,
+  "proxy_v2_u_010c_4o": 9623,
+  "scope1_v2_cost_units": 9623.8,
+  "wall_ms": 21593.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 slope changes from about \u22124.1 at the low end of k_a to \u22121.0 at the high end while k_b fluctuates. This is compatible with a sign reversal of the established c_01 curve. Extrapolating the first two rows gives a negative intercept, so the explicit calls retain a baseline. Testing fixed before adjustable input scale distinguishes a gain change from a change in the rate of flattening without revising the historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 response transfers to dom_2 with reversed output orientation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in k_a produce progressively smaller decreases in y, regardless of k_b.",
+          "regime": "Observed k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A signed gain and baseline shift suffice to reuse c_01 without changing its input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0; the ratio of curvatures at two distinct k_a values matches that of unscaled c_01.",
+          "regime": "From k_a near zero through the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f167f043e262206b48a4718187b9534a9e728ab343069654330cfdce6ea325b6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same response shape transfers with a dom_2-specific input scale as well as a signed gain and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curvature remains positive and decays exponentially with k_a at the rate set by s; changing k_b at fixed k_a has no effect.",
+          "regime": "New measurements across and just beyond the observed k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b77389271e01b1bf81dcc2f3005126014ca80144b306164f82d1a0b622e82cda",
+  "started_at_utc": "2026-12-01T20:42:30.746419+00:00",
+  "ended_at_utc": "2026-12-01T20:42:51.052077+00:00"
+}

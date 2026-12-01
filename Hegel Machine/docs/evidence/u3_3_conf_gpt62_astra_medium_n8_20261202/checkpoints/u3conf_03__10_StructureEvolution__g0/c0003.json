@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "4930c54571ef405da7c481d9a4f082b9",
+  "run_id": "63354fa78780e8da",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "34eca11e527db56a4408938d80f202a553f25bb679f7b565dd183f615bc3ab1c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_63354fa78780e8da_c0003_t_t3wsw5",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4930c54571ef405da7c481d9a4f082b9",
+      "attempt_uuid": "0f92c62402c9485d83950957c8c81112",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_01",
+      "base_theory_sha256": "34eca11e527db56a4408938d80f202a553f25bb679f7b565dd183f615bc3ab1c",
+      "request_sha256": "87da2c14598fa698e48fa715b17330a22de6ed2bd0cc96e601dc9ab157bc9ffc",
+      "known_usage": {
+        "input_tokens": 12255,
+        "cached_input_tokens": 0,
+        "output_tokens": 881,
+        "scope1_v2_cost_units": 15779.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15779.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f0178825b46889ee86e8b21bc981a886bd57f0189d7b0355f2d6356fde92bc9b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "749b224b9d821611030919d88307ef8ce0b730565514a5fa31b28a79b951ff4e",
+  "mode": "live",
+  "prompt_tokens": 12255,
+  "uncached_prompt_tokens": 12255,
+  "cached_tokens": 0,
+  "completion_tokens": 881,
+  "total_tokens": 13136,
+  "proxy_v1_u_025c_1o": 13136,
+  "proxy_v2_u_010c_4o": 15779,
+  "scope1_v2_cost_units": 15779.0,
+  "wall_ms": 24248.03,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with c_1 despite fluctuations in c_0. Its slope falls from about 5.8 over the first interval to 0.36 over the last. This is compatible with the rising limb of the dom_0 law, but dom_1 has not yet shown a decline. Measurements at larger c_1 can distinguish turnover from saturation; neither alternative requires changing the verified dom_0 fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "34eca11e527db56a4408938d80f202a553f25bb679f7b565dd183f615bc3ab1c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise with c_1 may be the ascending part of the dom_0 response, with c_1 playing the role of b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a maximum and then declines, as it does in dom_0.",
+          "regime": "Extending c_1 beyond the observed range at fixed c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "34eca11e527db56a4408938d80f202a553f25bb679f7b565dd183f615bc3ab1c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*c_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential in c_1 alone may suffice without attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to increase toward a positive plateau without turning downward.",
+          "regime": "Large positive c_1 at fixed c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "34eca11e527db56a4408938d80f202a553f25bb679f7b565dd183f615bc3ab1c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*c_1))*exp(-k2*c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's rise-and-decay form may apply with rates and amplitude fitted independently to dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is one maximum, after which the response decays toward zero rather than a positive plateau.",
+          "regime": "Positive c_1 extended well beyond the fitted range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87da2c14598fa698e48fa715b17330a22de6ed2bd0cc96e601dc9ab157bc9ffc",
+  "started_at_utc": "2026-12-01T20:38:26.356181+00:00",
+  "ended_at_utc": "2026-12-01T20:38:49.346600+00:00"
+}

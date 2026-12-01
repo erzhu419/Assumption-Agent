@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6303234188c44549a56a6a4960c3922f",
+  "run_id": "b81f23dc0ee6173a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b81f23dc0ee6173a_c0001_vpja8t3s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6303234188c44549a56a6a4960c3922f",
+      "attempt_uuid": "a1210ab500a44624889b9c83cba0e5a6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ff12970a09235b0ea8c494d78d2cc568f433be1268f3522ae25f1f1138cb459b",
+      "known_usage": {
+        "input_tokens": 15200,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1630,
+        "scope1_v2_cost_units": 14116.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14116.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7f863525c3c8522c190a36737e7bd793a6230d329cbe497ef3bbc38209a7d8c2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 15200,
+  "uncached_prompt_tokens": 6752,
+  "cached_tokens": 8448,
+  "completion_tokens": 1630,
+  "total_tokens": 16830,
+  "proxy_v1_u_025c_1o": 10494,
+  "proxy_v2_u_010c_4o": 14116,
+  "scope1_v2_cost_units": 14116.8,
+  "wall_ms": 53342.51,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Nearby p_0 values reveal a changing sensitivity to p_1: the response difference per unit p_1 is about \u22121.3 near p_0 = 0.2 and \u22122.7 near 1.1. A constant additive p_1 effect would miss that change. The candidates instead let p_1 scale a smooth driver response, testing a zero baseline first and then allowing an offset. Historical curves suggest a turnover, especially in dom_0, but do not establish the same second-feature modulation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A+B*p_1)*p_0*exp(-k*p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The magnitude has a single peak in p_0, and p_1 scales its height without moving the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing p_1 deepens the minimum but leaves its location at p_0 = 1/k.",
+          "regime": "Sweep p_0 at two fixed positive values of p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*p_1)*p_0*exp(-k*p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common nonzero baseline remains when the driver-dependent response vanishes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different fixed p_1 values converge to the same c0; their separation grows initially in proportion to p_0.",
+          "regime": "p_0 approaches zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+(A+B*p_1)*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The initial rise in magnitude and the subsequent attenuation may have distinct rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1 the response returns toward c0, with its long-range decay governed by k2 rather than k1.",
+          "regime": "Positive p_0 well beyond the minimum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff12970a09235b0ea8c494d78d2cc568f433be1268f3522ae25f1f1138cb459b",
+  "started_at_utc": "2026-12-01T20:46:35.419309+00:00",
+  "ended_at_utc": "2026-12-01T20:47:26.220010+00:00"
+}

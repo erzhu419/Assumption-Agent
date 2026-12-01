@@ -1,0 +1,156 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8330d94b70284c4d84dd66aeb45fe17e",
+  "run_id": "adf484e88dde85d7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_adf484e88dde85d7_c0001_yspqxh27",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8330d94b70284c4d84dd66aeb45fe17e",
+      "attempt_uuid": "384bd2cbb4b74afab99235ba775ddee6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "request_sha256": "2f78bdcbb76bd7e78a7ac80f8306c7f68946243f263994037489a00673f95f72",
+      "known_usage": {
+        "input_tokens": 18420,
+        "cached_input_tokens": 0,
+        "output_tokens": 944,
+        "scope1_v2_cost_units": 22196.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22196.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ad9fc82e1b71921ce4dbbc6f6f3af0dd59d9fe8efe62ffd90824acfc84b92a38",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18420,
+  "uncached_prompt_tokens": 18420,
+  "cached_tokens": 0,
+  "completion_tokens": 944,
+  "total_tokens": 19364,
+  "proxy_v1_u_025c_1o": 19364,
+  "proxy_v2_u_010c_4o": 22196,
+  "scope1_v2_cost_units": 22196.0,
+  "wall_ms": 26630.07,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, raising p_0 from 0.45 to 0.8 makes the response less negative while p_1 rises from 0.3 to 2.0. The same reversal occurs from p_0 = 1.1 to 1.6 as p_1 rises again. This motivates testing a positive p_1 contribution rather than transferring a one-input donor unchanged. The six rows do not distinguish a plateau from the descending limb of a sign-reversed pulse. A fixed-p_1 sweep beyond 2.4 would test that distinction without revising either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * exp(-k1 * p_0) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "At fixed p_1, the response falls from its low-p_0 value toward a plateau; p_1 shifts the plateau linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive equal increments of p_0 produce progressively smaller decreases, with no reversal.",
+          "regime": "Increase p_0 at fixed p_1."
+        },
+        {
+          "expected_behavior": "The difference between the two responses remains constant as p_0 increases.",
+          "regime": "Repeat the sweep at two distinct p_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * p_0) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative is a sign-reversed, input-rescaled c_01 response with an additive p_1 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum and then rises toward its value at p_0 = 0, unlike exponential relaxation.",
+          "regime": "Sweep p_0 past the rescaled concept peak at fixed p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2f78bdcbb76bd7e78a7ac80f8306c7f68946243f263994037489a00673f95f72",
+  "started_at_utc": "2026-12-01T20:27:23.990256+00:00",
+  "ended_at_utc": "2026-12-01T20:27:49.385945+00:00"
+}

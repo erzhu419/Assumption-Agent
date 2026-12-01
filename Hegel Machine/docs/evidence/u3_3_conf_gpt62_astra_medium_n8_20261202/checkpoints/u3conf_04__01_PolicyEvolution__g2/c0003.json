@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1064975c449544d6bc990ac9fea6f588",
+  "run_id": "426a4ef3fdcafa9b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "2fa65548280bebffdc5f2eac4788c8094116beb393dc73e672ff747fbc17deb9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_426a4ef3fdcafa9b_c0003_j29a5soy",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1064975c449544d6bc990ac9fea6f588",
+      "attempt_uuid": "43325d42a46e4c40aad11d989af4a54e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "2fa65548280bebffdc5f2eac4788c8094116beb393dc73e672ff747fbc17deb9",
+      "request_sha256": "885af186380643c48640c4231beccae594b5cfb90143de0eb92dbb065ba2f4ed",
+      "known_usage": {
+        "input_tokens": 17064,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1309,
+        "scope1_v2_cost_units": 14696.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14696.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "30fe69d5ad1b97d341f806f897b722e19824b7156ab48ed6063d8dc710877f18",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 17064,
+  "uncached_prompt_tokens": 8616,
+  "cached_tokens": 8448,
+  "completion_tokens": 1309,
+  "total_tokens": 18373,
+  "proxy_v1_u_025c_1o": 12037,
+  "proxy_v2_u_010c_4o": 14696,
+  "scope1_v2_cost_units": 14696.8,
+  "wall_ms": 32734.4,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match is marginal even on the current batch (RMSE 0.059 versus tolerance 0.06). Across dom_0, y rises from 0.208 at v_a=0.061 to about 2.50 near v_a=2.8, then falls to 2.293 at v_a=5.87. At nearly equal driver values, substantial changes in v_b barely change y. The alternatives therefore test smooth, single-driver laws with a near-linear onset and one maximum. Their declining branches distinguish reciprocal attenuation from an approximately constant negative slope.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2fa65548280bebffdc5f2eac4788c8094116beb393dc73e672ff747fbc17deb9",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 donor transfers across all three dom_0 batches, rather than only matching the high-driver batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same donor mapping reproduces both the low-driver rise and the high-driver decline within batch tolerance.",
+          "regime": "Joint verification on the original, query, and current batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2fa65548280bebffdc5f2eac4788c8094116beb393dc73e672ff747fbc17deb9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / (1 + k1 * v_a + k2 * v_a**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator explains the turnover using v_a alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At positive v_a, the ratio v_a/y follows a quadratic in v_a, independent of v_b.",
+          "regime": "Across the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2fa65548280bebffdc5f2eac4788c8094116beb393dc73e672ff747fbc17deb9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) / (1 + k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rise divided by a slowly increasing attenuation factor gives a smooth maximum without a regime switch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After multiplication by 1 + k2*v_a, the response approaches A exponentially.",
+          "regime": "From the low-driver rise through the declining branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2fa65548280bebffdc5f2eac4788c8094116beb393dc73e672ff747fbc17deb9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) + B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential plus a declining linear term allows a nearly constant negative slope at the largest observed drivers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in v_a produce changes in y that approach a constant negative increment.",
+          "regime": "Beyond the response maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "885af186380643c48640c4231beccae594b5cfb90143de0eb92dbb065ba2f4ed",
+  "started_at_utc": "2026-12-01T20:40:44.548951+00:00",
+  "ended_at_utc": "2026-12-01T20:41:16.008422+00:00"
+}

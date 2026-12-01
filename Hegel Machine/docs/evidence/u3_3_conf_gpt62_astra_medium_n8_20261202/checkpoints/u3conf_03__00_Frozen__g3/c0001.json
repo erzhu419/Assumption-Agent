@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d636c20f36bc4098bb85db137bc50557",
+  "run_id": "ef907e401b358fef",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ef907e401b358fef_c0001_lj_msi_g",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d636c20f36bc4098bb85db137bc50557",
+      "attempt_uuid": "350533d5d15e4268b37c9fc7dc1d022f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3cab91c51d08887afe2fba214e5651a65a7274d7d9a5fd24e28a127d2ad63df7",
+      "known_usage": {
+        "input_tokens": 17536,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1426,
+        "scope1_v2_cost_units": 15636.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15636.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ba6e1e77c36249bd777a505cda44c773fc23257ae876cfaf0abc92b8ec6b98a2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_03__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 17536,
+  "uncached_prompt_tokens": 9088,
+  "cached_tokens": 8448,
+  "completion_tokens": 1426,
+  "total_tokens": 18962,
+  "proxy_v1_u_025c_1o": 12626,
+  "proxy_v2_u_010c_4o": 15636,
+  "scope1_v2_cost_units": 15636.8,
+  "wall_ms": 37168.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_0 provides the clearest shape evidence: the response is nearly proportional to b_u near zero, peaks at intermediate b_u, then drops from 1.56 to 0.68 with an approximately constant fractional decline per unit b_u. Dom_6 has only six rows, with both inputs changing in every row. The independent rational candidate tests for a trough without assuming a shared law. The grouped candidate tests whether an exponential pulse can explain both domains; its exponential recovery can be distinguished from rational recovery by extending n_p at fixed n_q.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*n_p/(1+k*n_p**2)+B*n_q+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          25.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational pulse in n_p and an additive n_q effect can explain the negative responses without a regime split.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response returns toward its value at n_p = 0 after a single extremum at n_p = 1/sqrt(k).",
+          "regime": "Increasing n_p at fixed n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential onset followed by slower attenuation gives a reusable single-peaked response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The pulse starts at zero, has one maximum and has an exponential tail.",
+          "regime": "Both inputs proportional to one increasing positive driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_test"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_transient(k*b_u,h*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ],
+        "h": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The initial rise and late decline in dom_0 are two parts of one pulse driven by b_u alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing b_v at fixed b_u has no effect; beyond the peak, equal increments of b_u eventually give equal fractional decreases.",
+          "regime": "Positive b_u, including the extended range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_test"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_transient(k*n_p,h*n_p)+B*n_q+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ],
+        "h": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 may exhibit the same transient with reversed sign on a baseline that depends on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two curves differ by a constant and reach their minimum at the same n_p.",
+          "regime": "Sweep n_p at two fixed values of n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_test"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3cab91c51d08887afe2fba214e5651a65a7274d7d9a5fd24e28a127d2ad63df7",
+  "started_at_utc": "2026-12-01T20:30:16.294533+00:00",
+  "ended_at_utc": "2026-12-01T20:30:52.177000+00:00"
+}

@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "827cd9c2b829460288e0bd85d063c10d",
+  "run_id": "fb20536b9de5d3c6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ca59f4c86715e5df7836287c9584b9423485dc32ed1679f8f5dd00c07468282d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fb20536b9de5d3c6_c0003_8tyei6ce",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "827cd9c2b829460288e0bd85d063c10d",
+      "attempt_uuid": "5fc6bb46182f47778d0c2435ed5e2092",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "ca59f4c86715e5df7836287c9584b9423485dc32ed1679f8f5dd00c07468282d",
+      "request_sha256": "0d45f9a17306f62fed1d3a80f9dfc8a7cd2ed66b7ddbab6a428c85460576ce87",
+      "known_usage": {
+        "input_tokens": 12244,
+        "cached_input_tokens": 0,
+        "output_tokens": 1047,
+        "scope1_v2_cost_units": 16432.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16432.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0f182cce09b36730b2b7aac42999a11db1213bee402bbd235fe6e153d92a58ab",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_07__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12244,
+  "uncached_prompt_tokens": 12244,
+  "cached_tokens": 0,
+  "completion_tokens": 1047,
+  "total_tokens": 13291,
+  "proxy_v1_u_025c_1o": 13291,
+  "proxy_v2_u_010c_4o": 16432,
+  "scope1_v2_cost_units": 16432.0,
+  "wall_ms": 27556.98,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with w_q at a diminishing rate despite fluctuations in w_p. This is compatible with the rising side of the dom_0 curve, but dom_1 has no observed downturn. Its first two points also extrapolate to a negative intercept rather than the donor's zero baseline. The alternatives allow that offset and distinguish a plateau from two forms of turnover without changing the verified dom_0 fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ca59f4c86715e5df7836287c9584b9423485dc32ed1679f8f5dd00c07468282d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the rising portion of the dom_0 turnover law also explains dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually reaches a maximum and then decreases.",
+          "regime": "w_q beyond the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ca59f4c86715e5df7836287c9584b9423485dc32ed1679f8f5dd00c07468282d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*w_q))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau with a free baseline may suffice for dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps increasing toward a finite plateau rather than turning down.",
+          "regime": "Increasing w_q above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ca59f4c86715e5df7836287c9584b9423485dc32ed1679f8f5dd00c07468282d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*w_q))-B*w_q+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear loss can explain the progressively smaller gains in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With positive fitted loss B, the slope crosses zero and approaches -B.",
+          "regime": "Large positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ca59f4c86715e5df7836287c9584b9423485dc32ed1679f8f5dd00c07468282d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*w_q))*exp(-h*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "h": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's attenuated rise may transfer if dom_1 has its own baseline and rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After its peak, the response returns toward the baseline c0 rather than declining at constant slope.",
+          "regime": "Large positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0d45f9a17306f62fed1d3a80f9dfc8a7cd2ed66b7ddbab6a428c85460576ce87",
+  "started_at_utc": "2026-12-01T20:32:26.907340+00:00",
+  "ended_at_utc": "2026-12-01T20:32:54.464335+00:00"
+}

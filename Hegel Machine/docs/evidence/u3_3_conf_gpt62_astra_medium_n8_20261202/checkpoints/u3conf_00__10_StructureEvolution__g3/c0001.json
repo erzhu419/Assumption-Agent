@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5b8a560e8a4c47f08cfa6454f40e44ea",
+  "run_id": "bdb3e32dc91aa61b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bdb3e32dc91aa61b_c0001_umyfow7s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5b8a560e8a4c47f08cfa6454f40e44ea",
+      "attempt_uuid": "36222bba0637435d83f8cef155e690f0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "request_sha256": "23f25d40c84b0dc0b4d7c89095b383566679e05835fce92012a84211fc8f9c08",
+      "known_usage": {
+        "input_tokens": 19163,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1893,
+        "scope1_v2_cost_units": 19131.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19131.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a52875ec30698f1da7f0e7c78a82d70c6869f89d65327c9221e3345d3c959842",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 19163,
+  "uncached_prompt_tokens": 10715,
+  "cached_tokens": 8448,
+  "completion_tokens": 1893,
+  "total_tokens": 21056,
+  "proxy_v1_u_025c_1o": 14720,
+  "proxy_v2_u_010c_4o": 19131,
+  "scope1_v2_cost_units": 19131.8,
+  "wall_ms": 49673.09,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Neither feature alone orders the six dom_6 responses. Multiplying the observations by 1 + h_1 gives approximately 0.87, 2.05, 2.65, 2.99, 3.14 and 3.21 in increasing h_0 order. This suggests testing reciprocal attenuation of the established saturation curve rather than transferring a one-input donor unchanged. The first two candidates distinguish a zero response at zero drive from a free baseline. The paired candidate tests whether the same attenuation form also explains the dom_0 turnover when one variable supplies both drive and attenuation, without changing the concept used by dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * h_0) / (1 + k * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_0 drives a saturating response and h_1 attenuates its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero regardless of h_1.",
+          "regime": "h_0 approaches zero at fixed positive h_1"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in h_1.",
+          "regime": "Sweep h_1 at fixed positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * h_0) / (1 + k * h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Attenuation acts on the saturating component but leaves a common baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different h_1 converge to the same fitted baseline c0.",
+          "regime": "h_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Doubling 1 + k * h_1 halves the response above baseline.",
+          "regime": "Vary h_1 at fixed h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * h_0) / (1 + k * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          6.0
+        ],
+        "k": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test reciprocal attenuation in dom_6 together with a repair of the high-input response in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The plateau falls in inverse proportion to 1 + k * h_1.",
+          "regime": "Large h_0, varying h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "attenuated_response"
+    },
+    {
+      "base_theory_sha256": "a993a28834d660999d5a4f7ddbefde4e6bd5c33fc9c04b60e749c48163091d15",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * m_0) / (1 + k * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 the driver itself attenuates the response, producing a smooth maximum rather than a constant plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero.",
+          "regime": "Small positive m_0"
+        },
+        {
+          "expected_behavior": "The response continues to decrease beyond the observed maximum near m_0 = 2.7, independently of m_1.",
+          "regime": "Extend m_0 beyond the historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "attenuated_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "23f25d40c84b0dc0b4d7c89095b383566679e05835fce92012a84211fc8f9c08",
+  "started_at_utc": "2026-12-01T20:28:14.612653+00:00",
+  "ended_at_utc": "2026-12-01T20:29:01.792085+00:00"
+}

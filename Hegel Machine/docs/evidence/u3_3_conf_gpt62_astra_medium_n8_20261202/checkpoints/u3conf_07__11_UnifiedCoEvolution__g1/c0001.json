@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8bd2eb8e62694aacbfb2bd79f922547b",
+  "run_id": "c47b07619d53cb8c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c47b07619d53cb8c_c0001_5y6dwme4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8bd2eb8e62694aacbfb2bd79f922547b",
+      "attempt_uuid": "567146d364374d518e7c5433d35e573d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "request_sha256": "c64ee85613990e66767206578b7610fe612a0ffe9b60467e83b1e59f8df5a2dc",
+      "known_usage": {
+        "input_tokens": 14171,
+        "cached_input_tokens": 8448,
+        "output_tokens": 767,
+        "scope1_v2_cost_units": 9635.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9635.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b9114ed83d14ad1ee80dd826e04423794154c2ec51feb294817cdd13b4855584",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_medium_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 14171,
+  "uncached_prompt_tokens": 5723,
+  "cached_tokens": 8448,
+  "completion_tokens": 767,
+  "total_tokens": 14938,
+  "proxy_v1_u_025c_1o": 8602,
+  "proxy_v2_u_010c_4o": 9635,
+  "scope1_v2_cost_units": 9635.8,
+  "wall_ms": 22287.01,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises with n_p and nearly levels off by 1.19 despite substantial variation in n_q. The dom_0 donor is the simplest test, but its reported match RMSE of 0.071735 narrowly exceeds 0.07. The steep rise from the lowest n_p values suggests a negative baseline, motivating the same output adaptation already validated in dom_1. If the earlier flattening reflects a shifted peak, a domain-specific input scale can account for it without revising either historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response transfers to dom_2 with n_p in the driver role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response does not change with n_q.",
+          "regime": "Vary n_q at fixed n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 follows c_01 with its own output scale and baseline but no change in input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near n_p = 1.42, the peak location of c_01, then declines.",
+          "regime": "Extend n_p beyond 1.19."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "265a6128f37c610652046cac2ff45a48eccaada4c09c634dfcd1a73e729ec004",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 retains the c_01 shape but has its own input scale as well as output scale and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs near n_p = 1.42 / k1; farther out, the response declines toward c0 rather than staying on a plateau.",
+          "regime": "Sweep n_p beyond the fitted peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c64ee85613990e66767206578b7610fe612a0ffe9b60467e83b1e59f8df5a2dc",
+  "started_at_utc": "2026-12-01T20:24:42.098808+00:00",
+  "ended_at_utc": "2026-12-01T20:25:04.385832+00:00"
+}
