@@ -2862,3 +2862,107 @@ def test_u321b_p2_01_02_idempotent_delta_retention_and_unhashable_override() -> 
     cfg = extract_engine_replay_config(eng)
     assert cfg["config_supported_for_exact_replay"] is False
     assert "unregistered_engine_method_override:_propose_local_refit" in cfg["unsupported_config_reason"]
+
+
+def test_u321d_p0_08_near_constant_concept_lstsq_and_saturation_overflow_no_warning() -> None:
+    """`P0-08`: Near-constant design uses exact `lstsq` SVD and saturation grid handles `8e307..1e308` without warnings."""
+    from hegel_machine.cognition.m11_dialectical_engine import _fit_saturation_basis
+
+    eng = DialecticalRevisionEngine(arm="FullHegel", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE)
+    xs = np.linspace(1.0 - 0.00015, 1.0 + 0.00015, 12)
+    k_true = 1.7
+    ys = 2.5 * (xs / (1.0 + k_true * xs)) + 3.25
+    obs = WorldObservation(
+        evidence_id="p0_08_near_const",
+        domain="dom_p0_08",
+        step_index=0,
+        feature_names=("x",),
+        x_rows=tuple((float(v),) for v in xs),
+        y_values=tuple(float(v) for v in ys),
+        tolerance=1e-4,
+    )
+    fit = eng._fit_concept_template_on_batches(
+        input_roles=("x",),
+        body_ir="x / (1.0 + k * x)",
+        param_names=("k",),
+        param_bounds={"k": (0.05, 20.0)},
+        param_seeds={"k": 1.0},
+        perm=("x",),
+        batches=[obs],
+        allow_input_scale_slot0=False,
+        allow_output_shift=True,
+    )
+    assert fit is not None
+    mr, max_rmse, _, _, _, _ = fit
+    assert mr < 0.25, f"Near-constant concept projection lost precision: max_ratio={mr}, max_rmse={max_rmse}"
+
+    # Finite extreme inputs near float64 overflow MUST NOT trigger RuntimeWarning under `-W error`
+    huge_xs = np.linspace(8e307, 1e308, 8)
+    huge_obs = WorldObservation(
+        evidence_id="p0_08_huge",
+        domain="dom_p0_08_huge",
+        step_index=0,
+        feature_names=("x",),
+        x_rows=tuple((float(v),) for v in huge_xs),
+        y_values=tuple(float(1.0) for _ in huge_xs),
+        tolerance=0.1,
+    )
+    terms, weights, ratio = _fit_saturation_basis([huge_obs], "x", use_abs=True)
+    assert len(terms) == 1 and len(weights) == 1
+    assert np.isfinite(ratio)
+
+
+def test_u321d_p1_12_13_14_perf_edge_parity() -> None:
+    """`P1-12/13/14`: Strict JSON keys, object-ndarray isolation across clone, and strict NumPy subclass parity."""
+    import warnings
+
+    # P1-12: ConceptContract rejects NaN dict key and mixed str/int keys (matching json.dumps(sort_keys=True, allow_nan=False))
+    with pytest.raises((ValueError, TypeError)):
+        ConceptContract(
+            concept_id="c_nan_key",
+            version=1,
+            input_roles=("x",),
+            output_role="y",
+            body_ir="x",
+            metadata={float("nan"): 1.0},  # type: ignore[dict-item]
+        )
+    with pytest.raises(TypeError):
+        ConceptContract(
+            concept_id="c_mixed_keys",
+            version=1,
+            input_roles=("x",),
+            output_role="y",
+            body_ir="x",
+            metadata={"a": 1, 2: "b"},  # type: ignore[dict-item]
+        )
+
+    # P1-13: Object-dtype ndarray inside node metadata is deeply isolated across clone(purpose="isolated_branch")
+    th = GlobalTheoryState()
+    nested = {"tag": "orig"}
+    obj_arr = np.empty(1, dtype=object)
+    obj_arr[0] = nested
+    th.upsert_node(
+        TheoryNode(
+            node_id="n_obj",
+            domain="dom_obj",
+            layer_role="mid_mechanism",
+            claim="obj",
+            basis_terms=["x"],
+            weights=[1.0],
+            metadata={"arr": obj_arr},
+        )
+    )
+    cloned = th.clone(purpose="isolated_branch")
+    cloned.nodes["n_obj"].metadata["arr"][0]["tag"] = "mutated"
+    assert th.nodes["n_obj"].metadata["arr"][0]["tag"] == "orig"
+
+    # P1-14: Masked NaN is rejected under strict=True; np.matrix column converts to base ndarray elementwise
+    masked = np.ma.array([1.0, float("nan"), 3.0], mask=[False, True, False], dtype=float)
+    with pytest.raises(ValueError):
+        evaluate_basis_term("x + 1.0", {"x": masked}, strict=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", PendingDeprecationWarning)
+        col_mat = np.asmatrix([[2.0], [3.0]], dtype=float)
+    res_mat = evaluate_basis_term("x * x", {"x": col_mat}, strict=True)
+    assert type(res_mat) is np.ndarray
+    assert np.allclose(res_mat, np.asarray([[4.0], [9.0]]))

@@ -959,6 +959,11 @@ def test_u321c_p0_04_tampered_cached_terminal_score_rejected_on_resume(
     # Change only the two evaluation fields. Keep all original identity and digest headers.
     saved["result_data"] = {**original, "Y_terminal": 0.999999, "terminal_holdout_details": {}}
     path.write_text(json.dumps(saved), encoding="utf-8")
+    # Layer 1 (`P0-09`): sealed resume catches the tamper via SHA256SUMS.txt first.
+    with pytest.raises(u3.U3ProtocolError, match="SHA256SUMS.txt"):
+        u3.run_cli_suite(**options, resume=True)
+    # Layer 2 (`P0-04`): unsealed mid-run resume (before SHA256SUMS.txt exists) still rejects forged Y_terminal.
+    (out / "SHA256SUMS.txt").unlink()
     with pytest.raises(u3.U3ProtocolError, match="Y_terminal mismatch"):
         u3.run_cli_suite(**options, resume=True)
     assert summary_file.read_bytes() == summary_bytes
@@ -1112,6 +1117,9 @@ def test_u321b_p0_04_crash_recovery_normalizer_result_cache_and_unknown_usage(tm
     c11 = cache_dir / "checkpoints" / "u3z_00__11_UnifiedCoEvolution.json"
     orig_c11_bytes = c11.read_bytes()
     c11.write_bytes(c00.read_bytes())
+    with pytest.raises(u3.U3ProtocolError, match="SHA256SUMS.txt"):
+        u3.run_cli_suite(**kw, resume=True)
+    (cache_dir / "SHA256SUMS.txt").unlink()
     with pytest.raises(u3.U3ProtocolError, match="Swapped"):
         u3.run_cli_suite(**kw, resume=True)
     # Also reject tampered `final_checkpoint_sha256` inside an unswapped header
@@ -1431,10 +1439,13 @@ def test_u321b_p1_07_and_p1_05_diagnostics_budget_withdrawal_interventions_and_s
     f11 = s_done["g5b_policy_divergence"]["u3z_00"]["11_vs_10"]["opportunity_funnel"]
     assert "unmatched_cross_arm_divergences" in f11 and f11["matched_state_policy_divergences"] is not None
 
-    # Injecting a primary call_uuid into a diagnostic journal MUST fail primary/diagnostic UUID disjointness!
+    # Injecting a primary call_uuid into a diagnostic journal MUST fail sealed coverage AND primary/diagnostic UUID disjointness!
     prim_rec = json.loads((d_out / "u3_cli_call_receipts.jsonl").read_text(encoding="utf-8").splitlines()[0])
     j_overlap = u3.U3EpisodeJournal(d_out, "diag__u3z_00__one_shot_batch__g0", max_patches=4)
     j_overlap.save_call(99, {**prim_rec, "call_seq": 99})
+    with pytest.raises(u3.U3ProtocolError, match="SHA256SUMS.txt"):
+        u3.run_cli_suite(**kw, resume=True, run_diagnostics_subset=True)
+    (d_out / "SHA256SUMS.txt").unlink()
     with pytest.raises(AssertionError, match="overlap"):
         u3.run_cli_suite(**kw, resume=True, run_diagnostics_subset=True)
 
@@ -1470,3 +1481,81 @@ def test_u321b_p1_11_sealed_output_guard_and_sensitivity_fallback_provenance(tmp
     assert res["Y_sealed_anchor_reproduced"] is None
     assert res["anchor_reproduced"] is False
     assert res["fallback_used"] is True
+
+
+def test_u321d_p0_09_sealed_resume_rejects_tampered_diagnostic_and_journal(tmp_path: Path) -> None:
+    """`P0-09`: Read-only sealed resume MUST verify `SHA256SUMS.txt` coverage & hashes before trusting diagnostics or journals."""
+    out_dir = tmp_path / "u3_sealed_p0_09"
+    s1 = u3.run_cli_suite(
+        out_dir=out_dir,
+        transport="mock",
+        suite="zero_token",
+        n_lineages=1,
+        generations=1,
+        workers=2,
+        model="gpt-6.2-sol",
+        reasoning_effort="high",
+        resume=False,
+        run_diagnostics_subset=True,
+    )
+    assert s1["status"] == "completed"
+    assert (out_dir / "SHA256SUMS.txt").is_file()
+
+    # Untampered read-only sealed resume succeeds cleanly
+    s_ok = u3.run_cli_suite(
+        out_dir=out_dir,
+        transport="mock",
+        suite="zero_token",
+        n_lineages=1,
+        generations=1,
+        workers=2,
+        model="gpt-6.2-sol",
+        reasoning_effort="high",
+        resume=True,
+        run_diagnostics_subset=True,
+    )
+    assert s_ok["status"] == "completed"
+
+    # 1. Tamper ONLY cached diagnostic one_shot score while keeping identity fields & original SHA256SUMS.txt intact -> REJECTED!
+    diag_path = out_dir / "checkpoints" / "diagnostics" / "u3z_00__diagnostics.json"
+    orig_diag_bytes = diag_path.read_bytes()
+    tampered_diag = json.loads(orig_diag_bytes.decode("utf-8"))
+    tampered_diag["result_data"]["one_shot"]["Y_terminal"] = 0.999999
+    diag_path.write_text(json.dumps(tampered_diag, indent=2, sort_keys=True), encoding="utf-8")
+    with pytest.raises(u3.U3ProtocolError, match="SHA256SUMS.txt"):
+        u3.run_cli_suite(
+            out_dir=out_dir,
+            transport="mock",
+            suite="zero_token",
+            n_lineages=1,
+            generations=1,
+            workers=2,
+            model="gpt-6.2-sol",
+            reasoning_effort="high",
+            resume=True,
+            run_diagnostics_subset=True,
+        )
+    diag_path.write_bytes(orig_diag_bytes)
+
+    # 2. Tamper a sealed call journal file -> REJECTED before cost-ledger aggregation!
+    journal_files = sorted((out_dir / "checkpoints").rglob("c*.json"))
+    assert journal_files
+    j_path = journal_files[0]
+    orig_j_bytes = j_path.read_bytes()
+    tampered_j = json.loads(orig_j_bytes.decode("utf-8"))
+    tampered_j["prompt_tokens"] = int(tampered_j.get("prompt_tokens", 0)) + 12345
+    j_path.write_text(json.dumps(tampered_j, indent=2, sort_keys=True), encoding="utf-8")
+    with pytest.raises(u3.U3ProtocolError, match="SHA256SUMS.txt"):
+        u3.run_cli_suite(
+            out_dir=out_dir,
+            transport="mock",
+            suite="zero_token",
+            n_lineages=1,
+            generations=1,
+            workers=2,
+            model="gpt-6.2-sol",
+            reasoning_effort="high",
+            resume=True,
+            run_diagnostics_subset=True,
+        )
+    j_path.write_bytes(orig_j_bytes)

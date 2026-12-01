@@ -430,12 +430,19 @@ def _fit_saturation_basis(
         refined = minimize_scalar(lambda rate: fit_exact(float(rate))[2], bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
         return min(grid_fits[best_index], fit_exact(float(refined.x)), key=lambda result: result[2])
 
-    x_var_all = np.concatenate(x_var_blocks)
-    denom_all = np.concatenate(denom_blocks)
-    y_all = np.concatenate(y_blocks)
-    sw_all = np.concatenate(weight_blocks)
-    sqrt_sw = np.sqrt(np.maximum(sw_all, 1e-12)).reshape(-1, 1)
-    y_sw = y_all * sqrt_sw.ravel()
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        x_var_all = np.concatenate(x_var_blocks)
+        denom_all = np.concatenate(denom_blocks)
+        y_all = np.concatenate(y_blocks)
+        sw_all = np.concatenate(weight_blocks)
+        sqrt_sw = np.sqrt(np.maximum(sw_all, 1e-12)).reshape(-1, 1)
+        y_sw = y_all * sqrt_sw.ravel()
+    if not (np.isfinite(sqrt_sw).all() and np.isfinite(y_sw).all()):
+        grid_fits = [fit_exact(float(rate)) for rate in rates]
+        best_index = min(range(len(rates)), key=lambda index: grid_fits[index][2])
+        lo, hi = rates[max(0, best_index - 1)], rates[min(len(rates) - 1, best_index + 1)]
+        refined = minimize_scalar(lambda rate: fit_exact(float(rate))[2], bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
+        return min(grid_fits[best_index], fit_exact(float(refined.x)), key=lambda result: result[2])
     lead_mat = np.vstack(lead_blocks) if leading_terms else None
     trail_mat = np.vstack(trail_blocks) if trailing_terms else None
     n_lead = len(leading_terms)
@@ -454,28 +461,38 @@ def _fit_saturation_basis(
         pos += ln
 
     def ratio_for_rate(rate: float) -> float:
-        denom = 1.0 + float(rate) * denom_all
-        if (np.abs(denom) < _STRICT_DENOM_EPS).any():
-            return float("inf")
-        sat = np.divide(x_var_all, denom)
-        if not np.isfinite(sat).all():
-            return float("inf")
-        phi_buf[:, n_lead] = sat
-        a_mat = phi_buf * sqrt_sw
-        gram = a_mat.T @ a_mat + eye_ridge
-        rhs = a_mat.T @ y_sw
-        try:
-            w_vec = np.linalg.solve(gram, rhs)
-        except np.linalg.LinAlgError:
-            w_vec = np.linalg.lstsq(a_mat, y_sw, rcond=None)[0]
-        pred_all = phi_buf @ w_vec
-        max_r = 0.0
-        for s_lo, s_hi, y_b, tol_v in slices:
-            diff = y_b - pred_all[s_lo:s_hi]
-            r_val = math.sqrt(float(np.mean(diff * diff))) / tol_v
-            if r_val > max_r:
-                max_r = r_val
-        return max_r
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            denom = 1.0 + float(rate) * denom_all
+            if (not np.isfinite(denom).all()) or (np.abs(denom) < _STRICT_DENOM_EPS).any():
+                return float("inf")
+            sat = np.divide(x_var_all, denom)
+            if not np.isfinite(sat).all():
+                return float("inf")
+            phi_buf[:, n_lead] = sat
+            a_mat = phi_buf * sqrt_sw
+            if not np.isfinite(a_mat).all():
+                return float("inf")
+            gram = a_mat.T @ a_mat + eye_ridge
+            rhs = a_mat.T @ y_sw
+            if not (np.isfinite(gram).all() and np.isfinite(rhs).all()):
+                return float("inf")
+            try:
+                w_vec = np.linalg.solve(gram, rhs)
+            except np.linalg.LinAlgError:
+                w_vec = np.linalg.lstsq(a_mat, y_sw, rcond=None)[0]
+            pred_all = phi_buf @ w_vec
+            if not np.isfinite(pred_all).all():
+                return float("inf")
+            max_r = 0.0
+            for s_lo, s_hi, y_b, tol_v in slices:
+                diff = y_b - pred_all[s_lo:s_hi]
+                mse = float(np.mean(diff * diff))
+                if not math.isfinite(mse):
+                    return float("inf")
+                r_val = math.sqrt(mse) / tol_v
+                if r_val > max_r:
+                    max_r = r_val
+            return max_r
 
     grid_ratios = [ratio_for_rate(float(rate)) for rate in rates]
     best_index = min(range(len(rates)), key=lambda index: grid_ratios[index])
@@ -4491,16 +4508,9 @@ class DialecticalRevisionEngine:
                 return sy * g_vec, sy, 0.0
             if float(np.std(g_vec)) < 1e-10:
                 return None
-            b_val = float(np.dot(gw, row_w))
-            det = a_val * rw_sq - b_val * b_val
-            if det > 1e-10 * max(a_val * rw_sq, 1e-18):
-                gw_yw = float(np.dot(gw, y_w))
-                sy = (rw_sq * gw_yw - b_val * rw_yw) / det
-                ty = (a_val * rw_yw - b_val * gw_yw) / det
-            else:
-                phi = np.column_stack([gw, row_w])
-                sol = np.linalg.lstsq(phi, y_w, rcond=None)[0]
-                sy, ty = float(sol[0]), float(sol[1])
+            phi = np.column_stack([gw, row_w])
+            sol = np.linalg.lstsq(phi, y_w, rcond=None)[0]
+            sy, ty = float(sol[0]), float(sol[1])
             if abs(sy) < 1e-6 or not (math.isfinite(sy) and math.isfinite(ty)):
                 return None
             return sy * g_vec + ty, sy, ty

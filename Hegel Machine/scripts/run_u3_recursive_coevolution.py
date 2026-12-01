@@ -2973,8 +2973,58 @@ def assert_writable_output_dir(out_dir: Path, *, allow_cli_resume: bool = False)
         raise U3ProtocolError(f"Refusing to overwrite append-only directory {out} containing SHA256SUMS.txt")
 
 
+def _verify_sealed_sha256_manifest(out: Path) -> dict[str, str]:
+    """Fail-closed exact file-coverage and SHA-256 verification of a sealed `SHA256SUMS.txt` bundle (`P0-09`)."""
+    sums_path = out / "SHA256SUMS.txt"
+    if not sums_path.is_file():
+        raise U3ProtocolError(f"Missing SHA256SUMS.txt in sealed directory {out}")
+    expected: dict[str, str] = {}
+    for lineno, raw_line in enumerate(sums_path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            raise U3ProtocolError(f"Malformed SHA256SUMS.txt line {lineno} in {sums_path}")
+        digest, raw_rel = parts[0].lower(), parts[1].lstrip("*").strip()
+        if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+            raise U3ProtocolError(f"Invalid SHA-256 hex on line {lineno} in {sums_path}")
+        rel_path = Path(raw_rel)
+        if rel_path.is_absolute() or ".." in rel_path.parts or not raw_rel:
+            raise U3ProtocolError(f"Unsafe relative path {raw_rel!r} in {sums_path}")
+        rel_norm = rel_path.as_posix()
+        if rel_norm in expected:
+            raise U3ProtocolError(f"Duplicate SHA256SUMS.txt entry {rel_norm!r} in {sums_path}")
+        expected[rel_norm] = digest
+    if not expected:
+        raise U3ProtocolError(f"Empty SHA256SUMS.txt in {out}")
+    actual_files: set[str] = set()
+    for p in sorted(out.rglob("*")):
+        if p == sums_path:
+            continue
+        if p.is_symlink():
+            raise U3ProtocolError(f"Sealed SHA256SUMS.txt bundle rejects symlink {p.relative_to(out).as_posix()!r} in {out}")
+        if p.is_file():
+            actual_files.add(p.relative_to(out).as_posix())
+    expected_files = set(expected.keys())
+    uncovered = sorted(actual_files - expected_files)
+    missing = sorted(expected_files - actual_files)
+    if uncovered or missing:
+        raise U3ProtocolError(
+            f"Sealed SHA256SUMS.txt coverage mismatch in {out} (uncovered={uncovered[:5]}, missing={missing[:5]})"
+        )
+    for rel_norm in sorted(expected_files):
+        actual_hex = sha256_bytes(out / rel_norm)
+        if actual_hex != expected[rel_norm]:
+            raise U3ProtocolError(
+                f"Sealed SHA256SUMS.txt checksum mismatch for {rel_norm} in {out}: "
+                f"expected {expected[rel_norm][:16]}, got {actual_hex[:16]}"
+            )
+    return expected
+
+
 def _cli_resume_is_read_only(out: Path, resume: bool) -> bool:
-    """A finished CLI run outside the evidence archive can be verified in place."""
+    """A finished CLI run outside the evidence archive can be verified in place (strictly verifying SHA256SUMS.txt)."""
     if (
         resume
         and (out / "SHA256SUMS.txt").is_file()
@@ -2983,6 +3033,7 @@ def _cli_resume_is_read_only(out: Path, resume: bool) -> bool:
         and (out / "u3_cli_summary.json").is_file()
     ):
         _assert_unsealed_ancestors(out)
+        _verify_sealed_sha256_manifest(out)
         return True
     assert_writable_output_dir(out, allow_cli_resume=resume)
     return False
@@ -3615,6 +3666,11 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
         expected_manifest_dig = _manifest_scientific_digest(protocol)
 
         diag_ckpt = out_dir / "checkpoints" / "diagnostics" / f"{spec.lineage_id}__diagnostics.json"
+        if (out_dir / "SHA256SUMS.txt").is_file():
+            sealed_sums = _verify_sealed_sha256_manifest(out_dir)
+            rel_diag = diag_ckpt.relative_to(out_dir).as_posix()
+            if not diag_ckpt.exists() or rel_diag not in sealed_sums:
+                raise U3ProtocolError(f"Diagnostic cache {rel_diag!r} missing from sealed SHA256SUMS.txt in {out_dir}")
         if diag_ckpt.exists():
             saved = read_json_checkpoint(diag_ckpt)
             if isinstance(saved, dict) and saved.get("status") == "completed":

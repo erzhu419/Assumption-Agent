@@ -59,7 +59,7 @@ def _fast_copy_plain(obj: Any) -> Any:
         return tuple(_fast_copy_plain(v) for v in obj)
     if t is set:
         return {_fast_copy_plain(v) for v in obj}
-    if isinstance(obj, np.ndarray):
+    if t is np.ndarray and not obj.dtype.hasobject:
         return obj.copy()
     if isinstance(obj, (np.floating, np.integer, np.bool_)):
         return obj
@@ -79,8 +79,9 @@ def _assert_json_finite(obj: Any) -> None:
         if not obj:
             return
         for k, v in obj.items():
-            if type(k) not in (str, int, float, bool, type(None)):
-                raise TypeError(f"keys must be str, int, float, bool or None, not {type(k).__name__}")
+            if type(k) is not str:
+                json.dumps(obj, sort_keys=True, allow_nan=False)
+                return
             _assert_json_finite(v)
         return
     if t is list or t is tuple:

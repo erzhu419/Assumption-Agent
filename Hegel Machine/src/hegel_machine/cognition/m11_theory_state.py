@@ -583,7 +583,7 @@ def _eval_concept_call(
     arr_len: int | None = None
     for r_name, arg_val in zip(contract.input_roles, args):
         if isinstance(arg_val, np.ndarray):
-            arr_v = arg_val if arg_val.dtype == np.float64 else np.asarray(arg_val, dtype=float)
+            arr_v = arg_val if (type(arg_val) is np.ndarray and arg_val.dtype == np.float64) else np.asarray(arg_val, dtype=float)
             if arr_v.ndim == 1:
                 any_arr = True
                 arr_len = arr_v.shape[0]
@@ -862,7 +862,7 @@ def evaluate_basis_term(
     env: dict[str, Any] = {}
     for k, v in feature_dict.items():
         if isinstance(v, np.ndarray):
-            arr = v if v.dtype == np.float64 else np.asarray(v, dtype=float)
+            arr = v if (type(v) is np.ndarray and v.dtype == np.float64) else np.asarray(v, dtype=float)
             if arr.ndim == 1:
                 vector_len = arr.shape[0]
             env[k] = arr
